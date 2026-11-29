@@ -613,7 +613,7 @@ function toolSchema(name: CoordinatorToolName): {
 	return { name, description: "List known scoped SKC coordinator bridge sessions.", inputSchema: common };
 }
 
-type DelegateWorkflow = "plan" | "execute" | "team";
+type DelegateWorkflow = "plan" | "execute" | "octo";
 
 function workflowForDelegateTool(name: string): DelegateWorkflow | null {
 	switch (name) {
@@ -621,32 +621,32 @@ function workflowForDelegateTool(name: string): DelegateWorkflow | null {
 			return "plan";
 		case "skc_delegate_execute":
 			return "execute";
-		case "skc_delegate_team":
-			return "team";
+		case "skc_delegate_octo":
+			return "octo";
 		default:
 			return null;
 	}
 }
 
-function workflowSkill(workflow: DelegateWorkflow): "ralplan" | "ultragoal" | "team" {
+function workflowSkill(workflow: DelegateWorkflow): "blueprint" | "voyage" | "octo" {
 	switch (workflow) {
 		case "plan":
-			return "ralplan";
+			return "blueprint";
 		case "execute":
-			return "ultragoal";
-		case "team":
-			return "team";
+			return "voyage";
+		case "octo":
+			return "octo";
 	}
 }
 
 function delegateToolDescription(workflow: DelegateWorkflow): string {
 	switch (workflow) {
 		case "plan":
-			return "Delegate consensus planning to SKC: start a session and run /skill:ralplan to completion, returning durable turn status and artifact references.";
+			return "Delegate consensus planning to SKC: start a session and run /skill:blueprint to completion, returning durable turn status and artifact references.";
 		case "execute":
-			return "Delegate execution to SKC: start a session and run /skill:ultragoal to completion, returning durable turn status and artifact references.";
-		case "team":
-			return "Delegate parallel team execution to SKC: start a session and run /skill:team to completion, returning durable turn status and artifact references.";
+			return "Delegate execution to SKC: start a session and run /skill:voyage to completion, returning durable turn status and artifact references.";
+		case "octo":
+			return "Delegate parallel octo execution to SKC: start a session and run /skill:octo to completion, returning durable turn status and artifact references.";
 	}
 }
 

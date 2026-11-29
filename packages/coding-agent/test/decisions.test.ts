@@ -13,7 +13,7 @@ function backend(name: string, impl: DecisionBackend["decide"]): DecisionBackend
 }
 
 const answered: DecisionResult = {
-	answers: { route: { type: "choice", choice: "ralplan" } },
+	answers: { route: { type: "choice", choice: "blueprint" } },
 	backend: "stub",
 	model: "stub/model",
 	calibrated: false,
@@ -22,7 +22,7 @@ const answered: DecisionResult = {
 
 const request: DecisionRequest = {
 	state: "실행 전에 합의된 계획부터 세워줘",
-	questions: { route: { type: "choice", instructions: "어디로", criteria: { ralplan: "계획", none: "그냥" } } },
+	questions: { route: { type: "choice", instructions: "어디로", criteria: { blueprint: "계획", none: "그냥" } } },
 };
 
 test("disabled service never calls a backend", async () => {
@@ -55,7 +55,7 @@ test("a throwing backend fails open to the next one instead of rejecting", async
 		],
 	});
 	const result = await service.decide(request);
-	expect(result?.answers.route).toEqual({ type: "choice", choice: "ralplan" });
+	expect(result?.answers.route).toEqual({ type: "choice", choice: "blueprint" });
 });
 
 test("resolves null rather than throwing when every backend is unavailable", async () => {
@@ -166,7 +166,7 @@ function registryWithKey(key: string | undefined) {
 }
 
 const tsQuestions: Record<string, Question> = {
-	dept: { type: "choice", instructions: "which team", criteria: { billing: "money", technical: "bugs" } },
+	dept: { type: "choice", instructions: "which octo", criteria: { billing: "money", technical: "bugs" } },
 	urgent: { type: "noul", instructions: "is it urgent" },
 	sev: { type: "score", instructions: "severity", criteria: ["low", "mid", "high"] },
 };
@@ -504,7 +504,7 @@ function scriptedRegistry(script: Record<string, Scripted>, preferredProvider?: 
 					),
 				);
 			case "no-tool":
-				return { role: "assistant", content: [{ type: "text", text: "ralplan" }], stopReason: "stop" };
+				return { role: "assistant", content: [{ type: "text", text: "blueprint" }], stopReason: "stop" };
 			default:
 				return {
 					role: "assistant",

@@ -1,18 +1,18 @@
 import * as path from "node:path";
 import { getAgentDir, isEnoent, parseFrontmatter } from "@sayknow-cli/utils";
-import autofillFragment from "./skc/skills/deep-interview/autofill.md" with { type: "text" };
-import panelFragment from "./skc/skills/deep-interview/panel.md" with { type: "text" };
-import researchFragment from "./skc/skills/deep-interview/research.md" with { type: "text" };
-import deepInterviewSkill from "./skc/skills/deep-interview/SKILL.md" with { type: "text" };
-import ralplanSkill from "./skc/skills/ralplan/SKILL.md" with { type: "text" };
-import teamSkill from "./skc/skills/team/SKILL.md" with { type: "text" };
-import cleanupFragment from "./skc/skills/ultragoal/cleanup.md" with { type: "text" };
-import pipelineValidationContractsFragment from "./skc/skills/ultragoal/pipeline-validation-contracts.md" with {
+import blueprintSkill from "./skc/skills/blueprint/SKILL.md" with { type: "text" };
+import octoSkill from "./skc/skills/octo/SKILL.md" with { type: "text" };
+import autofillFragment from "./skc/skills/sonar/autofill.md" with { type: "text" };
+import panelFragment from "./skc/skills/sonar/panel.md" with { type: "text" };
+import researchFragment from "./skc/skills/sonar/research.md" with { type: "text" };
+import sonarSkill from "./skc/skills/sonar/SKILL.md" with { type: "text" };
+import cleanupFragment from "./skc/skills/voyage/cleanup.md" with { type: "text" };
+import pipelineValidationContractsFragment from "./skc/skills/voyage/pipeline-validation-contracts.md" with {
 	type: "text",
 };
-import ultragoalSkill from "./skc/skills/ultragoal/SKILL.md" with { type: "text" };
+import voyageSkill from "./skc/skills/voyage/SKILL.md" with { type: "text" };
 
-export const DEFAULT_SKC_DEFINITION_NAMES = ["deep-interview", "ralplan", "team", "ultragoal"] as const;
+export const DEFAULT_SKC_DEFINITION_NAMES = ["sonar", "blueprint", "octo", "voyage"] as const;
 export type DefaultSkcDefinitionName = (typeof DEFAULT_SKC_DEFINITION_NAMES)[number];
 export type DefaultSkcDefinitionKind = "skill" | "skill-fragment";
 export type EmbeddedDefaultSkcSkill = {
@@ -37,7 +37,6 @@ export interface DefaultSkcSkillFragmentDefinition {
 	kind: "skill-fragment";
 	parentSkillName: DefaultSkcDefinitionName;
 	relativePath: string;
-	legacyRelativePaths?: readonly string[];
 	content: string;
 }
 
@@ -84,45 +83,41 @@ export interface DefaultSkcDefinitionInstallResult {
 const DEFAULT_SKC_DEFINITIONS: readonly DefaultSkcDefinition[] = [
 	{
 		kind: "skill",
-		name: "deep-interview",
-		relativePath: "skills/deep-interview/SKILL.md",
-		content: deepInterviewSkill,
+		name: "sonar",
+		relativePath: "skills/sonar/SKILL.md",
+		content: sonarSkill,
 	},
-	{ kind: "skill", name: "ralplan", relativePath: "skills/ralplan/SKILL.md", content: ralplanSkill },
-	{ kind: "skill", name: "team", relativePath: "skills/team/SKILL.md", content: teamSkill },
-	{ kind: "skill", name: "ultragoal", relativePath: "skills/ultragoal/SKILL.md", content: ultragoalSkill },
+	{ kind: "skill", name: "blueprint", relativePath: "skills/blueprint/SKILL.md", content: blueprintSkill },
+	{ kind: "skill", name: "octo", relativePath: "skills/octo/SKILL.md", content: octoSkill },
+	{ kind: "skill", name: "voyage", relativePath: "skills/voyage/SKILL.md", content: voyageSkill },
 	{
 		kind: "skill-fragment",
-		parentSkillName: "deep-interview",
-		relativePath: "skill-fragments/deep-interview/research.md",
-		legacyRelativePaths: ["skill-fragments/deep-interview/auto-research-greenfield.md"],
+		parentSkillName: "sonar",
+		relativePath: "skill-fragments/sonar/research.md",
 		content: researchFragment,
 	},
 	{
 		kind: "skill-fragment",
-		parentSkillName: "deep-interview",
-		relativePath: "skill-fragments/deep-interview/autofill.md",
-		legacyRelativePaths: ["skill-fragments/deep-interview/auto-answer-uncertain.md"],
+		parentSkillName: "sonar",
+		relativePath: "skill-fragments/sonar/autofill.md",
 		content: autofillFragment,
 	},
 	{
 		kind: "skill-fragment",
-		parentSkillName: "deep-interview",
-		relativePath: "skill-fragments/deep-interview/panel.md",
-		legacyRelativePaths: ["skill-fragments/deep-interview/lateral-review-panel.md"],
+		parentSkillName: "sonar",
+		relativePath: "skill-fragments/sonar/panel.md",
 		content: panelFragment,
 	},
 	{
 		kind: "skill-fragment",
-		parentSkillName: "ultragoal",
-		relativePath: "skill-fragments/ultragoal/cleanup.md",
-		legacyRelativePaths: ["skill-fragments/ultragoal/ai-slop-cleaner.md"],
+		parentSkillName: "voyage",
+		relativePath: "skill-fragments/voyage/cleanup.md",
 		content: cleanupFragment,
 	},
 	{
 		kind: "skill-fragment",
-		parentSkillName: "ultragoal",
-		relativePath: "skill-fragments/ultragoal/pipeline-validation-contracts.md",
+		parentSkillName: "voyage",
+		relativePath: "skill-fragments/voyage/pipeline-validation-contracts.md",
 		content: pipelineValidationContractsFragment,
 	},
 ];
@@ -182,14 +177,6 @@ export async function installDefaultSkcDefinitions(
 		} else if (options.refreshOnly) {
 			if (existing === undefined) {
 				status = "missing";
-				if (definition.kind === "skill-fragment") {
-					for (const legacy of definition.legacyRelativePaths ?? []) {
-						if ((await readExistingText(path.join(targetRoot, legacy))) === undefined) continue;
-						await Bun.write(destination, definition.content);
-						status = "written";
-						break;
-					}
-				}
 			} else if (existing === definition.content) {
 				status = "matching";
 			} else {

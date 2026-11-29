@@ -5,15 +5,15 @@ import * as path from "node:path";
 
 const repoRoot = path.resolve(import.meta.dir, "..", "..", "..");
 const cliEntry = path.join(repoRoot, "packages", "coding-agent", "src", "cli.ts");
-const workflowSkills = ["deep-interview", "ralplan", "ultragoal", "team"] as const;
+const workflowSkills = ["sonar", "blueprint", "voyage", "octo"] as const;
 function sessionStateDir(cwd: string, sessionId: string): string {
 	return path.join(cwd, ".skc", `_session-${encodeURIComponent(sessionId).replaceAll(".", "%2E")}`, "state");
 }
 const initialPhases: Record<(typeof workflowSkills)[number], string> = {
-	"deep-interview": "interviewing",
-	ralplan: "planner",
-	ultragoal: "goal-planning",
-	team: "starting",
+	sonar: "interviewing",
+	blueprint: "planner",
+	voyage: "goal-planning",
+	octo: "starting",
 };
 
 async function withTempCwd<T>(fn: (cwd: string) => Promise<T>): Promise<T> {
@@ -87,8 +87,8 @@ describe("skc state workflow command", () => {
 	it("rejects stale workflow phases without force", async () => {
 		await withTempCwd(async cwd => {
 			for (const { skill, phase } of [
-				{ skill: "deep-interview", phase: "initializing" },
-				{ skill: "ralplan", phase: "approval" },
+				{ skill: "sonar", phase: "initializing" },
+				{ skill: "blueprint", phase: "approval" },
 			] as const) {
 				const result = runState(cwd, [
 					"write",
@@ -114,7 +114,7 @@ describe("skc state workflow command", () => {
 				"session-1",
 				"--input",
 				JSON.stringify({
-					skill: "deep-interview",
+					skill: "sonar",
 					current_phase: "interviewing",
 					state: { current_phase: "ignored" },
 				}),
@@ -127,25 +127,23 @@ describe("skc state workflow command", () => {
 				"--session-id",
 				"session-1",
 				"--input",
-				JSON.stringify({ skill: "deep-interview", phase: "handoff", state: { current_phase: "stale" } }),
+				JSON.stringify({ skill: "sonar", phase: "handoff", state: { current_phase: "stale" } }),
 				"--json",
 			]);
 			expect(transition.exitCode, transition.stderr.toString()).toBe(0);
 
-			const modeState = await Bun.file(
-				path.join(sessionStateDir(cwd, "session-1"), "deep-interview-state.json"),
-			).json();
+			const modeState = await Bun.file(path.join(sessionStateDir(cwd, "session-1"), "sonar-state.json")).json();
 			expect(modeState.current_phase).toBe("handoff");
 
 			const activeState = await Bun.file(
 				path.join(sessionStateDir(cwd, "session-1"), "skill-active-state.json"),
 			).json();
-			expect(activeState.active_skills[0]).toMatchObject({ skill: "deep-interview", phase: "handoff" });
+			expect(activeState.active_skills[0]).toMatchObject({ skill: "sonar", phase: "handoff" });
 
 			const read = runState(cwd, ["read", "--session-id", "session-1", "--json"]);
 			expect(read.exitCode, read.stderr.toString()).toBe(0);
 			const readPayload = JSON.parse(read.stdout.toString()) as { skill: string; state: { current_phase: string } };
-			expect(readPayload.skill).toBe("deep-interview");
+			expect(readPayload.skill).toBe("sonar");
 			expect(readPayload.state.current_phase).toBe("handoff");
 		});
 	}, 20_000);
@@ -158,7 +156,7 @@ describe("skc state workflow command", () => {
 				return active.active_skills[0].source_state_revision as number;
 			};
 			const readModeRev = async () => {
-				const mode = await Bun.file(path.join(dir, "deep-interview-state.json")).json();
+				const mode = await Bun.file(path.join(dir, "sonar-state.json")).json();
 				return mode.state_revision as number;
 			};
 
@@ -168,7 +166,7 @@ describe("skc state workflow command", () => {
 					"--session-id",
 					"session-rev",
 					"--input",
-					JSON.stringify({ skill: "deep-interview", current_phase: "interviewing", state: { round: i } }),
+					JSON.stringify({ skill: "sonar", current_phase: "interviewing", state: { round: i } }),
 					"--json",
 				]);
 				expect(result.exitCode, result.stderr.toString()).toBe(0);

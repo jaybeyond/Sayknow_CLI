@@ -513,10 +513,10 @@ it("reconstructs Q12 workflow gate state after a client restart without reviving
 	const stateRoot = await mkdtemp(join(tmpdir(), "skc-sdk-q12-restart-"));
 	const storePath = join(stateRoot, "workflow-gates.json");
 	const first = new BrokerWorkflowGateEmitter("q12-session", new FileGateStore(storePath));
-	void first.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["approve"] } });
+	void first.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["approve"] } });
 	const restarted = new BrokerWorkflowGateEmitter("q12-session", new FileGateStore(storePath));
 	void restarted.emitGate({
-		stage: "ralplan",
+		stage: "blueprint",
 		kind: "approval",
 		schema: { type: "string", enum: ["approve"] },
 	});

@@ -1,6 +1,6 @@
 /**
  * OSC removal inside imported-text scrubbing used to rescan every unterminated
- * `ESC ]` prefix. Ralplan stage writes send the artifact body through
+ * `ESC ]` prefix. Blueprint stage writes send the artifact body through
  * `sanitizeImportedString` on the synchronous write path.
  */
 

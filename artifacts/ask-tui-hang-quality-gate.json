@@ -12,8 +12,8 @@
     "status": "passed",
     "e2eStatus": "passed",
     "redTeamStatus": "passed",
-    "evidence": "Unit + typecheck lanes pass (ask.test.ts 66/0, ultragoal-ask-guard 9/0, tsc exit 0). Red-team: the added regression test reproduces the hang condition (attended context + always-unattended durable gate emitter) and asserts emitGate is NOT called and the local selector resolves; the preserved headless tests assert emitGate IS still called with hasUI:false.",
-    "e2eCommands": ["bun test packages/coding-agent/test/tools/ask.test.ts", "bun test packages/coding-agent/test/tools/ultragoal-ask-guard.test.ts"],
+    "evidence": "Unit + typecheck lanes pass (ask.test.ts 66/0, voyage-ask-guard 9/0, tsc exit 0). Red-team: the added regression test reproduces the hang condition (attended context + always-unattended durable gate emitter) and asserts emitGate is NOT called and the local selector resolves; the preserved headless tests assert emitGate IS still called with hasUI:false.",
+    "e2eCommands": ["bun test packages/coding-agent/test/tools/ask.test.ts", "bun test packages/coding-agent/test/tools/voyage-ask-guard.test.ts"],
     "redTeamCommands": ["bun test packages/coding-agent/test/tools/ask.test.ts"],
     "artifactRefs": [
       { "id": "qa-report", "kind": "package-test-report", "path": "artifacts/ask-tui-hang-qa-report.json", "description": "package-surface QA + adversarial matrix for the ask TUI hang fix" }
@@ -35,7 +35,7 @@
     "status": "passed",
     "evidence": "No blockers surfaced; full targeted verification reran cleanly after the change.",
     "fullRerun": true,
-    "rerunCommands": ["bun test packages/coding-agent/test/tools/ask.test.ts", "bun test packages/coding-agent/test/tools/ultragoal-ask-guard.test.ts", "bunx tsc --noEmit -p packages/coding-agent/tsconfig.json"],
+    "rerunCommands": ["bun test packages/coding-agent/test/tools/ask.test.ts", "bun test packages/coding-agent/test/tools/voyage-ask-guard.test.ts", "bunx tsc --noEmit -p packages/coding-agent/tsconfig.json"],
     "blockers": []
   }
 }

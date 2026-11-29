@@ -21,8 +21,8 @@ import { initTheme } from "../src/modes/theme/theme";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SKILL_PROMPT_MESSAGE_TYPE } from "../src/session/messages";
 import { SessionManager } from "../src/session/session-manager";
-import { createDeepInterviewIntentManifest } from "../src/skc-runtime/deep-interview-state";
 import { activeEntryPath, modeStatePath, sessionStateDir } from "../src/skc-runtime/session-layout";
+import { createSonarIntentManifest } from "../src/skc-runtime/sonar-state";
 import { getSkillActiveStatePaths, syncSkillActiveState } from "../src/skill-state/active-state";
 import { registerWorkflowGateEmitterListener } from "../src/tools/ask-answer-registry";
 
@@ -61,7 +61,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		const sessionManager = SessionManager.create(tempDir, tempDir);
 		await sessionManager.ensureOnDisk();
 		const sessionId = sessionManager.getSessionId();
-		await ensureWorkflowSkillActivationState({ cwd: tempDir, skill: "deep-interview", sessionId });
+		await ensureWorkflowSkillActivationState({ cwd: tempDir, skill: "sonar", sessionId });
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir: tempDir,
@@ -80,22 +80,22 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			session.setWorkflowGateEmitter({ supportsRemoteGateAnswers: () => true, emitGate });
 			const ask = session.getToolByName("ask");
 			if (!ask) throw new Error("Expected real SDK ask tool");
-			const statePath = modeStatePath(tempDir, sessionId, "deep-interview");
+			const statePath = modeStatePath(tempDir, sessionId, "sonar");
 			const initial = JSON.parse(await Bun.file(statePath).text()) as Record<string, unknown>;
 			expect(initial.current_phase).toBe("interviewing");
-			expect(session.getDeepInterviewAskStage()).toBe("topology");
+			expect(session.getSonarAskStage()).toBe("topology");
 			const initialState = await Bun.file(statePath).text();
 			const missing = {
 				id: "dot-skc-topology",
 				question: "Round 0 | Topology confirmation\n\n범위와 의도가 맞습니까?",
 				options: [{ label: "이 범위와 의도가 맞음" }],
-				workflowGate: { stage: "deep-interview", kind: "question" },
+				workflowGate: { stage: "sonar", kind: "question" },
 			};
 			for (const questions of [
 				[missing],
 				[missing, { id: "metadata", question: "", options: [] }],
 				JSON.stringify([missing]),
-				JSON.stringify([{ ...missing, deepInterview: null }]),
+				JSON.stringify([{ ...missing, sonar: null }]),
 				JSON.stringify([missing, { id: "metadata", question: " \t\n", options: [] }]),
 			]) {
 				const call = { type: "toolCall" as const, id: "incident", name: "ask", arguments: { questions } };
@@ -110,10 +110,10 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			// A persisted final spec moves the workflow to handoff: next-workflow and
 			// approval choices are ordinary asks without interview round metadata.
 			await Bun.write(statePath, JSON.stringify({ ...initial, current_phase: "handoff" }));
-			expect(session.getDeepInterviewAskStage()).toBeUndefined();
+			expect(session.getSonarAskStage()).toBeUndefined();
 			const handoff = {
 				questions: [
-					{ id: "next", question: "Which workflow next?", options: [{ label: "ralplan" }, { label: "stop" }] },
+					{ id: "next", question: "Which workflow next?", options: [{ label: "blueprint" }, { label: "stop" }] },
 				],
 			};
 			const validated = validateToolArguments(ask, {
@@ -124,7 +124,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			});
 			const result = await ask.execute("handoff", validated);
 			expect(emitGate).toHaveBeenCalledTimes(1);
-			expect(JSON.stringify(result.details)).toContain("ralplan");
+			expect(JSON.stringify(result.details)).toContain("blueprint");
 		} finally {
 			await session.dispose();
 		}
@@ -182,7 +182,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			);
 			// The real SDK toolSession forwarded the emitter -> the ask tool emitted a gate.
 			expect(received).toHaveLength(1);
-			expect(received[0].stage).toBe("deep-interview");
+			expect(received[0].stage).toBe("sonar");
 			expect(JSON.stringify(result.details)).toContain("JWT");
 		} finally {
 			await session.dispose();
@@ -268,7 +268,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			const pendingGate: WorkflowGate = {
 				type: "workflow_gate",
 				gate_id: "pending-gate",
-				stage: "ralplan",
+				stage: "blueprint",
 				kind: "approval",
 				schema: { type: "string" },
 				schema_hash: "test",
@@ -344,9 +344,9 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 				message: {
 					role: "custom",
 					customType: SKILL_PROMPT_MESSAGE_TYPE,
-					content: "# Ultragoal",
+					content: "# Voyage",
 					display: true,
-					details: { name: "ultragoal" },
+					details: { name: "voyage" },
 					attribution: "agent",
 					timestamp: Date.now(),
 				},
@@ -398,9 +398,9 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 				message: {
 					role: "custom",
 					customType: SKILL_PROMPT_MESSAGE_TYPE,
-					content: "# Deep Interview",
+					content: "# Sonar",
 					display: true,
-					details: { name: "deep-interview" },
+					details: { name: "sonar" },
 					attribution: "agent",
 					timestamp: Date.now(),
 				},
@@ -408,7 +408,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			await skillActivation;
 			unsubscribe();
 			expect(session.getActiveToolNames()).toContain("ask");
-			expect(session.getActiveSkillState()).toMatchObject({ skill: "deep-interview" });
+			expect(session.getActiveSkillState()).toMatchObject({ skill: "sonar" });
 
 			await expect(session.newSession()).resolves.toBe(true);
 			expect(session.getActiveToolNames()).not.toContain("ask");
@@ -452,7 +452,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 							id: "topology",
 							question: "Confirm?",
 							options: [{ label: "Confirm" }],
-							deepInterview: {
+							sonar: {
 								round: 0,
 								component: "review-topology",
 								dimension: "topology",
@@ -467,7 +467,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 				},
 			};
 			expect(validateToolArguments(askTool, topologyCall)).toMatchObject({
-				questions: [{ deepInterview: { intent_contract: { confirmation_options: ["Confirm"] } } }],
+				questions: [{ sonar: { intent_contract: { confirmation_options: ["Confirm"] } } }],
 			});
 			const reviewCall = {
 				type: "toolCall" as const,
@@ -479,7 +479,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 							id: "topology",
 							question: "Confirm?",
 							options: [{ label: "Confirm" }],
-							deepInterview: {
+							sonar: {
 								round: 1,
 								component: "locked-intent",
 								dimension: "constraints",
@@ -498,27 +498,27 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			};
 			expect(() => validateToolArguments(askTool, reviewCall)).toThrow('Validation failed for tool "ask"');
 
-			const statePath = modeStatePath(tempDir, resumedSession.sessionId, "deep-interview");
+			const statePath = modeStatePath(tempDir, resumedSession.sessionId, "sonar");
 			const modeState = JSON.parse(await Bun.file(statePath).text());
 			modeState.state = { ...(modeState.state ?? {}), intent_contract: {} };
 			await Bun.write(statePath, JSON.stringify(modeState));
-			expect(validateToolArguments(askTool, topologyCall).questions[0]).not.toHaveProperty("deepInterview");
-			expect(validateToolArguments(askTool, reviewCall).questions[0]).not.toHaveProperty("deepInterview");
+			expect(validateToolArguments(askTool, topologyCall).questions[0]).not.toHaveProperty("sonar");
+			expect(validateToolArguments(askTool, reviewCall).questions[0]).not.toHaveProperty("sonar");
 
-			modeState.state.intent_contract = createDeepInterviewIntentManifest(
+			modeState.state.intent_contract = createSonarIntentManifest(
 				[{ id: "artifact:report", category: "artifact", statement: "Produce report" }],
 				{ round: 0, answer_hash: "a".repeat(64) },
 			);
 			await Bun.write(statePath, JSON.stringify(modeState));
 			expect(validateToolArguments(askTool, reviewCall)).toMatchObject({
-				questions: [{ deepInterview: { intent_review: { approval_options: ["Confirm"] } } }],
+				questions: [{ sonar: { intent_review: { approval_options: ["Confirm"] } } }],
 			});
 		} finally {
 			await resumedSession.dispose();
 			resumedAuthStorage.close();
 		}
 	}, 60_000);
-	it("does not restore deep-interview authority from a stale top-level snapshot", async () => {
+	it("does not restore sonar authority from a stale top-level snapshot", async () => {
 		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "skc-g011-stale-workflow-snapshot-"));
 		tempDirs.push(tempDir);
 		const sessionManager = SessionManager.create(tempDir, tempDir);
@@ -526,14 +526,14 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		const sessionId = sessionManager.getSessionId();
 		await syncSkillActiveState({
 			cwd: tempDir,
-			skill: "ralplan",
+			skill: "blueprint",
 			active: true,
 			phase: "planner",
 			sessionId,
 		});
 		const { sessionPath } = getSkillActiveStatePaths(tempDir, sessionId);
 		const snapshot = JSON.parse(await Bun.file(sessionPath).text());
-		snapshot.skill = "deep-interview";
+		snapshot.skill = "sonar";
 		snapshot.phase = "interviewing";
 		await Bun.write(sessionPath, JSON.stringify(snapshot));
 
@@ -553,10 +553,10 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		try {
 			const askTool = session.getToolByName("ask");
 			expect(askTool).toBeDefined();
-			expect(session.getDeepInterviewAskStage()).toBeUndefined();
+			expect(session.getSonarAskStage()).toBeUndefined();
 			const parsed = validateToolArguments(askTool!, {
 				type: "toolCall",
-				id: "inactive-deep-interview-contract",
+				id: "inactive-sonar-contract",
 				name: "ask",
 				arguments: {
 					questions: [
@@ -564,7 +564,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 							id: "hidden-contract",
 							question: "Approve?",
 							options: [{ label: "Approve" }],
-							deepInterview: {
+							sonar: {
 								round: 0,
 								component: "review-topology",
 								dimension: "topology",
@@ -578,12 +578,12 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 					],
 				},
 			});
-			expect(parsed).not.toHaveProperty("questions.0.deepInterview");
+			expect(parsed).not.toHaveProperty("questions.0.sonar");
 		} finally {
 			await session.dispose();
 		}
 	}, 60_000);
-	it("does not restore deep-interview authority from a sessionless durable entry", async () => {
+	it("does not restore sonar authority from a sessionless durable entry", async () => {
 		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "skc-g011-sessionless-workflow-entry-"));
 		tempDirs.push(tempDir);
 		const sessionManager = SessionManager.create(tempDir, tempDir);
@@ -591,7 +591,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		const sessionId = sessionManager.getSessionId();
 		await syncSkillActiveState({
 			cwd: tempDir,
-			skill: "deep-interview",
+			skill: "sonar",
 			active: true,
 			phase: "interviewing",
 			sessionId,
@@ -602,7 +602,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		delete snapshot.session_id;
 		delete snapshot.active_skills[0].session_id;
 		await Bun.write(sessionPath, JSON.stringify(snapshot));
-		const entryPath = activeEntryPath(tempDir, sessionId, "deep-interview");
+		const entryPath = activeEntryPath(tempDir, sessionId, "sonar");
 		const entry = JSON.parse(await Bun.file(entryPath).text());
 		delete entry.session_id;
 		await Bun.write(entryPath, JSON.stringify(entry));
@@ -621,7 +621,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			slashCommands: [],
 		});
 		try {
-			expect(session.getDeepInterviewAskStage()).toBeUndefined();
+			expect(session.getSonarAskStage()).toBeUndefined();
 			expect(session.getActiveToolNames()).not.toContain("ask");
 		} finally {
 			await session.dispose();
@@ -682,9 +682,9 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 				message: {
 					role: "custom",
 					customType: SKILL_PROMPT_MESSAGE_TYPE,
-					content: "# Ultragoal",
+					content: "# Voyage",
 					display: true,
-					details: { name: "ultragoal" },
+					details: { name: "voyage" },
 					attribution: "agent",
 					timestamp: Date.now(),
 				},
@@ -824,7 +824,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 				oldGate = gate;
 			});
 			const oldContinuation = previousEmitter.emitGate({
-				stage: "ralplan",
+				stage: "blueprint",
 				kind: "approval",
 				schema: { type: "string", enum: ["approve"] },
 			});
@@ -855,7 +855,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 				successorGate = gate;
 			});
 			const successorContinuation = successorEmitter.emitGate({
-				stage: "ralplan",
+				stage: "blueprint",
 				kind: "approval",
 				schema: { type: "string", enum: ["approve"] },
 			});
@@ -897,7 +897,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			emitter.onGateEmitted!(emitted => {
 				gate = emitted;
 			});
-			const continuation = emitter.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
+			const continuation = emitter.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
 			await Promise.resolve();
 			await expect(session.switchSession(tempDir)).rejects.toThrow();
 			expect(session.getWorkflowGateEmitter()).toBe(emitter);
@@ -927,7 +927,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		emitter.onGateEmitted!(emitted => {
 			gate = emitted;
 		});
-		const acceptedUnadvanced = emitter.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
+		const acceptedUnadvanced = emitter.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
 		emitter.registerGateTerminalController({
 			completeGateInteractions: () => "already_terminal",
 			cancelGateInteractions: () => {},
@@ -936,7 +936,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		await expect(emitter.resolveGate({ gate_id: gate!.gate_id, answer: "approve" })).rejects.toThrow(
 			"advance interrupted",
 		);
-		const pending = emitter.emitGate({ stage: "deep-interview", kind: "question", schema: { type: "string" } });
+		const pending = emitter.emitGate({ stage: "sonar", kind: "question", schema: { type: "string" } });
 		void pending.catch(() => {});
 		emitter.fence();
 		await expect(acceptedUnadvanced).rejects.toThrow("continuation was fenced");
@@ -944,7 +944,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		expect(emitter.listPendingGates()).toEqual([]);
 		expect(await emitter.recoverAcceptedGates()).toEqual([]);
 		await expect(
-			emitter.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } }),
+			emitter.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } }),
 		).rejects.toThrow("unavailable");
 	});
 	it("recovers an accepted same-process gate through the emitter recovery hook", async () => {
@@ -970,11 +970,11 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		emitter.onGateEmitted!(emitted => {
 			if (!gate) gate = emitted;
 		});
-		const pending = emitter.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
+		const pending = emitter.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
 		await expect(
 			emitter.resolveGate({ gate_id: gate!.gate_id, answer: "approve", idempotency_key: "recovery" }),
 		).rejects.toThrow("temporary advance failure");
-		const queued = emitter.emitGate({ stage: "deep-interview", kind: "question", schema: { type: "string" } });
+		const queued = emitter.emitGate({ stage: "sonar", kind: "question", schema: { type: "string" } });
 		void queued.catch(() => {});
 		expect(terminalized).toEqual([gate!.gate_id]);
 		failAdvance = false;
@@ -1010,7 +1010,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 				cancelled.push(gateId);
 			},
 		});
-		const continuation = emitter.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
+		const continuation = emitter.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
 		void continuation.catch(() => {});
 		await expect(emitter.resolveGate({ gate_id: gate!.gate_id, answer: "approve" })).rejects.toThrow(
 			"presentation terminalization interrupted",
@@ -1040,7 +1040,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		emitter.onGateEmitted!(emitted => {
 			gate = emitted;
 		});
-		const continuation = emitter.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
+		const continuation = emitter.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
 		let settlements = 0;
 		void continuation.then(
 			() => {
@@ -1076,7 +1076,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		emitter.onGateEmitted!(emitted => {
 			gate = emitted;
 		});
-		const continuation = emitter.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
+		const continuation = emitter.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
 		void continuation.catch(() => {});
 		await expect(emitter.resolveGate({ gate_id: gate!.gate_id, answer: "approve" })).rejects.toThrow(
 			"has no terminal controller",
@@ -1111,7 +1111,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 		tempDirs.push(tempDir);
 		const store = path.join(tempDir, "workflow-gates.json");
 		const first = new BrokerWorkflowGateEmitter("durable-session", new FileGateStore(store));
-		void first.emitGate({ stage: "deep-interview", kind: "question", schema: { type: "string" } });
+		void first.emitGate({ stage: "sonar", kind: "question", schema: { type: "string" } });
 		const restarted = new BrokerWorkflowGateEmitter("durable-session", new FileGateStore(store));
 		const replayed: string[] = [];
 		restarted.onGateEmitted!(gate => replayed.push(gate.gate_id));
@@ -1136,7 +1136,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			gateId = gate.gate_id;
 		});
 		const continuation = emitter.emitGate({
-			stage: "ralplan",
+			stage: "blueprint",
 			kind: "approval",
 			schema: { type: "string", enum: ["approve"] },
 		});
@@ -1175,7 +1175,7 @@ describe("SDK ToolSession forwards getWorkflowGateEmitter", () => {
 			throwingGateId = gate.gate_id;
 		});
 		void throwingEmitter
-			.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["approve"] } })
+			.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["approve"] } })
 			.catch(() => {});
 		await Promise.resolve();
 		await expect(

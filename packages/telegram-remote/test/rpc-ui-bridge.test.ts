@@ -16,7 +16,7 @@ function gate(): RpcWorkflowGate {
 	return {
 		type: "workflow_gate",
 		gate_id: "gate-1",
-		stage: "ralplan",
+		stage: "blueprint",
 		kind: "approval",
 		schema: { type: "string" },
 		schema_hash: "hash",

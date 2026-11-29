@@ -58,7 +58,7 @@ describe("RPC workflow_gate contract", () => {
 		});
 		const schema: RpcJsonSchema = { type: "string", enum: ["approve", "request-changes", "reject"] };
 		const gate = broker.openGate(
-			{ stage: "ralplan", kind: "approval", schema, context: { title: "Approve plan?" } },
+			{ stage: "blueprint", kind: "approval", schema, context: { title: "Approve plan?" } },
 			{ activate: () => {}, isLive: () => true, release: () => {}, terminalProof: "not_published" },
 		);
 

@@ -35,7 +35,7 @@ describe("SKC plugin compiler", () => {
 		expect(bundle.name).toBe("valid-six-surface-bundle");
 		expect(bundle.manifestHash).toMatch(/^[0-9a-f]{64}$/);
 
-		expect(bundle.surfaces.subskills[0]?.extensionId).toBe("subskill:ralplan:planner:design");
+		expect(bundle.surfaces.subskills[0]?.extensionId).toBe("subskill:blueprint:planner:design");
 		expect(bundle.surfaces.tools[0]?.extensionId).toBe("tool:domain_note");
 		expect(bundle.surfaces.hooks[0]?.extensionId).toBe("hook:tool_call:before:read:audit-read");
 		expect(bundle.surfaces.mcps[0]?.extensionId).toBe("mcp:domain_docs");

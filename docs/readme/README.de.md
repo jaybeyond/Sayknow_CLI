@@ -49,8 +49,8 @@ bleiben in allen Locales unverändert.
 Sayknow-CLI (`skc`) ist ein externes Coding-Agent-Harness. Es läuft aus dem von Ihnen gewählten Repository oder Worktree und gibt dem Agenten dann eine kleine, explizite Workflow-Oberfläche:
 
 ```text
-deep-interview -> ralplan -> ultragoal
-                         └─ optional team execution when parallel tmux workers help
+sonar -> blueprint -> voyage
+                     └─ optional octo execution when parallel tmux workers help
 ```
 
 Es ist bewusst kein verstecktes Plugin für Codex CLI, Claude Code, OpenCode oder Claw Code. Starten Sie `skc` neben diesen Tools, wenn Sie strukturierte Planung, dauerhafte Nachweise, tmux-gestützte Worker oder einen isolierten Worktree wünschen.
@@ -86,20 +86,20 @@ cd ../my-task-worktree && skc --tmux
 Verwenden Sie innerhalb einer SKC-Sitzung die öffentliche Workflow-Oberfläche:
 
 ```text
-/skill:deep-interview clarify ambiguous requirements
-/skill:ralplan build and critique the implementation plan
-skc ultragoal create-goals --brief-file <approved-plan>
-skc ultragoal complete-goals
+/skill:sonar clarify ambiguous requirements
+/skill:blueprint build and critique the implementation plan
+skc voyage create-goals --brief-file <approved-plan>
+skc voyage complete-goals
 ```
 
-Fügen Sie `skc team ...` nur hinzu, wenn koordinierte tmux-Worker spürbar helfen.
+Fügen Sie `skc octo ...` nur hinzu, wenn koordinierte tmux-Worker spürbar helfen.
 
 ## Kernfunktionen
 
-- **Interview vor dem Raten**: `deep-interview` verwandelt vage Anfragen in konkrete Anforderungen.
-- **Plan vor der Veränderung**: `ralplan` prüft den Ansatz vor Codeänderungen.
-- **Ausführen mit Nachweisen**: `ultragoal` verfolgt Ziele, Revisionen, Prüfungen und Abschlussnachweise.
-- **Parallelisieren, wenn sinnvoll**: `team` koordiniert tmux-gestützte Worker für größere Aufgaben.
+- **Interview vor dem Raten**: `sonar` verwandelt vage Anfragen in konkrete Anforderungen.
+- **Plan vor der Veränderung**: `blueprint` prüft den Ansatz vor Codeänderungen.
+- **Ausführen mit Nachweisen**: `voyage` verfolgt Ziele, Revisionen, Prüfungen und Abschlussnachweise.
+- **Parallelisieren, wenn sinnvoll**: `octo` koordiniert tmux-gestützte Worker für größere Aufgaben.
 - **Extern und überprüfbar bleiben**: Laufen Sie aus einem gewählten Repo oder Worktree, ohne eine andere Agent-Runtime zu patchen.
 - **Weiterarbeiten, wenn ein Provider ausfällt**: Ist das Standardmodell blockiert (keine Zugangsdaten, Kontingent erschöpft, Auth- oder Serverfehler), läuft die Sitzung mit einem Modell eines anderen Providers weiter; `/fallback` zeigt und bearbeitet diese Kette. Ein Schritt, der durch einen Neustart oder einen vorübergehenden Fehler unterbrochen wurde, wird einmal von selbst auf demselben Modell fortgesetzt. Bei Kontingentantworten wie Z.AI `1113` geht es nach einer einzigen Anfrage weiter, statt das Retry-Budget aufzubrauchen.
 - **Lange Sitzungen bleiben im Kontextfenster**: Nach einer Kompaktierung startet Codex von einer frischen, für den Provider sichtbaren Basis, statt auf `context_length_exceeded` zuzuwachsen, und Kompaktierungs-Zusammenfassungen sind so formuliert, dass Provider sie nicht ablehnen.
@@ -115,10 +115,10 @@ Sayknow-CLI liefert vier Standard-Workflow-Skills:
 
 | Skill            | Was es tut                                                          |
 | ---------------- | --------------------------------------------------------------------- |
-| `deep-interview` | Klärt mehrdeutige Anforderungen vor Planung oder Codeänderungen.     |
-| `ralplan`        | Erstellt und kritisiert einen Implementierungsplan vor der Veränderung.          |
-| `ultragoal`      | Verfolgt Ziele durch Ausführung, Revision, Verifizierung und Nachweise. |
-| `team`           | Koordiniert tmux-gestützte Worker, wenn parallele Ausführung sich lohnt.  |
+| `sonar`          | Klärt mehrdeutige Anforderungen vor Planung oder Codeänderungen.     |
+| `blueprint`      | Erstellt und kritisiert einen Implementierungsplan vor der Veränderung.          |
+| `voyage`         | Verfolgt Ziele durch Ausführung, Revision, Verifizierung und Nachweise. |
+| `octo`           | Koordiniert tmux-gestützte Worker, wenn parallele Ausführung sich lohnt.  |
 
 Und vier mitgelieferte Rollen-Agenten:
 

@@ -1,15 +1,15 @@
-import { deepInterviewCharacterCount } from "../../../skc-runtime/deep-interview-state";
+import { sonarCharacterCount } from "../../../skc-runtime/sonar-state";
 
 /** Transport-neutral workflow gate contract used by SDK workflow coordination. */
 
 /** Lifecycle stages that emit machine-addressable SDK workflow gates. */
-export type WorkflowStage = "deep-interview" | "ralplan" | "ultragoal";
+export type WorkflowStage = "sonar" | "blueprint" | "voyage";
 
 /** Lifecycle stages included in the v1 workflow-gate contract. */
-export const WORKFLOW_GATE_V1_STAGES: readonly WorkflowStage[] = ["deep-interview", "ralplan", "ultragoal"];
+export const WORKFLOW_GATE_V1_STAGES: readonly WorkflowStage[] = ["sonar", "blueprint", "voyage"];
 
 /** Reserved stage names that are explicitly not part of the v1 contract. */
-export const RESERVED_WORKFLOW_STAGES: readonly string[] = ["team"];
+export const RESERVED_WORKFLOW_STAGES: readonly string[] = ["octo"];
 
 export type WorkflowGateKind = "question" | "approval" | "execution";
 
@@ -30,7 +30,7 @@ export interface AskGateReference {
 	excerpt?: string;
 }
 
-export interface AskGateDeepInterviewState {
+export interface AskGateSonarState {
 	round_id?: string;
 	round: number;
 	component: string;
@@ -45,7 +45,7 @@ export interface AskGateStageStateInput {
 	multi?: boolean;
 	allowEmpty?: boolean;
 	navigationLabel?: "Next" | "Done";
-	deepInterview?: AskGateDeepInterviewState;
+	sonar?: AskGateSonarState;
 	fallbackState?: Record<string, unknown>;
 }
 
@@ -57,15 +57,13 @@ export interface AskGateSchemaInput {
 
 function isBoundedAskGateString(value: unknown): value is string {
 	return (
-		typeof value === "string" &&
-		value.length > 0 &&
-		deepInterviewCharacterCount(value) <= MAX_ASK_GATE_ADAPTER_STRING_LENGTH
+		typeof value === "string" && value.length > 0 && sonarCharacterCount(value) <= MAX_ASK_GATE_ADAPTER_STRING_LENGTH
 	);
 }
 
 /** Max characters for adapter metadata identifiers and confused terms. */
 const MAX_ASK_GATE_ADAPTER_STRING_LENGTH = 256;
-const MAX_ASK_GATE_DEEP_INTERVIEW_STRING_LENGTH = 128;
+const MAX_ASK_GATE_SONAR_STRING_LENGTH = 128;
 /** Max characters for a longer inert reference string (url/excerpt); never fetched. */
 const MAX_ASK_GATE_LONG_STRING_LENGTH = 2048;
 const MAX_ASK_GATE_CONFUSED_TERMS = 32;
@@ -73,25 +71,19 @@ const MAX_ASK_GATE_REFERENCES = 32;
 
 function isBoundedAskGateAdapterString(value: unknown): value is string {
 	return (
-		typeof value === "string" &&
-		value.length > 0 &&
-		deepInterviewCharacterCount(value) <= MAX_ASK_GATE_ADAPTER_STRING_LENGTH
+		typeof value === "string" && value.length > 0 && sonarCharacterCount(value) <= MAX_ASK_GATE_ADAPTER_STRING_LENGTH
 	);
 }
 
-function isBoundedAskGateDeepInterviewString(value: unknown): value is string {
+function isBoundedAskGateSonarString(value: unknown): value is string {
 	return (
-		typeof value === "string" &&
-		value.length > 0 &&
-		deepInterviewCharacterCount(value) <= MAX_ASK_GATE_DEEP_INTERVIEW_STRING_LENGTH
+		typeof value === "string" && value.length > 0 && sonarCharacterCount(value) <= MAX_ASK_GATE_SONAR_STRING_LENGTH
 	);
 }
 
 function isBoundedAskGateLongString(value: unknown): value is string {
 	return (
-		typeof value === "string" &&
-		value.length > 0 &&
-		deepInterviewCharacterCount(value) <= MAX_ASK_GATE_LONG_STRING_LENGTH
+		typeof value === "string" && value.length > 0 && sonarCharacterCount(value) <= MAX_ASK_GATE_LONG_STRING_LENGTH
 	);
 }
 
@@ -151,7 +143,7 @@ export function validateAskGateStageState(value: unknown): asserts value is Reco
 		"other_option",
 		"clarification_action",
 		"navigation_label",
-		"deep_interview_metadata",
+		"sonar_metadata",
 		"round",
 		"round_id",
 		"component",
@@ -177,13 +169,13 @@ export function validateAskGateStageState(value: unknown): asserts value is Reco
 	if (state.navigation_label !== undefined && state.navigation_label !== "Next" && state.navigation_label !== "Done")
 		throw new Error("ask gate stage_state has an invalid navigation label");
 	for (const key of ["round_id", "component", "dimension"])
-		if (state[key] !== undefined && !isBoundedAskGateDeepInterviewString(state[key]))
+		if (state[key] !== undefined && !isBoundedAskGateSonarString(state[key]))
 			throw new Error(`ask gate stage_state has an invalid ${key}`);
 	for (const key of ["mode", "challenge_mode"])
 		if (state[key] !== undefined && !isBoundedAskGateString(state[key]))
 			throw new Error(`ask gate stage_state has an invalid ${key}`);
-	if (state.deep_interview_metadata !== undefined && typeof state.deep_interview_metadata !== "boolean")
-		throw new Error("ask gate stage_state has invalid deep interview metadata");
+	if (state.sonar_metadata !== undefined && typeof state.sonar_metadata !== "boolean")
+		throw new Error("ask gate stage_state has invalid sonar metadata");
 	if (state.round !== undefined && (!Number.isSafeInteger(state.round) || (state.round as number) < 0))
 		throw new Error("ask gate stage_state has an invalid round");
 	if (
@@ -281,18 +273,16 @@ export function buildAskGateStageState(input: AskGateStageStateInput, labels: st
 		clarification_action: "clarify",
 		allow_empty: input.allowEmpty === true,
 		...(input.navigationLabel === undefined ? {} : { navigation_label: input.navigationLabel }),
-		...(input.deepInterview
+		...(input.sonar
 			? {
-					deep_interview_metadata: true,
-					round: input.deepInterview.round,
-					component: input.deepInterview.component,
-					dimension: input.deepInterview.dimension,
-					ambiguity: input.deepInterview.ambiguity,
-					...(input.deepInterview.round_id === undefined ? {} : { round_id: input.deepInterview.round_id }),
-					...(input.deepInterview.confused_terms === undefined
-						? {}
-						: { confused_terms: input.deepInterview.confused_terms }),
-					...(input.deepInterview.references === undefined ? {} : { references: input.deepInterview.references }),
+					sonar_metadata: true,
+					round: input.sonar.round,
+					component: input.sonar.component,
+					dimension: input.sonar.dimension,
+					ambiguity: input.sonar.ambiguity,
+					...(input.sonar.round_id === undefined ? {} : { round_id: input.sonar.round_id }),
+					...(input.sonar.confused_terms === undefined ? {} : { confused_terms: input.sonar.confused_terms }),
+					...(input.sonar.references === undefined ? {} : { references: input.sonar.references }),
 				}
 			: (input.fallbackState ?? {})),
 	};

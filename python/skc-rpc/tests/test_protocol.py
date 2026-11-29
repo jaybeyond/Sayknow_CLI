@@ -220,11 +220,11 @@ class ProtocolParsingTests(unittest.TestCase):
             {
                 "type": "workflow_gate",
                 "gate_id": "gate-flat",
-                "stage": "ultragoal:signoff",
+                "stage": "voyage:signoff",
                 "kind": "execution",
                 "schema": {"type": "object"},
                 "schema_hash": "hash-flat",
-                "context": {"skill": "ultragoal"},
+                "context": {"skill": "voyage"},
                 "created_at": "2026-06-09T00:00:00.000Z",
                 "options": [{"value": "approve", "label": "Approve"}],
             }
@@ -324,11 +324,11 @@ class ProtocolParsingTests(unittest.TestCase):
             {
                 "type": "workflow_gate",
                 "gate_id": "gate-1",
-                "stage": "ralplan:approval",
+                "stage": "blueprint:approval",
                 "kind": "approval",
                 "schema": {"type": "boolean"},
                 "options": ["Approve", "Reject"],
-                "context": {"skill": "ralplan", "phase": "approval"},
+                "context": {"skill": "blueprint", "phase": "approval"},
             }
         )
 
@@ -337,18 +337,18 @@ class ProtocolParsingTests(unittest.TestCase):
         self.assertEqual(gate.kind, "approval")
         self.assertEqual(gate.schema, {"type": "boolean"})
         self.assertEqual(gate.options, ("Approve", "Reject"))
-        self.assertEqual(gate.context, {"skill": "ralplan", "phase": "approval"})
+        self.assertEqual(gate.context, {"skill": "blueprint", "phase": "approval"})
 
     def test_parse_workflow_gate_notification(self) -> None:
         notification = parse_notification(
             {
                 "type": "workflow_gate",
                 "gate_id": "gate-1",
-                "stage": "ralplan:approval",
+                "stage": "blueprint:approval",
                 "kind": "approval",
                 "schema": {"type": "boolean"},
                 "schema_hash": "hash-1",
-                "context": {"skill": "ralplan", "phase": "approval"},
+                "context": {"skill": "blueprint", "phase": "approval"},
                 "created_at": "2026-06-05T05:00:00.000Z",
                 "options": [{"value": "approve", "label": "Approve"}],
             }

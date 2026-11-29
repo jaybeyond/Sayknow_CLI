@@ -271,8 +271,8 @@ Public orchestration boundaries:
 
 1. Choose the repo/worktree and branch that will own changes, logs, and review evidence.
 2. Start or attach the SKC leader with `skc --tmux` from that directory. If you want SKC to create the sibling worktree, use `skc --tmux --worktree <branch-like-name>`; the argument is a worktree/branch name, not a filesystem path.
-3. Submit the workflow appropriate to the task: `/skill:deep-interview` for requirements discovery, `/skill:ralplan` for plan consensus, and `skc ultragoal ...` for durable goal tracking through execution and verification.
-4. Use `skc team ...` only when coordinated parallel tmux workers help with implementation or verification; single-lane work should stay in the leader session.
+3. Submit the workflow appropriate to the task: `/skill:sonar` for requirements discovery, `/skill:blueprint` for plan consensus, and `skc voyage ...` for durable goal tracking through execution and verification.
+4. Use `skc octo ...` only when coordinated parallel tmux workers help with implementation or verification; single-lane work should stay in the leader session.
 5. Collect the handoff state: whether the session stopped cleanly, changed files, commands/checks run, failures, unresolved risks, and evidence summaries.
 
 Bridge mode remains the public remote-control protocol for an already-running SKC session, but the session-control endpoints are fail-closed by default. Keep lifecycle, worktree selection, and evidence policy above the bridge frames, and avoid documenting private deployment, routing, or credential internals. Introducing another authenticated remote-control protocol for the same purpose should require ADR-level rationale.

@@ -1,10 +1,10 @@
 /**
- * Ralplan approval + ultragoal execution gate mapping (#317).
+ * Blueprint approval + voyage execution gate mapping (#317).
  *
  * Maps the two human-gated lifecycle decisions onto `workflow_gate` events:
- *  - ralplan `pending approval` -> `workflow_gate` { kind: "approval" } whose
+ *  - blueprint `pending approval` -> `workflow_gate` { kind: "approval" } whose
  *    answer is one of approve / request-changes / reject (+ optional comments);
- *  - ultragoal execution sign-off -> `workflow_gate` { kind: "execution" } whose
+ *  - voyage execution sign-off -> `workflow_gate` { kind: "execution" } whose
  *    answer is approve / decline (+ optional reason).
  *
  * Gates remain mandatory; the remote SDK client answers at the gate boundary.
@@ -54,7 +54,7 @@ export class ApprovalGateError extends Error {
 const APPROVAL_DECISIONS: ApprovalDecision[] = ["approve", "request-changes", "reject"];
 const EXECUTION_DECISIONS: ExecutionDecision[] = ["approve", "decline"];
 
-/** Build the ralplan `pending approval` -> `workflow_gate { kind: "approval" }` open-input. */
+/** Build the blueprint `pending approval` -> `workflow_gate { kind: "approval" }` open-input. */
 export function approvalGate(context: WorkflowGateContext = {}): OpenGateInput {
 	const schema: JsonSchema = {
 		type: "object",
@@ -66,7 +66,7 @@ export function approvalGate(context: WorkflowGateContext = {}): OpenGateInput {
 		additionalProperties: false,
 	};
 	return {
-		stage: "ralplan",
+		stage: "blueprint",
 		kind: "approval",
 		schema,
 		options: APPROVAL_DECISIONS.map(d => ({ value: d, label: d })),
@@ -74,7 +74,7 @@ export function approvalGate(context: WorkflowGateContext = {}): OpenGateInput {
 	};
 }
 
-/** Build the ultragoal execution sign-off -> `workflow_gate { kind: "execution" }` open-input. */
+/** Build the voyage execution sign-off -> `workflow_gate { kind: "execution" }` open-input. */
 export function executionGate(context: WorkflowGateContext = {}): OpenGateInput {
 	const schema: JsonSchema = {
 		type: "object",
@@ -86,7 +86,7 @@ export function executionGate(context: WorkflowGateContext = {}): OpenGateInput 
 		additionalProperties: false,
 	};
 	return {
-		stage: "ultragoal",
+		stage: "voyage",
 		kind: "execution",
 		schema,
 		options: EXECUTION_DECISIONS.map(d => ({ value: d, label: d })),
@@ -106,7 +106,7 @@ function decisionField(answer: unknown): string {
 }
 
 /**
- * Decode a ralplan approval answer. `request-changes` requires comments and is
+ * Decode a blueprint approval answer. `request-changes` requires comments and is
  * NEVER treated as approval; only an explicit `approve` advances.
  */
 export function decodeApproval(answer: unknown): ApprovalGateResult {
@@ -129,7 +129,7 @@ export function decodeApproval(answer: unknown): ApprovalGateResult {
 }
 
 /**
- * Decode an ultragoal execution answer. Only an explicit `approve` advances;
+ * Decode a voyage execution answer. Only an explicit `approve` advances;
  * `decline` is honored and never silently approved.
  */
 export function decodeExecution(answer: unknown): ExecutionGateResult {

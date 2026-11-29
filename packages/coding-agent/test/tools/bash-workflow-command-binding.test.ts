@@ -10,7 +10,7 @@ import { checkBashAllowedPrefixes } from "../../src/tools/bash-allowed-prefixes"
 import * as shellSnapshot from "../../src/utils/shell-snapshot";
 
 const ROLE_PREFIXES = [
-	"skc ralplan --write",
+	"skc blueprint --write",
 	"skc state",
 	"git status",
 	"git log",

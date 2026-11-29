@@ -78,7 +78,7 @@ export function buildHostPluginSetup(host: HostPluginKind, flags: HostPluginSetu
 			installGuidance: [
 				`Add the local marketplace: /plugin marketplace add ${marketplaceRoot}`,
 				"Install the plugin: /plugin install sayknow-cli",
-				"Then call skc_delegate_plan / skc_delegate_execute / skc_delegate_team from Claude Code.",
+				"Then call skc_delegate_plan / skc_delegate_execute / skc_delegate_octo from Claude Code.",
 			],
 			coordinatorConfigPreview: { command: "skc", args: ["mcp-serve", "coordinator"], env },
 			mutationPolicy:
@@ -104,7 +104,7 @@ export function buildHostPluginSetup(host: HostPluginKind, flags: HostPluginSetu
 		installGuidance: [
 			`Add the local marketplace: codex plugin marketplace add ${marketplaceRoot}`,
 			"Install the plugin: codex plugin add sayknow-cli@sayknow-cli-local",
-			"Then call skc_delegate_plan / skc_delegate_execute / skc_delegate_team from Codex.",
+			"Then call skc_delegate_plan / skc_delegate_execute / skc_delegate_octo from Codex.",
 		],
 		coordinatorConfigPreview: { command: "skc", args: ["mcp-serve", "coordinator"], env },
 		mutationPolicy:

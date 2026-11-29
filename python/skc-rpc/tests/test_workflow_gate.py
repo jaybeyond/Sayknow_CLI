@@ -8,8 +8,8 @@ from skc_rpc.protocol import parse_workflow_gate, parse_workflow_gate_event
 
 GATE_PAYLOAD = {
     "type": "workflow_gate",
-    "gate_id": "wg_4845_ralplan_000001",
-    "stage": "ralplan",
+    "gate_id": "wg_4845_blueprint_000001",
+    "stage": "blueprint",
     "kind": "approval",
     "schema": {"type": "object", "properties": {"decision": {"type": "string"}}, "required": ["decision"]},
     "schema_hash": "abc123",
@@ -48,8 +48,8 @@ class WorkflowGateParseTest(unittest.TestCase):
     def test_parse_workflow_gate_fields(self) -> None:
         gate = parse_workflow_gate(GATE_PAYLOAD)
         self.assertIsInstance(gate, WorkflowGate)
-        self.assertEqual(gate.gate_id, "wg_4845_ralplan_000001")
-        self.assertEqual(gate.stage, "ralplan")
+        self.assertEqual(gate.gate_id, "wg_4845_blueprint_000001")
+        self.assertEqual(gate.stage, "blueprint")
         self.assertEqual(gate.kind, "approval")
         self.assertEqual(gate.schema_hash, "abc123")
         self.assertEqual(gate.created_at, "2026-06-05T05:00:00.000Z")

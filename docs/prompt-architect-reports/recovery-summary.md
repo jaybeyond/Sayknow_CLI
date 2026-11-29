@@ -52,12 +52,12 @@ No `report_finding` or `yield` call happened before stalls/429, so there is no r
 
 The skill/misc agent read or searched the assigned skill/misc surfaces and related runtime contracts:
 
-- four bundled SKILL.md files: ralplan, team, ultragoal, deep-interview
+- four bundled SKILL.md files: blueprint, octo, voyage, sonar
 - plugin skills: `skc-delegation`, `skc-session`
 - prompt modules: `prompt-templates.ts`, `capability/prompt.ts`, `packages/utils/src/prompt.ts`, `prompt-appendix.ts`
 - benchmark prompts
 - skill tool/runtime/command state code: `tools/skill.ts`, `extensibility/skills.ts`, `capability/skill.ts`, `commands/state.ts`, `state-runtime.ts`, `skill-state/initial-phase.ts`
-- searches around handoff gating, stage naming, state command modes, deep-interview modes, plugin appendix hashing, and template rendering
+- searches around handoff gating, stage naming, state command modes, sonar modes, plugin appendix hashing, and template rendering
 
 No `report_finding` or `yield` call happened before stalls/429, so there is no recoverable skill/misc verdict.
 

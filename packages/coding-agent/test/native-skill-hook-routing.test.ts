@@ -52,7 +52,7 @@ test("the hook spends one model call on a prompt the keyword tables missed, and 
 	const text = "설계가 위험해 보여. 먼저 승인받을 문서부터 만들자";
 	expect(detectPrimarySkillKeyword(text)).toBeNull();
 	const { asked, triager } = scriptedTriager({
-		workflow: "ralplan",
+		workflow: "blueprint",
 		uiSkill: "emil-design-eng",
 		workflowConfidence: 0.97,
 		calibrated: true,
@@ -64,7 +64,7 @@ test("the hook spends one model call on a prompt the keyword tables missed, and 
 	expect(asked[0]).toMatchObject({ text, skipUiSkill: false });
 	expect(asked[0]?.skipWorkflow).toBeFalsy();
 	const context = additionalContext(result);
-	expect(context).toContain('"semantic:ralplan" -> ralplan');
+	expect(context).toContain('"semantic:blueprint" -> blueprint');
 	expect(context).toContain("semantic match");
 	expect(context).toContain("`emil-design-eng`");
 	// The answer was mined into the store: the same phrasing again promotes it.
@@ -72,13 +72,13 @@ test("the hook spends one model call on a prompt the keyword tables missed, and 
 });
 
 test("a keyword promoted in a CLI session fires under Codex without asking the model", async () => {
-	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "ralplan", ...calibrated });
-	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "ralplan", ...calibrated });
+	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "blueprint", ...calibrated });
+	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "blueprint", ...calibrated });
 	const before = await summarizeLearnedKeywords();
 	const unseen = "계획서 좀 빨리 만들어 봐";
 	expect(detectPrimarySkillKeyword(unseen)).toBeNull();
 	const { asked, triager } = scriptedTriager({
-		workflow: "team",
+		workflow: "octo",
 		uiSkill: null,
 		workflowConfidence: 0.99,
 		calibrated: true,
@@ -86,7 +86,7 @@ test("a keyword promoted in a CLI session fires under Codex without asking the m
 
 	const result = await dispatchSkcNativeSkillHook(userPrompt(unseen), { configPaths: [], triager });
 
-	expect(additionalContext(result)).toContain("-> ralplan");
+	expect(additionalContext(result)).toContain("-> blueprint");
 	// The keyword answered the workflow question; only the UI question was left,
 	// and a keyword answer is never re-observed, so the model cannot overturn it.
 	expect(asked).toHaveLength(1);
@@ -100,7 +100,7 @@ test("a hand-written keyword with a UI pattern hit never opens the model stage",
 		userPrompt("consensus plan for the migration, then polish the dashboard UI"),
 		{ configPaths: [], triager },
 	);
-	expect(additionalContext(result)).toContain("-> ralplan");
+	expect(additionalContext(result)).toContain("-> blueprint");
 	expect(additionalContext(result)).toContain("SKC detected frontend UI/UX work");
 	expect(asked).toHaveLength(0);
 });
@@ -109,7 +109,7 @@ test("`decisions.enabled: false` in config.yml keeps the hook keyword-only", asy
 	const configPath = join(dir, "config.yml");
 	writeFileSync(configPath, "decisions:\n  enabled: false\n");
 	const { asked, triager } = scriptedTriager({
-		workflow: "ralplan",
+		workflow: "blueprint",
 		uiSkill: null,
 		workflowConfidence: 0.99,
 		calibrated: true,
@@ -121,17 +121,17 @@ test("`decisions.enabled: false` in config.yml keeps the hook keyword-only", asy
 	});
 
 	expect(asked).toHaveLength(0);
-	expect(additionalContext(result)).not.toContain("ralplan");
+	expect(additionalContext(result)).not.toContain("blueprint");
 });
 
 test("`decisions.keywordLearning: false` ignores the learned table and records nothing", async () => {
-	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "ralplan", ...calibrated });
-	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "ralplan", ...calibrated });
+	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "blueprint", ...calibrated });
+	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "blueprint", ...calibrated });
 	const before = (await summarizeLearnedKeywords()).candidates;
 	const configPath = join(dir, "config.yml");
 	writeFileSync(configPath, "decisions:\n  keywordLearning: false\n");
 	const { asked, triager } = scriptedTriager({
-		workflow: "team",
+		workflow: "octo",
 		uiSkill: null,
 		workflowConfidence: 0.99,
 		calibrated: true,
@@ -144,7 +144,7 @@ test("`decisions.keywordLearning: false` ignores the learned table and records n
 
 	// Without the learned table the keyword misses, so the model answers instead.
 	expect(asked).toHaveLength(1);
-	expect(additionalContext(result)).toContain("-> team");
+	expect(additionalContext(result)).toContain("-> octo");
 	expect((await summarizeLearnedKeywords()).candidates).toBe(before);
 });
 

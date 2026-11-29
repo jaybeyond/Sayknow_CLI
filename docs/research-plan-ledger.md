@@ -56,7 +56,7 @@ type ResearchLedgerVerdict = {
 
 The ledger is claim-centric. Workers add evidence entries against plan-item claims; the verifier reduces those entries into a final verdict. Accepted claims can be cited in the final answer. Rejected claims are named with `rejectReason`. Uncertain claims are either excluded or marked explicitly as unresolved.
 
-## Ralplan/research workflow shape
+## Blueprint/research workflow shape
 
 1. Planner emits `ResearchPlanItem[]` alongside the normal plan narrative when the task is research-heavy.
 2. Workers gather independent evidence for each item, including counterexample-oriented searches.
@@ -89,4 +89,4 @@ The first implementation spike lives in `packages/coding-agent/src/research-plan
 - A deterministic verifier helper that rejects plausible claims when counterexample/source-conflict/drop-condition evidence applies.
 - Regression tests in `packages/coding-agent/test/research-plan-ledger.test.ts`.
 
-Future runtime integration can make `/skill:ralplan` emit these structures as a fenced JSON block or structured sidecar in the persisted ralplan artifact. The spike keeps the schema independent from private session state so it can be exposed in docs and tests safely.
+Future runtime integration can make `/skill:blueprint` emit these structures as a fenced JSON block or structured sidecar in the persisted Blueprint artifact. The spike keeps the schema independent from private session state so it can be exposed in docs and tests safely.

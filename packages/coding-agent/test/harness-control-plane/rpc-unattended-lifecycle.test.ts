@@ -19,7 +19,7 @@ import {
 	type RpcUnattendedControlPlane,
 } from "@sayknow-cli/coding-agent/modes/shared/agent-wire/command-dispatch";
 import { isRpcCommand } from "@sayknow-cli/coding-agent/modes/shared/agent-wire/command-validation";
-import { questionToGate } from "@sayknow-cli/coding-agent/modes/shared/agent-wire/deep-interview-gate";
+import { questionToGate } from "@sayknow-cli/coding-agent/modes/shared/agent-wire/sonar-gate";
 import { UnattendedRunController } from "@sayknow-cli/coding-agent/modes/shared/agent-wire/unattended-run-controller";
 import {
 	MemoryGateStore,
@@ -83,7 +83,7 @@ function buildHarness() {
 }
 
 describe("#323 gate channel over the RPC dispatch transport", () => {
-	it("negotiates unattended + answers deep-interview/ralplan/ultragoal gates through dispatchRpcCommand", async () => {
+	it("negotiates unattended + answers sonar/blueprint/voyage gates through dispatchRpcCommand", async () => {
 		const { broker, context, advanced, getController } = buildHarness();
 
 		// negotiate_unattended over RPC.
@@ -93,7 +93,7 @@ describe("#323 gate channel over the RPC dispatch transport", () => {
 		expect(negotiated.success).toBe(true);
 		expect(getController()?.actor).toBe("hermes");
 
-		// Drive a deep-interview question, a ralplan approval, and an ultragoal
+		// Drive a sonar question, a blueprint approval, and a voyage
 		// execution gate — each answered through a workflow_gate_response COMMAND.
 		const gates: RpcWorkflowGate[] = [
 			broker.openGate(

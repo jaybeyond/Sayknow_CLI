@@ -3,12 +3,12 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { deflateSync } from "node:zlib";
-import { sessionUltragoalDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import { sessionVoyageDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import {
-	createUltragoalPlan,
-	runNativeUltragoalCommand,
-	startNextUltragoalGoal,
-} from "@sayknow-cli/coding-agent/skc-runtime/ultragoal-runtime";
+	createVoyagePlan,
+	runNativeVoyageCommand,
+	startNextVoyageGoal,
+} from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
 
 const TEST_SESSION_ID = "test-session";
 const tempRoots: string[] = [];
@@ -100,17 +100,17 @@ function syntheticPng(): Buffer {
 }
 
 async function seedPlan(root: string): Promise<void> {
-	await createUltragoalPlan({
+	await createVoyagePlan({
 		cwd: root,
 		brief: "@goal computer gate fixture",
 	});
 	await runGit(root, [
 		"add",
-		path.relative(root, path.join(sessionUltragoalDir(root, TEST_SESSION_ID), "goals.json")),
-		path.relative(root, path.join(sessionUltragoalDir(root, TEST_SESSION_ID), "ledger.jsonl")),
+		path.relative(root, path.join(sessionVoyageDir(root, TEST_SESSION_ID), "goals.json")),
+		path.relative(root, path.join(sessionVoyageDir(root, TEST_SESSION_ID), "ledger.jsonl")),
 	]);
 	await runGit(root, ["commit", "-m", "plan"]);
-	await startNextUltragoalGoal({ cwd: root });
+	await startNextVoyageGoal({ cwd: root });
 }
 
 function artifact(kind = "native screenshot"): Record<string, unknown> {
@@ -218,7 +218,7 @@ async function writeQaArtifacts(root: string): Promise<void> {
 }
 
 async function checkpoint(root: string, qa: Record<string, unknown>): Promise<string> {
-	const result = await runNativeUltragoalCommand(
+	const result = await runNativeVoyageCommand(
 		[
 			"checkpoint",
 			"--goal-id",
@@ -404,8 +404,8 @@ export function isToolAllowed(name: string): boolean {
 
 	it("does not trigger from CI path-only non-computer settings-schema edit", async () => {
 		const root = await tempDir();
-		await createUltragoalPlan({ cwd: root, brief: "@goal computer gate fixture" });
-		await startNextUltragoalGoal({ cwd: root });
+		await createVoyagePlan({ cwd: root, brief: "@goal computer gate fixture" });
+		await startNextVoyageGoal({ cwd: root });
 		await writeQaArtifacts(root);
 		const savedChangedPaths = process.env.CI_DEV_CHANGED_PATHS;
 		process.env.CI_DEV_CHANGED_PATHS = "packages/coding-agent/src/config/settings-schema.ts";

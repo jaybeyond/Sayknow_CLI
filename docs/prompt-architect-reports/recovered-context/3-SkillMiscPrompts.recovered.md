@@ -22,12 +22,12 @@
 
 ## Read paths sampled
 
-- `packages/coding-agent/src/defaults/skc/skills/ralplan/SKILL.md`
-- `packages/coding-agent/src/defaults/skc/skills/team/SKILL.md`
-- `packages/coding-agent/src/defaults/skc/skills/ultragoal/SKILL.md`
-- `packages/coding-agent/src/defaults/skc/skills/deep-interview/SKILL.md`
-- `packages/coding-agent/src/defaults/skc/skills/team/SKILL.md:300-449`
-- `packages/coding-agent/src/defaults/skc/skills/ultragoal/SKILL.md:300-360`
+- `packages/coding-agent/src/defaults/skc/skills/blueprint/SKILL.md`
+- `packages/coding-agent/src/defaults/skc/skills/octo/SKILL.md`
+- `packages/coding-agent/src/defaults/skc/skills/voyage/SKILL.md`
+- `packages/coding-agent/src/defaults/skc/skills/sonar/SKILL.md`
+- `packages/coding-agent/src/defaults/skc/skills/octo/SKILL.md:300-449`
+- `packages/coding-agent/src/defaults/skc/skills/voyage/SKILL.md:300-360`
 - `plugins/sayknow-cli/skills/skc-delegation/SKILL.md`
 - `plugins/sayknow-cli/skills/skc-session/SKILL.md`
 - `packages/coding-agent/src/config/prompt-templates.ts`
@@ -40,8 +40,8 @@
 - `packages/utils/src/prompt.ts:raw`
 - `packages/utils/src/prompt.ts:300-472:raw`
 - `packages/coding-agent/src/extensibility/skc-plugins/prompt-appendix.ts:raw`
-- `packages/coding-agent/src/defaults/skc/skills/deep-interview/SKILL.md:300-650`
-- `packages/coding-agent/src/defaults/skc/skills/deep-interview/SKILL.md:654-952`
+- `packages/coding-agent/src/defaults/skc/skills/sonar/SKILL.md:300-650`
+- `packages/coding-agent/src/defaults/skc/skills/sonar/SKILL.md:654-952`
 - `packages/typescript-edit-benchmark/src/prompts/benchmark-system.md`
 - `packages/typescript-edit-benchmark/src/prompts/benchmark-task.md`
 - `packages/typescript-edit-benchmark/src/prompts/benchmark-retry.md`
@@ -54,11 +54,11 @@
 - `packages/coding-agent/src/skc-runtime/state-runtime.ts:1540-1700`
 - `packages/coding-agent/src/skill-state/initial-phase.ts:raw`
 - `packages/coding-agent/src/prompts/tools/skill.md`
-- `packages/coding-agent/src/skc-runtime/deep-interview-runtime.ts:600-680`
+- `packages/coding-agent/src/skc-runtime/sonar-runtime.ts:600-680`
 - `packages/coding-agent/src/tools/ask.ts:1-120`
-- `packages/coding-agent/src/defaults/skc/skills/ultragoal/SKILL.md:350-360`
+- `packages/coding-agent/src/defaults/skc/skills/voyage/SKILL.md:350-360`
 - `packages/coding-agent/src/extensibility/skills.ts:280-367:raw`
-- `packages/coding-agent/src/tools/ultragoal-ask-guard.ts`
+- `packages/coding-agent/src/tools/voyage-ask-guard.ts`
 - `packages/coding-agent/src/extensibility/skills.ts:371-467:raw`
 - `packages/coding-agent/src/extensibility/slash-commands.ts:150-260:raw`
 
@@ -70,11 +70,11 @@
 - `handoff-policy|handoffPolicy|"pipeline"|frontmatter\.level|frontmatter\[.level.\]` in `['packages/coding-agent/src', 'packages/utils/src']`
 - `SKILL_FRONTMATTER|allowedFrontmatter|validateSkill|skillFrontmatter` in `['packages/coding-agent/src']`
 - `frontmatter` in `['packages/coding-agent/src/capability']`
-- `planner-id|planner_resumable|fallback-reason|fallback_reason|artifact-env|stage_n` in `['packages/coding-agent/src/skc-runtime/ralplan-runtime.ts', 'packages/coding-agent/src/commands']`
+- `planner-id|planner_resumable|fallback-reason|fallback_reason|artifact-env|stage_n` in `['packages/coding-agent/src/skc-runtime/blueprint-runtime.ts', 'packages/coding-agent/src/commands']`
 - `--mode|"read"|"write"|"clear"|"contract"|"doctor"` in `['packages/coding-agent/src/skc-runtime/state-runtime.ts']`
 - `ALLOWED_HANDOFF|HANDOFF_TARGETS|handoffTargets|allowedTargets|KNOWN_MODES` in `['packages/coding-agent/src/skc-runtime/state-runtime.ts', 'packages/coding-agent/src/skc-runtime/workflow-command-ref.ts']`
-- `deliberate` in `['packages/coding-agent/src/skc-runtime/deep-interview-runtime.ts']`
-- `--quick|--standard|--deep\b|research-setup` in `['packages/coding-agent/src/skc-runtime/deep-interview-runtime.ts', 'packages/coding-agent/src/defaults/skc/skills']`
+- `deliberate` in `['packages/coding-agent/src/skc-runtime/sonar-runtime.ts']`
+- `--quick|--standard|--deep\b|research-setup` in `['packages/coding-agent/src/skc-runtime/sonar-runtime.ts', 'packages/coding-agent/src/defaults/skc/skills']`
 - `CANONICAL_SKC_WORKFLOW_SKILLS\s*=|CanonicalSkcWorkflowSkill\s*=` in `['packages/coding-agent/src']`
 - `classify-blocker|record-review-blockers|start-pipeline-overlap|sparkshell` in `['packages/coding-agent/src/skc-runtime', 'packages/coding-agent/src/commands']`
 - `benchmark-system|benchmark-task|benchmark-retry` in `['packages/typescript-edit-benchmark/src']`
@@ -84,20 +84,20 @@
 - `read-teaming|e2e/read|oh-my-codex` in `['packages/coding-agent/src/defaults/skc/skills']`
 - `expandPromptTemplate` in `['packages/coding-agent/src']`
 - `topLevelTags` in `['packages/utils/src/prompt.ts']`
-- `post-interview|"adr"|KNOWN_STAGES|STAGE_TYPES|StageType` in `['packages/coding-agent/src/skc-runtime/ralplan-runtime.ts']`
-- `workflowGate|kind: "approval"|"ralplan".*approval` in `['packages/coding-agent/src/tools', 'packages/coding-agent/src/skc-runtime']`
+- `post-interview|"adr"|KNOWN_STAGES|STAGE_TYPES|StageType` in `['packages/coding-agent/src/skc-runtime/blueprint-runtime.ts']`
+- `workflowGate|kind: "approval"|"blueprint".*approval` in `['packages/coding-agent/src/tools', 'packages/coding-agent/src/skc-runtime']`
 - `frontmatter\.(level|pipeline|handoff)|\["level"\]|\['level'\]|"pipeline"` in `['packages/coding-agent/src']`
 - `skill-fragments|skill-fragment|ai-slop-cleaner` in `['packages/coding-agent/src/defaults/skc/skills', 'packages/coding-agent/src/extensibility']`
-- `resolution|quick|standard|deep(?!-interview)` in `['packages/coding-agent/src/skc-runtime/deep-interview-runtime.ts']`
-- `--quick|--standard|--deep |resolution` in `['packages/coding-agent/src/defaults/skc/skills/deep-interview/SKILL.md']`
+- `resolution|quick|standard|\bdeep\b` in `['packages/coding-agent/src/skc-runtime/sonar-runtime.ts']`
+- `--quick|--standard|--deep |resolution` in `['packages/coding-agent/src/defaults/skc/skills/sonar/SKILL.md']`
 - `workflowGate|WorkflowGateMeta` in `['packages/coding-agent/src/defaults/skc/skills']`
 - `contentHash` in `['packages/coding-agent/src/extensibility/skc-plugins/schema.ts', 'packages/coding-agent/src/extensibility/skc-plugins/types.ts', 'packages/coding-agent/src/extensibility/skc-plugins/registry.ts']`
 - `replaceAsciiSymbols|normalizeRfc2119` in `['packages/coding-agent/src', 'packages/utils/src']`
 - `contentHash` in `['packages/coding-agent/src/extensibility/skc-plugins']`
-- `KNOWN_FALLBACK_REASONS = |process_restart|missing_record` in `['packages/coding-agent/src/skc-runtime/ralplan-runtime.ts']`
-- `--stage_n|stage-n|stageN` in `['packages/coding-agent/src/skc-runtime/ralplan-runtime.ts:60-120']`
+- `KNOWN_FALLBACK_REASONS = |process_restart|missing_record` in `['packages/coding-agent/src/skc-runtime/blueprint-runtime.ts']`
+- `--stage_n|stage-n|stageN` in `['packages/coding-agent/src/skc-runtime/blueprint-runtime.ts:60-120']`
 - `replaceAsciiSymbols:\s*true|normalizeRfc2119:\s*true|renderPhase:\s*"pre-render"|prompt\.format\(` in `['packages']`
-- `pause` in `['packages/coding-agent/src/defaults/skc/skills/ultragoal/SKILL.md']`
+- `pause` in `['packages/coding-agent/src/defaults/skc/skills/voyage/SKILL.md']`
 - `contentHash|sha256` in `['packages/coding-agent/src/extensibility/skc-plugins/schema.ts']`
 - `renderPluginAppendices\(` in `['packages/coding-agent/src']`
 - `relativePath` in `['packages/coding-agent/src/extensibility/skc-plugins']`

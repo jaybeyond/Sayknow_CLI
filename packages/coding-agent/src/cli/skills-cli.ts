@@ -5,13 +5,9 @@ import { type EmbeddedDefaultSkcSkill, getEmbeddedDefaultSkcSkills } from "../de
 import { getEmbeddedSkcSecuritySkills } from "../defaults/skc-security-skills";
 import { getEmbeddedSkcUiSkills } from "../defaults/skc-ui-skills";
 import type { Skill } from "../extensibility/skills";
-import {
-	getSkcWorkflowPublicName,
-	resolveSkcWorkflowId,
-	SKC_WORKFLOW_PUBLIC_NAMES,
-} from "../skill-state/canonical-skills";
+import { CANONICAL_SKC_WORKFLOW_SKILLS } from "../skill-state/canonical-skills";
 
-const visibleWorkflowNames = Object.values(SKC_WORKFLOW_PUBLIC_NAMES).join(", ");
+const visibleWorkflowNames = CANONICAL_SKC_WORKFLOW_SKILLS.join(", ");
 
 export type SkillsAction = "list" | "read";
 
@@ -39,12 +35,12 @@ function getBundledSkills(): Array<EmbeddedDefaultSkcSkill | Skill> {
 }
 
 function getEmbeddedSkill(name: string): EmbeddedDefaultSkcSkill | Skill | undefined {
-	return getBundledSkills().find(skill => skill.name === (resolveSkcWorkflowId(name) ?? name));
+	return getBundledSkills().find(skill => skill.name === name);
 }
 
 function listEmbeddedSkills(): SkillsListEntry[] {
 	return getBundledSkills().map(skill => ({
-		name: getSkcWorkflowPublicName(skill.name),
+		name: skill.name,
 		description: skill.description,
 		path: skill.filePath,
 		source: skill.source,
@@ -96,7 +92,7 @@ export async function runSkillsCommand(cmd: SkillsCommandArgs): Promise<void> {
 	}
 
 	const entry: SkillsReadEntry = {
-		name: getSkcWorkflowPublicName(skill.name),
+		name: skill.name,
 		description: skill.description,
 		path: skill.filePath,
 		source: skill.source,

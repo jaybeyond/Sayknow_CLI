@@ -224,14 +224,14 @@ describe("InteractiveMode goal mode integration", () => {
 		expect(await toolNamesFor(harness)).toContain("goal");
 	});
 
-	it("arms the active goal tool after skc ultragoal create-goals succeeds", async () => {
+	it("arms the active goal tool after skc voyage create-goals succeeds", async () => {
 		const cliPath = path.resolve(import.meta.dir, "..", "..", "src", "cli.ts");
 		const result = await harness.session.executeBash(
-			`bun ${JSON.stringify(cliPath)} ultragoal create-goals --brief "Complete ultragoal regression"`,
+			`bun ${JSON.stringify(cliPath)} voyage create-goals --brief "Complete voyage regression"`,
 		);
 
 		expect(result.exitCode).toBe(0);
-		expect(harness.session.getGoalModeState()?.goal.objective).toContain(".skc/ultragoal/goals.json");
+		expect(harness.session.getGoalModeState()?.goal.objective).toContain(".skc/voyage/goals.json");
 		expect(harness.session.getActiveToolNames()).toContain("goal");
 	}, 15_000);
 

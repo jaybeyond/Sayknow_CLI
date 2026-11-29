@@ -70,7 +70,7 @@ afterEach(async () => {
 });
 
 describe("default SKC definitions", () => {
-	it("bundles exactly the four default workflow skills plus deep-interview and ultragoal fragments as installable assets", () => {
+	it("bundles exactly the four default workflow skills plus sonar and voyage fragments as installable assets", () => {
 		const definitions = getDefaultSkcDefinitions();
 		const workflowDefinitions = definitions.filter(definition => definition.kind === "skill");
 		const fragmentDefinitions = definitions.filter(definition => definition.kind === "skill-fragment");
@@ -84,24 +84,24 @@ describe("default SKC definitions", () => {
 		expect(workflowDefinitions.every(definition => definition.content.includes(definition.name))).toBe(true);
 		expect(fragmentDefinitions).toHaveLength(5);
 		expect(fragmentDefinitions.map(definition => definition.parentSkillName).sort()).toEqual([
-			"deep-interview",
-			"deep-interview",
-			"deep-interview",
-			"ultragoal",
-			"ultragoal",
+			"sonar",
+			"sonar",
+			"sonar",
+			"voyage",
+			"voyage",
 		]);
 		expect(fragmentDefinitions.map(definition => definition.relativePath).sort()).toEqual([
-			"skill-fragments/deep-interview/autofill.md",
-			"skill-fragments/deep-interview/panel.md",
-			"skill-fragments/deep-interview/research.md",
-			"skill-fragments/ultragoal/cleanup.md",
-			"skill-fragments/ultragoal/pipeline-validation-contracts.md",
+			"skill-fragments/sonar/autofill.md",
+			"skill-fragments/sonar/panel.md",
+			"skill-fragments/sonar/research.md",
+			"skill-fragments/voyage/cleanup.md",
+			"skill-fragments/voyage/pipeline-validation-contracts.md",
 		]);
-		const team = workflowDefinitions.find(definition => definition.name === "team");
-		expect(team?.content).toContain("supported surfaces only");
-		expect(team?.content).toContain("`planner` for broad context mapping/sequencing");
-		expect(team?.content).toContain("`architect` for architecture or external-doc-risk assessment");
-		expect(team?.content).not.toMatch(/auto-delegate `researcher`|`researcher` as an evidence lane/i);
+		const octo = workflowDefinitions.find(definition => definition.name === "octo");
+		expect(octo?.content).toContain("supported surfaces only");
+		expect(octo?.content).toContain("`planner` for broad context mapping/sequencing");
+		expect(octo?.content).toContain("`architect` for architecture or external-doc-risk assessment");
+		expect(octo?.content).not.toMatch(/auto-delegate `researcher`|`researcher` as an evidence lane/i);
 	});
 
 	it("bundles frontend UI skills separately from the four public workflows", () => {
@@ -166,8 +166,8 @@ describe("default SKC definitions", () => {
 		expect(workflowNames).not.toContain("security-review");
 	});
 
-	it("exposes deep-interview fragments only through the parent-scoped fragment accessor", () => {
-		const fragments = getEmbeddedDefaultSkcSkillFragments("deep-interview");
+	it("exposes sonar fragments only through the parent-scoped fragment accessor", () => {
+		const fragments = getEmbeddedDefaultSkcSkillFragments("sonar");
 
 		expect(
 			getEmbeddedDefaultSkcSkills()
@@ -177,15 +177,15 @@ describe("default SKC definitions", () => {
 		expect(fragments).toHaveLength(3);
 		expect(fragments.map(fragment => fragment.kind)).toEqual(["skill-fragment", "skill-fragment", "skill-fragment"]);
 		expect(fragments.map(fragment => fragment.relativePath).sort()).toEqual([
-			"skill-fragments/deep-interview/autofill.md",
-			"skill-fragments/deep-interview/panel.md",
-			"skill-fragments/deep-interview/research.md",
+			"skill-fragments/sonar/autofill.md",
+			"skill-fragments/sonar/panel.md",
+			"skill-fragments/sonar/research.md",
 		]);
 		expect(fragments.every(fragment => fragment.content.includes("read-only architect"))).toBe(true);
 	});
 
-	it("exposes the ultragoal fragments only through the parent-scoped fragment accessor", () => {
-		const fragments = getEmbeddedDefaultSkcSkillFragments("ultragoal");
+	it("exposes the voyage fragments only through the parent-scoped fragment accessor", () => {
+		const fragments = getEmbeddedDefaultSkcSkillFragments("voyage");
 
 		expect(
 			getEmbeddedDefaultSkcSkills()
@@ -195,8 +195,8 @@ describe("default SKC definitions", () => {
 		expect(fragments).toHaveLength(2);
 		expect(fragments.map(fragment => fragment.kind)).toEqual(["skill-fragment", "skill-fragment"]);
 		expect(fragments.map(fragment => fragment.relativePath).sort()).toEqual([
-			"skill-fragments/ultragoal/cleanup.md",
-			"skill-fragments/ultragoal/pipeline-validation-contracts.md",
+			"skill-fragments/voyage/cleanup.md",
+			"skill-fragments/voyage/pipeline-validation-contracts.md",
 		]);
 		const cleaner = fragments.find(fragment => fragment.relativePath.endsWith("cleanup.md"))!;
 		expect(cleaner.content).toContain("CLEANUP REPORT");
@@ -207,7 +207,7 @@ describe("default SKC definitions", () => {
 	});
 
 	it("authors the ai-slop-cleaner fragment with the mandated report labels and full taxonomy", () => {
-		const fragment = getEmbeddedDefaultSkcSkillFragments("ultragoal").find(candidate =>
+		const fragment = getEmbeddedDefaultSkcSkillFragments("voyage").find(candidate =>
 			candidate.relativePath.endsWith("cleanup.md"),
 		)!;
 		const content = fragment.content;
@@ -251,12 +251,12 @@ describe("default SKC definitions", () => {
 		expect(content).toContain("Any in-scope finding that does not meet the Advisory definition is blocking");
 	});
 
-	it("wires the ai-slop-cleaner into the ultragoal completion gate before verification and red-team", () => {
-		const ultragoal = getDefaultSkcDefinitions().find(
-			definition => definition.kind === "skill" && definition.name === "ultragoal",
+	it("wires the ai-slop-cleaner into the voyage completion gate before verification and red-team", () => {
+		const voyage = getDefaultSkcDefinitions().find(
+			definition => definition.kind === "skill" && definition.name === "voyage",
 		);
-		if (!ultragoal) throw new Error("missing bundled ultragoal skill");
-		const content = ultragoal.content;
+		if (!voyage) throw new Error("missing bundled voyage skill");
+		const content = voyage.content;
 
 		const sectionStart = content.indexOf("## Mandatory completion cleanup and review gate");
 		expect(sectionStart).toBeGreaterThanOrEqual(0);
@@ -277,9 +277,9 @@ describe("default SKC definitions", () => {
 		expect(section).toContain("Advisory findings are included in the gate report only");
 	});
 
-	it("bounds interim ultragoal re-review without weakening final proof", () => {
+	it("bounds interim voyage re-review without weakening final proof", () => {
 		const content = getDefaultSkcDefinitions().find(
-			definition => definition.kind === "skill" && definition.name === "ultragoal",
+			definition => definition.kind === "skill" && definition.name === "voyage",
 		)?.content;
 		expect(content).toBeDefined();
 		const gateStart = content!.indexOf("## Mandatory completion cleanup and review gate");
@@ -389,7 +389,7 @@ describe("default SKC definitions", () => {
 			expect(agent?.tools).not.toContain("edit");
 			expect(agent?.tools).not.toContain("write");
 			expect(agent?.bashAllowedPrefixes).toEqual([
-				"skc ralplan --write",
+				"skc blueprint --write",
 				"skc state",
 				"git status",
 				"git log",
@@ -423,7 +423,7 @@ describe("default SKC definitions", () => {
 			"git blame src/foo.ts",
 			"git rev-parse HEAD",
 			"git ls-files",
-			"skc ralplan --write --stage architect --stage_n 1 --artifact 'verdict'",
+			"skc blueprint --write --stage architect --stage_n 1 --artifact 'verdict'",
 		];
 		const blocked = [
 			"git commit -m x",
@@ -454,15 +454,15 @@ describe("default SKC definitions", () => {
 			}
 		}
 	});
-	it("renders shared ralplan partials while keeping the default executor prompt unchanged", () => {
+	it("renders shared blueprint partials while keeping the default executor prompt unchanged", () => {
 		const executor = getBundledAgent("executor");
 		const planner = getBundledAgent("planner");
 		const architect = getBundledAgent("architect");
 		const critic = getBundledAgent("critic");
 
-		expect(prompt.render(executor?.systemPrompt ?? "", { ultragoalRedTeam: false })).not.toContain("<attack_mode>");
+		expect(prompt.render(executor?.systemPrompt ?? "", { voyageRedTeam: false })).not.toContain("<attack_mode>");
 		for (const agent of [planner, architect, critic]) {
-			expect(agent?.systemPrompt).toContain("SKC_RALPLAN_ARTIFACT");
+			expect(agent?.systemPrompt).toContain("SKC_BLUEPRINT_ARTIFACT");
 			expect(agent?.systemPrompt).toContain(`--stage ${agent?.name}`);
 			expect(agent?.systemPrompt).toContain("restricted `bash`");
 		}
@@ -524,44 +524,44 @@ Project executor override body.
 		const systemPrompt = await Bun.file(
 			path.join(repoRoot, "packages", "coding-agent", "src", "prompts", "system", "system-prompt.md"),
 		).text();
-		const ultragoal = await Bun.file(
-			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "ultragoal", "SKILL.md"),
+		const voyage = await Bun.file(
+			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "voyage", "SKILL.md"),
 		).text();
 
 		expect(systemPrompt).toContain("Delegate large implementation slices to `executor`");
 		expect(systemPrompt).not.toContain("<role-agent-surface>");
-		expect(ultragoal).toContain("Role agents return implementation/review evidence");
+		expect(voyage).toContain("Role agents return implementation/review evidence");
 	});
 
-	it("documents validation-batch granularity, contract, and intra-goal lane parallelism in the ultragoal prompt", async () => {
-		const ultragoal = await Bun.file(
-			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "ultragoal", "SKILL.md"),
+	it("documents validation-batch granularity, contract, and intra-goal lane parallelism in the voyage prompt", async () => {
+		const voyage = await Bun.file(
+			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "voyage", "SKILL.md"),
 		).text();
 
 		// A: create-goals granularity — merge validation-coupled stories, fan out executor slices.
-		expect(ultragoal).toContain("validation-coupled");
-		expect(ultragoal).toContain("Merge validation-coupled stories into one goal");
-		expect(ultragoal).toContain("fan out executor slices");
-		expect(ultragoal).toContain("the same feature stack");
-		expect(ultragoal).toContain("the same red-team surface");
-		expect(ultragoal).toContain("the same final review boundary");
+		expect(voyage).toContain("validation-coupled");
+		expect(voyage).toContain("Merge validation-coupled stories into one goal");
+		expect(voyage).toContain("fan out executor slices");
+		expect(voyage).toContain("the same feature stack");
+		expect(voyage).toContain("the same red-team surface");
+		expect(voyage).toContain("the same final review boundary");
 
 		// B: validation-batch contract summary in the SKILL; full contract in the fragment.
-		expect(ultragoal).toContain("## Validation batches (aggregate-only)");
-		expect(ultragoal).toContain("--batch-json");
-		expect(ultragoal).toContain("aggregate-only");
-		expect(ultragoal).toContain("fail-closed");
-		expect(ultragoal).toContain("batchDeferred");
-		expect(ultragoal).toContain("batch-deferred");
-		expect(ultragoal).toContain("batchClose");
-		expect(ultragoal).toContain("mutually exclusive");
-		expect(ultragoal).toContain("no batch/pipeline mixing");
-		expect(ultragoal).toContain("out-of-order close is rejected");
-		expect(ultragoal).toContain("append-only proof");
-		expect(ultragoal).toContain("cumulative-since-base");
-		expect(ultragoal).toContain("skill-fragments/ultragoal/pipeline-validation-contracts.md");
+		expect(voyage).toContain("## Validation batches (aggregate-only)");
+		expect(voyage).toContain("--batch-json");
+		expect(voyage).toContain("aggregate-only");
+		expect(voyage).toContain("fail-closed");
+		expect(voyage).toContain("batchDeferred");
+		expect(voyage).toContain("batch-deferred");
+		expect(voyage).toContain("batchClose");
+		expect(voyage).toContain("mutually exclusive");
+		expect(voyage).toContain("no batch/pipeline mixing");
+		expect(voyage).toContain("out-of-order close is rejected");
+		expect(voyage).toContain("append-only proof");
+		expect(voyage).toContain("cumulative-since-base");
+		expect(voyage).toContain("skill-fragments/voyage/pipeline-validation-contracts.md");
 
-		const contracts = getEmbeddedDefaultSkcSkillFragments("ultragoal").find(fragment =>
+		const contracts = getEmbeddedDefaultSkcSkillFragments("voyage").find(fragment =>
 			fragment.relativePath.endsWith("pipeline-validation-contracts.md"),
 		)!;
 		expect(contracts.content).toContain("batchDeferred");
@@ -576,41 +576,41 @@ Project executor override body.
 		expect(contracts.content).toContain("Batch invalidation is fail-closed");
 
 		// B: receipts freshness for deferred members.
-		expect(ultragoal).toContain(
+		expect(voyage).toContain(
 			"Deferred per-goal receipts (validation-batch members) are incomplete until a matching fresh batch-close receipt exists",
 		);
 
 		// C: intra-goal validation-lane parallelism.
-		expect(ultragoal).toContain("### Intra-goal validation-lane parallelism");
-		expect(ultragoal).toContain("frozen post-cleaner change set");
-		expect(ultragoal).toContain("architect review and the executor QA/red-team lane MAY run in parallel");
-		expect(ultragoal).toContain("join before checkpoint");
-		expect(ultragoal).toContain("Fall back to **sequential** lanes");
-		expect(ultragoal).toContain("red-team lane depends on architect fixes");
+		expect(voyage).toContain("### Intra-goal validation-lane parallelism");
+		expect(voyage).toContain("frozen post-cleaner change set");
+		expect(voyage).toContain("architect review and the executor QA/red-team lane MAY run in parallel");
+		expect(voyage).toContain("join before checkpoint");
+		expect(voyage).toContain("Fall back to **sequential** lanes");
+		expect(voyage).toContain("red-team lane depends on architect fixes");
 	});
 
 	it("documents same-domain subagent reuse and terminal-critic resumption for token efficiency", async () => {
-		const ultragoal = await Bun.file(
-			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "ultragoal", "SKILL.md"),
+		const voyage = await Bun.file(
+			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "voyage", "SKILL.md"),
 		).text();
 
 		// Same-domain executor/architect reuse instead of fresh spawns.
-		expect(ultragoal).toContain("### Subagent reuse and resumption (token efficiency)");
-		expect(ultragoal).toContain("resume the prior subagent instead of freshly spawning");
-		expect(ultragoal).toContain("Reuse is domain-scoped");
-		expect(ultragoal).toContain("stale cross-domain context is a liability");
-		expect(ultragoal).toContain("Resumption never weakens gates");
-		expect(ultragoal).toContain("not rubber-stamp its earlier verdict");
+		expect(voyage).toContain("### Subagent reuse and resumption (token efficiency)");
+		expect(voyage).toContain("resume the prior subagent instead of freshly spawning");
+		expect(voyage).toContain("Reuse is domain-scoped");
+		expect(voyage).toContain("stale cross-domain context is a liability");
+		expect(voyage).toContain("Resumption never weakens gates");
+		expect(voyage).toContain("not rubber-stamp its earlier verdict");
 
 		// Fallback routing mirrors the existing subagent resume outcomes.
-		expect(ultragoal).toContain(
+		expect(voyage).toContain(
 			"`context_unavailable`, `not_found`, `no_runner`, or `resume_failed` → fresh spawn fallback",
 		);
 
 		// Terminal critic resumption on iteration.
-		expect(ultragoal).toContain("resume the prior terminal-critic subagent when resumable");
-		expect(ultragoal).toContain("a prior `ITERATE` is never carried forward as pre-judged");
-		expect(ultragoal).toContain("fall back to a fresh `critic` spawn with the full context bundle");
+		expect(voyage).toContain("resume the prior terminal-critic subagent when resumable");
+		expect(voyage).toContain("a prior `ITERATE` is never carried forward as pre-judged");
+		expect(voyage).toContain("fall back to a fresh `critic` spawn with the full context bundle");
 	});
 
 	it("routes simple clear implementation requests directly without contradictory workflow escalation", async () => {
@@ -648,56 +648,56 @@ Project executor override body.
 		expect(decomposition).toMatch(/skip it for one-step or obvious two-step fixes/i);
 	});
 
-	it("honors explicit ultragoal/team naming as ralplan execution approval", async () => {
-		const ralplan = await Bun.file(
-			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "ralplan", "SKILL.md"),
+	it("honors explicit voyage/octo naming as blueprint execution approval", async () => {
+		const blueprint = await Bun.file(
+			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "blueprint", "SKILL.md"),
 		).text();
-		expect(ralplan).toContain("explicit-execution exception");
-		expect(ralplan).toContain("counts as opting into execution for that skill");
-		expect(ralplan).toContain("skip the re-ask and proceed to step 9");
+		expect(blueprint).toContain("explicit-execution exception");
+		expect(blueprint).toContain("counts as opting into execution for that skill");
+		expect(blueprint).toContain("skip the re-ask and proceed to step 9");
 	});
 
-	it("documents leader-owned Ultragoal checkpoints for Team bridge workers", async () => {
-		const team = await Bun.file(
-			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "team", "SKILL.md"),
+	it("documents leader-owned Voyage checkpoints for Octo bridge workers", async () => {
+		const octo = await Bun.file(
+			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "octo", "SKILL.md"),
 		).text();
-		const ultragoal = await Bun.file(
-			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "ultragoal", "SKILL.md"),
+		const voyage = await Bun.file(
+			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "voyage", "SKILL.md"),
 		).text();
 
-		expect(team).toContain("current-session active SKC goal snapshot");
-		expect(ultragoal).toContain("current-session SKC goal snapshot");
-		for (const content of [team, ultragoal]) {
+		expect(octo).toContain("current-session active SKC goal snapshot");
+		expect(voyage).toContain("current-session SKC goal snapshot");
+		for (const content of [octo, voyage]) {
 			expect(content).toContain("Workers must not run `skc voyage checkpoint`");
 			expect(content).toContain("checkpoint authority stays with the leader");
-			expect(content).toContain("Ultragoal does not auto-launch Team");
+			expect(content).toContain("Voyage does not auto-launch Octo");
 			expect(content).toContain("performs no hidden goal mutation");
 		}
 	});
 
-	it("keeps bundled deep-interview skill on SKC-native workflow vocabulary", () => {
-		const deepInterview = getDefaultSkcDefinitions().find(
-			definition => definition.kind === "skill" && definition.name === "deep-interview",
+	it("keeps bundled sonar skill on SKC-native workflow vocabulary", () => {
+		const sonar = getDefaultSkcDefinitions().find(
+			definition => definition.kind === "skill" && definition.name === "sonar",
 		);
-		expect(deepInterview).toBeDefined();
-		const content = deepInterview?.content ?? "";
+		expect(sonar).toBeDefined();
+		const content = sonar?.content ?? "";
 
 		for (const required of ["ask", ".skc/_session-{sessionid}/state", "pending approval"]) {
 			expect(content).toContain(required);
 		}
-		expect(content).toContain("/skill:ralplan");
-		expect(content).toContain("/skill:team");
-		expect(content).toContain("`skc ralplan` is a native CLI");
+		expect(content).toContain("/skill:blueprint");
+		expect(content).toContain("/skill:octo");
+		expect(content).toContain("`skc blueprint` is a native CLI");
 		expect(content).toContain("Direct `.skc/` file edits are forbidden unless an explicit force override is active");
 		expect(content).toContain("do not edit `.skc/_session-{sessionid}/state` directly without force override");
-		expect(content).toContain("skc deep-interview clear --force");
-		expect(content).toContain("skc deep-interview read --json");
-		expect(content).toContain("skc deep-interview write --input");
+		expect(content).toContain("skc sonar clear --force");
+		expect(content).toContain("skc sonar read --json");
+		expect(content).toContain("skc sonar write --input");
 		expect(content).toContain("`--reset` only when deliberately replacing state");
 		expect(content).not.toContain("skc state read");
 		expect(content).not.toContain("skc state write");
 		expect(content).not.toContain("skc state clear");
-		expect(content).not.toContain("skc state deep-interview");
+		expect(content).not.toContain("skc state sonar");
 		expect(content).toContain("default `0.05`");
 		expect(content).toContain("language.instruction");
 		expect(content).toContain(
@@ -724,21 +724,21 @@ Project executor override body.
 		}
 	});
 
-	it("keeps bundled ralplan stage artifacts on CLI write path", () => {
-		const ralplan = getDefaultSkcDefinitions().find(
-			definition => definition.kind === "skill" && definition.name === "ralplan",
+	it("keeps bundled blueprint stage artifacts on CLI write path", () => {
+		const blueprint = getDefaultSkcDefinitions().find(
+			definition => definition.kind === "skill" && definition.name === "blueprint",
 		);
-		expect(ralplan).toBeDefined();
-		const content = ralplan?.content ?? "";
+		expect(blueprint).toBeDefined();
+		const content = blueprint?.content ?? "";
 
-		expect(content).toContain("skc ralplan --write --stage <type> --stage_n <N> --artifact");
+		expect(content).toContain("skc blueprint --write --stage <type> --stage_n <N> --artifact");
 		expect(content).toContain("--stage planner");
 		expect(content).toContain("--stage architect");
 		expect(content).toContain("--stage critic");
 		expect(content).toContain("do not directly edit `.skc/_session-{sessionid}/plans`");
-		expect(content).toContain("skc state clear --force --mode ralplan");
-		expect(content).toContain('workflowGate: { stage: "ralplan", kind: "approval" }');
-		expect(content).toContain("RPC/headless clients receive a `ralplan`/`approval` workflow gate");
+		expect(content).toContain("skc state clear --force --mode blueprint");
+		expect(content).toContain('workflowGate: { stage: "blueprint", kind: "approval" }');
+		expect(content).toContain("RPC/headless clients receive a `blueprint`/`approval` workflow gate");
 		expect(content).toContain(
 			"Direct `write`, `edit`, or `ast_edit` calls against `.skc/_session-{sessionid}/specs`, `.skc/_session-{sessionid}/plans`, `.skc/_session-{sessionid}/state`, or any other `.skc/` path are forbidden",
 		);
@@ -747,8 +747,8 @@ Project executor override body.
 	it("installs bundled workflow skill definitions without overwriting local edits unless forced", async () => {
 		const targetRoot = await makeTempRoot();
 		const initial = await installDefaultSkcDefinitions({ targetRoot });
-		const deepInterviewSkillPath = path.join(targetRoot, "skills", "deep-interview", "SKILL.md");
-		const installedDeepInterview = await Bun.file(deepInterviewSkillPath).text();
+		const sonarSkillPath = path.join(targetRoot, "skills", "sonar", "SKILL.md");
+		const installedSonar = await Bun.file(sonarSkillPath).text();
 
 		expect(initial.written).toBe(9);
 		expect(initial.total).toBe(9);
@@ -756,14 +756,14 @@ Project executor override body.
 		expect(initial.files.filter(file => file.kind === "skill-fragment")).toHaveLength(5);
 
 		const installedResearchFragment = await Bun.file(
-			path.join(targetRoot, "skill-fragments", "deep-interview", "research.md"),
+			path.join(targetRoot, "skill-fragments", "sonar", "research.md"),
 		).text();
 		expect(installedResearchFragment).toContain("ranked candidate answers");
-		await Bun.write(deepInterviewSkillPath, "local edit");
+		await Bun.write(sonarSkillPath, "local edit");
 		const skipped = await installDefaultSkcDefinitions({ targetRoot });
 		expect(skipped.written).toBe(0);
 		expect(skipped.skipped).toBe(9);
-		expect(await Bun.file(deepInterviewSkillPath).text()).toBe("local edit");
+		expect(await Bun.file(sonarSkillPath).text()).toBe("local edit");
 
 		const check = await installDefaultSkcDefinitions({ targetRoot, check: true });
 		expect(check.different).toBe(1);
@@ -771,47 +771,43 @@ Project executor override body.
 
 		const forced = await installDefaultSkcDefinitions({ targetRoot, force: true });
 		expect(forced.written).toBe(9);
-		expect(await Bun.file(deepInterviewSkillPath).text()).toBe(installedDeepInterview);
-		expect(
-			forced.files.some(file => file.kind === "skill-fragment" && file.parentSkillName === "deep-interview"),
-		).toBe(true);
+		expect(await Bun.file(sonarSkillPath).text()).toBe(installedSonar);
+		expect(forced.files.some(file => file.kind === "skill-fragment" && file.parentSkillName === "sonar")).toBe(true);
 	});
 
-	it("refreshes renamed fragments alongside the legacy files without changing them in check mode", async () => {
+	it("refreshOnly does not materialize a renamed fragment from its pre-rename file", async () => {
 		const targetRoot = await makeTempRoot();
-		const legacy = Bun.file(path.join(targetRoot, "skill-fragments", "ultragoal", "ai-slop-cleaner.md"));
-		const renamed = Bun.file(path.join(targetRoot, "skill-fragments", "ultragoal", "cleanup.md"));
+		const legacy = Bun.file(path.join(targetRoot, "skill-fragments", "voyage", "ai-slop-cleaner.md"));
+		const renamed = Bun.file(path.join(targetRoot, "skill-fragments", "voyage", "cleanup.md"));
 		await Bun.write(legacy, "local cleanup override");
-		const check = await installDefaultSkcDefinitions({ targetRoot, check: true });
-		expect(check.files.find(file => file.path === renamed.name)?.status).toBe("missing");
-		expect(await renamed.exists()).toBe(false);
 		const refresh = await installDefaultSkcDefinitions({ targetRoot, refreshOnly: true });
-		expect(refresh.written).toBe(1);
-		expect(await Bun.file(renamed.name!).text()).toContain("CLEANUP REPORT");
+		expect(refresh.written).toBe(0);
+		expect(refresh.files.find(file => file.path === renamed.name)?.status).toBe("missing");
+		expect(await renamed.exists()).toBe(false);
 		expect(await legacy.text()).toBe("local cleanup override");
 	});
 
 	it("refreshOnly rewrites stale local copies but never materializes missing ones", async () => {
 		const targetRoot = await makeTempRoot();
-		const deepInterviewSkillPath = path.join(targetRoot, "skills", "deep-interview", "SKILL.md");
+		const sonarSkillPath = path.join(targetRoot, "skills", "sonar", "SKILL.md");
 
 		// No files on disk yet: refreshOnly must not create any (opt-in preserved).
 		const untouched = await installDefaultSkcDefinitions({ targetRoot, refreshOnly: true });
 		expect(untouched.written).toBe(0);
 		expect(untouched.missing).toBe(9);
-		expect(await Bun.file(deepInterviewSkillPath).exists()).toBe(false);
+		expect(await Bun.file(sonarSkillPath).exists()).toBe(false);
 
 		// User opted in, then a local file went stale relative to the embedded default.
 		const installed = await installDefaultSkcDefinitions({ targetRoot });
-		const canonicalDeepInterview = await Bun.file(deepInterviewSkillPath).text();
+		const canonicalSonar = await Bun.file(sonarSkillPath).text();
 		expect(installed.written).toBe(9);
-		await Bun.write(deepInterviewSkillPath, "stale content");
+		await Bun.write(sonarSkillPath, "stale content");
 
 		const refreshed = await installDefaultSkcDefinitions({ targetRoot, refreshOnly: true });
 		expect(refreshed.written).toBe(1);
 		expect(refreshed.matching).toBe(8);
 		expect(refreshed.missing).toBe(0);
-		expect(await Bun.file(deepInterviewSkillPath).text()).toBe(canonicalDeepInterview);
+		expect(await Bun.file(sonarSkillPath).text()).toBe(canonicalSonar);
 
 		// Second refresh is a no-op once everything matches.
 		const stable = await installDefaultSkcDefinitions({ targetRoot, refreshOnly: true });
@@ -830,19 +826,17 @@ Project executor override body.
 				enablePiProject: true,
 				enablePiUser: false,
 			});
-			const deepInterview = skills.skills.find(
-				skill => skill.name === "deep-interview" && skill.source === "native:project",
-			);
-			if (!deepInterview) throw new Error("missing installed deep-interview skill");
+			const sonar = skills.skills.find(skill => skill.name === "sonar" && skill.source === "native:project");
+			if (!sonar) throw new Error("missing installed sonar skill");
 
-			setActiveSkills([deepInterview]);
+			setActiveSkills([sonar]);
 			await expect(
-				new SkillProtocolHandler().resolve(parseInternalUrl("skill://deep-interview/auto-research-greenfield.md")),
+				new SkillProtocolHandler().resolve(parseInternalUrl("skill://sonar/auto-research-greenfield.md")),
 			).rejects.toThrow("File not found");
 		});
 	});
 
-	it("does not make the ultragoal ai-slop-cleaner fragment reachable as a skill-relative internal URL asset", async () => {
+	it("does not make the voyage ai-slop-cleaner fragment reachable as a skill-relative internal URL asset", async () => {
 		await withTempHome(async () => {
 			const repoRoot = await makeTempRoot();
 			await installDefaultSkcDefinitions({ targetRoot: path.join(repoRoot, ".skc") });
@@ -853,12 +847,12 @@ Project executor override body.
 				enablePiProject: true,
 				enablePiUser: false,
 			});
-			const ultragoal = skills.skills.find(skill => skill.name === "ultragoal" && skill.source === "native:project");
-			if (!ultragoal) throw new Error("missing installed ultragoal skill");
+			const voyage = skills.skills.find(skill => skill.name === "voyage" && skill.source === "native:project");
+			if (!voyage) throw new Error("missing installed voyage skill");
 
-			setActiveSkills([ultragoal]);
+			setActiveSkills([voyage]);
 			await expect(
-				new SkillProtocolHandler().resolve(parseInternalUrl("skill://ultragoal/ai-slop-cleaner.md")),
+				new SkillProtocolHandler().resolve(parseInternalUrl("skill://voyage/ai-slop-cleaner.md")),
 			).rejects.toThrow("File not found");
 			await expect(new SkillProtocolHandler().resolve(parseInternalUrl("skill://ai-slop-cleaner"))).rejects.toThrow(
 				"Unknown skill: ai-slop-cleaner",
@@ -890,7 +884,7 @@ Project executor override body.
 		expect(await installProc.exited).toBe(0);
 		expect(installStderr).toBe("");
 		expect(installStdout).toContain("skc skills list");
-		expect(installStdout).toContain("skc skills read ralplan");
+		expect(installStdout).toContain("skc skills read blueprint");
 
 		const skippedProc = Bun.spawn(
 			[process.execPath, path.join(repoRoot, "packages", "coding-agent", "src", "cli.ts"), "setup", "defaults"],
@@ -941,7 +935,7 @@ describe("bundled skills CLI", () => {
 				path.join(repoRoot, "packages", "coding-agent", "src", "cli.ts"),
 				"skills",
 				"read",
-				"ultragoal",
+				"voyage",
 				"--json",
 			],
 			{
@@ -965,7 +959,7 @@ describe("bundled skills CLI", () => {
 		expect(stderr).toBe("");
 		const parsed = JSON.parse(stdout) as { name: string; path: string; source: string; content: string };
 		expect(parsed.name).toBe("voyage");
-		expect(parsed.path).toBe("embedded:skc/skills/ultragoal/SKILL.md");
+		expect(parsed.path).toBe("embedded:skc/skills/voyage/SKILL.md");
 		expect(parsed.source).toBe("bundled:default");
 		expect(parsed.content).toContain("# Voyage: Durable Goal Execution");
 	});

@@ -9,7 +9,7 @@ import {
 	resolveSessionIdFromSources,
 	SessionResolutionError,
 } from "@sayknow-cli/coding-agent/skc-runtime/session-resolution";
-import { validateCliReplay } from "@sayknow-cli/coding-agent/skc-runtime/ultragoal-evidence";
+import { validateCliReplay } from "@sayknow-cli/coding-agent/skc-runtime/voyage-evidence";
 
 const tempDirs: string[] = [];
 
@@ -101,7 +101,7 @@ describe("harness final QA regressions", () => {
 			timeUsedSeconds: 0,
 			createdAt: 1,
 			updatedAt: 1,
-			provenance: { source: "ultragoal" as const, runId: "run-1", goalId: "aggregate" },
+			provenance: { source: "voyage" as const, runId: "run-1", goalId: "aggregate" },
 		} satisfies Goal;
 		await writeActiveGoal(sessionFile, existingGoal);
 		expect(
@@ -115,7 +115,7 @@ describe("harness final QA regressions", () => {
 			await writeCurrentSessionGoalModeState({
 				sessionFile,
 				objective: "New plan objective",
-				provenance: { source: "ultragoal", runId: "run-2", goalId: "aggregate" },
+				provenance: { source: "voyage", runId: "run-2", goalId: "aggregate" },
 			}),
 		).toMatchObject({ status: "updated", goal: { objective: "New plan objective" } });
 
@@ -143,8 +143,8 @@ describe("harness final QA regressions", () => {
 		expect(
 			await writeCurrentSessionGoalModeState({
 				sessionFile: userSessionFile,
-				objective: "A different ultragoal objective",
-				provenance: { source: "ultragoal", runId: "run-2", goalId: "aggregate" },
+				objective: "A different voyage objective",
+				provenance: { source: "voyage", runId: "run-2", goalId: "aggregate" },
 			}),
 		).toEqual({ status: "existing_goal", goal: userGoal });
 	});

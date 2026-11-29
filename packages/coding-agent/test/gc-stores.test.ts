@@ -8,7 +8,7 @@ import {
 	registryEntriesGcAdapter,
 } from "@sayknow-cli/coding-agent/harness-control-plane/gc-adapter";
 import type { GcContext, GcPidProbe } from "@sayknow-cli/coding-agent/skc-runtime/gc-runtime";
-import { teamWorkersGcAdapter } from "@sayknow-cli/coding-agent/skc-runtime/team-gc";
+import { octoWorkersGcAdapter } from "@sayknow-cli/coding-agent/skc-runtime/octo-gc";
 import { setAgentDir } from "@sayknow-cli/utils/dirs";
 import { captureAgentDirEnv, restoreAgentDirEnv } from "./helpers/agent-dir-override";
 
@@ -177,18 +177,18 @@ describe("fileLocksGcAdapter", () => {
 	});
 });
 
-describe("teamWorkersGcAdapter (PID dominance)", () => {
+describe("octoWorkersGcAdapter (PID dominance)", () => {
 	test("dead-pid worker removable; live-pid worker with failed lifecycle is KEPT", async () => {
 		const base = await makeTemp();
 		const harnessRoot = path.join(base, "state", "harness");
-		const teamRoot = path.join(base, "state", "team");
+		const octoRoot = path.join(base, "state", "octo");
 		const registryDir = path.join(base, "reg");
 		await writeJson(path.join(registryDir, "h-x.json"), {
 			sessionId: "h-x",
 			roots: [{ root: harnessRoot, updatedAt: new Date().toISOString() }],
 		});
-		const deadWorker = path.join(teamRoot, "alpha", "workers", "w-dead");
-		const liveFailedWorker = path.join(teamRoot, "alpha", "workers", "w-live-failed");
+		const deadWorker = path.join(octoRoot, "alpha", "workers", "w-dead");
+		const liveFailedWorker = path.join(octoRoot, "alpha", "workers", "w-live-failed");
 		await writeJson(path.join(deadWorker, "heartbeat.json"), {
 			pid: DEAD_PID,
 			last_turn_at: new Date().toISOString(),
@@ -210,7 +210,7 @@ describe("teamWorkersGcAdapter (PID dominance)", () => {
 			stop_reason: "crashed",
 		});
 
-		const { records } = await teamWorkersGcAdapter.collect(ctxFor(base, registryDir));
+		const { records } = await octoWorkersGcAdapter.collect(ctxFor(base, registryDir));
 		const dead = records.find(r => r.id === "alpha/w-dead");
 		const liveFailed = records.find(r => r.id === "alpha/w-live-failed");
 		expect(dead?.removable).toBe(true);
@@ -222,13 +222,13 @@ describe("teamWorkersGcAdapter (PID dominance)", () => {
 	test("dead heartbeat pid but LIVE lifecycle pid is KEPT (all-PID dominance)", async () => {
 		const base = await makeTemp();
 		const harnessRoot = path.join(base, "state", "harness");
-		const teamRoot = path.join(base, "state", "team");
+		const octoRoot = path.join(base, "state", "octo");
 		const registryDir = path.join(base, "reg");
 		await writeJson(path.join(registryDir, "h-mixed.json"), {
 			sessionId: "h-mixed",
 			roots: [{ root: harnessRoot, updatedAt: new Date().toISOString() }],
 		});
-		const mixedWorker = path.join(teamRoot, "alpha", "workers", "w-mixed");
+		const mixedWorker = path.join(octoRoot, "alpha", "workers", "w-mixed");
 		// heartbeat pid is dead, but the lifecycle pid is a live process => keep.
 		await writeJson(path.join(mixedWorker, "heartbeat.json"), {
 			pid: DEAD_PID,
@@ -241,7 +241,7 @@ describe("teamWorkersGcAdapter (PID dominance)", () => {
 			stop_reason: null,
 		});
 
-		const { records } = await teamWorkersGcAdapter.collect(ctxFor(base, registryDir));
+		const { records } = await octoWorkersGcAdapter.collect(ctxFor(base, registryDir));
 		const mixed = records.find(r => r.id === "alpha/w-mixed");
 		expect(mixed?.removable).toBe(false);
 	});

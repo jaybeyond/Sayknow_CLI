@@ -76,7 +76,7 @@ describe("live bridge unattended workflow gate wiring", () => {
 		expect(claim.status).toBe(200);
 
 		const answerPromise = cp.emitGate(approvalGate({ summary: "bridge ship?" }));
-		const gateId = "wg_runb_ralplan_000001";
+		const gateId = "wg_runb_blueprint_000001";
 		const response = await handle(
 			authRequest(
 				`/v1/sessions/sess-b/ui-responses/${gateId}`,

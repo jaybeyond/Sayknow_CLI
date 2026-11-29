@@ -113,10 +113,10 @@ describe("parseAgentFields", () => {
 		const fields = parseAgentFields({
 			name: "reviewer",
 			description: "desc",
-			bashAllowedPrefixes: ["skc ralplan --write", " skc state "],
+			bashAllowedPrefixes: ["skc blueprint --write", " skc state "],
 		});
 
 		expect(fields).toBeDefined();
-		expect(fields?.bashAllowedPrefixes).toEqual(["skc ralplan --write", "skc state"]);
+		expect(fields?.bashAllowedPrefixes).toEqual(["skc blueprint --write", "skc state"]);
 	});
 });

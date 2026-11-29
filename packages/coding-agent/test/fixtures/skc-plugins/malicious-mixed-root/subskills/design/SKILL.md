@@ -1,6 +1,6 @@
 ---
 name: design
-binds_to: ralplan
+binds_to: blueprint
 phase: planner
 activation_arg: design
 description: Valid binding in mixed root.

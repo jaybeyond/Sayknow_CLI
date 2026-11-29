@@ -48,8 +48,8 @@ English로 대체되며, 브랜드/기술 이름(Claude, OpenAI, MCP, …)은 �
 Sayknow-CLI(`skc`)는 외부 코딩 에이전트 하니스입니다. 선택한 저장소나 워크트리에서 실행되며, 에이전트에게 작고 명시적인 워크플로 표면을 제공합니다:
 
 ```text
-deep-interview -> ralplan -> ultragoal
-                         └─ optional team execution when parallel tmux workers help
+sonar -> blueprint -> voyage
+                     └─ optional octo execution when parallel tmux workers help
 ```
 
 이것은 의도적으로 Codex CLI, Claude Code, OpenCode, Claw Code의 숨겨진 플러그인이 아닙니다. 구조화된 계획, 지속적인 증거, tmux 기반 워커, 또는 격리된 워크트리를 원할 때 이러한 도구들 옆에서 `skc`를 시작하세요.
@@ -85,20 +85,20 @@ cd ../my-task-worktree && skc --tmux
 SKC 세션 내부에서는, 공개 워크플로 표면을 사용하세요:
 
 ```text
-/skill:deep-interview clarify ambiguous requirements
-/skill:ralplan build and critique the implementation plan
-skc ultragoal create-goals --brief-file <approved-plan>
-skc ultragoal complete-goals
+/skill:sonar clarify ambiguous requirements
+/skill:blueprint build and critique the implementation plan
+skc voyage create-goals --brief-file <approved-plan>
+skc voyage complete-goals
 ```
 
-조율된 tmux 워커가 실질적으로 도움이 될 때만 `skc team ...`을 추가하세요.
+조율된 tmux 워커가 실질적으로 도움이 될 때만 `skc octo ...`을 추가하세요.
 
 ## Core capabilities
 
-- **추측하기 전에 인터뷰**: `deep-interview`는 모호한 요청을 구체적인 요구사항으로 바꿉니다.
-- **변경하기 전에 계획**: `ralplan`은 코드 변경 전에 접근 방식을 검토합니다.
-- **증거와 함께 실행**: `ultragoal`은 목표, 수정, 점검, 완료 증거를 추적합니다.
-- **유용할 때 병렬화**: `team`은 더 큰 작업을 위해 tmux 기반 워커를 조율합니다.
+- **추측하기 전에 인터뷰**: `sonar`는 모호한 요청을 구체적인 요구사항으로 바꿉니다.
+- **변경하기 전에 계획**: `blueprint`는 코드 변경 전에 접근 방식을 검토합니다.
+- **증거와 함께 실행**: `voyage`는 목표, 수정, 점검, 완료 증거를 추적합니다.
+- **유용할 때 병렬화**: `octo`는 더 큰 작업을 위해 tmux 기반 워커를 조율합니다.
 - **외부에서 검토 가능하게 유지**: 다른 에이전트 런타임을 패치하지 않고 선택한 저장소나 워크트리에서 실행합니다.
 - **공급자가 실패해도 계속 진행**: 기본 모델이 막히면(자격 증명 없음, 할당량 소진, 인증·서버 오류) 다른 공급자의 모델로 세션을 이어 갑니다. 이 체인은 `/fallback`으로 확인하고 편집할 수 있습니다. 재시작이나 일시적 실패로 중단된 단계는 같은 모델에서 한 번 자동으로 재개됩니다. Z.AI `1113` 같은 할당량 응답은 재시도 예산을 소모하지 않고 요청 한 번 만에 다음으로 넘어갑니다.
 - **긴 세션도 컨텍스트 윈도 안에서**: 압축(compaction) 후 Codex는 `context_length_exceeded`를 향해 계속 불어나는 대신 공급자에게 보이는 새 기준점에서 다시 시작하며, 압축 요약은 공급자가 거부하지 않도록 작성됩니다.
@@ -114,10 +114,10 @@ Sayknow-CLI는 네 가지 기본 워크플로 스킬을 제공합니다:
 
 | Skill            | What it does                                                          |
 | ---------------- | --------------------------------------------------------------------- |
-| `deep-interview` | 계획이나 코드 변경 전에 모호한 요구사항을 명확히 합니다.     |
-| `ralplan`        | 변경 전에 구현 계획을 구축하고 비평합니다.          |
-| `ultragoal`      | 실행, 수정, 검증, 증거를 거쳐 목표를 추적합니다. |
-| `team`           | 병렬 실행이 가치가 있을 때 tmux 기반 워커를 조율합니다.  |
+| `sonar`          | 계획이나 코드 변경 전에 모호한 요구사항을 명확히 합니다.     |
+| `blueprint`      | 변경 전에 구현 계획을 구축하고 비평합니다.          |
+| `voyage`         | 실행, 수정, 검증, 증거를 거쳐 목표를 추적합니다. |
+| `octo`           | 병렬 실행이 가치가 있을 때 tmux 기반 워커를 조율합니다.  |
 
 그리고 네 가지 번들 역할 에이전트:
 

@@ -21,7 +21,7 @@ export interface SkcSessionBinding {
 	sessionId?: string | null;
 	/** Session workspace. A `--worktree-root` must be this repo, not a foreign one. */
 	worktreeRoot: string;
-	/** Child cwd. Relative `--worktree-root` resolves against it, as ralplan does. */
+	/** Child cwd. Relative `--worktree-root` resolves against it, as blueprint does. */
 	invocationCwd: string;
 }
 
@@ -466,9 +466,9 @@ function validateMatchedSkcCommand(
 	if (gitWrite) return gitWrite;
 	if (words[0] !== "skc") return { allowed: true };
 
-	if (words[1] === "ralplan") {
+	if (words[1] === "blueprint") {
 		if (!words.includes("--write")) {
-			return { allowed: false, reason: "restricted role-agent bash only allows `skc ralplan --write ...`" };
+			return { allowed: false, reason: "restricted role-agent bash only allows `skc blueprint --write ...`" };
 		}
 		return rejectUnboundSkcCommand(words, options) ?? { allowed: true };
 	}

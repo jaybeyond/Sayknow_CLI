@@ -26,9 +26,9 @@ async function withTempCwd(fn: (cwd: string) => Promise<void>): Promise<void> {
 
 describe("SKC skill-active state", () => {
 	it("normalizes legacy top-level active state into active skills", () => {
-		const state = normalizeSkillActiveState({ active: true, skill: "deep-interview", phase: "intent-first" });
+		const state = normalizeSkillActiveState({ active: true, skill: "sonar", phase: "intent-first" });
 		expect(state?.active_skills).toEqual([
-			expect.objectContaining({ skill: "deep-interview", phase: "intent-first", active: true }),
+			expect.objectContaining({ skill: "sonar", phase: "intent-first", active: true }),
 		]);
 	});
 
@@ -36,15 +36,15 @@ describe("SKC skill-active state", () => {
 		const active = listActiveSkills({
 			active_skills: [
 				{ skill: "", active: true },
-				{ skill: "team", active: false },
-				{ skill: "ralplan", phase: "draft", session_id: "sess-a" },
-				{ skill: "ralplan", phase: "review", session_id: "sess-a" },
-				{ skill: "ralplan", phase: "root" },
+				{ skill: "octo", active: false },
+				{ skill: "blueprint", phase: "draft", session_id: "sess-a" },
+				{ skill: "blueprint", phase: "review", session_id: "sess-a" },
+				{ skill: "blueprint", phase: "root" },
 			],
 		});
 		expect(active).toEqual([
-			expect.objectContaining({ skill: "ralplan", phase: "review", session_id: "sess-a" }),
-			expect.objectContaining({ skill: "ralplan", phase: "root" }),
+			expect.objectContaining({ skill: "blueprint", phase: "review", session_id: "sess-a" }),
+			expect.objectContaining({ skill: "blueprint", phase: "root" }),
 		]);
 	});
 
@@ -52,7 +52,7 @@ describe("SKC skill-active state", () => {
 		await withTempCwd(async cwd => {
 			await syncSkillActiveState({
 				cwd,
-				skill: "team",
+				skill: "octo",
 				phase: "running",
 				active: true,
 				sessionId: "sess-a",
@@ -60,7 +60,7 @@ describe("SKC skill-active state", () => {
 			});
 
 			const paths = getSkillActiveStatePaths(cwd, "sess-a");
-			expect(await fs.readFile(paths.rootPath, "utf8")).toContain("team");
+			expect(await fs.readFile(paths.rootPath, "utf8")).toContain("octo");
 			expect(paths.sessionPath).toBeDefined();
 			expect(await fs.readFile(paths.sessionPath ?? "", "utf8")).toContain("running");
 		});
@@ -77,25 +77,25 @@ describe("SKC skill-active state", () => {
 
 	it("filters root fallback entries to the current session", async () => {
 		await withTempCwd(async cwd => {
-			await syncSkillActiveState({ cwd, skill: "team", active: true, phase: "running", sessionId: "sess-a" });
+			await syncSkillActiveState({ cwd, skill: "octo", active: true, phase: "running", sessionId: "sess-a" });
 			await syncSkillActiveState({
 				cwd,
-				skill: "deep-interview",
+				skill: "sonar",
 				active: true,
 				phase: "intent",
 				sessionId: "sess-b",
 			});
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess-b");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["deep-interview"]);
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["sonar"]);
 		});
 	});
 
 	it("clears only the matching session entry", async () => {
 		await withTempCwd(async cwd => {
-			await syncSkillActiveState({ cwd, skill: "team", active: true, sessionId: "sess-a" });
-			await syncSkillActiveState({ cwd, skill: "team", active: true, sessionId: "sess-b" });
-			await syncSkillActiveState({ cwd, skill: "team", active: false, sessionId: "sess-a" });
+			await syncSkillActiveState({ cwd, skill: "octo", active: true, sessionId: "sess-a" });
+			await syncSkillActiveState({ cwd, skill: "octo", active: true, sessionId: "sess-b" });
+			await syncSkillActiveState({ cwd, skill: "octo", active: false, sessionId: "sess-a" });
 
 			const sessionA = await readVisibleSkillActiveState(cwd, "sess-a");
 			const sessionB = await readVisibleSkillActiveState(cwd, "sess-b");
@@ -108,7 +108,7 @@ describe("SKC skill-active state", () => {
 		await withTempCwd(async cwd => {
 			await syncSkillActiveState({
 				cwd,
-				skill: "team",
+				skill: "octo",
 				active: true,
 				sessionId: "sess-old",
 				nowIso: "2000-01-01T00:00:00.000Z",
@@ -116,7 +116,7 @@ describe("SKC skill-active state", () => {
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess-old");
 			const entry = visible?.active_skills?.[0];
-			expect(entry?.skill).toBe("team");
+			expect(entry?.skill).toBe("octo");
 			expect(entry?.stale).toBeUndefined();
 		});
 	});
@@ -125,7 +125,7 @@ describe("SKC skill-active state", () => {
 		await withTempCwd(async cwd => {
 			await syncSkillActiveState({
 				cwd,
-				skill: "deep-interview",
+				skill: "sonar",
 				active: true,
 				phase: "interviewing",
 				sessionId: "sess-hud",
@@ -153,13 +153,13 @@ describe("SKC skill-active state", () => {
 
 	it("shows only the callee when a skill is seeded session-less then handed off under a session", async () => {
 		await withTempCwd(async cwd => {
-			// `skc deep-interview` run without --session-id seeds a global row, then
+			// `skc sonar` run without --session-id seeds a global row, then
 			// the in-TUI skill chain hands off under a concrete session id. The
 			// demotion must supersede the global row so the HUD stops showing the
 			// already-handed-off skill.
 			await syncSkillActiveState({
 				cwd,
-				skill: "deep-interview",
+				skill: "sonar",
 				phase: "interviewing",
 				active: true,
 				sessionId: "sess1",
@@ -169,33 +169,33 @@ describe("SKC skill-active state", () => {
 				strict: true,
 				caller: {
 					cwd,
-					skill: "deep-interview",
+					skill: "sonar",
 					active: false,
 					phase: "handoff",
 					sessionId: "sess1",
-					handoff_to: "ralplan",
+					handoff_to: "blueprint",
 				},
 				callee: {
 					cwd,
-					skill: "ralplan",
+					skill: "blueprint",
 					active: true,
 					phase: "planner",
 					sessionId: "sess1",
-					handoff_from: "deep-interview",
+					handoff_from: "sonar",
 				},
 			});
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess1");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["ralplan"]);
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["blueprint"]);
 		});
 	});
 
 	it("does not demote a same-skill row owned by a different session during handoff", async () => {
 		await withTempCwd(async cwd => {
-			await syncSkillActiveState({ cwd, skill: "ralplan", phase: "planner", active: true, sessionId: "sessB" });
+			await syncSkillActiveState({ cwd, skill: "blueprint", phase: "planner", active: true, sessionId: "sessB" });
 			await syncSkillActiveState({
 				cwd,
-				skill: "deep-interview",
+				skill: "sonar",
 				phase: "interviewing",
 				active: true,
 				sessionId: "sessA",
@@ -205,26 +205,26 @@ describe("SKC skill-active state", () => {
 				strict: true,
 				caller: {
 					cwd,
-					skill: "deep-interview",
+					skill: "sonar",
 					active: false,
 					phase: "handoff",
 					sessionId: "sessA",
-					handoff_to: "ralplan",
+					handoff_to: "blueprint",
 				},
 				callee: {
 					cwd,
-					skill: "ralplan",
+					skill: "blueprint",
 					active: true,
 					phase: "planner",
 					sessionId: "sessA",
-					handoff_from: "deep-interview",
+					handoff_from: "sonar",
 				},
 			});
 
 			const sessionA = await readVisibleSkillActiveState(cwd, "sessA");
 			const sessionB = await readVisibleSkillActiveState(cwd, "sessB");
-			expect(sessionA?.active_skills?.map(entry => entry.skill)).toEqual(["ralplan"]);
-			expect(sessionB?.active_skills?.map(entry => entry.skill)).toEqual(["ralplan"]);
+			expect(sessionA?.active_skills?.map(entry => entry.skill)).toEqual(["blueprint"]);
+			expect(sessionB?.active_skills?.map(entry => entry.skill)).toEqual(["blueprint"]);
 		});
 	});
 
@@ -237,32 +237,32 @@ describe("SKC skill-active state", () => {
 				JSON.stringify({
 					version: 1,
 					active: true,
-					skill: "deep-interview",
+					skill: "sonar",
 					active_skills: [
 						{
-							skill: "deep-interview",
+							skill: "sonar",
 							phase: "interviewing",
 							active: true,
 							updated_at: "2026-01-01T00:00:00.000Z",
 						},
 						{
-							skill: "deep-interview",
+							skill: "sonar",
 							phase: "handoff",
 							active: false,
 							session_id: "sess1",
 							updated_at: "2026-01-01T00:01:00.000Z",
-							handoff_to: "ralplan",
+							handoff_to: "blueprint",
 						},
 						{
-							skill: "ralplan",
+							skill: "blueprint",
 							phase: "handoff",
 							active: false,
 							session_id: "sess1",
 							updated_at: "2026-01-01T00:02:00.000Z",
-							handoff_to: "ultragoal",
+							handoff_to: "voyage",
 						},
 						{
-							skill: "ultragoal",
+							skill: "voyage",
 							phase: "executing",
 							active: true,
 							session_id: "sess1",
@@ -273,7 +273,7 @@ describe("SKC skill-active state", () => {
 			);
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess1");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["ultragoal"]);
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["voyage"]);
 		});
 	});
 
@@ -281,30 +281,30 @@ describe("SKC skill-active state", () => {
 		await withTempCwd(async cwd => {
 			await syncSkillActiveState({
 				cwd,
-				skill: "deep-interview",
+				skill: "sonar",
 				phase: "handoff",
 				active: true,
 				sessionId: "sess1",
-				source: "skc-deep-interview",
+				source: "skc-sonar",
 				nowIso: "2026-01-01T00:00:00.000Z",
 			});
 			await syncSkillActiveState({
 				cwd,
-				skill: "ralplan",
+				skill: "blueprint",
 				phase: "planner",
 				active: true,
 				sessionId: "sess1",
-				source: "skc-ralplan-native",
+				source: "skc-blueprint-native",
 				nowIso: "2026-01-01T00:05:00.000Z",
 			});
 
 			let visible = await readVisibleSkillActiveState(cwd, "sess1");
-			expect(visible?.skill).toBe("ralplan");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["ralplan"]);
+			expect(visible?.skill).toBe("blueprint");
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["blueprint"]);
 
 			await syncSkillActiveState({
 				cwd,
-				skill: "deep-interview",
+				skill: "sonar",
 				phase: "interviewing",
 				active: true,
 				sessionId: "sess1",
@@ -313,23 +313,23 @@ describe("SKC skill-active state", () => {
 			});
 			await syncSkillActiveState({
 				cwd,
-				skill: "ultragoal",
+				skill: "voyage",
 				phase: "goal-planning",
 				active: true,
 				sessionId: "sess1",
-				source: "skc-ultragoal",
+				source: "skc-voyage",
 				nowIso: "2026-01-01T00:15:00.000Z",
 			});
 
 			visible = await readVisibleSkillActiveState(cwd, "sess1");
-			expect(visible?.skill).toBe("ultragoal");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["ultragoal"]);
+			expect(visible?.skill).toBe("voyage");
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["voyage"]);
 		});
 	});
 
 	it("keeps an active session-scoped row visible despite a newer session-less inactive same-skill row", async () => {
 		await withTempCwd(async cwd => {
-			// A session-less (global) deep-interview row was handed off (inactive,
+			// A session-less (global) sonar row was handed off (inactive,
 			// newest), but the current session still has its own active interview.
 			// Session ownership must win so the mutation guard still sees it.
 			const { rootPath } = getSkillActiveStatePaths(cwd, "sess1");
@@ -339,28 +339,28 @@ describe("SKC skill-active state", () => {
 				JSON.stringify({
 					version: 1,
 					active: true,
-					skill: "deep-interview",
+					skill: "sonar",
 					active_skills: [
 						{
-							skill: "deep-interview",
+							skill: "sonar",
 							phase: "interviewing",
 							active: true,
 							session_id: "sess1",
 							updated_at: "2026-01-01T00:00:00.000Z",
 						},
 						{
-							skill: "deep-interview",
+							skill: "sonar",
 							phase: "handoff",
 							active: false,
 							updated_at: "2026-01-01T00:09:00.000Z",
-							handoff_to: "ralplan",
+							handoff_to: "blueprint",
 						},
 					],
 				}),
 			);
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess1");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["deep-interview"]);
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["sonar"]);
 		});
 	});
 
@@ -376,16 +376,16 @@ describe("SKC skill-active state", () => {
 				JSON.stringify({
 					version: 1,
 					active: true,
-					skill: "deep-interview",
+					skill: "sonar",
 					active_skills: [
-						{ skill: "deep-interview", phase: "interviewing", active: true, session_id: "a" },
-						{ skill: "deep-interview", phase: "handoff", active: false, session_id: "b" },
+						{ skill: "sonar", phase: "interviewing", active: true, session_id: "a" },
+						{ skill: "sonar", phase: "handoff", active: false, session_id: "b" },
 					],
 				}),
 			);
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess1");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["deep-interview"]);
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["sonar"]);
 			expect(visible?.active_skills?.[0]?.phase).toBe("interviewing");
 		});
 	});
@@ -399,11 +399,11 @@ describe("SKC skill-active state", () => {
 			await fs.mkdir(path.dirname(rootPath), { recursive: true });
 			await fs.writeFile(
 				rootPath,
-				JSON.stringify({ version: 1, active: true, skill: "deep-interview", phase: "intent-first" }),
+				JSON.stringify({ version: 1, active: true, skill: "sonar", phase: "intent-first" }),
 			);
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess1");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["deep-interview"]);
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["sonar"]);
 			expect(visible?.active_skills?.[0]?.phase).toBe("intent-first");
 		});
 	});
@@ -413,24 +413,24 @@ describe("SKC skill-active state", () => {
 			const activeDir = path.join(cwd, ".skc", "_session-sess1", "state", "active");
 			await fs.mkdir(activeDir, { recursive: true });
 			await fs.writeFile(
-				path.join(activeDir, "deep-interview.json"),
-				JSON.stringify({ skill: "deep-interview", phase: "interviewing", active: true }),
+				path.join(activeDir, "sonar.json"),
+				JSON.stringify({ skill: "sonar", phase: "interviewing", active: true }),
 			);
 			await fs.writeFile(
-				path.join(activeDir, "ralplan.json"),
-				JSON.stringify({ skill: "ralplan", phase: "planner", active: true }),
+				path.join(activeDir, "blueprint.json"),
+				JSON.stringify({ skill: "blueprint", phase: "planner", active: true }),
 			);
 			await fs.writeFile(
-				path.join(activeDir, "ultragoal.json"),
-				JSON.stringify({ skill: "ultragoal", phase: "goal-planning", active: true }),
+				path.join(activeDir, "voyage.json"),
+				JSON.stringify({ skill: "voyage", phase: "goal-planning", active: true }),
 			);
 
-			await syncSkillActiveState({ cwd, skill: "team", phase: "running", active: true, sessionId: "sess1" });
+			await syncSkillActiveState({ cwd, skill: "octo", phase: "running", active: true, sessionId: "sess1" });
 
 			const snapshot = JSON.parse(
 				await fs.readFile(path.join(cwd, ".skc", "_session-sess1", "state", "skill-active-state.json"), "utf-8"),
 			);
-			expect(snapshot.skill).toBe("ultragoal");
+			expect(snapshot.skill).toBe("voyage");
 			expect(snapshot.phase).toBe("goal-planning");
 		});
 	});
@@ -443,11 +443,11 @@ describe("SKC skill-active state", () => {
 				{
 					version: 1,
 					active: true,
-					skill: "deep-interview",
+					skill: "sonar",
 					phase: "newer",
 					active_skills: [
 						{
-							skill: "deep-interview",
+							skill: "sonar",
 							phase: "newer",
 							active: true,
 							session_id: "sess-rev",
@@ -463,11 +463,11 @@ describe("SKC skill-active state", () => {
 				{
 					version: 1,
 					active: true,
-					skill: "deep-interview",
+					skill: "sonar",
 					phase: "older",
 					active_skills: [
 						{
-							skill: "deep-interview",
+							skill: "sonar",
 							phase: "older",
 							active: true,
 							session_id: "sess-rev",
@@ -493,11 +493,11 @@ describe("SKC skill-active state", () => {
 				{
 					version: 1,
 					active: true,
-					skill: "deep-interview",
+					skill: "sonar",
 					phase: "old",
 					active_skills: [
 						{
-							skill: "deep-interview",
+							skill: "sonar",
 							phase: "old",
 							active: true,
 							session_id: "sess-rev",
@@ -513,11 +513,11 @@ describe("SKC skill-active state", () => {
 				{
 					version: 1,
 					active: true,
-					skill: "deep-interview",
+					skill: "sonar",
 					phase: "new",
 					active_skills: [
 						{
-							skill: "deep-interview",
+							skill: "sonar",
 							phase: "new",
 							active: true,
 							session_id: "sess-rev",
@@ -541,9 +541,9 @@ describe("SKC skill-active state", () => {
 			await writeActiveEntry(
 				cwd,
 				"sess-remove-rev",
-				"deep-interview",
+				"sonar",
 				{
-					skill: "deep-interview",
+					skill: "sonar",
 					phase: "newer",
 					active: true,
 					session_id: "sess-remove-rev",
@@ -553,20 +553,13 @@ describe("SKC skill-active state", () => {
 				{ cwd },
 			);
 
-			const activePath = path.join(
-				cwd,
-				".skc",
-				"_session-sess-remove-rev",
-				"state",
-				"active",
-				"deep-interview.json",
-			);
+			const activePath = path.join(cwd, ".skc", "_session-sess-remove-rev", "state", "active", "sonar.json");
 			const lockPath = `${activePath}.lock`;
 			await fs.mkdir(lockPath, { recursive: true });
 			await fs.writeFile(`${lockPath}/info`, JSON.stringify({ pid: process.pid, timestamp: Date.now() }));
 
 			let staleRemovalSettled = false;
-			const staleRemoval = removeActiveEntry(cwd, "sess-remove-rev", "deep-interview", {
+			const staleRemoval = removeActiveEntry(cwd, "sess-remove-rev", "sonar", {
 				cwd,
 				sourceRevision: 4,
 				lock: { retries: 20, retryDelayMs: 10, staleMs: 10_000 },
@@ -590,7 +583,7 @@ describe("SKC skill-active state", () => {
 		await withTempCwd(async cwd => {
 			await syncSkillActiveState({
 				cwd,
-				skill: "ultragoal",
+				skill: "voyage",
 				phase: "active",
 				active: true,
 				sessionId: "sess-exact",
@@ -600,7 +593,7 @@ describe("SKC skill-active state", () => {
 			});
 			await syncSkillActiveState({
 				cwd,
-				skill: "team",
+				skill: "octo",
 				phase: "running",
 				active: true,
 				sessionId: "foreign-session",
@@ -611,9 +604,9 @@ describe("SKC skill-active state", () => {
 
 			const activeDir = path.join(cwd, ".skc", "_session-sess-exact", "state", "active");
 			await fs.writeFile(
-				path.join(activeDir, "ultragoal.json"),
+				path.join(activeDir, "voyage.json"),
 				JSON.stringify({
-					skill: "ultragoal",
+					skill: "voyage",
 					phase: "active",
 					active: true,
 					updated_at: "2026-01-01T00:10:00.000Z",
@@ -622,7 +615,7 @@ describe("SKC skill-active state", () => {
 			);
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess-exact");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["ultragoal"]);
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["voyage"]);
 			expect(visible?.active_skills?.[0]?.session_id).toBe("sess-exact");
 			expect(visible?.active_skills?.[0]?.hud?.summary).toBe("exact hud");
 		});
@@ -632,7 +625,7 @@ describe("SKC skill-active state", () => {
 		await withTempCwd(async cwd => {
 			await syncSkillActiveState({
 				cwd,
-				skill: "team",
+				skill: "octo",
 				phase: "running",
 				active: true,
 				sessionId: "sess-thread",
@@ -640,7 +633,7 @@ describe("SKC skill-active state", () => {
 			});
 			await syncSkillActiveState({
 				cwd,
-				skill: "ultragoal",
+				skill: "voyage",
 				phase: "active",
 				active: true,
 				sessionId: "sess-thread",
@@ -649,20 +642,26 @@ describe("SKC skill-active state", () => {
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess-thread");
 			expect(visible?.active_skills?.map(entry => [entry.skill, entry.thread_id])).toEqual([
-				["ultragoal", "thread-b"],
-				["team", "thread-a"],
+				["voyage", "thread-b"],
+				["octo", "thread-a"],
 			]);
 		});
 	});
 
-	it("planning pipeline collapse keeps downstream planning skill while preserving team alongside ultragoal", async () => {
+	it("planning pipeline collapse keeps downstream planning skill while preserving octo alongside voyage", async () => {
 		await withTempCwd(async cwd => {
-			await syncSkillActiveState({ cwd, skill: "ralplan", phase: "planner", active: true, sessionId: "sess-pipe" });
-			await syncSkillActiveState({ cwd, skill: "team", phase: "running", active: true, sessionId: "sess-pipe" });
-			await syncSkillActiveState({ cwd, skill: "ultragoal", phase: "active", active: true, sessionId: "sess-pipe" });
+			await syncSkillActiveState({
+				cwd,
+				skill: "blueprint",
+				phase: "planner",
+				active: true,
+				sessionId: "sess-pipe",
+			});
+			await syncSkillActiveState({ cwd, skill: "octo", phase: "running", active: true, sessionId: "sess-pipe" });
+			await syncSkillActiveState({ cwd, skill: "voyage", phase: "active", active: true, sessionId: "sess-pipe" });
 
 			const visible = await readVisibleSkillActiveState(cwd, "sess-pipe");
-			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["ultragoal", "team"]);
+			expect(visible?.active_skills?.map(entry => entry.skill)).toEqual(["voyage", "octo"]);
 		});
 	});
 
@@ -670,7 +669,7 @@ describe("SKC skill-active state", () => {
 		await withTempCwd(async cwd => {
 			await syncSkillActiveState({
 				cwd,
-				skill: "ultragoal",
+				skill: "voyage",
 				phase: "active",
 				active: true,
 				sessionId: "sess-clear",
@@ -678,7 +677,7 @@ describe("SKC skill-active state", () => {
 			});
 			await syncSkillActiveState({
 				cwd,
-				skill: "ultragoal",
+				skill: "voyage",
 				phase: "complete",
 				active: false,
 				sessionId: "sess-clear",
@@ -699,18 +698,18 @@ describe("SKC skill-active state", () => {
 			invalidateVisibleSkillActiveStateCache();
 			await syncSkillActiveState({
 				cwd,
-				skill: "deep-interview",
+				skill: "sonar",
 				phase: "interviewing",
 				active: true,
 				sessionId: "sess-cache",
 			});
 			const first = await readVisibleSkillActiveState(cwd, "sess-cache", { tier: "security" });
-			expect(first?.active_skills?.map(entry => entry.skill)).toEqual(["deep-interview"]);
+			expect(first?.active_skills?.map(entry => entry.skill)).toEqual(["sonar"]);
 
 			await fs.writeFile(
-				path.join(activeStateDir(cwd, "sess-cache"), "ultragoal.json"),
+				path.join(activeStateDir(cwd, "sess-cache"), "voyage.json"),
 				JSON.stringify({
-					skill: "ultragoal",
+					skill: "voyage",
 					phase: "active",
 					active: true,
 					session_id: "sess-cache",
@@ -719,7 +718,7 @@ describe("SKC skill-active state", () => {
 			);
 
 			const second = await readVisibleSkillActiveState(cwd, "sess-cache", { tier: "security" });
-			expect(second?.active_skills?.map(entry => entry.skill)).toEqual(["ultragoal"]);
+			expect(second?.active_skills?.map(entry => entry.skill)).toEqual(["voyage"]);
 		});
 	});
 
@@ -728,7 +727,7 @@ describe("SKC skill-active state", () => {
 			invalidateVisibleSkillActiveStateCache();
 			await syncSkillActiveState({
 				cwd,
-				skill: "team",
+				skill: "octo",
 				phase: "running",
 				active: true,
 				sessionId: "sess-hud-cache",
@@ -737,9 +736,9 @@ describe("SKC skill-active state", () => {
 			expect(initial?.active_skills?.[0]?.phase).toBe("running");
 
 			await fs.writeFile(
-				path.join(activeStateDir(cwd, "sess-hud-cache"), "team.json"),
+				path.join(activeStateDir(cwd, "sess-hud-cache"), "octo.json"),
 				JSON.stringify({
-					skill: "team",
+					skill: "octo",
 					phase: "changed-externally-with-longer-size",
 					active: true,
 					session_id: "sess-hud-cache",
@@ -757,14 +756,14 @@ describe("SKC skill-active state", () => {
 	it("local active-entry writes invalidate the visible-state cache immediately", async () => {
 		await withTempCwd(async cwd => {
 			invalidateVisibleSkillActiveStateCache();
-			await syncSkillActiveState({ cwd, skill: "team", phase: "running", active: true, sessionId: "sess-local" });
+			await syncSkillActiveState({ cwd, skill: "octo", phase: "running", active: true, sessionId: "sess-local" });
 			expect((await readVisibleSkillActiveState(cwd, "sess-local"))?.active_skills?.[0]?.phase).toBe("running");
 
 			await writeActiveEntry(
 				cwd,
 				"sess-local",
-				"team",
-				{ skill: "team", phase: "locally-written", active: true, session_id: "sess-local" },
+				"octo",
+				{ skill: "octo", phase: "locally-written", active: true, session_id: "sess-local" },
 				{ cwd },
 			);
 			expect((await readVisibleSkillActiveState(cwd, "sess-local"))?.active_skills?.[0]?.phase).toBe(
@@ -773,28 +772,28 @@ describe("SKC skill-active state", () => {
 		});
 	});
 
-	it("security-tier visible reads invalidate on canonical ralplan mode-state phase changes", async () => {
+	it("security-tier visible reads invalidate on canonical blueprint mode-state phase changes", async () => {
 		await withTempCwd(async cwd => {
 			invalidateVisibleSkillActiveStateCache();
 			await syncSkillActiveState({
 				cwd,
-				skill: "ralplan",
+				skill: "blueprint",
 				phase: "planner",
 				active: true,
-				sessionId: "sess-ralplan",
+				sessionId: "sess-blueprint",
 			});
-			expect((await readVisibleSkillActiveState(cwd, "sess-ralplan"))?.active_skills?.[0]?.phase).toBe("planner");
+			expect((await readVisibleSkillActiveState(cwd, "sess-blueprint"))?.active_skills?.[0]?.phase).toBe("planner");
 
-			const modePath = modeStatePath(cwd, "sess-ralplan", "ralplan");
+			const modePath = modeStatePath(cwd, "sess-blueprint", "blueprint");
 			await fs.mkdir(path.dirname(modePath), { recursive: true });
 			await fs.writeFile(modePath, JSON.stringify({ active: true, current_phase: "handoff" }));
 
-			const visible = await readVisibleSkillActiveState(cwd, "sess-ralplan", { tier: "security" });
+			const visible = await readVisibleSkillActiveState(cwd, "sess-blueprint", { tier: "security" });
 			expect(visible?.active_skills?.[0]?.phase).toBe("handoff");
 		});
 	});
 
 	it("keeps the canonical SKC workflow skill set intentionally small", () => {
-		expect(CANONICAL_SKC_WORKFLOW_SKILLS).toEqual(["deep-interview", "ralplan", "ultragoal", "team"]);
+		expect(CANONICAL_SKC_WORKFLOW_SKILLS).toEqual(["sonar", "blueprint", "voyage", "octo"]);
 	});
 });

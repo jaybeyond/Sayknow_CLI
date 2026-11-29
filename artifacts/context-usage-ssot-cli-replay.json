@@ -2,19 +2,19 @@
   "schemaVersion": 1,
   "kind": "cli-replay",
   "replaySafe": true,
-  "command": ["bun", "-e", "console.log('ultragoal-cli-ok')"],
+  "command": ["bun", "-e", "console.log('voyage-cli-ok')"],
   "cwd": ".",
   "env": {
     "LC_ALL": "C"
   },
   "timeoutMs": 30000,
   "expectedExitCode": 0,
-  "recordedStdout": "ultragoal-cli-ok\n",
+  "recordedStdout": "voyage-cli-ok\n",
   "recordedStderr": "",
   "invariants": [
     {
       "type": "substring",
-      "value": "ultragoal-cli-ok"
+      "value": "voyage-cli-ok"
     },
     {
       "type": "not-substring",

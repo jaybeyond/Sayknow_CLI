@@ -715,12 +715,12 @@ mod live_tests {
 
 	/// Durable output directory for G005 live-acceptance artifacts. Override
 	/// with `COMPUTER_USE_ACCEPTANCE_DIR`; defaults to
-	/// `<repo-root>/.skc/ultragoal/artifacts/g005`.
+	/// `<repo-root>/.skc/voyage/artifacts/g005`.
 	fn acceptance_artifacts_dir() -> std::path::PathBuf {
 		if let Ok(dir) = std::env::var("COMPUTER_USE_ACCEPTANCE_DIR") {
 			return std::path::PathBuf::from(dir);
 		}
-		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.skc/ultragoal/artifacts/g005")
+		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.skc/voyage/artifacts/g005")
 	}
 
 	/// G005 acceptance drill: drives all nine primitives through the gated

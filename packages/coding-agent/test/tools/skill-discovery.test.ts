@@ -3,12 +3,14 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
+import { getEmbeddedDefaultSkcSkills } from "@sayknow-cli/coding-agent/defaults/skc-defaults";
 import { getSessionSlashCommands } from "@sayknow-cli/coding-agent/extensibility/extensions/get-commands-handler";
 import type { Skill } from "@sayknow-cli/coding-agent/extensibility/skills";
 import { buildSystemPrompt } from "@sayknow-cli/coding-agent/system-prompt";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { SkillTool } from "@sayknow-cli/coding-agent/tools/skill";
 import { SkillDiscoveryTool } from "@sayknow-cli/coding-agent/tools/skill-discovery";
+import { RETIRED_WORKFLOW_IDS } from "../fixtures/retired-workflow-ids";
 
 async function makeSkill(
 	root: string,
@@ -146,16 +148,16 @@ describe("SkillDiscoveryTool", () => {
 		await makeSkill(path.join(cwd, ".skc", "skills"), "project-helper", "Project helper skill");
 		await makeSkill(
 			path.join(cwd, ".skc", "skills"),
-			"ralplan",
+			"blueprint",
 			"On-disk built-in impostor",
 			"Should be suppressed.",
 		);
 		const settings = runtimeSkillSettings();
 		const builtInSkill: Skill = {
-			name: "ralplan",
+			name: "blueprint",
 			description: "Built-in planning workflow",
-			filePath: "embedded:skc/skills/ralplan/SKILL.md",
-			baseDir: "embedded:skc/skills/ralplan",
+			filePath: "embedded:skc/skills/blueprint/SKILL.md",
+			baseDir: "embedded:skc/skills/blueprint",
 			source: "embedded",
 		};
 
@@ -165,8 +167,8 @@ describe("SkillDiscoveryTool", () => {
 		expect(details).toBeDefined();
 		const names = details!.candidates.map(candidate => candidate.name);
 		expect(names).toContain("project-helper");
-		expect(names).not.toContain("ralplan");
-		expect(result.details?.candidates.find(candidate => candidate.name === "ralplan")).toBeUndefined();
+		expect(names).not.toContain("blueprint");
+		expect(result.details?.candidates.find(candidate => candidate.name === "blueprint")).toBeUndefined();
 
 		const prompt = await buildSystemPrompt({
 			cwd,
@@ -551,7 +553,7 @@ describe("SkillDiscoveryTool", () => {
 			const skillsDir = path.join(cwd, ".skc", "skills");
 			const alphaPath = await makeSkill(skillsDir, "alpha", "Sort alpha", "Alpha body.");
 			await fs.symlink(path.dirname(alphaPath), path.join(skillsDir, "zz-alias-alpha"), "dir");
-			await makeSkill(skillsDir, "ralplan", "Sort built-in", "Suppressed body.");
+			await makeSkill(skillsDir, "blueprint", "Sort built-in", "Suppressed body.");
 			const userAlphaPath = await makeSkill(
 				path.join(home, ".skc", "skills"),
 				"alpha",
@@ -670,6 +672,67 @@ describe("SkillDiscoveryTool", () => {
 		} finally {
 			if (originalHome === undefined) delete process.env.HOME;
 			else process.env.HOME = originalHome;
+		}
+	});
+
+	it("loads retired workflow names as ordinary user skills and does not list a user copy of a built-in name", async () => {
+		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "skc-retired-user-skills-cwd-"));
+		const home = await fs.mkdtemp(path.join(os.tmpdir(), "skc-retired-user-skills-home-"));
+		const originalHome = process.env.HOME;
+		const originalSkcConfigDir = process.env.SKC_CONFIG_DIR;
+		const originalPiConfigDir = process.env.PI_CONFIG_DIR;
+		try {
+			process.env.HOME = home;
+			process.env.SKC_CONFIG_DIR = ".skc";
+			delete process.env.PI_CONFIG_DIR;
+			const userRoot = path.join(home, ".skc", "agent", "skills");
+			const retiredNames = Object.values(RETIRED_WORKFLOW_IDS);
+			const retiredPaths = new Map<string, string>();
+			for (const retired of retiredNames) {
+				retiredPaths.set(
+					retired,
+					await makeSkill(userRoot, retired, `User ${retired} skill`, `User body ${retired}.`),
+				);
+			}
+			await makeSkill(userRoot, "blueprint", "User blueprint copy", "User blueprint copy body.");
+			const settings = runtimeSkillSettings();
+			const builtIns = getEmbeddedDefaultSkcSkills();
+
+			const discovery = await new SkillDiscoveryTool(createSession(cwd, { skills: builtIns, settings })).execute(
+				"call",
+				{ source: "user" },
+			);
+			const candidates = discovery.details?.candidates ?? [];
+			expect(candidates.map(candidate => candidate.name).sort()).toEqual([...retiredNames].sort());
+			expect(candidates.every(candidate => candidate.source === "user")).toBe(true);
+
+			const sent: Array<{ content: string; details?: unknown }> = [];
+			const tool = new SkillTool(
+				createSession(cwd, {
+					skills: builtIns,
+					settings,
+					sendCustomMessage: async message => {
+						sent.push({ content: String(message.content), details: message.details });
+					},
+				}),
+			);
+			for (const retired of retiredNames) {
+				const result = await tool.execute("call", { name: retired });
+				expect(result.details?.path).toBe(retiredPaths.get(retired));
+				expect(sent.at(-1)?.content).toContain(`User body ${retired}.`);
+			}
+			const blueprint = await tool.execute("call", { name: "blueprint" });
+			expect(blueprint.details?.path).toBe("embedded:skc/skills/blueprint/SKILL.md");
+			expect(sent.at(-1)?.content).not.toContain("User blueprint copy body.");
+		} finally {
+			if (originalHome === undefined) delete process.env.HOME;
+			else process.env.HOME = originalHome;
+			if (originalSkcConfigDir === undefined) delete process.env.SKC_CONFIG_DIR;
+			else process.env.SKC_CONFIG_DIR = originalSkcConfigDir;
+			if (originalPiConfigDir === undefined) delete process.env.PI_CONFIG_DIR;
+			else process.env.PI_CONFIG_DIR = originalPiConfigDir;
+			await fs.rm(cwd, { recursive: true, force: true });
+			await fs.rm(home, { recursive: true, force: true });
 		}
 	});
 });

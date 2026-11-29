@@ -507,17 +507,17 @@ export const SETTINGS_SCHEMA = {
 
 	cycleOrder: { type: "array", default: DEFAULT_CYCLE_ORDER },
 
-	"skc.deepInterview.ambiguityThreshold": {
+	"skc.sonar.ambiguityThreshold": {
 		type: "number",
 		default: 0.05,
 		validate: (value: number) => Number.isFinite(value) && value > 0 && value <= 1,
 	},
-	"skc.ralplan.maxIterations": {
+	"skc.blueprint.maxIterations": {
 		type: "number",
 		default: 5,
 		validate: (value: number) => Number.isInteger(value) && value >= 1 && value <= 20,
 	},
-	"skc.ralplan.maxReviewPassesPerLane": {
+	"skc.blueprint.maxReviewPassesPerLane": {
 		type: "number",
 		default: 1,
 		validate: (value: number) => Number.isInteger(value) && value >= 1 && value <= 10,
@@ -2086,7 +2086,7 @@ export const SETTINGS_SCHEMA = {
 			tab: "context",
 			label: "Typed decisions",
 			description:
-				"Model-backed second stage for workflow routing. The keyword table runs first on every turn and costs nothing; this handles the phrasings it cannot express, which is most wording that is not a literal match. Costs one small model call, only on turns the keyword table did not already answer, on the cheapest backend available: TypeSafe when a key is stored, else a local runtime that is running, else the small model of the provider you are chatting with. Any failure falls back to keyword-only behaviour, but a successful answer can also select a different workflow than the deep-interview ambiguity detector would have. Turn off to route on the keyword table alone.",
+				"Model-backed second stage for workflow routing. The keyword table runs first on every turn and costs nothing; this handles the phrasings it cannot express, which is most wording that is not a literal match. Costs one small model call, only on turns the keyword table did not already answer, on the cheapest backend available: TypeSafe when a key is stored, else a local runtime that is running, else the small model of the provider you are chatting with. Any failure falls back to keyword-only behaviour, but a successful answer can also select a different workflow than the Sonar ambiguity detector would have. Turn off to route on the keyword table alone.",
 		},
 	},
 

@@ -47,7 +47,7 @@ describe("plugin observability summary", () => {
 		expect(ids).toContain("mcp:domain_docs");
 		expect(ids).toContain("system-appendix:valid-six-surface-bundle:domain-policy");
 		expect(ids).toContain("agent-appendix:executor:valid-six-surface-bundle:domain-executor");
-		expect(ids).toContain("subskill:ralplan:planner:design");
+		expect(ids).toContain("subskill:blueprint:planner:design");
 		expect(summary.surfaces.every(s => s.status === "enabled")).toBe(true);
 		// No MCP command/url/headers leaked — only id + config hash.
 		const mcp = summary.surfaces.find(s => s.kind === "mcp");

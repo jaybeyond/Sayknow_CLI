@@ -1,4 +1,4 @@
-import { CANONICAL_SKC_WORKFLOW_SKILLS, resolveSkcWorkflowId } from "../skill-state/canonical-skills";
+import { CANONICAL_SKC_WORKFLOW_SKILLS, isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
 import { typedArgsFor } from "./workflow-manifest";
 
 export type StateAction =
@@ -101,7 +101,7 @@ function normalizedFlagName(arg: string): string | undefined {
 function normalizedSelector(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const name = value.trim();
-	return name ? (resolveSkcWorkflowId(name) ?? name) : undefined;
+	return name || undefined;
 }
 
 interface StatePositional {
@@ -157,7 +157,7 @@ function stateFlagArities(
 	for (const flag of STATE_FLAGS_WITH_VALUES) arities.set(flag, "value");
 	for (const flag of STATE_BOOLEAN_FLAGS) arities.set(flag, "boolean");
 
-	const workflowId = positionalSkill ? resolveSkcWorkflowId(positionalSkill) : undefined;
+	const workflowId = positionalSkill && isCanonicalSkcWorkflowSkill(positionalSkill) ? positionalSkill : undefined;
 	const skills = workflowId ? [workflowId] : CANONICAL_SKC_WORKFLOW_SKILLS;
 	for (const skill of skills) {
 		for (const arg of typedArgsFor(skill, action)) {

@@ -224,25 +224,25 @@ describe("InputController #invokeSkillCommand (E1-E3)", () => {
 	});
 
 	it("E3b: embedded default skill command does not require .skc on disk", async () => {
-		const embedded = getEmbeddedDefaultSkcSkills().find(skill => skill.name === "deep-interview");
-		if (!embedded) throw new Error("expected embedded deep-interview skill");
+		const embedded = getEmbeddedDefaultSkcSkills().find(skill => skill.name === "sonar");
+		if (!embedded) throw new Error("expected embedded sonar skill");
 		const { ctx, editor, promptCustomMessage } = createStubInputControllerContext({
-			skillCommands: new Map<string, Skill>([["skill:deep-interview", embedded]]),
+			skillCommands: new Map<string, Skill>([["skill:sonar", embedded]]),
 			isStreaming: false,
 		});
 
 		const controller = new InputController(ctx);
 		controller.setupEditorSubmitHandler();
-		editor.setText("/skill:deep-interview clarify this");
-		await editor.onSubmit?.("/skill:deep-interview clarify this");
+		editor.setText("/skill:sonar clarify this");
+		await editor.onSubmit?.("/skill:sonar clarify this");
 
 		expect(promptCustomMessage).toHaveBeenCalledTimes(1);
 		const firstCall = promptCustomMessage.mock.calls[0];
 		expect(firstCall).toBeDefined();
 		if (!firstCall) throw new Error("expected promptCustomMessage to be called");
 		const messageArg = firstCall[0];
-		expect(messageArg.content).toContain("Deep Interview");
-		expect(messageArg.details.path).toBe("embedded:skc/skills/deep-interview/SKILL.md");
+		expect(messageArg.content).toContain("Sonar");
+		expect(messageArg.details.path).toBe("embedded:skc/skills/sonar/SKILL.md");
 		expect(ctx.showError).not.toHaveBeenCalled();
 	});
 
@@ -384,15 +384,15 @@ describe("skill slash command resolution", () => {
 	});
 
 	it("exposes only namespaced skill commands", () => {
-		const deepInterview = getEmbeddedDefaultSkcSkills().find(skill => skill.name === "deep-interview");
-		if (!deepInterview) throw new Error("expected embedded deep-interview skill");
+		const sonar = getEmbeddedDefaultSkcSkills().find(skill => skill.name === "sonar");
+		if (!sonar) throw new Error("expected embedded sonar skill");
 
-		const withFileCollision = resolveSkillSlashCommands([deepInterview], new Set(["deep-interview"]));
+		const withFileCollision = resolveSkillSlashCommands([sonar], new Set(["sonar"]));
 		expect(withFileCollision.map(command => command.name)).toEqual(["skill:sonar"]);
 
-		const afterCollisionRemoved = resolveSkillSlashCommands([deepInterview], new Set());
+		const afterCollisionRemoved = resolveSkillSlashCommands([sonar], new Set());
 		expect(afterCollisionRemoved.map(command => command.name)).toEqual(["skill:sonar"]);
-		expect(afterCollisionRemoved.every(command => command.skill === deepInterview)).toBe(true);
+		expect(afterCollisionRemoved.every(command => command.skill === sonar)).toBe(true);
 	});
 });
 

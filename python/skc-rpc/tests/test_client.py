@@ -351,7 +351,7 @@ FAKE_SERVER = textwrap.dedent(
                         {
                             "type": "workflow_gate",
                             "gate_id": "wg_pending_1",
-                            "stage": "ralplan",
+                            "stage": "blueprint",
                             "kind": "approval",
                             "schema": {"type": "object"},
                             "schema_hash": "hash-pending",
@@ -904,7 +904,7 @@ class RpcClientTests(unittest.TestCase):
         self.assertEqual(len(gates), 1)
         gate = gates[0]
         self.assertEqual(gate.gate_id, "wg_pending_1")
-        self.assertEqual(gate.stage, "ralplan")
+        self.assertEqual(gate.stage, "blueprint")
         assert gate.options is not None
         self.assertEqual(gate.options[0].label, "Approve")
         self.assertTrue(gate.required)

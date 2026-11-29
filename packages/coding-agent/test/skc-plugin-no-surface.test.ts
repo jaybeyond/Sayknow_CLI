@@ -155,22 +155,22 @@ describe("SKC plugin roots never surface through legacy claude plugin providers"
 		expect(roots.some(root => root.endsWith(path.join(".skc", "skc-plugins", "valid-skill-plugin")))).toBe(true);
 		const activation = await resolveSubskillActivationForSkillInvocation({
 			cwd: tempCwd,
-			skillName: "ralplan",
+			skillName: "blueprint",
 			args: "--design --interactive",
 		});
 		expect(activation.cleanedArgs).toBe("--interactive");
 		expect(activation.activation).toBeDefined();
 		await syncSkillActiveState({
 			cwd: tempCwd,
-			skill: "ralplan",
+			skill: "blueprint",
 			active: true,
 			phase: "planner",
 			active_subskills: activation.activeSubskillsToPersist.map(toActiveSubskillEntry),
 		});
 		const skill = {
-			name: "ralplan",
-			filePath: "/bundled/ralplan/SKILL.md",
-			content: "---\nname: ralplan\ndescription: planning\n---\nRalplan body",
+			name: "blueprint",
+			filePath: "/bundled/blueprint/SKILL.md",
+			content: "---\nname: blueprint\ndescription: planning\n---\nBlueprint body",
 		};
 		const built = await buildSkillPromptMessage(skill, activation.cleanedArgs, {
 			cwd: tempCwd,

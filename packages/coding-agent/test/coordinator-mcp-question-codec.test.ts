@@ -22,8 +22,8 @@ function gate(): WorkflowGate {
 	const labels = ["Keep current plan", "Revise scope"];
 	return {
 		type: "workflow_gate",
-		gate_id: "wg_issue_2550_deep-interview_000001",
-		stage: "deep-interview",
+		gate_id: "wg_issue_2550_sonar_000001",
+		stage: "sonar",
 		kind: "question",
 		schema: askSchema(labels, false, false),
 		schema_hash: schemaHash(askSchema(labels, false, false)),
@@ -48,14 +48,14 @@ function gate(): WorkflowGate {
 describe("coordinator MCP ask-gate codec", () => {
 	it("projects a pending Q12 ask without exposing the private codec or binding after it is answered", () => {
 		const codec = decodeAskGateV1(gate());
-		if (!codec) throw new Error("expected a valid deep-interview ask gate");
+		if (!codec) throw new Error("expected a valid sonar ask gate");
 		const binding = createAnswerBinding();
 		const pending = projectAskGateQuestion({
 			question_id: "q-12",
 			session_id: "session-2550",
 			turn_id: "turn-2550",
 			status: "pending",
-			stage: "deep-interview",
+			stage: "sonar",
 			kind: "question",
 			prompt: "Which plan should be used?",
 			codec,
@@ -84,7 +84,7 @@ describe("coordinator MCP ask-gate codec", () => {
 
 	it("validates bounded public answers and translates only option ids to private gate labels", () => {
 		const codec = decodeAskGateV1(gate());
-		if (!codec) throw new Error("expected a valid deep-interview ask gate");
+		if (!codec) throw new Error("expected a valid sonar ask gate");
 		const answer = validateCoordinatorAskAnswer(codec, { selected: ["opt_1"] });
 		expect(answer).toEqual({ selected: ["opt_1"] });
 		expect(translateCoordinatorAskAnswer(codec, answer!)).toEqual({ selected: ["Revise scope"] });

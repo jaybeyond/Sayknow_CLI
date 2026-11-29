@@ -17,8 +17,8 @@
       "verdict": "passed"
     },
     {
-      "id": "ultragoal-ask-guard",
-      "invocation": "bun test packages/coding-agent/test/tools/ultragoal-ask-guard.test.ts",
+      "id": "voyage-ask-guard",
+      "invocation": "bun test packages/coding-agent/test/tools/voyage-ask-guard.test.ts",
       "observed": "9 pass / 0 fail",
       "verdict": "passed"
     },
@@ -41,7 +41,7 @@
       "id": "headless-still-gates",
       "scenario": "Headless context (no ui, hasUI false) with an unattended gate emitter.",
       "expected": "Routes to emitGate() as before.",
-      "observed": "Existing tests 'emits deep-interview question gates by default' and 'passes optional metadata for ... SDK workflow gate asks' still pass with hasUI:false expecting emitGate. Passed.",
+      "observed": "Existing tests 'emits sonar question gates by default' and 'passes optional metadata for ... SDK workflow gate asks' still pass with hasUI:false expecting emitGate. Passed.",
       "verdict": "passed"
     }
   ]

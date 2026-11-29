@@ -3,12 +3,13 @@ import type { AgentToolContext } from "@sayknow-cli/agent-core";
 import { validateToolArguments } from "@sayknow-cli/ai/utils/validation";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { getThemeByName, initTheme } from "@sayknow-cli/coding-agent/modes/theme/theme";
-import type { AppendOrMergeResult } from "@sayknow-cli/coding-agent/skc-runtime/deep-interview-recorder";
-import * as deepInterviewRecorder from "@sayknow-cli/coding-agent/skc-runtime/deep-interview-recorder";
+import type { AppendOrMergeResult } from "@sayknow-cli/coding-agent/skc-runtime/sonar-recorder";
+import * as sonarRecorder from "@sayknow-cli/coding-agent/skc-runtime/sonar-recorder";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { AskTool, type AskToolInput, askSchema, askToolRenderer } from "@sayknow-cli/coding-agent/tools/ask";
 import { ToolAbortError } from "@sayknow-cli/coding-agent/tools/tool-errors";
 import { logger } from "@sayknow-cli/utils";
+import { RETIRED_WORKFLOW_IDS } from "../fixtures/retired-workflow-ids";
 
 function createSession(overrides: Partial<ToolSession> = {}): ToolSession {
 	return {
@@ -75,16 +76,16 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function deepInterviewMeta() {
+function sonarMeta() {
 	return { round: 2, component: "Scope", dimension: "Constraints", ambiguity: 0.42 };
 }
 
-function singleDeepInterviewQuestion() {
+function singleSonarQuestion() {
 	return {
 		id: "q-deep",
 		question: "Which constraint matters most?",
 		options: [{ label: "Budget" }, { label: "Timeline" }],
-		deepInterview: deepInterviewMeta(),
+		sonar: sonarMeta(),
 	};
 }
 
@@ -114,18 +115,18 @@ describe("AskTool execution integrity", () => {
 		const awaitAnswer = vi.fn(async () => "Yes");
 		const getAskAnswerSource = vi.fn(() => ({ awaitAnswer }));
 		const emitGate = vi.fn(async () => ({ selected: ["Yes"] }));
-		const recorder = spyOn(deepInterviewRecorder, "appendOrMergeDeepInterviewRound");
+		const recorder = spyOn(sonarRecorder, "appendOrMergeSonarRound");
 		const tool = new AskTool(
 			createSession({
-				getDeepInterviewAskStage: () => "topology",
+				getSonarAskStage: () => "topology",
 				getAskAnswerSource,
 				getWorkflowGateEmitter: () => ({ supportsRemoteGateAnswers: () => true, emitGate }),
 			} as Partial<ToolSession>),
 		);
 		const question = { id: "q", question: "Continue?", options: [{ label: "Yes" }] };
 		for (const [questions, correction] of [
-			[[question], "require structured deepInterview metadata"],
-			[[{ ...question, deepInterview: null }], "require structured deepInterview metadata"],
+			[[question], "require structured sonar metadata"],
+			[[{ ...question, sonar: null }], "require structured sonar metadata"],
 			[[question, { id: "metadata", question: " \t\n", options: [] }], "remove empty extra questions"],
 			[[question, question], "require exactly one question"],
 		] as const) {
@@ -168,7 +169,7 @@ describe("AskTool execution integrity", () => {
 	it("rechecks the current phase before opening a previously validated ask", async () => {
 		let stage: "topology" | "post-topology" | undefined;
 		const select = vi.fn(async () => "Yes");
-		const tool = new AskTool(createSession({ getDeepInterviewAskStage: () => stage }));
+		const tool = new AskTool(createSession({ getSonarAskStage: () => stage }));
 		const payload = {
 			questions: [{ id: "scope", question: "Continue with this scope?", options: [{ label: "Yes" }] }],
 		};
@@ -177,7 +178,7 @@ describe("AskTool execution integrity", () => {
 		);
 		stage = "topology";
 		await expect(tool.execute("phase-race", parsed, undefined, undefined, createContext({ select }))).rejects.toThrow(
-			"require structured deepInterview metadata",
+			"require structured sonar metadata",
 		);
 		expect(select).not.toHaveBeenCalled();
 	});
@@ -1411,7 +1412,7 @@ describe("AskTool multi-question navigation", () => {
 	});
 });
 
-describe("AskTool deep-interview rendering middleware", () => {
+describe("AskTool sonar rendering middleware", () => {
 	it("uses a readable selector prompt while preserving raw question details", async () => {
 		const tool = new AskTool(createSession());
 		const rawQuestion = [
@@ -1423,7 +1424,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		const context = createContext({ select });
 
 		const result = await tool.execute(
-			"call-deep-interview",
+			"call-sonar",
 			{
 				questions: [
 					{
@@ -1441,7 +1442,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		expect(select).toHaveBeenCalledTimes(1);
 		expect(select.mock.calls[0]?.[1]).toEqual(["1. Condition A", "2. Condition B", "3. Other (type your own)"]);
 		const prompt = select.mock.calls[0]?.[0] ?? "";
-		expect(prompt).toContain("Deep Interview · Round 3 · Ambiguity 38%");
+		expect(prompt).toContain("Sonar · Round 3 · Ambiguity 38%");
 		expect(prompt).toContain("Component: Review UI");
 		expect(prompt).toContain("Target: Success Criteria");
 		expect(prompt).toContain("Why now: the approval criteria are not yet testable");
@@ -1452,7 +1453,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		expect(result.content[0]).toMatchObject({ type: "text", text: "User selected: Condition A" });
 	});
 
-	it("does not double-number pre-numbered deep-interview options", async () => {
+	it("does not double-number pre-numbered sonar options", async () => {
 		const tool = new AskTool(createSession());
 		const rawQuestion = [
 			"Round 6 | Component: Review UI | Targeting: Success Criteria | Why now: answer labels might already be numbered | Ambiguity: 29%",
@@ -1463,7 +1464,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		const context = createContext({ select });
 
 		const result = await tool.execute(
-			"call-deep-interview-pre-numbered",
+			"call-sonar-pre-numbered",
 			{
 				questions: [
 					{
@@ -1482,7 +1483,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		expect(result.details?.selectedOptions).toEqual(["2) Scenario"]);
 	});
 
-	it("numbers loosely formatted deep-interview questions that are not structurally rendered", async () => {
+	it("numbers loosely formatted sonar questions that are not structurally rendered", async () => {
 		const tool = new AskTool(createSession());
 		const rawQuestion = [
 			"Round 7 | Component Review UI | Target Success Criteria | Why now option labels must remain scannable | Ambiguity is 34%",
@@ -1493,7 +1494,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		const context = createContext({ select });
 
 		const result = await tool.execute(
-			"call-deep-interview-loose",
+			"call-sonar-loose",
 			{
 				questions: [
 					{
@@ -1517,7 +1518,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		expect(result.details?.selectedOptions).toEqual(["Numbered choices are visible"]);
 	});
 
-	it("accepts the numbered deep-interview free-text option as custom input", async () => {
+	it("accepts the numbered sonar free-text option as custom input", async () => {
 		const tool = new AskTool(createSession());
 		const rawQuestion = [
 			"Round 5 | Component: Review UI | Targeting: Constraints | Why now: boundaries are still unclear | Ambiguity: 31%",
@@ -1529,7 +1530,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		const context = createContext({ select, editor });
 
 		const result = await tool.execute(
-			"call-deep-interview-other",
+			"call-sonar-other",
 			{
 				questions: [
 					{
@@ -1550,7 +1551,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		expect(result.details?.customInput).toBe("Use my own boundary");
 	});
 
-	it("opts deep-interview selector prompts into local prompt scrolling", async () => {
+	it("opts sonar selector prompts into local prompt scrolling", async () => {
 		const tool = new AskTool(createSession());
 		const rawQuestion = [
 			"Round 4 | Component: Selector UI | Targeting: Readability | Why now: long prompts hide answers | Ambiguity: 44%",
@@ -1564,7 +1565,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		const context = createContext({ select });
 
 		await tool.execute(
-			"call-deep-interview-scroll",
+			"call-sonar-scroll",
 			{
 				questions: [
 					{
@@ -1585,12 +1586,12 @@ describe("AskTool deep-interview rendering middleware", () => {
 		expect(dialogOptions?.helpText).toContain("Wheel: transcript");
 	});
 
-	it("opts structured deep-interview questions into local prompt scrolling", async () => {
-		spyOn(deepInterviewRecorder, "appendOrMergeDeepInterviewRound").mockResolvedValue({
+	it("opts structured sonar questions into local prompt scrolling", async () => {
+		spyOn(sonarRecorder, "appendOrMergeSonarRound").mockResolvedValue({
 			action: "created",
 			record: {} as AppendOrMergeResult["record"],
 		});
-		spyOn(deepInterviewRecorder, "syncDeepInterviewRecorderHud").mockResolvedValue(undefined);
+		spyOn(sonarRecorder, "syncSonarRecorderHud").mockResolvedValue(undefined);
 		const tool = new AskTool(createSession({ getSessionId: () => "session-structured-scroll" }));
 		const rawQuestion = [
 			"The user-facing context is long enough that answer options can be pushed off screen.",
@@ -1604,14 +1605,14 @@ describe("AskTool deep-interview rendering middleware", () => {
 		const context = createContext({ select });
 
 		await tool.execute(
-			"call-structured-deep-interview-scroll",
+			"call-structured-sonar-scroll",
 			{
 				questions: [
 					{
 						id: "round-6",
 						question: rawQuestion,
 						options: [{ label: "Keep question scrolling" }, { label: "Regular selection" }],
-						deepInterview: {
+						sonar: {
 							round: 6,
 							component: "Selector UI",
 							dimension: "Readability",
@@ -1632,11 +1633,11 @@ describe("AskTool deep-interview rendering middleware", () => {
 	});
 
 	it("Restate gate displays numbered selector labels while returning the raw selected label", async () => {
-		spyOn(deepInterviewRecorder, "appendOrMergeDeepInterviewRound").mockResolvedValue({
+		spyOn(sonarRecorder, "appendOrMergeSonarRound").mockResolvedValue({
 			action: "created",
 			record: {} as AppendOrMergeResult["record"],
 		});
-		spyOn(deepInterviewRecorder, "syncDeepInterviewRecorderHud").mockResolvedValue(undefined);
+		spyOn(sonarRecorder, "syncSonarRecorderHud").mockResolvedValue(undefined);
 		const tool = new AskTool(createSession({ getSessionId: () => "session-restate-select" }));
 		const select = vi.fn(
 			async (_prompt: string, options: string[], _dialogOptions?: { scrollTitleRows?: number; helpText?: string }) =>
@@ -1652,7 +1653,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 						id: "restate-gate",
 						question: "If someone read only this line, would they know exactly what to build, avoid, and verify?",
 						options: [{ label: "Yes, crystallize" }, { label: "Adjust wording" }, { label: "Missing scope" }],
-						deepInterview: {
+						sonar: {
 							round: 9,
 							component: "Restate gate",
 							dimension: "Confirmation",
@@ -1678,11 +1679,11 @@ describe("AskTool deep-interview rendering middleware", () => {
 	});
 
 	it("Restate gate records inline custom input without selected options", async () => {
-		spyOn(deepInterviewRecorder, "appendOrMergeDeepInterviewRound").mockResolvedValue({
+		spyOn(sonarRecorder, "appendOrMergeSonarRound").mockResolvedValue({
 			action: "created",
 			record: {} as AppendOrMergeResult["record"],
 		});
-		spyOn(deepInterviewRecorder, "syncDeepInterviewRecorderHud").mockResolvedValue(undefined);
+		spyOn(sonarRecorder, "syncSonarRecorderHud").mockResolvedValue(undefined);
 		const tool = new AskTool(createSession({ getSessionId: () => "session-restate-custom" }));
 		const editor = vi.fn(async () => "editor fallback should not be used");
 		const select = vi.fn(
@@ -1709,7 +1710,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 						id: "restate-gate",
 						question: "If someone read only this line, would they know exactly what to build, avoid, and verify?",
 						options: [{ label: "Yes, crystallize" }, { label: "Adjust wording" }, { label: "Missing scope" }],
-						deepInterview: {
+						sonar: {
 							round: 9,
 							component: "Restate gate",
 							dimension: "Confirmation",
@@ -1731,7 +1732,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		expect(result.details?.customInput).toBe("Clarify the verification boundary before crystallizing.");
 	});
 
-	it("leaves non-deep-interview selector prompts without scroll-title opt-in", async () => {
+	it("leaves non-sonar selector prompts without scroll-title opt-in", async () => {
 		const tool = new AskTool(createSession());
 		const select = vi.fn(
 			async (_prompt: string, options: string[], _dialogOptions?: { scrollTitleRows?: number; helpText?: string }) =>
@@ -1763,7 +1764,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 	it("recognizes topology questions even when the agent prepends an intro", async () => {
 		const tool = new AskTool(createSession());
 		const rawQuestion = [
-			"Starting deep interview. I'll show a clarity score after each answer.",
+			"Starting the Sonar interview. I'll show a clarity score after each answer.",
 			"",
 			'**Your idea:** "Refresh the SKC UX"',
 			"**Project type:** brownfield",
@@ -1780,7 +1781,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		const context = createContext({ select });
 
 		await tool.execute(
-			"call-deep-interview-topology",
+			"call-sonar-topology",
 			{
 				questions: [
 					{
@@ -1796,7 +1797,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		);
 
 		const prompt = select.mock.calls[0]?.[0] ?? "";
-		expect(prompt).toContain("Deep Interview · Round 0 · Topology confirmation");
+		expect(prompt).toContain("Sonar · Round 0 · Topology confirmation");
 		expect(prompt).toContain("Ambiguity: not scored yet");
 		expect(prompt).toContain("Reading:");
 		expect(prompt).toContain("I'm currently reading the scope as these 2 top-level components.");
@@ -1828,7 +1829,7 @@ describe("AskTool deep-interview rendering middleware", () => {
 		);
 		const renderedText = stripAnsi(rendered.render(100).join("\n"));
 
-		expect(renderedText).toContain("Deep Interview · Round 2 · Ambiguity 42%");
+		expect(renderedText).toContain("Sonar · Round 2 · Ambiguity 42%");
 		expect(renderedText).toContain("Component");
 		expect(renderedText).toContain("Export");
 		expect(renderedText).toContain("Why now");
@@ -1839,18 +1840,16 @@ describe("AskTool deep-interview rendering middleware", () => {
 	});
 });
 
-describe("AskTool deep-interview recorder persistence", () => {
+describe("AskTool sonar recorder persistence", () => {
 	it("swallows recorder rejection and preserves the selected answer", async () => {
 		const warn = spyOn(logger, "warn").mockImplementation(() => {});
-		const recorder = spyOn(deepInterviewRecorder, "appendOrMergeDeepInterviewRound").mockRejectedValue(
-			new Error("recorder boom"),
-		);
+		const recorder = spyOn(sonarRecorder, "appendOrMergeSonarRound").mockRejectedValue(new Error("recorder boom"));
 		const tool = new AskTool(createSession({ getSessionId: () => "session-ask" }));
 		const context = createContext({ select: async (_prompt, options) => options[1] });
 
 		const result = await tool.execute(
 			"call-recorder-reject",
-			{ questions: [singleDeepInterviewQuestion()] },
+			{ questions: [singleSonarQuestion()] },
 			undefined,
 			undefined,
 			context,
@@ -1877,13 +1876,13 @@ describe("AskTool deep-interview recorder persistence", () => {
 			}),
 			{ sessionId: "session-ask" },
 		);
-		expect(warn).toHaveBeenCalledWith(expect.stringContaining("deep-interview round recording failed"));
+		expect(warn).toHaveBeenCalledWith(expect.stringContaining("sonar round recording failed"));
 	});
 
 	it("times out a never-resolving recorder promise within the bounded await", async () => {
 		const warn = spyOn(logger, "warn").mockImplementation(() => {});
-		spyOn(deepInterviewRecorder, "appendOrMergeDeepInterviewRound").mockImplementation(
-			() => new Promise(() => {}) as ReturnType<typeof deepInterviewRecorder.appendOrMergeDeepInterviewRound>,
+		spyOn(sonarRecorder, "appendOrMergeSonarRound").mockImplementation(
+			() => new Promise(() => {}) as ReturnType<typeof sonarRecorder.appendOrMergeSonarRound>,
 		);
 		const tool = new AskTool(createSession({ getSessionId: () => "session-ask" }));
 		const context = createContext({ select: async (_prompt, options) => options[0] });
@@ -1891,7 +1890,7 @@ describe("AskTool deep-interview recorder persistence", () => {
 
 		const result = await tool.execute(
 			"call-recorder-timeout",
-			{ questions: [singleDeepInterviewQuestion()] },
+			{ questions: [singleSonarQuestion()] },
 			undefined,
 			undefined,
 			context,
@@ -1904,36 +1903,36 @@ describe("AskTool deep-interview recorder persistence", () => {
 
 	it("swallows HUD sync failure after recorder write", async () => {
 		const warn = spyOn(logger, "warn").mockImplementation(() => {});
-		spyOn(deepInterviewRecorder, "appendOrMergeDeepInterviewRound").mockResolvedValue({
+		spyOn(sonarRecorder, "appendOrMergeSonarRound").mockResolvedValue({
 			action: "created",
-			record: {} as Awaited<ReturnType<typeof deepInterviewRecorder.appendOrMergeDeepInterviewRound>>["record"],
+			record: {} as Awaited<ReturnType<typeof sonarRecorder.appendOrMergeSonarRound>>["record"],
 		});
-		spyOn(deepInterviewRecorder, "syncDeepInterviewRecorderHud").mockRejectedValue(new Error("hud boom"));
+		spyOn(sonarRecorder, "syncSonarRecorderHud").mockRejectedValue(new Error("hud boom"));
 		const tool = new AskTool(createSession({ getSessionId: () => "session-ask" }));
 		const context = createContext({ select: async (_prompt, options) => options[0] });
 
 		const result = await tool.execute(
 			"call-hud-reject",
-			{ questions: [singleDeepInterviewQuestion()] },
+			{ questions: [singleSonarQuestion()] },
 			undefined,
 			undefined,
 			context,
 		);
 
 		expect(result.content[0]).toMatchObject({ type: "text", text: "User selected: Budget" });
-		expect(warn).toHaveBeenCalledWith(expect.stringContaining("deep-interview round recording failed"));
+		expect(warn).toHaveBeenCalledWith(expect.stringContaining("sonar round recording failed"));
 	});
 
 	it("passes optional metadata for single, multi-question, and unattended workflow gate asks", async () => {
-		const recorder = spyOn(deepInterviewRecorder, "appendOrMergeDeepInterviewRound").mockResolvedValue({
+		const recorder = spyOn(sonarRecorder, "appendOrMergeSonarRound").mockResolvedValue({
 			action: "created",
-			record: {} as Awaited<ReturnType<typeof deepInterviewRecorder.appendOrMergeDeepInterviewRound>>["record"],
+			record: {} as Awaited<ReturnType<typeof sonarRecorder.appendOrMergeSonarRound>>["record"],
 		});
-		spyOn(deepInterviewRecorder, "syncDeepInterviewRecorderHud").mockResolvedValue(undefined);
+		spyOn(sonarRecorder, "syncSonarRecorderHud").mockResolvedValue(undefined);
 
 		await new AskTool(createSession({ getSessionId: () => "single-session" })).execute(
 			"call-single-meta",
-			{ questions: [singleDeepInterviewQuestion()] },
+			{ questions: [singleSonarQuestion()] },
 			undefined,
 			undefined,
 			createContext({ select: async (_prompt, options) => options[0] }),
@@ -1943,11 +1942,11 @@ describe("AskTool deep-interview recorder persistence", () => {
 			"call-multi-meta",
 			{
 				questions: [
-					singleDeepInterviewQuestion(),
+					singleSonarQuestion(),
 					{
-						...singleDeepInterviewQuestion(),
+						...singleSonarQuestion(),
 						id: "q-deep-2",
-						deepInterview: { ...deepInterviewMeta(), round: 3 },
+						sonar: { ...sonarMeta(), round: 3 },
 					},
 				],
 			},
@@ -1962,7 +1961,7 @@ describe("AskTool deep-interview recorder persistence", () => {
 		};
 		await new AskTool(
 			createSession({ hasUI: false, getSessionId: () => "gate-session", getWorkflowGateEmitter: () => gateEmitter }),
-		).execute("call-gate-meta", { questions: [singleDeepInterviewQuestion()] }, undefined, undefined, undefined);
+		).execute("call-gate-meta", { questions: [singleSonarQuestion()] }, undefined, undefined, undefined);
 
 		expect(recorder).toHaveBeenCalledTimes(4);
 		expect(recorder.mock.calls.map(call => call[2])).toEqual([
@@ -1973,7 +1972,7 @@ describe("AskTool deep-interview recorder persistence", () => {
 		]);
 	});
 
-	it("keeps deepInterview optional and rejects malformed metadata", () => {
+	it("keeps sonar optional and rejects malformed metadata", () => {
 		expect(
 			askSchema.safeParse({ questions: [{ id: "q", question: "Pick?", options: [{ label: "A" }] }] }).success,
 		).toBe(true);
@@ -1984,10 +1983,63 @@ describe("AskTool deep-interview recorder persistence", () => {
 						id: "q",
 						question: "Pick?",
 						options: [{ label: "A" }],
-						deepInterview: { round: "two", component: "Scope", dimension: "Constraints", ambiguity: 1.2 },
+						sonar: { round: "two", component: "Scope", dimension: "Constraints", ambiguity: 1.2 },
 					},
 				],
 			}).success,
 		).toBe(false);
+	});
+});
+
+describe("AskTool retired workflow IDs", () => {
+	const gateQuestion = (stage: string) => ({
+		questions: [
+			{ id: "gate", question: "Approve?", options: [{ label: "Yes" }], workflowGate: { stage, kind: "approval" } },
+		],
+	});
+	const retiredSonarMetaKey = RETIRED_WORKFLOW_IDS.sonar.replace(/-(\w)/g, (_match, letter: string) =>
+		letter.toUpperCase(),
+	);
+	const roundMeta = { round: 2, component: "Scope", dimension: "Constraints", ambiguity: 0.42 };
+
+	it("rejects retired workflowGate stage values", () => {
+		for (const stage of ["sonar", "blueprint", "voyage"])
+			expect(askSchema.safeParse(gateQuestion(stage)).success).toBe(true);
+		for (const retired of Object.values(RETIRED_WORKFLOW_IDS)) {
+			expect(askSchema.safeParse(gateQuestion(retired)).success).toBe(false);
+		}
+	});
+
+	it("strips the retired sonar metadata key instead of treating it as round metadata", () => {
+		const parsed = askSchema.parse({
+			questions: [{ id: "q", question: "Pick?", options: [{ label: "A" }], [retiredSonarMetaKey]: roundMeta }],
+		});
+		expect(parsed.questions[0]).toEqual({ id: "q", question: "Pick?", options: [{ label: "A" }] });
+		expect(Object.keys(parsed.questions[0] ?? {})).not.toContain(retiredSonarMetaKey);
+	});
+
+	it("rejects an active interview ask that carries only the retired metadata key with ask-sonar codes", () => {
+		const tool = new AskTool(createSession({ getSonarAskStage: () => "post-topology" }));
+		const question = {
+			id: "q",
+			question: "Continue?",
+			options: [{ label: "Yes" }],
+			[retiredSonarMetaKey]: roundMeta,
+		};
+		const missing = tool.rawArgumentValidation({ questions: [question] });
+		const extra = tool.rawArgumentValidation({ questions: [question, { ...question, id: "q2" }] });
+		expect(missing).toEqual({ outcome: "reject", code: "ask-sonar-metadata-required" });
+		expect(extra).toEqual({ outcome: "reject", code: "ask-sonar-single-question-required" });
+		expect(tool.rawArgumentValidation({ questions: [{ ...question, sonar: roundMeta }] })).toEqual({
+			outcome: "passthrough",
+		});
+		expect(() =>
+			validateToolArguments(tool, {
+				type: "toolCall",
+				id: "retired-meta",
+				name: "ask",
+				arguments: { questions: [question] },
+			}),
+		).toThrow("active sonar questions require structured sonar metadata");
 	});
 });

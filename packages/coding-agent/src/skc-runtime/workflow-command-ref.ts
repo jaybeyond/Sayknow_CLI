@@ -1,8 +1,4 @@
-import {
-	CANONICAL_SKC_WORKFLOW_SKILLS,
-	type CanonicalSkcWorkflowSkill,
-	getSkcWorkflowPublicName,
-} from "../skill-state/canonical-skills";
+import type { CanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
 
 export type CommandRefVisibility = "public" | "hidden" | "planned";
 export type CommandRefIncludeWhen = "implemented-only" | "planned";
@@ -52,16 +48,8 @@ const skillPath = (skill: CanonicalSkcWorkflowSkill): string =>
 	`packages/coding-agent/src/defaults/skc/skills/${skill}/SKILL.md`;
 
 const stateWrite = (skill: CanonicalSkcWorkflowSkill): CommandRefCommand => ({
-	tokens: [
-		"skc",
-		"state",
-		getSkcWorkflowPublicName(skill),
-		"write",
-		"--input",
-		`'{"current_phase":"handoff"}'`,
-		"--json",
-	],
-	rendered: `skc state ${getSkcWorkflowPublicName(skill)} write --input '{"current_phase":"handoff"}' --json`,
+	tokens: ["skc", "state", skill, "write", "--input", `'{"current_phase":"handoff"}'`, "--json"],
+	rendered: `skc state ${skill} write --input '{"current_phase":"handoff"}' --json`,
 	visibility: "public",
 	includeWhen: "implemented-only",
 	note: "Marks the workflow ready for the skill-tool chain guard.",
@@ -71,16 +59,8 @@ const stateHandoff = (
 	skill: CanonicalSkcWorkflowSkill,
 	targets: readonly CanonicalSkcWorkflowSkill[],
 ): CommandRefCommand => ({
-	tokens: [
-		"skc",
-		"state",
-		getSkcWorkflowPublicName(skill),
-		"handoff",
-		"--to",
-		`<${targets.map(getSkcWorkflowPublicName).join("|")}>`,
-		"--json",
-	],
-	rendered: `skc state ${getSkcWorkflowPublicName(skill)} handoff --to <${targets.map(getSkcWorkflowPublicName).join("|")}> --json`,
+	tokens: ["skc", "state", skill, "handoff", "--to", `<${targets.join("|")}>`, "--json"],
+	rendered: `skc state ${skill} handoff --to <${targets.join("|")}> --json`,
 	visibility: "public",
 	includeWhen: "implemented-only",
 	note: "Bridge command run in-process by the skill tool after slash-skill dispatch.",
@@ -88,9 +68,9 @@ const stateHandoff = (
 
 export const WORKFLOW_COMMAND_REF_BLOCKS: readonly CommandRefBlock[] = [
 	{
-		skill: "deep-interview",
+		skill: "sonar",
 		blockId: "state",
-		sourcePath: skillPath("deep-interview"),
+		sourcePath: skillPath("sonar"),
 		renderOrder: 10,
 		markers: {
 			start: "<!-- skc:cmdref:start state -->",
@@ -135,12 +115,12 @@ export const WORKFLOW_COMMAND_REF_BLOCKS: readonly CommandRefBlock[] = [
 		],
 	},
 	{
-		skill: "ralplan",
+		skill: "blueprint",
 		blockId: "state",
-		sourcePath: skillPath("ralplan"),
+		sourcePath: skillPath("blueprint"),
 		renderOrder: 10,
 		markers: { start: "<!-- skc:cmdref:start state -->", end: "<!-- skc:cmdref:end state -->" },
-		commands: [stateHandoff("ralplan", ["team", "ultragoal"])],
+		commands: [stateHandoff("blueprint", ["octo", "voyage"])],
 		examples: [
 			{
 				label: "check final plan state",
@@ -148,30 +128,30 @@ export const WORKFLOW_COMMAND_REF_BLOCKS: readonly CommandRefBlock[] = [
 			},
 		],
 		aliasesAndBridges: [
-			{ from: "blueprint", to: "octo|voyage", rendered: stateHandoff("ralplan", ["team", "ultragoal"]).rendered },
+			{ from: "blueprint", to: "octo|voyage", rendered: stateHandoff("blueprint", ["octo", "voyage"]).rendered },
 		],
 		notes: [
 			"After explicit execution approval, a finalized Blueprint can hand off directly to Octo or Voyage. Do not rewrite the final phase first.",
 		],
 	},
 	{
-		skill: "ultragoal",
+		skill: "voyage",
 		blockId: "state",
-		sourcePath: skillPath("ultragoal"),
+		sourcePath: skillPath("voyage"),
 		renderOrder: 10,
 		markers: { start: "<!-- skc:cmdref:start state -->", end: "<!-- skc:cmdref:end state -->" },
-		commands: [stateWrite("ultragoal"), stateHandoff("ultragoal", ["ralplan", "deep-interview"])],
+		commands: [stateWrite("voyage"), stateHandoff("voyage", ["blueprint", "sonar"])],
 		examples: [
 			{
 				label: "handoff state write",
-				bytes: `\`\`\`\n${stateWrite("ultragoal").rendered}\n\`\`\``,
+				bytes: `\`\`\`\n${stateWrite("voyage").rendered}\n\`\`\``,
 			},
 		],
 		aliasesAndBridges: [
 			{
 				from: "voyage",
 				to: "blueprint|sonar",
-				rendered: stateHandoff("ultragoal", ["ralplan", "deep-interview"]).rendered,
+				rendered: stateHandoff("voyage", ["blueprint", "sonar"]).rendered,
 			},
 		],
 		notes: [
@@ -179,23 +159,23 @@ export const WORKFLOW_COMMAND_REF_BLOCKS: readonly CommandRefBlock[] = [
 		],
 	},
 	{
-		skill: "team",
+		skill: "octo",
 		blockId: "state",
-		sourcePath: skillPath("team"),
+		sourcePath: skillPath("octo"),
 		renderOrder: 10,
 		markers: { start: "<!-- skc:cmdref:start state -->", end: "<!-- skc:cmdref:end state -->" },
-		commands: [stateWrite("team"), stateHandoff("team", ["ralplan", "deep-interview", "ultragoal"])],
+		commands: [stateWrite("octo"), stateHandoff("octo", ["blueprint", "sonar", "voyage"])],
 		examples: [
 			{
 				label: "handoff state write",
-				bytes: `\`\`\`\n${stateWrite("team").rendered}\n\`\`\``,
+				bytes: `\`\`\`\n${stateWrite("octo").rendered}\n\`\`\``,
 			},
 		],
 		aliasesAndBridges: [
 			{
 				from: "octo",
 				to: "blueprint|sonar|voyage",
-				rendered: stateHandoff("team", ["ralplan", "deep-interview", "ultragoal"]).rendered,
+				rendered: stateHandoff("octo", ["blueprint", "sonar", "voyage"]).rendered,
 			},
 		],
 		notes: [
@@ -244,8 +224,4 @@ export function renderCommandRefBlock(skill: CanonicalSkcWorkflowSkill, blockId 
 	lines.push("");
 
 	return { skill, blockId: block.blockId, markers: block.markers, bytes: lines.join("\n") };
-}
-
-export function isCanonicalSkcWorkflowSkill(value: string): value is CanonicalSkcWorkflowSkill {
-	return (CANONICAL_SKC_WORKFLOW_SKILLS as readonly string[]).includes(value);
 }

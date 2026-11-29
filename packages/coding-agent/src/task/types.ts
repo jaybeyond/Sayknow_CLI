@@ -104,10 +104,10 @@ const createTaskItemSchema = (_contextEnabled: boolean) =>
 		description: z.string().describe("ui label, not seen by subagent"),
 		assignment: z.string().describe(assignmentDescription),
 		executionMode: z
-			.enum(["default", "attack", "ultragoal-red-team", "ultragoal_red_team"])
+			.enum(["default", "attack"])
 			.optional()
 			.describe(
-				"Typed executor mode: attack injects the Ultragoal verification prompt; ultragoal-red-team is its legacy alias. Default keeps ordinary executor behavior.",
+				"Typed executor mode: attack injects the Voyage verification prompt. Default keeps ordinary executor behavior.",
 			),
 		specialty: z
 			.enum(TASK_MODEL_SPECIALTY_IDS)

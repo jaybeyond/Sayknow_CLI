@@ -111,7 +111,7 @@ describe("state-writer concurrency (issue #646)", () => {
 		const target = path.relative(root, path.join(sessionStateDir(root, "test-session"), "stamped-probe.json"));
 		const filePath = path.join(root, target);
 		const envelope = (marker: string, updatedAt: string): Record<string, unknown> => ({
-			skill: "ralplan",
+			skill: "blueprint",
 			version: WORKFLOW_STATE_VERSION,
 			active: true,
 			current_phase: "planner",
@@ -120,7 +120,7 @@ describe("state-writer concurrency (issue #646)", () => {
 		});
 		const receipt = (marker: string) => ({
 			cwd: root,
-			skill: "ralplan" as const,
+			skill: "blueprint" as const,
 			owner: "skc-state-cli" as const,
 			command: `test ${marker}`,
 			sessionId: "test-session",

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import type { RpcUnattendedDeclaration, RpcWorkflowGate } from "@sayknow-cli/coding-agent/modes/rpc/rpc-types";
 import { approvalGate } from "@sayknow-cli/coding-agent/modes/shared/agent-wire/approval-gate";
-import { questionToGate } from "@sayknow-cli/coding-agent/modes/shared/agent-wire/deep-interview-gate";
+import { questionToGate } from "@sayknow-cli/coding-agent/modes/shared/agent-wire/sonar-gate";
 import {
 	modelSupportsTokenCostMetrics,
 	UnattendedSessionControlPlane,
@@ -95,7 +95,7 @@ describe("UnattendedSessionControlPlane", () => {
 		expect(emitted).toHaveLength(1);
 	});
 
-	it("bridges a deep-interview question gate end-to-end", async () => {
+	it("bridges a sonar question gate end-to-end", async () => {
 		const { plane, emitted } = makePlane();
 		plane.negotiate(DECL);
 		const pending = plane.emitGate(questionToGate({ id: "q", question: "auth?", options: [{ label: "JWT" }] }));
@@ -234,7 +234,7 @@ describe("UnattendedSessionControlPlane", () => {
 			},
 		});
 		const gate = initialBroker.openGate(
-			{ stage: "deep-interview", kind: "question", schema: { type: "string" } },
+			{ stage: "sonar", kind: "question", schema: { type: "string" } },
 			{
 				activate: () => {},
 				isLive: () => true,
@@ -296,7 +296,7 @@ describe("UnattendedSessionControlPlane", () => {
 			},
 		});
 		const gate = initialBroker.openGate(
-			{ stage: "deep-interview", kind: "question", schema: { type: "string" } },
+			{ stage: "sonar", kind: "question", schema: { type: "string" } },
 			{
 				activate: () => {},
 				isLive: () => true,

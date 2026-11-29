@@ -17,7 +17,7 @@ import {
 
 const roots: string[] = [];
 const sessionId = "session-a";
-async function fixture(skill = "deep-interview") {
+async function fixture(skill = "sonar") {
 	const root = await fs.mkdtemp(path.join(realpathSync(os.tmpdir()), "skc-hardlink-guard-"));
 	roots.push(root);
 	const cwd = path.join(root, "repo");
@@ -235,7 +235,7 @@ describe("hardlink guard entry points", () => {
 		await fs.link(product, target);
 		const command = `printf CHANGED > "${target}"`;
 		expect((await decision(cwd, command, true)).blocked).toBe(false);
-		await fs.rm(modeStatePath(cwd, sessionId, "deep-interview"));
+		await fs.rm(modeStatePath(cwd, sessionId, "sonar"));
 		expect((await decision(cwd, command)).blocked).toBe(false);
 	});
 });

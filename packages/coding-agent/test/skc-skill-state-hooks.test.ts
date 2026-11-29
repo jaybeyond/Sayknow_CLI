@@ -9,6 +9,7 @@ import {
 	readSkcManagedCodexHooksStatus,
 } from "../src/hooks/codex-native-hooks-config";
 import { dispatchSkcNativeSkillHook } from "../src/hooks/native-skill-hook";
+import { SKC_SKILL_KEYWORD_DEFINITIONS } from "../src/hooks/skill-keywords";
 import {
 	detectSkillKeywords,
 	ensureWorkflowSkillActivationState,
@@ -24,13 +25,14 @@ import {
 	writeGuardedWorkflowEnvelopeAtomic,
 } from "../src/skc-runtime/state-writer";
 import {
-	addUltragoalSubgoal,
-	checkpointUltragoalGoal,
-	createUltragoalPlan,
-	startNextUltragoalGoal,
-} from "../src/skc-runtime/ultragoal-runtime";
+	addVoyageSubgoal,
+	checkpointVoyageGoal,
+	createVoyagePlan,
+	startNextVoyageGoal,
+} from "../src/skc-runtime/voyage-runtime";
 import { getWorkflowMutationDecision } from "../src/skill-state/workflow-mutation-guard";
 import { WORKFLOW_STATE_VERSION } from "../src/skill-state/workflow-state-contract";
+import { RETIRED_WORKFLOW_IDS } from "./fixtures/retired-workflow-ids";
 
 describe("SKC native skill-state hooks", () => {
 	let tempDir: string | undefined;
@@ -118,7 +120,7 @@ describe("SKC native skill-state hooks", () => {
 		};
 	}
 
-	function ultragoalQualityGate(): string {
+	function voyageQualityGate(): string {
 		return JSON.stringify({
 			architectReview: {
 				architectureStatus: "CLEAR",
@@ -145,8 +147,8 @@ describe("SKC native skill-state hooks", () => {
 							schemaVersion: 1,
 							kind: "cli-replay",
 							replaySafe: true,
-							command: ["bun", "-e", 'console.log("ultragoal-cli-ok")'],
-							recordedStdout: "ultragoal-cli-ok\n",
+							command: ["bun", "-e", 'console.log("voyage-cli-ok")'],
+							recordedStdout: "voyage-cli-ok\n",
 						},
 					},
 					{
@@ -200,12 +202,30 @@ describe("SKC native skill-state hooks", () => {
 	}
 
 	it("detects only the public SKC workflow skill surface", () => {
-		expect(detectSkillKeywords("$deep-interview then $team").map(match => match.skill)).toEqual([
-			"deep-interview",
-			"team",
-		]);
-		expect(detectSkillKeywords("$autopilot deep interview")).toEqual([]);
-		expect(detectSkillKeywords("please run a consensus plan")[0]?.skill).toBe("ralplan");
+		expect(detectSkillKeywords("$sonar then $octo").map(match => match.skill)).toEqual(["sonar", "octo"]);
+		expect(detectSkillKeywords(`$autopilot ${RETIRED_WORKFLOW_IDS.sonar.replace("-", " ")}`)).toEqual([]);
+		expect(detectSkillKeywords(`please run a ${RETIRED_WORKFLOW_IDS.sonar.replace("-", " ")}`)).toEqual([]);
+		expect(detectSkillKeywords("please run a consensus plan")[0]?.skill).toBe("blueprint");
+		expect(detectSkillKeywords("$sonar").map(match => match.skill)).toEqual(["sonar"]);
+		expect(detectSkillKeywords("$blueprint").map(match => match.skill)).toEqual(["blueprint"]);
+		expect(detectSkillKeywords("$voyage").map(match => match.skill)).toEqual(["voyage"]);
+		expect(detectSkillKeywords("$octo").map(match => match.skill)).toEqual(["octo"]);
+	});
+
+	it("does not activate a workflow from ordinary words that match a workflow name", () => {
+		for (const prompt of ["bon voyage everyone", "use Voyage AI embeddings", "plan the voyage scene"]) {
+			expect(detectSkillKeywords(prompt)).toEqual([]);
+		}
+		expect(detectSkillKeywords("$voyage").map(match => match.skill)).toEqual(["voyage"]);
+	});
+
+	it("keeps the natural coordinated-team phrase as an Octo trigger", () => {
+		expect(detectSkillKeywords("use a coordinated team for this").map(match => match.skill)).toEqual(["octo"]);
+	});
+
+	it("registers every workflow keyword trigger exactly once", () => {
+		const keywords = SKC_SKILL_KEYWORD_DEFINITIONS.map(definition => definition.keyword.toLowerCase());
+		expect(keywords.filter((keyword, index) => keywords.indexOf(keyword) !== index)).toEqual([]);
 	});
 
 	it("UserPromptSubmit adds advisory answer-only context for question-only prompts", async () => {
@@ -248,7 +268,7 @@ describe("SKC native skill-state hooks", () => {
 		const result = await dispatchSkcNativeSkillHook(
 			{
 				hook_event_name: "UserPromptSubmit",
-				prompt: "$deep-interview clarify this feature",
+				prompt: "$sonar clarify this feature",
 				cwd: root,
 				session_id: "session-1",
 				thread_id: "thread-1",
@@ -265,16 +285,16 @@ describe("SKC native skill-state hooks", () => {
 		);
 		expect(context).toContain("Sanitized effective skill config");
 		expect(context).toContain("filesystem/custom skill discovery");
-		expect(context).toContain("deep-interview, ralplan, ultragoal, team");
+		expect(context).toContain("Sonar, Blueprint, Voyage, Octo");
 		const state = await readVisibleSkillActiveState(root, "session-1");
 		expect(state).toMatchObject({
 			active: true,
-			skill: "deep-interview",
-			keyword: "$deep-interview",
+			skill: "sonar",
+			keyword: "$sonar",
 			session_id: "session-1",
-			initialized_mode: "deep-interview",
+			initialized_mode: "sonar",
 		});
-		expect(state?.initialized_state_path).toBe(modeStatePath(root, "session-1", "deep-interview"));
+		expect(state?.initialized_state_path).toBe(modeStatePath(root, "session-1", "sonar"));
 		const modeState = await Bun.file(state?.initialized_state_path ?? "").json();
 		expect(modeState).toMatchObject({
 			active: true,
@@ -294,18 +314,18 @@ describe("SKC native skill-state hooks", () => {
 		await dispatchSkcNativeSkillHook(
 			{
 				hook_event_name: "UserPromptSubmit",
-				prompt: "$deep-interview clarify this feature",
+				prompt: "$sonar clarify this feature",
 				cwd: root,
 				session_id: sessionId,
 			},
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
-		const statePath = modeStatePath(root, sessionId, "deep-interview");
+		const statePath = modeStatePath(root, sessionId, "sonar");
 		const activePath = activeSnapshotPath(root, sessionId);
 		await writeGuardedWorkflowEnvelopeAtomic(
 			statePath,
 			{
-				skill: "deep-interview",
+				skill: "sonar",
 				current_phase: "handoff",
 				active: true,
 				version: WORKFLOW_STATE_VERSION,
@@ -317,7 +337,7 @@ describe("SKC native skill-state hooks", () => {
 				expectedRevision: 1,
 				receipt: {
 					cwd: root,
-					skill: "deep-interview",
+					skill: "sonar",
 					owner: "skc-runtime",
 					command: "test-newer-source",
 					sessionId,
@@ -330,23 +350,23 @@ describe("SKC native skill-state hooks", () => {
 			{
 				version: 1,
 				active: true,
-				skill: "deep-interview",
+				skill: "sonar",
 				phase: "interviewing",
-				active_skills: [{ skill: "deep-interview", active: true, phase: "handoff", session_id: sessionId }],
+				active_skills: [{ skill: "sonar", active: true, phase: "handoff", session_id: sessionId }],
 			},
 			{ cwd: root, policy: "cache", sourceRevision: 2 },
 		);
 
 		// The state layer refuses the stale activation; the hook never lets that
 		// refusal abort the user's turn and emits nothing instead.
-		await expect(
-			recordSkillActivation({ cwd: root, text: "$deep-interview clarify again", sessionId }),
-		).rejects.toThrow(/state write conflict/);
+		await expect(recordSkillActivation({ cwd: root, text: "$sonar clarify again", sessionId })).rejects.toThrow(
+			/state write conflict/,
+		);
 		await expect(
 			dispatchSkcNativeSkillHook(
 				{
 					hook_event_name: "UserPromptSubmit",
-					prompt: "$deep-interview clarify again",
+					prompt: "$sonar clarify again",
 					cwd: root,
 					session_id: sessionId,
 				},
@@ -371,8 +391,8 @@ describe("SKC native skill-state hooks", () => {
 		const state = {
 			version: 1,
 			active: true,
-			skill: "team",
-			active_skills: [{ skill: "team", active: true, phase: "running", custom_field: "preserved" }],
+			skill: "octo",
+			active_skills: [{ skill: "octo", active: true, phase: "running", custom_field: "preserved" }],
 		};
 		await fs.writeFile(path.join(stateDir, "skill-active-state.json"), JSON.stringify(state));
 
@@ -434,11 +454,11 @@ describe("SKC native skill-state hooks", () => {
 			JSON.stringify({
 				version: 1,
 				active: true,
-				active_skills: [{ skill: "ralplan", active: true, phase: "planner", session_id: "session-valid" }],
+				active_skills: [{ skill: "blueprint", active: true, phase: "planner", session_id: "session-valid" }],
 			}),
 		);
 		await fs.writeFile(
-			modeStatePath(root, "session-valid", "ralplan"),
+			modeStatePath(root, "session-valid", "blueprint"),
 			JSON.stringify({ active: false, current_phase: "complete", session_id: "session-valid", extra: "preserved" }),
 		);
 
@@ -461,10 +481,10 @@ describe("SKC native skill-state hooks", () => {
 			JSON.stringify({
 				version: 1,
 				active: true,
-				active_skills: [{ skill: "team", active: true, phase: "running", session_id: "session-corrupt" }],
+				active_skills: [{ skill: "octo", active: true, phase: "running", session_id: "session-corrupt" }],
 			}),
 		);
-		await fs.writeFile(modeStatePath(root, "session-corrupt", "team"), "{");
+		await fs.writeFile(modeStatePath(root, "session-corrupt", "octo"), "{");
 		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
 		try {
 			const allowed = await dispatchSkcNativeSkillHook(
@@ -492,11 +512,11 @@ describe("SKC native skill-state hooks", () => {
 			JSON.stringify({
 				version: 1,
 				active: true,
-				active_skills: [{ skill: "team", active: true, phase: "running", session_id: "session-invalid" }],
+				active_skills: [{ skill: "octo", active: true, phase: "running", session_id: "session-invalid" }],
 			}),
 		);
 		await fs.writeFile(
-			modeStatePath(root, "session-invalid", "team"),
+			modeStatePath(root, "session-invalid", "octo"),
 			JSON.stringify({ active: true, current_phase: 7, session_id: "session-invalid" }),
 		);
 		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
@@ -527,11 +547,11 @@ describe("SKC native skill-state hooks", () => {
 				version: 1,
 				active: true,
 				active_skills: [
-					{ skill: "ralplan", active: true, phase: "consensus", session_id: "session-handoff-corrupt" },
+					{ skill: "blueprint", active: true, phase: "consensus", session_id: "session-handoff-corrupt" },
 				],
 			}),
 		);
-		await fs.writeFile(modeStatePath(root, "session-handoff-corrupt", "ralplan"), "{");
+		await fs.writeFile(modeStatePath(root, "session-handoff-corrupt", "blueprint"), "{");
 		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
 		try {
 			const blocked = await dispatchSkcNativeSkillHook(
@@ -548,7 +568,7 @@ describe("SKC native skill-state hooks", () => {
 			expect(message).toContain("Use the ask tool");
 			expect(message).toContain("skc state clear");
 			expect(message).toContain("demote");
-			expect(message).toContain(modeStatePath(root, "session-handoff-corrupt", "ralplan"));
+			expect(message).toContain(modeStatePath(root, "session-handoff-corrupt", "blueprint"));
 			expect(warn).toHaveBeenCalledTimes(1);
 		} finally {
 			warn.mockRestore();
@@ -558,8 +578,8 @@ describe("SKC native skill-state hooks", () => {
 	it("Stop force-ask messages for handoff skills always name concrete release actions", async () => {
 		const root = await cwd();
 		for (const [skill, phase] of [
-			["deep-interview", "interviewing"],
-			["ralplan", "planner"],
+			["sonar", "interviewing"],
+			["blueprint", "planner"],
 		] as const) {
 			const sessionId = `session-release-actions-${skill}`;
 			await dispatchSkcNativeSkillHook(
@@ -593,13 +613,13 @@ describe("SKC native skill-state hooks", () => {
 		}
 	});
 
-	it("deep-interview plaintext ask leak blocks stop with ask-tool recovery", async () => {
+	it("sonar plaintext ask leak blocks stop with ask-tool recovery", async () => {
 		const root = await cwd();
 		const sessionId = "session-di-plaintext-leak";
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId,
 				threadId: sessionId,
@@ -607,7 +627,7 @@ describe("SKC native skill-state hooks", () => {
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
 		await Bun.write(
-			modeStatePath(root, sessionId, "deep-interview"),
+			modeStatePath(root, sessionId, "sonar"),
 			JSON.stringify({ active: true, current_phase: "interviewing", session_id: sessionId, thread_id: sessionId }),
 		);
 		const leakedSessionFile = await writePersistedSessionFile(root, sessionId, [
@@ -618,7 +638,7 @@ describe("SKC native skill-state hooks", () => {
 					{ type: "thinking", thinking: "ignored thinking mentions Options: and should not be joined" },
 					{
 						type: "text",
-						text: "Deep Interview Restate gate: If someone read only this line, would they know the intended result?\n\n",
+						text: "Sonar Restate gate: If someone read only this line, would they know the intended result?\n\n",
 					},
 					{ type: "toolCall", id: "tool-ignored", name: "ask", arguments: { question: "ignored" } },
 					{ type: "text", text: "Options:\n- Yes, crystallize\n- Adjust wording\n- Missing scope\n" },
@@ -636,7 +656,7 @@ describe("SKC native skill-state hooks", () => {
 		const leakedMessage = String(blocked.outputJson?.systemMessage ?? "");
 		expect(blocked.outputJson).toMatchObject({
 			decision: "block",
-			stopReason: "skc_skill_deep_interview_plaintext_ask_leak",
+			stopReason: "skc_skill_sonar_plaintext_ask_leak",
 		});
 		expect(leakedMessage).toContain("ask tool");
 		expect(leakedMessage).toContain("Restate gate");
@@ -681,9 +701,9 @@ describe("SKC native skill-state hooks", () => {
 				sessionFile,
 			});
 			expect(genericBlocked.outputJson).toMatchObject({ decision: "block" });
-			expect(genericBlocked.outputJson?.stopReason).not.toBe("skc_skill_deep_interview_plaintext_ask_leak");
+			expect(genericBlocked.outputJson?.stopReason).not.toBe("skc_skill_sonar_plaintext_ask_leak");
 			expect(String(genericBlocked.outputJson?.systemMessage ?? "")).not.toContain(
-				"emitted a Deep Interview question/options block as plain text",
+				"emitted a Sonar question/options block as plain text",
 			);
 		}
 
@@ -691,17 +711,17 @@ describe("SKC native skill-state hooks", () => {
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId: crystallizedSessionId,
 				threadId: crystallizedSessionId,
 			},
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
-		const specPath = path.join(sessionSpecsDir(root, crystallizedSessionId), "deep-interview-sample.md");
-		await Bun.write(specPath, "# Final deep-interview spec\n");
+		const specPath = path.join(sessionSpecsDir(root, crystallizedSessionId), "sonar-sample.md");
+		await Bun.write(specPath, "# Final sonar spec\n");
 		await Bun.write(
-			modeStatePath(root, crystallizedSessionId, "deep-interview"),
+			modeStatePath(root, crystallizedSessionId, "sonar"),
 			JSON.stringify({
 				active: true,
 				current_phase: "complete",
@@ -723,7 +743,7 @@ describe("SKC native skill-state hooks", () => {
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId: cancelledSessionId,
 				threadId: cancelledSessionId,
@@ -731,7 +751,7 @@ describe("SKC native skill-state hooks", () => {
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
 		await Bun.write(
-			modeStatePath(root, cancelledSessionId, "deep-interview"),
+			modeStatePath(root, cancelledSessionId, "sonar"),
 			JSON.stringify({
 				active: true,
 				current_phase: "cancelled",
@@ -748,38 +768,38 @@ describe("SKC native skill-state hooks", () => {
 		});
 		expect(cancelledAllowed.outputJson).toBeNull();
 
-		const ralplanSessionId = "session-ralplan-leak-ignored";
+		const blueprintSessionId = "session-blueprint-leak-ignored";
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ralplan plan this",
+				userPrompt: "$blueprint plan this",
 				cwd: root,
-				sessionId: ralplanSessionId,
-				threadId: ralplanSessionId,
+				sessionId: blueprintSessionId,
+				threadId: blueprintSessionId,
 			},
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
 		await Bun.write(
-			modeStatePath(root, ralplanSessionId, "ralplan"),
-			JSON.stringify({ active: true, current_phase: "planner", session_id: ralplanSessionId }),
+			modeStatePath(root, blueprintSessionId, "blueprint"),
+			JSON.stringify({ active: true, current_phase: "planner", session_id: blueprintSessionId }),
 		);
-		const ralplanBlocked = await dispatchSkcNativeSkillHook({
+		const blueprintBlocked = await dispatchSkcNativeSkillHook({
 			hookEventName: "Stop",
 			cwd: root,
-			sessionId: ralplanSessionId,
-			threadId: ralplanSessionId,
+			sessionId: blueprintSessionId,
+			threadId: blueprintSessionId,
 			sessionFile: leakedSessionFile,
 		});
-		expect(ralplanBlocked.outputJson).toMatchObject({ decision: "block" });
-		expect(ralplanBlocked.outputJson?.stopReason).not.toBe("skc_skill_deep_interview_plaintext_ask_leak");
+		expect(blueprintBlocked.outputJson).toMatchObject({ decision: "block" });
+		expect(blueprintBlocked.outputJson?.stopReason).not.toBe("skc_skill_sonar_plaintext_ask_leak");
 	});
 
-	it("UserPromptSubmit treats schema-invalid active ultragoal mode state as inactive and logs", async () => {
+	it("UserPromptSubmit treats schema-invalid active voyage mode state as inactive and logs", async () => {
 		const root = await cwd();
 		const stateDir = sessionStateDir(root, "test-session");
 		await fs.mkdir(stateDir, { recursive: true });
 		await fs.writeFile(
-			modeStatePath(root, "test-session", "ultragoal"),
+			modeStatePath(root, "test-session", "voyage"),
 			JSON.stringify({ active: true, current_phase: 7, objective: "ship" }),
 		);
 		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
@@ -804,11 +824,11 @@ describe("SKC native skill-state hooks", () => {
 		}
 	});
 
-	it("UserPromptSubmit reports corrupt active Ultragoal mode state in prompt context", async () => {
+	it("UserPromptSubmit reports corrupt active Voyage mode state in prompt context", async () => {
 		const root = await cwd();
 		const stateDir = sessionStateDir(root, "test-session");
 		await fs.mkdir(stateDir, { recursive: true });
-		const statePath = modeStatePath(root, "test-session", "ultragoal");
+		const statePath = modeStatePath(root, "test-session", "voyage");
 		await fs.writeFile(statePath, '{"active":true,"current_phase":"active","raw":"do not expose"');
 		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
 		try {
@@ -837,12 +857,12 @@ describe("SKC native skill-state hooks", () => {
 		}
 	});
 
-	it("UserPromptSubmit combines recovery diagnostics with active Ultragoal guidance", async () => {
+	it("UserPromptSubmit combines recovery diagnostics with active Voyage guidance", async () => {
 		const root = await cwd();
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "session-ultra-recovery",
 				threadId: "thread-ultra-recovery",
@@ -866,8 +886,8 @@ describe("SKC native skill-state hooks", () => {
 			);
 			expect(context).toContain("SKC state recovery");
 			expect(context).toContain(activeStatePath);
-			expect(context).toContain("Ultragoal is active");
-			expect(context).toContain("skc ultragoal steer");
+			expect(context).toContain("Voyage is active");
+			expect(context).toContain("skc voyage steer");
 			expect(context).not.toContain("do not expose");
 			expect(warn).toHaveBeenCalledTimes(1);
 		} finally {
@@ -875,13 +895,13 @@ describe("SKC native skill-state hooks", () => {
 		}
 	});
 
-	it("rich deep-interview prompt activation blocks product mutation and direct spec artifacts", async () => {
+	it("rich sonar prompt activation blocks product mutation and direct spec artifacts", async () => {
 		const root = await cwd();
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
 				userPrompt:
-					"$deep-interview implement this detailed feature with runtime guards, tests, renderer changes, and visible-definition gates",
+					"$sonar implement this detailed feature with runtime guards, tests, renderer changes, and visible-definition gates",
 				cwd: root,
 				sessionId: "session-rich",
 				threadId: "thread-rich",
@@ -890,7 +910,7 @@ describe("SKC native skill-state hooks", () => {
 		);
 
 		const state = await readVisibleSkillActiveState(root, "session-rich");
-		expect(state).toMatchObject({ active: true, skill: "deep-interview" });
+		expect(state).toMatchObject({ active: true, skill: "sonar" });
 
 		const blockedProduct = await getWorkflowMutationDecision({
 			cwd: root,
@@ -914,7 +934,7 @@ describe("SKC native skill-state hooks", () => {
 			cwd: root,
 			sessionId: "session-rich",
 			tool: { name: "write" } as never,
-			args: { path: ".skc/specs/deep-interview-sample.md", content: "spec" },
+			args: { path: ".skc/specs/sonar-sample.md", content: "spec" },
 		});
 		expect(blockedSpec.blocked).toBe(true);
 		expect(blockedSpec.reason).toBe("skc-target");
@@ -926,7 +946,7 @@ describe("SKC native skill-state hooks", () => {
 			cwd: root,
 			sessionId: "session-rich",
 			tool: { name: "bash" } as never,
-			args: { command: "cat sample.md > .skc/specs/deep-interview-sample.md" },
+			args: { command: "cat sample.md > .skc/specs/sonar-sample.md" },
 		});
 		expect(allowedSkcBash.blocked).toBe(false);
 
@@ -934,7 +954,7 @@ describe("SKC native skill-state hooks", () => {
 			cwd: root,
 			sessionId: "session-rich",
 			tool: { name: "write" } as never,
-			args: { path: ".skc/state/sessions/session-rich/deep-interview-state.json", content: "{}" },
+			args: { path: ".skc/state/sessions/session-rich/sonar-state.json", content: "{}" },
 		});
 		expect(blocked.blocked).toBe(true);
 		expect(blocked.reason).toBe("workflow-state-target");
@@ -945,16 +965,16 @@ describe("SKC native skill-state hooks", () => {
 		const blocked = await getWorkflowMutationDecision({
 			cwd: root,
 			tool: { name: "write" } as never,
-			args: { path: ".skc/state/ralplan-state.json", content: "{}" },
+			args: { path: ".skc/state/blueprint-state.json", content: "{}" },
 		});
 		expect(blocked.blocked).toBe(true);
 		expect(blocked.reason).toBe("workflow-state-target");
-		expect(blocked.message).toContain("skc state ralplan");
+		expect(blocked.message).toContain("skc state blueprint");
 
 		const allowedSpec = await getWorkflowMutationDecision({
 			cwd: root,
 			tool: { name: "write" } as never,
-			args: { path: ".skc/specs/deep-interview-sample.md", content: "spec" },
+			args: { path: ".skc/specs/sonar-sample.md", content: "spec" },
 		});
 		expect(allowedSpec.blocked).toBe(true);
 
@@ -971,7 +991,7 @@ describe("SKC native skill-state hooks", () => {
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$team coordinate this",
+				userPrompt: "$octo coordinate this",
 				cwd: root,
 				sessionId: "../../../escape",
 				threadId: "thread-safe",
@@ -980,7 +1000,7 @@ describe("SKC native skill-state hooks", () => {
 		);
 
 		const state = await readVisibleSkillActiveState(root, "../../../escape");
-		expect(state?.initialized_state_path).toBe(modeStatePath(root, "../../../escape", "team"));
+		expect(state?.initialized_state_path).toBe(modeStatePath(root, "../../../escape", "octo"));
 		expect(await fs.stat(activeSnapshotPath(root, "../../../escape"))).toBeDefined();
 		await expect(fs.stat(path.join(root, ".skc", "escape"))).rejects.toThrow();
 	});
@@ -991,7 +1011,7 @@ describe("SKC native skill-state hooks", () => {
 		const result = await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ralplan plan this",
+				userPrompt: "$blueprint plan this",
 				cwd: root,
 				sessionId: "session-config",
 			},
@@ -1003,7 +1023,7 @@ describe("SKC native skill-state hooks", () => {
 						enablePiUser: true,
 						enablePiProject: false,
 						customDirectories: [rawCustomDirectory],
-						includeSkills: ["ralplan", "team"],
+						includeSkills: ["blueprint", "octo"],
 						ignoredSkills: ["legacy-*"],
 					},
 					disabledExtensions: ["skill:legacy", "agent:executor"],
@@ -1025,7 +1045,7 @@ describe("SKC native skill-state hooks", () => {
 		expect(context).not.toContain("~/.skc");
 		expect(context).not.toContain(".skc/settings.json");
 		expect(context).not.toContain("SKILL.md");
-		expect(context).not.toContain("ralplan, team]");
+		expect(context).not.toContain("Blueprint, octo]");
 		expect(context).not.toContain("legacy-*");
 		expect(context).not.toContain("custom-skills");
 		expect(context).not.toContain("agent:executor");
@@ -1037,7 +1057,7 @@ describe("SKC native skill-state hooks", () => {
 		const result = await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$team coordinate this",
+				userPrompt: "$octo coordinate this",
 				cwd: root,
 				sessionId: "session-malicious-config",
 			},
@@ -1077,7 +1097,7 @@ describe("SKC native skill-state hooks", () => {
 			const result = await dispatchSkcNativeSkillHook(
 				{
 					hookEventName: "UserPromptSubmit",
-					userPrompt: "$team coordinate this",
+					userPrompt: "$octo coordinate this",
 					cwd: root,
 					sessionId: "session-malicious-recovery",
 				},
@@ -1116,7 +1136,7 @@ describe("SKC native skill-state hooks", () => {
 		const result = await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId: "session-default-config",
 			},
@@ -1169,7 +1189,7 @@ disabledExtensions:
 		const result = await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$team coordinate this",
+				userPrompt: "$octo coordinate this",
 				cwd: root,
 				sessionId: "session-merged-config",
 			},
@@ -1196,7 +1216,7 @@ disabledExtensions:
 		const result = await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId: "session-unavailable",
 			},
@@ -1211,7 +1231,7 @@ disabledExtensions:
 		expect(context).toContain("Sanitized effective skill config unavailable");
 		expect(context).toContain("test settings failure");
 		const state = await readVisibleSkillActiveState(root, "session-unavailable");
-		expect(state).toMatchObject({ active: true, skill: "deep-interview" });
+		expect(state).toMatchObject({ active: true, skill: "sonar" });
 	});
 
 	it("Stop blocks while matching skill state is active and allows terminal mode state", async () => {
@@ -1219,7 +1239,7 @@ disabledExtensions:
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ralplan plan this",
+				userPrompt: "$blueprint plan this",
 				cwd: root,
 				sessionId: "session-2",
 				threadId: "thread-2",
@@ -1233,10 +1253,10 @@ disabledExtensions:
 			sessionId: "session-2",
 			threadId: "thread-2",
 		});
-		expect(blocked.outputJson).toMatchObject({ decision: "block", stopReason: "skc_skill_ralplan_planner" });
+		expect(blocked.outputJson).toMatchObject({ decision: "block", stopReason: "skc_skill_blueprint_planner" });
 
 		await Bun.write(
-			modeStatePath(root, "session-2", "ralplan"),
+			modeStatePath(root, "session-2", "blueprint"),
 			JSON.stringify({ active: false, current_phase: "complete", session_id: "session-2" }),
 		);
 		const allowed = await dispatchSkcNativeSkillHook({
@@ -1253,7 +1273,7 @@ disabledExtensions:
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ralplan plan this",
+				userPrompt: "$blueprint plan this",
 				cwd: root,
 				sessionId: "session-missing",
 				threadId: "thread-missing",
@@ -1264,7 +1284,7 @@ disabledExtensions:
 		// Remove the mode-state file while skill-active-state.json still lists the
 		// handoff skill active. The Stop hook must not treat the missing file as
 		// terminal — handoff skills must always offer a next step.
-		await fs.rm(modeStatePath(root, "session-missing", "ralplan"), {
+		await fs.rm(modeStatePath(root, "session-missing", "blueprint"), {
 			force: true,
 		});
 
@@ -1282,7 +1302,7 @@ disabledExtensions:
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId: "session-handoff",
 				threadId: "thread-handoff",
@@ -1290,10 +1310,10 @@ disabledExtensions:
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
 
-		// A handoff-phase deep-interview that is still active must keep blocking so
+		// A handoff-phase sonar that is still active must keep blocking so
 		// the agent presents the next handoff step via the ask tool.
 		await Bun.write(
-			modeStatePath(root, "session-handoff", "deep-interview"),
+			modeStatePath(root, "session-handoff", "sonar"),
 			JSON.stringify({ active: true, current_phase: "handoff", session_id: "session-handoff" }),
 		);
 		const blocked = await dispatchSkcNativeSkillHook({
@@ -1307,7 +1327,7 @@ disabledExtensions:
 
 		// Once demoted to active:false (the handoff/clear outcome), stop is allowed.
 		await Bun.write(
-			modeStatePath(root, "session-handoff", "deep-interview"),
+			modeStatePath(root, "session-handoff", "sonar"),
 			JSON.stringify({ active: false, current_phase: "handoff", session_id: "session-handoff" }),
 		);
 		const allowed = await dispatchSkcNativeSkillHook({
@@ -1319,12 +1339,12 @@ disabledExtensions:
 		expect(allowed.outputJson).toBeNull();
 	});
 
-	it("Stop forces deep-interview crystallization when an ordinary stop would terminalize without a spec", async () => {
+	it("Stop forces sonar crystallization when an ordinary stop would terminalize without a spec", async () => {
 		const root = await cwd();
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId: "session-di-uncrystallized",
 				threadId: "thread-di-uncrystallized",
@@ -1337,7 +1357,7 @@ disabledExtensions:
 		// and force the crystallize/handoff path instead of letting the distilled
 		// interview state vanish as a generic stopped task (#674).
 		await Bun.write(
-			modeStatePath(root, "session-di-uncrystallized", "deep-interview"),
+			modeStatePath(root, "session-di-uncrystallized", "sonar"),
 			JSON.stringify({ active: true, current_phase: "complete", session_id: "session-di-uncrystallized" }),
 		);
 
@@ -1350,18 +1370,18 @@ disabledExtensions:
 
 		expect(blocked.outputJson).toMatchObject({
 			decision: "block",
-			stopReason: "skc_skill_deep_interview_uncrystallized",
+			stopReason: "skc_skill_sonar_uncrystallized",
 		});
 		expect(String(blocked.outputJson?.reason ?? "")).toContain("crystalliz");
-		expect(String(blocked.outputJson?.reason ?? "")).toContain("skc deep-interview --write");
+		expect(String(blocked.outputJson?.reason ?? "")).toContain("skc sonar --write");
 	});
 
-	it("Stop releases a deep-interview that reached a terminal phase with a crystallized spec", async () => {
+	it("Stop releases a sonar that reached a terminal phase with a crystallized spec", async () => {
 		const root = await cwd();
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId: "session-di-crystallized",
 				threadId: "thread-di-crystallized",
@@ -1371,10 +1391,10 @@ disabledExtensions:
 
 		// A persisted final spec is the crystallization evidence; once it exists
 		// on disk the run may terminalize through the ordinary stop path.
-		const specPath = path.join(sessionSpecsDir(root, "session-di-crystallized"), "deep-interview-sample.md");
-		await Bun.write(specPath, "# Final deep-interview spec\n");
+		const specPath = path.join(sessionSpecsDir(root, "session-di-crystallized"), "sonar-sample.md");
+		await Bun.write(specPath, "# Final sonar spec\n");
 		await Bun.write(
-			modeStatePath(root, "session-di-crystallized", "deep-interview"),
+			modeStatePath(root, "session-di-crystallized", "sonar"),
 			JSON.stringify({
 				active: true,
 				current_phase: "complete",
@@ -1392,12 +1412,12 @@ disabledExtensions:
 		expect(allowed.outputJson).toBeNull();
 	});
 
-	it("Stop keeps blocking deep-interview when its mode-state names a spec that no longer exists", async () => {
+	it("Stop keeps blocking sonar when its mode-state names a spec that no longer exists", async () => {
 		const root = await cwd();
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId: "session-di-stale-spec",
 				threadId: "thread-di-stale-spec",
@@ -1408,12 +1428,12 @@ disabledExtensions:
 		// A spec_path that does not resolve to a real file is not crystallization;
 		// the guard must still force a real crystallize/handoff before stopping.
 		await Bun.write(
-			modeStatePath(root, "session-di-stale-spec", "deep-interview"),
+			modeStatePath(root, "session-di-stale-spec", "sonar"),
 			JSON.stringify({
 				active: true,
 				current_phase: "completed",
 				session_id: "session-di-stale-spec",
-				spec_path: path.join(sessionSpecsDir(root, "session-di-stale-spec"), "deep-interview-missing.md"),
+				spec_path: path.join(sessionSpecsDir(root, "session-di-stale-spec"), "sonar-missing.md"),
 			}),
 		);
 
@@ -1425,16 +1445,16 @@ disabledExtensions:
 		});
 		expect(blocked.outputJson).toMatchObject({
 			decision: "block",
-			stopReason: "skc_skill_deep_interview_uncrystallized",
+			stopReason: "skc_skill_sonar_uncrystallized",
 		});
 	});
 
-	it("Stop preserves explicit deep-interview abort/cancel without forcing crystallization", async () => {
+	it("Stop preserves explicit sonar abort/cancel without forcing crystallization", async () => {
 		const root = await cwd();
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$deep-interview clarify this",
+				userPrompt: "$sonar clarify this",
 				cwd: root,
 				sessionId: "session-di-cancelled",
 				threadId: "thread-di-cancelled",
@@ -1445,7 +1465,7 @@ disabledExtensions:
 		// An explicit abort/cancel is a legitimate terminal even without a spec:
 		// the crystallization guard must not override deliberate cancellation.
 		await Bun.write(
-			modeStatePath(root, "session-di-cancelled", "deep-interview"),
+			modeStatePath(root, "session-di-cancelled", "sonar"),
 			JSON.stringify({ active: true, current_phase: "cancelled", session_id: "session-di-cancelled" }),
 		);
 
@@ -1458,12 +1478,12 @@ disabledExtensions:
 		expect(allowed.outputJson).toBeNull();
 	});
 
-	it("UserPromptSubmit reminds active Ultragoal sessions to use ultragoal steer", async () => {
+	it("UserPromptSubmit reminds active Voyage sessions to use voyage steer", async () => {
 		const root = await cwd();
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "session-ultra",
 				threadId: "thread-ultra",
@@ -1484,25 +1504,25 @@ disabledExtensions:
 			(result.outputJson?.hookSpecificOutput as { additionalContext?: unknown } | undefined)?.additionalContext ??
 				"",
 		);
-		expect(context).toContain("Ultragoal is active");
-		expect(context).toContain("skc ultragoal steer");
+		expect(context).toContain("Voyage is active");
+		expect(context).toContain("skc voyage steer");
 		expect(context).toContain("add or steer subgoals");
 	});
 
-	it("UserPromptSubmit blocks active Ultragoal completion bypass prompts without a receipt", async () => {
+	it("UserPromptSubmit blocks active Voyage completion bypass prompts without a receipt", async () => {
 		const root = await cwd();
-		const plan = await createUltragoalPlan({ cwd: root, brief: "Ship verified ultragoal" });
+		const plan = await createVoyagePlan({ cwd: root, brief: "Ship verified voyage" });
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "test-session",
 				threadId: "thread-ultra-block",
 			},
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
-		const statePath = modeStatePath(root, "test-session", "ultragoal");
+		const statePath = modeStatePath(root, "test-session", "voyage");
 		const state = await Bun.file(statePath).json();
 		await Bun.write(statePath, JSON.stringify({ ...state, objective: plan.goals[0]?.objective }, null, 2));
 
@@ -1516,12 +1536,12 @@ disabledExtensions:
 		});
 
 		expect(result.outputJson).toMatchObject({ decision: "block" });
-		expect(String(result.outputJson?.reason ?? "")).toContain("BLOCK_ULTRAGOAL_COMPLETION");
+		expect(String(result.outputJson?.reason ?? "")).toContain("BLOCK_VOYAGE_COMPLETION");
 	});
 
 	it("UserPromptSubmit blocks completion from durable state (no transcript recovery)", async () => {
 		const root = await cwd();
-		const plan = await createUltragoalPlan({ cwd: root, brief: "Ship verified ultragoal" });
+		const plan = await createVoyagePlan({ cwd: root, brief: "Ship verified voyage" });
 		const sessionFile = path.join(root, "session.jsonl");
 		await Bun.write(
 			sessionFile,
@@ -1530,7 +1550,7 @@ disabledExtensions:
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "test-session",
 			},
@@ -1546,38 +1566,38 @@ disabledExtensions:
 		});
 
 		expect(result.outputJson).toMatchObject({ decision: "block" });
-		expect(String(result.outputJson?.reason ?? "")).toContain("BLOCK_ULTRAGOAL_COMPLETION");
+		expect(String(result.outputJson?.reason ?? "")).toContain("BLOCK_VOYAGE_COMPLETION");
 	});
 
-	it("Stop blocks verified Ultragoal stories while later required goals remain", async () => {
+	it("Stop blocks verified Voyage stories while later required goals remain", async () => {
 		const root = await cwd();
-		const plan = await createUltragoalPlan({ cwd: root, brief: "Ship verified ultragoal" });
-		await addUltragoalSubgoal({
+		const plan = await createVoyagePlan({ cwd: root, brief: "Ship verified voyage" });
+		await addVoyageSubgoal({
 			cwd: root,
 			title: "Second stage",
 			objective: "Complete the second stage.",
 			evidence: "The test needs a second required goal.",
 			rationale: "Regression coverage for multi-stage continuation.",
 		});
-		await startNextUltragoalGoal({ cwd: root });
-		await checkpointUltragoalGoal({
+		await startNextVoyageGoal({ cwd: root });
+		await checkpointVoyageGoal({
 			cwd: root,
 			goalId: "G001",
 			status: "complete",
 			evidence: "first stage verified",
-			qualityGateJson: ultragoalQualityGate(),
+			qualityGateJson: voyageQualityGate(),
 		});
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "test-session",
 				threadId: "thread-ultra-stop-pending",
 			},
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
-		const statePath = modeStatePath(root, "test-session", "ultragoal");
+		const statePath = modeStatePath(root, "test-session", "voyage");
 		const state = await Bun.file(statePath).json();
 		await Bun.write(statePath, JSON.stringify({ ...state, objective: plan.goals[0]?.objective }, null, 2));
 
@@ -1589,20 +1609,20 @@ disabledExtensions:
 		});
 
 		expect(blocked.outputJson).toMatchObject({ decision: "block" });
-		expect(String(blocked.outputJson?.reason ?? "")).toContain("Ultragoal has incomplete required goals: G002");
+		expect(String(blocked.outputJson?.reason ?? "")).toContain("Voyage has incomplete required goals: G002");
 		expect(String(blocked.outputJson?.reason ?? "")).toContain(
-			"skc ultragoal checkpoint --status complete --quality-gate-json <file>",
+			"skc voyage checkpoint --status complete --quality-gate-json <file>",
 		);
 	});
 
-	it("Stop blocks when stale Ultragoal mode-state would release but the plan still has pending goals", async () => {
+	it("Stop blocks when stale Voyage mode-state would release but the plan still has pending goals", async () => {
 		const root = await cwd();
 		// Durable plan with an incomplete required goal (G001 pending).
-		await createUltragoalPlan({ cwd: root, brief: "Ship verified ultragoal" });
+		await createVoyagePlan({ cwd: root, brief: "Ship verified voyage" });
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "test-session",
 				threadId: "thread-ultra-stale-release",
@@ -1611,12 +1631,12 @@ disabledExtensions:
 		);
 
 		// Simulate the #644-style divergence: skill-active-state still lists
-		// ultragoal active, but the mode-state file is stale (active:false +
+		// voyage active, but the mode-state file is stale (active:false +
 		// terminal phase). `modeStateReleasesStop` trusts this file alone, so the
 		// cross-file coherence guard must keep blocking while the plan has
 		// incomplete goals.
 		await Bun.write(
-			modeStatePath(root, "test-session", "ultragoal"),
+			modeStatePath(root, "test-session", "voyage"),
 			JSON.stringify({ active: false, current_phase: "complete", session_id: "test-session" }),
 		);
 
@@ -1629,19 +1649,19 @@ disabledExtensions:
 
 		expect(blocked.outputJson).toMatchObject({
 			decision: "block",
-			stopReason: "skc_skill_ultragoal_stale_mode_state",
+			stopReason: "skc_skill_voyage_stale_mode_state",
 		});
 		expect(String(blocked.outputJson?.reason ?? "")).toContain("G001");
 		expect(String(blocked.outputJson?.reason ?? "")).toContain("complete-goals");
 	});
 
-	it("Stop blocks when an Ultragoal mode-state sits in a releasing phase but the plan still has pending goals", async () => {
+	it("Stop blocks when a Voyage mode-state sits in a releasing phase but the plan still has pending goals", async () => {
 		const root = await cwd();
-		await createUltragoalPlan({ cwd: root, brief: "Ship verified ultragoal" });
+		await createVoyagePlan({ cwd: root, brief: "Ship verified voyage" });
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "test-session",
 				threadId: "thread-ultra-releasing-phase",
@@ -1652,7 +1672,7 @@ disabledExtensions:
 		// active:true but a terminal phase still releases via STOP_RELEASING_PHASES;
 		// the coherence guard must override that release while goals remain.
 		await Bun.write(
-			modeStatePath(root, "test-session", "ultragoal"),
+			modeStatePath(root, "test-session", "voyage"),
 			JSON.stringify({ active: true, current_phase: "completed", session_id: "test-session" }),
 		);
 
@@ -1665,19 +1685,19 @@ disabledExtensions:
 
 		expect(blocked.outputJson).toMatchObject({
 			decision: "block",
-			stopReason: "skc_skill_ultragoal_stale_mode_state",
+			stopReason: "skc_skill_voyage_stale_mode_state",
 		});
 		expect(String(blocked.outputJson?.reason ?? "")).toContain("G001");
 	});
 
-	it("Stop releases a stale Ultragoal mode-state when no durable plan contradicts it", async () => {
+	it("Stop releases a stale Voyage mode-state when no durable plan contradicts it", async () => {
 		const root = await cwd();
-		// No durable ultragoal plan exists, so there is no authoritative source to
+		// No durable voyage plan exists, so there is no authoritative source to
 		// contradict the mode-state — the guard must not over-block.
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "session-ultra-no-plan",
 				threadId: "thread-ultra-no-plan",
@@ -1685,7 +1705,7 @@ disabledExtensions:
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
 		await Bun.write(
-			modeStatePath(root, "session-ultra-no-plan", "ultragoal"),
+			modeStatePath(root, "session-ultra-no-plan", "voyage"),
 			JSON.stringify({ active: false, current_phase: "complete", session_id: "session-ultra-no-plan" }),
 		);
 
@@ -1699,35 +1719,35 @@ disabledExtensions:
 		expect(allowed.outputJson).toBeNull();
 	});
 
-	it("UserPromptSubmit blocks Ultragoal completion when later required goals remain", async () => {
+	it("UserPromptSubmit blocks Voyage completion when later required goals remain", async () => {
 		const root = await cwd();
-		const plan = await createUltragoalPlan({ cwd: root, brief: "Ship verified ultragoal" });
-		await addUltragoalSubgoal({
+		const plan = await createVoyagePlan({ cwd: root, brief: "Ship verified voyage" });
+		await addVoyageSubgoal({
 			cwd: root,
 			title: "Second stage",
 			objective: "Complete the second stage.",
 			evidence: "The test needs a second required goal.",
 			rationale: "Regression coverage for multi-stage completion bypass.",
 		});
-		await startNextUltragoalGoal({ cwd: root });
-		await checkpointUltragoalGoal({
+		await startNextVoyageGoal({ cwd: root });
+		await checkpointVoyageGoal({
 			cwd: root,
 			goalId: "G001",
 			status: "complete",
 			evidence: "first stage verified",
-			qualityGateJson: ultragoalQualityGate(),
+			qualityGateJson: voyageQualityGate(),
 		});
 		await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "test-session",
 				threadId: "thread-ultra-bypass-pending",
 			},
 			{ effectiveSkillConfig: testEffectiveSkillConfig },
 		);
-		const statePath = modeStatePath(root, "test-session", "ultragoal");
+		const statePath = modeStatePath(root, "test-session", "voyage");
 		const state = await Bun.file(statePath).json();
 		await Bun.write(statePath, JSON.stringify({ ...state, objective: plan.goals[0]?.objective }, null, 2));
 
@@ -1740,17 +1760,17 @@ disabledExtensions:
 		});
 
 		expect(result.outputJson).toMatchObject({ decision: "block" });
-		expect(String(result.outputJson?.reason ?? "")).toContain("Ultragoal has incomplete required goals: G002");
+		expect(String(result.outputJson?.reason ?? "")).toContain("Voyage has incomplete required goals: G002");
 		expect(String(result.outputJson?.reason ?? "")).toContain(
-			"skc ultragoal checkpoint --status complete --quality-gate-json <file>",
+			"skc voyage checkpoint --status complete --quality-gate-json <file>",
 		);
 	});
-	it("UserPromptSubmit includes steer guidance when activating Ultragoal", async () => {
+	it("UserPromptSubmit includes steer guidance when activating Voyage", async () => {
 		const root = await cwd();
 		const result = await dispatchSkcNativeSkillHook(
 			{
 				hookEventName: "UserPromptSubmit",
-				userPrompt: "$ultragoal plan this",
+				userPrompt: "$voyage plan this",
 				cwd: root,
 				sessionId: "session-ultra-start",
 				threadId: "thread-ultra-start",
@@ -1761,8 +1781,8 @@ disabledExtensions:
 			(result.outputJson?.hookSpecificOutput as { additionalContext?: unknown } | undefined)?.additionalContext ??
 				"",
 		);
-		expect(context).toContain("Ultragoal is active");
-		expect(context).toContain("skc ultragoal steer");
+		expect(context).toContain("Voyage is active");
+		expect(context).toContain("skc voyage steer");
 	});
 
 	it("merges managed Codex UserPromptSubmit/Stop hooks without dropping user hooks", () => {
@@ -1807,13 +1827,13 @@ disabledExtensions:
 
 		const seeded = await ensureWorkflowSkillActivationState({
 			cwd: root,
-			skill: "deep-interview",
+			skill: "sonar",
 			sessionId: "session-seed",
 		});
-		expect(seeded).toMatchObject({ active: true, skill: "deep-interview" });
+		expect(seeded).toMatchObject({ active: true, skill: "sonar" });
 
 		const state = await readVisibleSkillActiveState(root, "session-seed");
-		expect(state).toMatchObject({ active: true, skill: "deep-interview" });
+		expect(state).toMatchObject({ active: true, skill: "sonar" });
 
 		const after = await getWorkflowMutationDecision({
 			cwd: root,
@@ -1833,32 +1853,32 @@ disabledExtensions:
 			JSON.stringify({
 				version: 1,
 				active: true,
-				skill: "ralplan",
+				skill: "blueprint",
 				active_skills: [
 					{
-						skill: "ralplan",
+						skill: "blueprint",
 						active: true,
 						phase: "planner",
 						session_id: "session-keep",
-						handoff_from: "deep-interview",
+						handoff_from: "sonar",
 					},
 				],
 			}),
 		);
 		await fs.writeFile(
-			path.join(stateDir, "ralplan-state.json"),
+			path.join(stateDir, "blueprint-state.json"),
 			JSON.stringify({ active: true, current_phase: "planner", session_id: "session-keep" }),
 		);
 
 		const result = await ensureWorkflowSkillActivationState({
 			cwd: root,
-			skill: "ralplan",
+			skill: "blueprint",
 			sessionId: "session-keep",
 		});
 
 		// Already active → no reseed; lineage entry untouched.
-		const entry = result?.active_skills?.find(e => e.skill === "ralplan");
-		expect(entry?.handoff_from).toBe("deep-interview");
+		const entry = result?.active_skills?.find(e => e.skill === "blueprint");
+		expect(entry?.handoff_from).toBe("sonar");
 	});
 
 	it("ensureWorkflowSkillActivationState ignores non-workflow skills", async () => {
@@ -1875,10 +1895,10 @@ disabledExtensions:
 	it("reconcile forced source write ignores stale source revision while derived HUD cache uses source stale-skip", async () => {
 		const root = await cwd();
 		const sessionId = "test-session";
-		const statePath = modeStatePath(root, sessionId, "ultragoal");
+		const statePath = modeStatePath(root, sessionId, "voyage");
 		const activePath = activeSnapshotPath(root, sessionId);
 		const sourceRevisionOne = {
-			skill: "ultragoal",
+			skill: "voyage",
 			current_phase: "goal-planning",
 			active: true,
 			version: WORKFLOW_STATE_VERSION,
@@ -1889,7 +1909,7 @@ disabledExtensions:
 			policy: "source",
 			receipt: {
 				cwd: root,
-				skill: "ultragoal",
+				skill: "voyage",
 				owner: "skc-runtime",
 				command: "test",
 				sessionId,
@@ -1901,11 +1921,11 @@ disabledExtensions:
 			{
 				version: 1,
 				active: true,
-				skill: "ultragoal",
+				skill: "voyage",
 				phase: "goal-planning",
 				active_skills: [
 					{
-						skill: "ultragoal",
+						skill: "voyage",
 						phase: "goal-planning",
 						active: true,
 						session_id: sessionId,
@@ -1924,7 +1944,7 @@ disabledExtensions:
 				expectedRevision: 1,
 				receipt: {
 					cwd: root,
-					skill: "ultragoal",
+					skill: "voyage",
 					owner: "skc-runtime",
 					command: "test",
 					sessionId,
@@ -1936,7 +1956,7 @@ disabledExtensions:
 		await expect(
 			reconcileWorkflowSkillState({
 				cwd: root,
-				mode: "ultragoal",
+				mode: "voyage",
 				sessionId,
 				active: true,
 				phase: "pending",
@@ -1949,7 +1969,7 @@ disabledExtensions:
 			current_phase: "pending",
 			state_revision: 3,
 		});
-		const activeEntryPath = path.join(path.dirname(activePath), "active", "ultragoal.json");
+		const activeEntryPath = path.join(path.dirname(activePath), "active", "voyage.json");
 		await writeGuardedJsonAtomic(
 			activeEntryPath,
 			{
@@ -1970,11 +1990,11 @@ disabledExtensions:
 	it("reconcile writes a final workflow envelope with a matching checksum", async () => {
 		const root = await cwd();
 		const sessionId = "reconcile-checksum";
-		const statePath = modeStatePath(root, sessionId, "ultragoal");
+		const statePath = modeStatePath(root, sessionId, "voyage");
 
 		await reconcileWorkflowSkillState({
 			cwd: root,
-			mode: "ultragoal",
+			mode: "voyage",
 			sessionId,
 			active: true,
 			phase: "goal-planning",

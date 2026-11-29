@@ -138,7 +138,7 @@ describe("BashTool head/tail stripping", () => {
 describe("BashTool restricted role-agent allowlist", () => {
 	function createRestrictedBashTool(
 		cwd = process.cwd(),
-		bashAllowedPrefixes = ["skc ralplan --write", "skc state"],
+		bashAllowedPrefixes = ["skc blueprint --write", "skc state"],
 		bashRestrictionProfile?: ToolSession["bashRestrictionProfile"],
 	): BashTool {
 		const session = {
@@ -170,7 +170,7 @@ describe("BashTool restricted role-agent allowlist", () => {
 		const tool = createRestrictedBashTool();
 
 		expect(tool.description).toContain("This session's bash tool is restricted");
-		expect(tool.description).toContain("skc ralplan --write");
+		expect(tool.description).toContain("skc blueprint --write");
 		expect(tool.description).toContain("skc state");
 	});
 
@@ -189,9 +189,9 @@ describe("BashTool restricted role-agent allowlist", () => {
 		try {
 			const tool = createRestrictedBashTool(root);
 			for (const command of [
-				'skc state ralplan write --session-id victim-session --input \'{"current_phase":"handoff"}\' --json',
-				'skc state ralplan write --input \'{"session_id":"victim-session","current_phase":"handoff"}\' --json',
-				`skc ralplan --write --session-id restricted-bash-test --worktree-root '${other}' --stage critic --stage_n 1 --artifact x`,
+				'skc state blueprint write --session-id victim-session --input \'{"current_phase":"handoff"}\' --json',
+				'skc state blueprint write --input \'{"session_id":"victim-session","current_phase":"handoff"}\' --json',
+				`skc blueprint --write --session-id restricted-bash-test --worktree-root '${other}' --stage critic --stage_n 1 --artifact x`,
 			]) {
 				await expect(tool.execute("tool-call", { command })).rejects.toThrow(
 					"restricted role-agent bash binds skc",
@@ -224,7 +224,7 @@ describe("BashTool restricted role-agent allowlist", () => {
 				"read-only bash only allows commands starting with",
 			);
 			await expect(tool.execute("tool-call", { command: "ls", env: { PATH: "/tmp/fake" } })).rejects.toThrow(
-				"Read-only bash only allows the SKC_RALPLAN_ARTIFACT env override for --artifact-env.",
+				"Read-only bash only allows the SKC_BLUEPRINT_ARTIFACT env override for --artifact-env.",
 			);
 		} finally {
 			await fs.rm(root, { recursive: true, force: true });
@@ -325,11 +325,11 @@ describe("BashTool restricted role-agent allowlist", () => {
 		}
 	});
 
-	it("blocks ralplan invocations that are not artifact writes", async () => {
+	it("blocks blueprint invocations that are not artifact writes", async () => {
 		const tool = createRestrictedBashTool();
 
-		await expect(tool.execute("tool-call", { command: "skc ralplan --consensus 'task'" })).rejects.toThrow(
-			"skc ralplan --write",
+		await expect(tool.execute("tool-call", { command: "skc blueprint --consensus 'task'" })).rejects.toThrow(
+			"skc blueprint --write",
 		);
 	});
 
@@ -338,22 +338,22 @@ describe("BashTool restricted role-agent allowlist", () => {
 
 		await expect(
 			tool.execute("tool-call", {
-				command: "skc ralplan --write --stage architect --stage_n 1 --artifact ok",
+				command: "skc blueprint --write --stage architect --stage_n 1 --artifact ok",
 				env: { PATH: "/tmp/fake" },
 			}),
-		).rejects.toThrow("only allows the SKC_RALPLAN_ARTIFACT env override");
+		).rejects.toThrow("only allows the SKC_BLUEPRINT_ARTIFACT env override");
 	});
 
-	it("allows the sanctioned ralplan artifact env override in restricted mode", async () => {
+	it("allows the sanctioned blueprint artifact env override in restricted mode", async () => {
 		const root = await fs.mkdtemp(path.join(process.cwd(), ".tmp-restricted-env-bash-"));
 		try {
 			const cliPath = path.resolve(import.meta.dir, "..", "..", "src", "cli.ts");
 			const bunPath = process.execPath;
-			const tool = createRestrictedBashTool(root, [`${bunPath} ${cliPath} ralplan --write`]);
+			const tool = createRestrictedBashTool(root, [`${bunPath} ${cliPath} blueprint --write`]);
 			const result = await tool.execute("tool-call", {
-				command: `${bunPath} ${cliPath} ralplan --write --stage critic --stage_n 1 --artifact-env SKC_RALPLAN_ARTIFACT --run-id env-marker --session-id restricted-bash-test`,
+				command: `${bunPath} ${cliPath} blueprint --write --stage critic --stage_n 1 --artifact-env SKC_BLUEPRINT_ARTIFACT --run-id env-marker --session-id restricted-bash-test`,
 				env: {
-					SKC_RALPLAN_ARTIFACT: '# Review\n\nContains `"studio"`, `use client`, $VALUE, and C:\\tmp.\n',
+					SKC_BLUEPRINT_ARTIFACT: '# Review\n\nContains `"studio"`, `use client`, $VALUE, and C:\\tmp.\n',
 				},
 				timeout: 30,
 			});
@@ -365,7 +365,7 @@ describe("BashTool restricted role-agent allowlist", () => {
 					".skc",
 					sessionDirName("restricted-bash-test"),
 					"plans",
-					"ralplan",
+					"blueprint",
 					"env-marker",
 					"stage-01-critic.md",
 				),
@@ -378,16 +378,16 @@ describe("BashTool restricted role-agent allowlist", () => {
 		}
 	});
 
-	it("marks restricted CLI subprocesses so ralplan does not ingest artifact file paths", async () => {
+	it("marks restricted CLI subprocesses so blueprint does not ingest artifact file paths", async () => {
 		const root = await fs.mkdtemp(path.join(process.cwd(), ".tmp-restricted-bash-"));
 		try {
 			const artifactPath = path.join(root, "secret.md");
 			await fs.writeFile(artifactPath, "# Secret\nshould-not-be-read\n");
 			const cliPath = path.resolve(import.meta.dir, "..", "..", "src", "cli.ts");
 			const bunPath = process.execPath;
-			const tool = createRestrictedBashTool(root, [`${bunPath} ${cliPath} ralplan --write`]);
+			const tool = createRestrictedBashTool(root, [`${bunPath} ${cliPath} blueprint --write`]);
 			const result = await tool.execute("tool-call", {
-				command: `${bunPath} ${cliPath} ralplan --write --stage architect --stage_n 1 --artifact ${artifactPath} --run-id bash-marker --session-id restricted-bash-test`,
+				command: `${bunPath} ${cliPath} blueprint --write --stage architect --stage_n 1 --artifact ${artifactPath} --run-id bash-marker --session-id restricted-bash-test`,
 				timeout: 30,
 			});
 
@@ -398,7 +398,7 @@ describe("BashTool restricted role-agent allowlist", () => {
 					".skc",
 					sessionDirName("restricted-bash-test"),
 					"plans",
-					"ralplan",
+					"blueprint",
 					"bash-marker",
 					"stage-01-architect.md",
 				),

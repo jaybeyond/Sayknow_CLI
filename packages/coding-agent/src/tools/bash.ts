@@ -31,7 +31,7 @@ import {
 	MANAGED_OWNER_STATE_DIR_ENV,
 } from "../skc-runtime/managed-owner-supervisor";
 import {
-	SKC_RALPLAN_ARTIFACT_ENV,
+	SKC_BLUEPRINT_ARTIFACT_ENV,
 	SKC_RESTRICTED_ROLE_AGENT_BASH_ENV,
 } from "../skc-runtime/restricted-role-agent-bash";
 import {
@@ -647,23 +647,23 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 
 		const rawCommand = input.command;
 		const allowedPrefixes = this.session.bashAllowedPrefixes;
-		const isRestrictedRalplanArtifactEnv =
+		const isRestrictedBlueprintArtifactEnv =
 			allowedPrefixes &&
 			allowedPrefixes.length > 0 &&
 			this.session.bashRestrictionProfile !== "read-only" &&
 			env &&
 			Object.keys(env).length === 1 &&
-			Object.hasOwn(env, SKC_RALPLAN_ARTIFACT_ENV) &&
-			rawCommand.includes(`--artifact-env ${SKC_RALPLAN_ARTIFACT_ENV}`);
+			Object.hasOwn(env, SKC_BLUEPRINT_ARTIFACT_ENV) &&
+			rawCommand.includes(`--artifact-env ${SKC_BLUEPRINT_ARTIFACT_ENV}`);
 		if (
 			(this.session.bashRestrictionProfile === "read-only" || (allowedPrefixes && allowedPrefixes.length > 0)) &&
 			env &&
 			Object.keys(env).length > 0 &&
-			!isRestrictedRalplanArtifactEnv
+			!isRestrictedBlueprintArtifactEnv
 		) {
 			const mode = this.session.bashRestrictionProfile === "read-only" ? "Read-only" : "Restricted role-agent";
 			throw new ToolError(
-				`${mode} bash only allows the ${SKC_RALPLAN_ARTIFACT_ENV} env override for --artifact-env.`,
+				`${mode} bash only allows the ${SKC_BLUEPRINT_ARTIFACT_ENV} env override for --artifact-env.`,
 			);
 		}
 		if (allowedPrefixes && allowedPrefixes.length > 0) {
@@ -738,7 +738,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 					await Promise.all(
 						Object.entries(env).map(async ([key, value]) => [
 							key,
-							key === SKC_RALPLAN_ARTIFACT_ENV
+							key === SKC_BLUEPRINT_ARTIFACT_ENV
 								? value
 								: await expandInternalUrls(value, {
 										...internalUrlOptions,

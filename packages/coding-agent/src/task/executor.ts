@@ -71,7 +71,7 @@ import {
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
 	type TaskToolDetails,
 } from "./types";
-import { type ExecutorExecutionMode, resolveUltragoalRedTeamActivation } from "./ultragoal-redteam-activation";
+import { type ExecutorExecutionMode, resolveVoyageRedTeamActivation } from "./voyage-redteam-activation";
 
 /** Agent event types to forward for progress tracking. */
 const agentEventTypes = new Set<AgentEvent["type"]>([
@@ -197,7 +197,7 @@ export interface ExecutorOptions {
 	assignment?: string;
 	/**
 	 * Typed executor execution mode. When set, overrides assignment-text heuristics
-	 * for ultragoal red-team prompt injection (#2698 / #2456).
+	 * for voyage red-team prompt injection (#2698 / #2456).
 	 */
 	executionMode?: ExecutorExecutionMode;
 	context?: string;
@@ -1643,7 +1643,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 					systemPrompt: defaultPrompt => {
 						const renderedRole = prompt.render(agent.systemPrompt, {
 							// Typed executionMode wins; assignment text is compatibility-only (#2698 / #2456).
-							ultragoalRedTeam: resolveUltragoalRedTeamActivation({
+							voyageRedTeam: resolveVoyageRedTeamActivation({
 								executionMode: options.executionMode,
 								assignment: options.assignment ?? task,
 							}),

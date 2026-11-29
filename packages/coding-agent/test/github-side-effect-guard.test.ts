@@ -25,10 +25,10 @@ import {
 	sessionStateDir,
 } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import {
-	DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE,
+	BLUEPRINT_MUTATION_BLOCK_MESSAGE,
 	getWorkflowMutationDecision,
-	RALPLAN_MUTATION_BLOCK_MESSAGE,
-	ULTRAGOAL_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE,
+	SONAR_MUTATION_BLOCK_MESSAGE,
+	VOYAGE_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE,
 } from "@sayknow-cli/coding-agent/skill-state/workflow-mutation-guard";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { GithubTool } from "@sayknow-cli/coding-agent/tools/gh";
@@ -117,7 +117,7 @@ function wrappedGithub(sess: AgentSession): AgentTool {
 
 async function writeActiveSkill(
 	cwd: string,
-	skill: "deep-interview" | "ralplan" | "ultragoal",
+	skill: "sonar" | "blueprint" | "voyage",
 	phase: string,
 	sessionId: string,
 ): Promise<void> {
@@ -356,11 +356,11 @@ describe("github approval gate", () => {
 });
 
 describe("github planning guard", () => {
-	it("blocks side-effect ops during deep-interview and still runs read-only ops", async () => {
+	it("blocks side-effect ops during sonar and still runs read-only ops", async () => {
 		const github = makeGithubTool();
 		session = await createSession([github], undefined, "allow");
 		const sessionId = session.sessionManager.getSessionId();
-		await writeActiveSkill(tempDir.path(), "deep-interview", "interviewing", sessionId);
+		await writeActiveSkill(tempDir.path(), "sonar", "interviewing", sessionId);
 		const wrapped = wrappedGithub(session);
 
 		await expect(
@@ -371,7 +371,7 @@ describe("github planning guard", () => {
 				undefined as never,
 				undefined as never,
 			),
-		).rejects.toThrow(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+		).rejects.toThrow(SONAR_MUTATION_BLOCK_MESSAGE);
 		await expect(
 			wrapped.execute(
 				"call-plan-create",
@@ -380,7 +380,7 @@ describe("github planning guard", () => {
 				undefined as never,
 				undefined as never,
 			),
-		).rejects.toThrow(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+		).rejects.toThrow(SONAR_MUTATION_BLOCK_MESSAGE);
 		await expect(
 			wrapped.execute(
 				"call-plan-checkout",
@@ -389,7 +389,7 @@ describe("github planning guard", () => {
 				undefined as never,
 				undefined as never,
 			),
-		).rejects.toThrow(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+		).rejects.toThrow(SONAR_MUTATION_BLOCK_MESSAGE);
 		expect(github.executeCalls).toBe(0);
 
 		for (const op of READ_ONLY_OPS) {
@@ -398,9 +398,9 @@ describe("github planning guard", () => {
 		expect(github.executeCalls).toBe(READ_ONLY_OPS.length);
 	});
 
-	it("refuses GithubTool side effects during ralplan before git or gh runs", async () => {
+	it("refuses GithubTool side effects during blueprint before git or gh runs", async () => {
 		const sessionId = "session-github-gate";
-		await writeActiveSkill(tempDir.path(), "ralplan", "planning", sessionId);
+		await writeActiveSkill(tempDir.path(), "blueprint", "planning", sessionId);
 		const toolSession = {
 			cwd: tempDir.path(),
 			hasUI: false,
@@ -413,13 +413,13 @@ describe("github planning guard", () => {
 		try {
 			await expect(
 				tool.execute("pr-push", { op: "pr_push", branch: "pr-42", forceWithLease: true }),
-			).rejects.toThrow(RALPLAN_MUTATION_BLOCK_MESSAGE);
+			).rejects.toThrow(BLUEPRINT_MUTATION_BLOCK_MESSAGE);
 			await expect(
 				tool.execute("pr-create", { op: "pr_create", repo: "owner/repo", title: "t", body: SECRET_BODY }),
-			).rejects.toThrow(RALPLAN_MUTATION_BLOCK_MESSAGE);
+			).rejects.toThrow(BLUEPRINT_MUTATION_BLOCK_MESSAGE);
 			await expect(
 				tool.execute("pr-checkout", { op: "pr_checkout", pr: ["42", "43"], force: true }),
-			).rejects.toThrow(RALPLAN_MUTATION_BLOCK_MESSAGE);
+			).rejects.toThrow(BLUEPRINT_MUTATION_BLOCK_MESSAGE);
 			expect(jsonSpy).not.toHaveBeenCalled();
 			expect(pushSpy).not.toHaveBeenCalled();
 
@@ -427,7 +427,7 @@ describe("github planning guard", () => {
 			try {
 				await tool.execute("repo-view", { op: "repo_view", repo: "owner/repo" });
 			} catch (error) {
-				readOnlyBlocked = error instanceof Error && error.message.includes(RALPLAN_MUTATION_BLOCK_MESSAGE);
+				readOnlyBlocked = error instanceof Error && error.message.includes(BLUEPRINT_MUTATION_BLOCK_MESSAGE);
 			}
 			expect(readOnlyBlocked).toBe(false);
 		} finally {
@@ -436,13 +436,13 @@ describe("github planning guard", () => {
 		}
 	});
 
-	// The fork mutation guard does not gate autoresearch; deep-interview stands in for it.
-	it("blocks side effects for ultragoal goal-planning and deep-interview, and releases ultragoal after planning", async () => {
+	// The fork mutation guard does not gate autoresearch; sonar stands in for it.
+	it("blocks side effects for voyage goal-planning and sonar, and releases voyage after planning", async () => {
 		const cwd = tempDir.path();
 		const sessionId = "session-a";
 		const github = decisionTool("github");
 
-		await writeActiveSkill(cwd, "ultragoal", "goal-planning", sessionId);
+		await writeActiveSkill(cwd, "voyage", "goal-planning", sessionId);
 		const planning = await getWorkflowMutationDecision({
 			cwd,
 			sessionId,
@@ -450,9 +450,9 @@ describe("github planning guard", () => {
 			args: { op: "pr_push", branch: "pr-1" },
 		});
 		expect(planning.blocked).toBe(true);
-		expect(planning.message).toBe(ULTRAGOAL_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE);
+		expect(planning.message).toBe(VOYAGE_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE);
 
-		await writeActiveSkill(cwd, "ultragoal", "active", sessionId);
+		await writeActiveSkill(cwd, "voyage", "active", sessionId);
 		const executing = await getWorkflowMutationDecision({
 			cwd,
 			sessionId,
@@ -461,7 +461,7 @@ describe("github planning guard", () => {
 		});
 		expect(executing.blocked).toBe(false);
 
-		await writeActiveSkill(cwd, "deep-interview", "interviewing", sessionId);
+		await writeActiveSkill(cwd, "sonar", "interviewing", sessionId);
 		const research = await getWorkflowMutationDecision({
 			cwd,
 			sessionId,
@@ -469,7 +469,7 @@ describe("github planning guard", () => {
 			args: { op: "pr_create", repo: "owner/repo" },
 		});
 		expect(research.blocked).toBe(true);
-		expect(research.message).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+		expect(research.message).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 		const researchRead = await getWorkflowMutationDecision({
 			cwd,
 			sessionId,

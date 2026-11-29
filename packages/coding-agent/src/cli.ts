@@ -18,7 +18,6 @@ import {
 	runManagedOwnerSupervisor,
 } from "./skc-runtime/managed-owner-supervisor";
 import { isTmuxOwnerIsolationCliArgv, runTmuxOwnerIsolationCliFromStdin } from "./skc-runtime/tmux-owner-isolation-cli";
-import { SKC_WORKFLOW_PUBLIC_NAMES } from "./skill-state/canonical-skills";
 import { smokeTestTabWorker } from "./tools/browser/tab-worker-smoke";
 
 if (Bun.semver.order(Bun.version, MIN_BUN_VERSION) < 0) {
@@ -44,22 +43,10 @@ export const commands: CommandEntry[] = [
 	{ name: "session", load: () => import("./commands/session").then(m => m.default) },
 	{ name: "harness", load: () => import("./commands/harness").then(m => m.default) },
 	{ name: "coordinator", load: () => import("./commands/coordinator").then(m => m.default) },
-	{
-		name: SKC_WORKFLOW_PUBLIC_NAMES.team,
-		aliases: ["team"],
-		load: () => import("./commands/team").then(m => m.default),
-	},
-	{
-		name: SKC_WORKFLOW_PUBLIC_NAMES.ultragoal,
-		aliases: ["ultragoal"],
-		load: () => import("./commands/ultragoal").then(m => m.default),
-	},
+	{ name: "octo", load: () => import("./commands/octo").then(m => m.default) },
+	{ name: "voyage", load: () => import("./commands/voyage").then(m => m.default) },
 	{ name: "gc", load: () => import("./commands/gc").then(m => m.default) },
-	{
-		name: SKC_WORKFLOW_PUBLIC_NAMES.ralplan,
-		aliases: ["ralplan"],
-		load: () => import("./commands/ralplan").then(m => m.default),
-	},
+	{ name: "blueprint", load: () => import("./commands/blueprint").then(m => m.default) },
 	{ name: "config", load: () => import("./commands/config").then(m => m.default) },
 	{ name: "stats", load: () => import("./commands/stats").then(m => m.default) },
 	{ name: "notify", load: () => import("./commands/notify").then(m => m.default) },
@@ -74,11 +61,7 @@ export const commands: CommandEntry[] = [
 		aliases: ["contribution-prep"],
 		load: () => import("./commands/contribution-prep").then(m => m.default),
 	},
-	{
-		name: SKC_WORKFLOW_PUBLIC_NAMES["deep-interview"],
-		aliases: ["deep-interview"],
-		load: () => import("./commands/deep-interview").then(m => m.default),
-	},
+	{ name: "sonar", load: () => import("./commands/sonar").then(m => m.default) },
 	{ name: "migrate", load: () => import("./commands/migrate").then(m => m.default) },
 	{ name: "rlm", load: () => import("./commands/rlm").then(m => m.default) },
 	{ name: "update", load: () => import("./commands/update").then(m => m.default) },
@@ -383,25 +366,7 @@ export function normalizeResumeAlias(argv: readonly string[]): string[] {
 
 function routeLegacyRootArgv(argv: readonly string[]): string[] | undefined {
 	if (argv[0] === "coordinator-mcp") return ["mcp-serve", "coordinator", ...argv.slice(1)];
-	if (argv[0] !== "--team") return undefined;
-	const sizeValues: string[] = [];
-	const remaining: string[] = [];
-	for (let index = 1; index < argv.length; index++) {
-		const arg = argv[index] ?? "";
-		if (arg === "--team-size") {
-			sizeValues.push(argv[index + 1] ?? "");
-			index++;
-		} else if (arg.startsWith("--team-size=")) {
-			sizeValues.push(arg.slice("--team-size=".length));
-		} else {
-			remaining.push(arg);
-		}
-	}
-	const size = sizeValues[0];
-	if (sizeValues.length !== 1 || !size || !/^[1-9]\d*$/.test(size)) {
-		return ["team", "0", "invalid legacy --team-size"];
-	}
-	return ["team", size, ...remaining];
+	return undefined;
 }
 
 /** Apply the same default-launch routing used by runCli after root fast paths. */

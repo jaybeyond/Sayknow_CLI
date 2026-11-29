@@ -114,7 +114,7 @@ describe("SKC inshellisense completion spec", () => {
 	it("exports the real SKC command surface, aliases, and root launch flags", async () => {
 		const spec = await buildSkcFigSpec(commands, RootHelpCommand);
 
-		for (const command of ["ralplan", "team", "ultragoal", "deep-interview", "completion"]) {
+		for (const command of ["blueprint", "octo", "voyage", "sonar", "completion"]) {
 			expect(findSubcommand(spec, command), command).toBeDefined();
 		}
 		expect(names(findSubcommand(spec, "web-search")!.name)).toContain("q");

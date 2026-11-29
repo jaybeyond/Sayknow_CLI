@@ -2,7 +2,7 @@ import type { UsageStatistics } from "../session/session-manager";
 
 export type GoalStatus = "active" | "paused" | "complete" | "dropped";
 
-export type GoalProvenance = { source: "ultragoal"; runId: string; goalId: string } | { source: "user" };
+export type GoalProvenance = { source: "voyage"; runId: string; goalId: string } | { source: "user" };
 
 export interface Goal {
 	id: string;
@@ -55,10 +55,10 @@ export function normalizeGoal(candidate: unknown): Goal | null {
 		provenance !== undefined &&
 		(!provenance ||
 			typeof provenance !== "object" ||
-			((provenance as Record<string, unknown>).source === "ultragoal" &&
+			((provenance as Record<string, unknown>).source === "voyage" &&
 				(typeof (provenance as Record<string, unknown>).runId !== "string" ||
 					typeof (provenance as Record<string, unknown>).goalId !== "string")) ||
-			((provenance as Record<string, unknown>).source !== "ultragoal" &&
+			((provenance as Record<string, unknown>).source !== "voyage" &&
 				(provenance as Record<string, unknown>).source !== "user"))
 	) {
 		return null;

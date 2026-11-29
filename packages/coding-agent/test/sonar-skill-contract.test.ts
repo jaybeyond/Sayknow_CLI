@@ -1,0 +1,272 @@
+import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const skillPath = join(dirname(fileURLToPath(import.meta.url)), "../src/defaults/skc/skills/sonar/SKILL.md");
+
+const skill = readFileSync(skillPath, "utf8");
+
+function extractSection(content: string, sectionName: string): string {
+	const sectionMatch = content.match(new RegExp(`<${sectionName}>\\n([\\s\\S]*?)\\n</${sectionName}>`));
+	const sectionContent = sectionMatch?.[1];
+	if (sectionContent === undefined) throw new Error(`missing <${sectionName}> section`);
+	return sectionContent;
+}
+
+describe("sonar skill conflict-aware scoring contract", () => {
+	it("documents the ambiguity-raising triggers and established facts", () => {
+		expect(skill).toContain("A direct contradiction");
+		expect(skill).toContain("B internal inconsistency");
+		expect(skill).toContain("C low-quality/evasive");
+		expect(skill).toContain("D scope expansion");
+		expect(skill).toContain("established_facts");
+	});
+
+	it("documents bidirectional scoring mechanism A without a penalty term", () => {
+		expect(skill).toMatch(/BIDIRECTIONAL/i);
+		expect(skill).toMatch(/NON-MONOTONIC/i);
+		expect(skill).toMatch(/mechanism A/i);
+		expect(skill).toMatch(/no separate penalty term/i);
+	});
+
+	it("requires structured scorer output for conflict transitions", () => {
+		expect(skill).toMatch(/Structured scorer output is required/i);
+		expect(skill).toContain("affected_dimension");
+		expect(skill).toContain("prior_ambiguity");
+		expect(skill).toContain("new_ambiguity");
+		expect(skill).toContain("contradicted_established_fact");
+	});
+
+	it("reports ambiguity direction and validates trigger transitions", () => {
+		expect(skill).toContain("{prior_score}% -> {score}% {up|down|flat}");
+		expect(skill).toMatch(/TRANSITION VALIDATION/i);
+		expect(skill).toMatch(
+			/trigger is present, the affected dimension must not improve and overall ambiguity must rise/i,
+		);
+	});
+
+	it("documents convergence pacing as deferred", () => {
+		expect(skill).toMatch(/Convergence Pacing deferral/i);
+		expect(skill).toMatch(/min-round floor, score-drop cap, (confidence )?dampening/i);
+		expect(skill).toMatch(/Bidirectional scoring is the pacing mechanism/i);
+	});
+});
+
+describe("sonar simple-request escape hatch", () => {
+	it("stops before interview state, Round 0, or spec writing when the request is already clear and small", () => {
+		const doNotUseWhen = extractSection(skill, "Do_Not_Use_When");
+		const steps = extractSection(skill, "Steps");
+		const suitabilityGateIndex = steps.indexOf("## Phase 0.5: Suitability Gate");
+		const initializeIndex = steps.indexOf("## Phase 1: Initialize");
+		const roundZeroIndex = steps.indexOf("## Round 0: Topology Enumeration Gate");
+		const executionBridgeIndex = steps.indexOf("## Phase 5: Execution Bridge");
+
+		expect(doNotUseWhen).toMatch(/detailed,\s+specific request[\s\S]*execute directly/i);
+		expect(doNotUseWhen).toMatch(/quick fix or single change[\s\S]*direct execution/i);
+		expect(suitabilityGateIndex).toBeGreaterThanOrEqual(0);
+		expect(suitabilityGateIndex).toBeLessThan(initializeIndex);
+		expect(suitabilityGateIndex).toBeLessThan(roundZeroIndex);
+		expect(suitabilityGateIndex).toBeLessThan(executionBridgeIndex);
+
+		const suitabilityGate = steps.slice(suitabilityGateIndex, initializeIndex);
+		expect(suitabilityGate).toMatch(/clear,\s+bounded,\s+low-risk/i);
+		expect(suitabilityGate).toContain("skc sonar read --json");
+		expect(suitabilityGate).toContain("skc sonar clear --force");
+		expect(suitabilityGate).toMatch(/newly seeded empty interview/i);
+		expect(suitabilityGate).toMatch(/no recorded `rounds`[\s\S]*no `spec_path`[\s\S]*no `handoff_from`/i);
+		expect(suitabilityGate).toMatch(/If state already contains rounds[\s\S]*do not clear it/i);
+		expect(suitabilityGate).toMatch(/Preserve the active interview/i);
+		expect(suitabilityGate).toMatch(/do not initialize Sonar state/i);
+		expect(suitabilityGate).toMatch(/do not run Round 0/i);
+		expect(suitabilityGate).toMatch(/do not write a pending-approval spec/i);
+		expect(suitabilityGate).toMatch(/direct implementation/i);
+	});
+});
+
+describe("sonar self-proofread output rule", () => {
+	it("adds a silent, best-effort self-proofread rule in Execution_Policy", () => {
+		expect(skill).toContain("one silent, best-effort self-proofread in the preserved session language");
+		expect(skill).toContain("natural-language prose governed by");
+		expect(skill).toContain("Apply it only to newly generated prose and never announce the proofreading");
+	});
+
+	it("covers generic error classes without language-specific special cases", () => {
+		expect(skill).toContain("obvious spelling, spacing, grammar, inflection/particle, and word-choice errors");
+		expect(skill).toContain("rather than special-casing any single language");
+	});
+
+	it("separates fixed-literal preservation from generated-prose proofreading", () => {
+		expect(skill).toContain(
+			"still apply the self-proofread to generated natural-language clauses or cells inside those structures",
+		);
+		expect(skill).toMatch(/Do not alter code blocks or identifiers/);
+	});
+
+	it("references the self-proofread at the four emission points", () => {
+		expect(skill).toContain("Before emitting the prose lines in this announcement, apply the");
+		expect(skill).toContain("apply the self-proofread once to new prose only");
+		expect(skill).toContain(
+			"apply the self-proofread once to narrative status text, generated prose cells, gaps, and next-target phrasing",
+		);
+		expect(skill).toContain("Apply the self-proofread once to newly generated spec prose before persistence");
+	});
+
+	it("adds a Final_Checklist item for the silent self-proofread", () => {
+		expect(skill).toContain("was silently self-proofread once according to");
+	});
+});
+
+describe("sonar implementation wording boundary", () => {
+	it("treats English and Korean implementation wording as eventual target wording, not execution approval", () => {
+		expect(skill).toContain('`implementation`, "implementation plan", Korean `구현`, or "구현 계획"');
+		expect(skill).toContain("describing the eventual target, not permission to implement now");
+		expect(skill).toContain("do not implement, edit/write code, launch implementation workers");
+		expect(skill).toContain("start task/skill/Voyage implementation");
+	});
+
+	it("states the sonar implementation boundary and required phase transition", () => {
+		expect(skill).toContain("I can interview for an implementation plan, but I won't implement during Sonar.");
+		expect(skill).toContain("continue clarifying scope, risks, acceptance criteria, and unknowns");
+		expect(skill).toContain("Implementation requires an explicit phase transition/approval after the interview");
+		expect(skill).toContain("workflow phase must explicitly transition out of Sonar");
+		expect(skill).toContain("execution approval must be captured by a downstream execution path");
+	});
+});
+
+describe("sonar ask clarification contract", () => {
+	it("treats clarificationQuestion as a non-answer and re-asks without scoring", () => {
+		expect(skill).toContain("clarificationQuestion");
+		expect(skill).toContain("treat it as a non-answer about the displayed choices");
+		expect(skill).toContain("call `ask` again with the exact original question, options, and `sonar.*` metadata");
+		expect(skill).toContain("bypasses Step 2b′ autofill, Step 2b″ free-text refine, Step 2c ambiguity scoring");
+		expect(skill).toContain("must not be recorded as a round answer");
+	});
+});
+
+describe("sonar ouroboros ooo-interview parity port", () => {
+	it("documents the tiered confirmation cadence while keeping the hard cap (feature B)", () => {
+		expect(skill).toMatch(/Tiered Confirmation Cadence/i);
+		expect(skill).toMatch(/Rounds 1-3 \(auto-continue\)/i);
+		expect(skill).toMatch(/Rounds 4-15 \(ask to continue\)/i);
+		expect(skill).toMatch(/Rounds 16\+ \(diminishing-returns warning\)/i);
+		expect(skill).toMatch(/never removes this hard safety cap/i);
+		expect(skill).toContain("Round 100");
+	});
+
+	it("keeps hard cancellation and early proceed as distinct exit-intent classes with no minimum round", () => {
+		const steps = extractSection(skill, "Steps");
+		const cadence = steps.slice(
+			steps.indexOf("### Step 2f: Check Tiered Confirmation Cadence"),
+			steps.indexOf("## Phase 3: Panel"),
+		);
+		expect(cadence).toMatch(/Hard cancellation/);
+		expect(cadence).toMatch(/stops immediately at any round/);
+		expect(cadence).toMatch(/Never turn a hard cancellation into a clarifying question/);
+		expect(cadence).toMatch(/Early proceed/);
+		expect(cadence).toMatch(/ends the interview at any round \(no minimum round\)/);
+		expect(cadence).toMatch(/do not treat that early-proceed intent as a hard cancellation/);
+		// The auto-continue band is not an exit minimum.
+		expect(cadence).toMatch(/This is not a minimum round for exiting/);
+		// The retired pre-round-3 early-exit guard must not come back.
+		expect(skill).not.toMatch(/Before round 3, ask one targeted clarifying question/);
+		expect(skill).not.toMatch(/round[- ]3\+/i);
+		// Passive exit control is preserved with the two intent classes kept distinct.
+		expect(cadence).toMatch(/any answer, option, or free-text reply can carry an exit intent/);
+		expect(cadence).toMatch(/Hard cancellations are honored immediately/);
+	});
+
+	it("keeps the hard cap and explicit early-exit controls", () => {
+		expect(skill).toContain("Round 100");
+		expect(skill).toMatch(/Hard cap at 100 rounds/i);
+		expect(skill).toMatch(/Early exit \(any round, standing option\)/i);
+		expect(skill).toMatch(/User says "stop", "cancel", "abort"/i);
+		expect(skill).toMatch(
+			/stop immediately, save state for resume \(no spec; distinct from the early-exit option\)/i,
+		);
+	});
+
+	it("offers a standing 'enough' option on every interview-round ask from round 1, regardless of ambiguity", () => {
+		const steps = extractSection(skill, "Steps");
+		const askStep = steps.slice(
+			steps.indexOf("### Step 2b: Ask the Question"),
+			steps.indexOf("### Step 2b′: Autofill Opted-Out Questions"),
+		);
+		expect(askStep).toContain("**Standing early-exit option (every interview round, from round 1).**");
+		expect(askStep).toContain(
+			"MUST list, as its final option, `This is enough, stop at current ambiguity ({score}%)`",
+		);
+		expect(askStep).toMatch(/regardless of the ambiguity score or round number/);
+		expect(askStep).toMatch(/never mark it as the recommended option/);
+		// Gates that are not interview rounds keep their own fixed option sets.
+		expect(askStep).toMatch(
+			/not offered on the Round 0 topology gate, the Phase 4b Restate gate, the autofill threshold-crossing confirmation, or the Phase 5 execution gate/,
+		);
+		// Selecting it is an early proceed: recorded, warned, then crystallized.
+		expect(askStep).toMatch(/not a round answer and not a hard cancellation/);
+		expect(askStep).toContain("skc sonar write --input");
+		expect(askStep).not.toContain("gjc sonar");
+		expect(askStep).toContain('"exit_reason":"user_enough"');
+		expect(askStep).toContain('"exit_round":<n>');
+		expect(askStep).toContain('"exit_ambiguity":<current_ambiguity>');
+		expect(askStep).toContain("Current ambiguity is {score}% (threshold: <resolvedThresholdPercent>)");
+		expect(askStep).toMatch(/Do not follow it with a generic "continue anyway\?" ask/);
+		expect(askStep).toMatch(/Continue to Phase 4 crystallization as usual/);
+		expect(askStep).toMatch(/never rewrites `threshold`, `current_ambiguity`, or round scores/);
+		// The old "Continue anyway?" confirmation after an early exit is retired.
+		expect(skill).not.toContain("Continue anyway?");
+	});
+
+	it("crystallizes a user early exit with residual risks instead of closure follow-up questions", () => {
+		const steps = extractSection(skill, "Steps");
+		const phase4 = steps.slice(
+			steps.indexOf("## Phase 4: Crystallize Spec"),
+			steps.indexOf("## Phase 5: Execution Bridge"),
+		);
+		expect(phase4).toContain('**User early exit (`exit_reason: "user_enough"`).**');
+		expect(phase4).toMatch(/recorded as a residual risk for the spec instead of becoming another follow-up question/);
+		expect(phase4).toMatch(/The 4b Restate gate still runs/);
+		expect(phase4).toContain('"exit_reason":null');
+		expect(phase4).toContain("- Exit Reason: {threshold_met | user_enough | hard_cap}");
+		expect(phase4).toContain("- Ambiguity at Exit:");
+		expect(phase4).toContain("## Residual Risks");
+	});
+
+	it("requires residual risks whenever closure-audit gaps are found, not only on early exit above threshold", () => {
+		const residualRisksIndex = skill.indexOf("## Residual Risks");
+		const interviewTranscriptIndex = skill.indexOf("## Interview Transcript");
+		expect(residualRisksIndex).toBeGreaterThanOrEqual(0);
+		expect(residualRisksIndex).toBeLessThan(interviewTranscriptIndex);
+		const residualRisksSection = skill.slice(residualRisksIndex, interviewTranscriptIndex);
+		expect(residualRisksSection).toContain("closure-audit gap");
+		expect(residualRisksSection).not.toContain("and ambiguity was above the threshold");
+	});
+
+	it("documents advisory fanout lanes distinct from the milestone panel (feature C)", () => {
+		expect(skill).toMatch(/advisory fanout/i);
+		expect(skill).toMatch(/distinct from the milestone panel/i);
+		for (const lane of [
+			"code_context",
+			"web_context",
+			"ambiguity_contrarian",
+			"answer_simplifier",
+			"architecture_implications",
+		])
+			expect(skill).toContain(lane);
+	});
+
+	it("documents the confused_terms/references non-behavioral contract (feature A)", () => {
+		expect(skill).toContain("confused_terms");
+		expect(skill).toContain("references");
+		expect(skill).toMatch(/MUST NOT alter the first question/i);
+		expect(skill).toMatch(/never auto-fetched/i);
+	});
+
+	it("documents the FREETEXT_FIELDS allowlist + input size caps (feature D)", () => {
+		expect(skill).toContain("FREETEXT_FIELDS");
+		expect(skill).toMatch(/shell metacharacters/i);
+		expect(skill).toMatch(/50,000/);
+		expect(skill).toMatch(/10,000/);
+		expect(skill).toMatch(/character-count/i);
+	});
+});

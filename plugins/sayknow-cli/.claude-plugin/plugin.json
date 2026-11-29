@@ -1,6 +1,6 @@
 {
   "name": "sayknow-cli",
-  "description": "Delegate planning, execution, and team workflows to SKC through the coordinator MCP server.",
+  "description": "Delegate planning, execution, and octo workflows to SKC through the coordinator MCP server.",
   "version": "0.7.28",
   "commands": "./commands",
   "skills": "./skills",

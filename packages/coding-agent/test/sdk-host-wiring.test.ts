@@ -25,7 +25,7 @@ async function firePreflightAccept(options?: {
 }
 
 import { ExtensionUiController } from "../src/modes/controllers/extension-ui-controller";
-import { buildAskGateAnswerSchema as buildDeepInterviewAskGateAnswerSchema } from "../src/modes/shared/agent-wire/deep-interview-gate";
+import { buildAskGateAnswerSchema as buildSonarAskGateAnswerSchema } from "../src/modes/shared/agent-wire/sonar-gate";
 import {
 	BrokerWorkflowGateEmitter,
 	FileGateStore,
@@ -280,7 +280,7 @@ function context(
 test("shared ask-gate schema and stage-state authority preserves generic producer inputs", () => {
 	const labels = Array.from({ length: 33 }, (_, index) => (index === 32 ? "option-0" : `option-${index}`));
 	const question = { id: "generic-ask", multi: true, allowEmpty: false };
-	expect(buildAskGateAnswerSchema(question, labels)).toEqual(buildDeepInterviewAskGateAnswerSchema(question, labels));
+	expect(buildAskGateAnswerSchema(question, labels)).toEqual(buildSonarAskGateAnswerSchema(question, labels));
 	const state = buildAskGateStageState(question, labels);
 	expect(() => validateAskGateStageState(state)).not.toThrow();
 	expect(state.options).toEqual(labels);
@@ -3277,7 +3277,7 @@ test("Q12 records the runtime-turn correlation before a workflow gate is exposed
 	try {
 		emitter.setRuntimeTurnProvider?.(() => "runtime-turn-2550");
 		const advance = emitter.emitGate({
-			stage: "deep-interview",
+			stage: "sonar",
 			kind: "question",
 			schema: { type: "string", enum: ["continue"] },
 		});
@@ -3423,7 +3423,7 @@ test("SDK host discovers, answers, and advances a durable workflow gate", async 
 		gateId = gate.gate_id;
 	});
 	const advance = emitter.emitGate({
-		stage: "ralplan",
+		stage: "blueprint",
 		kind: "approval",
 		schema: { type: "string", enum: ["approve"] },
 	});
@@ -3435,7 +3435,7 @@ test("SDK host discovers, answers, and advances a durable workflow gate", async 
 	});
 	const initialGateId = gateId;
 	const queuedAdvance = emitter.emitGate({
-		stage: "ralplan",
+		stage: "blueprint",
 		kind: "approval",
 		schema: { type: "string", enum: ["approve"] },
 	});
@@ -3489,7 +3489,7 @@ test("SDK host discovers, answers, and advances a durable workflow gate", async 
 	});
 	const failedDirectPriorGateId = gateId;
 	const failedDirectAdvance = emitter.emitGate({
-		stage: "ralplan",
+		stage: "blueprint",
 		kind: "approval",
 		schema: { type: "string", enum: ["approve"] },
 		options: [{ value: "approve", label: "Approve", description: "recommended" }],
@@ -3533,7 +3533,7 @@ test("SDK host discovers, answers, and advances a durable workflow gate", async 
 
 	const nextPriorGateId = gateId;
 	const nextAdvance = emitter.emitGate({
-		stage: "ralplan",
+		stage: "blueprint",
 		kind: "approval",
 		schema: { type: "string", enum: ["approve"] },
 		options: [
@@ -3581,7 +3581,7 @@ test("SDK host discovers, answers, and advances a durable workflow gate", async 
 	] as const) {
 		const priorGateId = gateId;
 		void emitter
-			.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["approve"] } })
+			.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["approve"] } })
 			.catch(() => {});
 		await waitFor(() => gateId !== priorGateId, `uncertain ${operation} gate`);
 		expect(
@@ -3658,7 +3658,7 @@ test("session teardown drains admitted direct gate resolution before detaching i
 			gateId = gate.gate_id;
 		});
 		const gateContinuation = emitter.emitGate({
-			stage: "ralplan",
+			stage: "blueprint",
 			kind: "approval",
 			schema: { type: "string" },
 		});
@@ -3745,8 +3745,8 @@ test("PresentationArbiter drops a retired presentation before terminal persisten
 			onClosed: () => closed.push(gate.gate_id),
 		});
 	});
-	const firstAdvance = emitter.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
-	const secondAdvance = emitter.emitGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
+	const firstAdvance = emitter.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
+	const secondAdvance = emitter.emitGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
 	const [firstGateId, secondGateId] = gateIds;
 
 	try {
@@ -4248,7 +4248,7 @@ test("AC2/AC8: SDK host completes successful session mutations over its live Web
 	expect(await askAnswer).toBe("continue");
 
 	const questionAdvance = emitter.emitGate({
-		stage: "deep-interview",
+		stage: "sonar",
 		kind: "question",
 		schema: { type: "string", enum: ["continue"] },
 	});
@@ -4271,7 +4271,7 @@ test("AC2/AC8: SDK host completes successful session mutations over its live Web
 	expect(await questionAdvance).toBe("continue");
 
 	const approvalAdvance = emitter.emitGate({
-		stage: "ralplan",
+		stage: "blueprint",
 		kind: "approval",
 		schema: { type: "string", enum: ["approve"] },
 	});

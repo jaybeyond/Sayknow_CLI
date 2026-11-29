@@ -571,7 +571,7 @@ describe("InputController keybinding setup", () => {
 		const { InputController, ctx, editor, spies } = await createContext();
 		const session = ctx.session as unknown as { isCompacting: boolean };
 		session.isCompacting = true;
-		editor.setText("/skill:team");
+		editor.setText("/skill:octo");
 		const controller = new InputController(ctx);
 
 		controller.setupKeyHandlers();
@@ -583,7 +583,7 @@ describe("InputController keybinding setup", () => {
 		expect(editor.onTabDeclined).toBeUndefined();
 		expect(spies.queueCompactionMessage).not.toHaveBeenCalled();
 		expect(spies.prompt).not.toHaveBeenCalled();
-		expect(editor.getText()).toBe("/skill:team");
+		expect(editor.getText()).toBe("/skill:octo");
 	});
 
 	it("queues explicit message action during compaction", async () => {

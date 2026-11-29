@@ -12,7 +12,7 @@ import { trustedCoordinatorEnv } from "../skc-runtime/sidecar-bootstrap-env";
 import { routeNativePrompt } from "./native-prompt-routing";
 import { buildSecuritySkillActivationContext } from "./security-skill-keywords";
 import {
-	buildActiveUltragoalPromptContext,
+	buildActiveVoyagePromptContext,
 	buildSkillActivationAdditionalContext,
 	buildSkillStopOutput,
 	buildStateRecoveryDiagnosticsContext,
@@ -379,11 +379,11 @@ async function dispatchSkcNativeSkillHookInner(
 			effectiveSkillConfig = undefined;
 		}
 
-		let activeUltragoalContext: string | null = null;
+		let activeVoyageContext: string | null = null;
 		try {
-			activeUltragoalContext = skillState
+			activeVoyageContext = skillState
 				? null
-				: await buildActiveUltragoalPromptContext({
+				: await buildActiveVoyagePromptContext({
 						cwd,
 						sessionId: readSessionId(payload),
 						threadId: readThreadId(payload),
@@ -392,23 +392,23 @@ async function dispatchSkcNativeSkillHookInner(
 						sessionFile,
 					});
 		} catch {
-			activeUltragoalContext = null;
+			activeVoyageContext = null;
 		}
-		if (activeUltragoalContext?.startsWith("BLOCK_ULTRAGOAL_COMPLETION:")) {
+		if (activeVoyageContext?.startsWith("BLOCK_VOYAGE_COMPLETION:")) {
 			return {
 				hookEventName,
 				outputJson: {
 					decision: "block",
-					reason: activeUltragoalContext,
+					reason: activeVoyageContext,
 					hookSpecificOutput: {
 						hookEventName,
-						additionalContext: activeUltragoalContext,
+						additionalContext: activeVoyageContext,
 					},
 				},
 			};
 		}
 		const additionalContext = [
-			skillState ? buildSkillActivationAdditionalContext(skillState, effectiveSkillConfig) : activeUltragoalContext,
+			skillState ? buildSkillActivationAdditionalContext(skillState, effectiveSkillConfig) : activeVoyageContext,
 			uiSkillContext ?? semanticUiContext,
 			externalUiContext,
 			securitySkillContext,

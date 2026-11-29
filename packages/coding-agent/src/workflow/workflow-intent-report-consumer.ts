@@ -12,10 +12,10 @@ export type WorkflowConsumerConfidence = "none" | "low" | "medium" | "high";
 
 export interface WorkflowRouteCounts {
 	readonly direct: number;
-	readonly "deep-interview": number;
-	readonly ralplan: number;
-	readonly ultragoal: number;
-	readonly team: number;
+	readonly sonar: number;
+	readonly blueprint: number;
+	readonly voyage: number;
+	readonly octo: number;
 }
 
 export interface WorkflowIntentReportEntry {
@@ -63,10 +63,10 @@ export interface WorkflowConsensusSummary {
 function emptyRouteCounts(): WorkflowRouteCounts {
 	return {
 		direct: 0,
-		"deep-interview": 0,
-		ralplan: 0,
-		ultragoal: 0,
-		team: 0,
+		sonar: 0,
+		blueprint: 0,
+		voyage: 0,
+		octo: 0,
 	};
 }
 
@@ -81,14 +81,14 @@ function incrementRoute(counts: WorkflowRouteCounts, route: WorkflowIntentRoute)
 	switch (route) {
 		case "direct":
 			return { ...counts, direct: counts.direct + 1 };
-		case "deep-interview":
-			return { ...counts, "deep-interview": counts["deep-interview"] + 1 };
-		case "ralplan":
-			return { ...counts, ralplan: counts.ralplan + 1 };
-		case "ultragoal":
-			return { ...counts, ultragoal: counts.ultragoal + 1 };
-		case "team":
-			return { ...counts, team: counts.team + 1 };
+		case "sonar":
+			return { ...counts, sonar: counts.sonar + 1 };
+		case "blueprint":
+			return { ...counts, blueprint: counts.blueprint + 1 };
+		case "voyage":
+			return { ...counts, voyage: counts.voyage + 1 };
+		case "octo":
+			return { ...counts, octo: counts.octo + 1 };
 	}
 }
 
@@ -96,14 +96,14 @@ function routeCount(counts: WorkflowRouteCounts, route: WorkflowIntentRoute): nu
 	switch (route) {
 		case "direct":
 			return counts.direct;
-		case "deep-interview":
-			return counts["deep-interview"];
-		case "ralplan":
-			return counts.ralplan;
-		case "ultragoal":
-			return counts.ultragoal;
-		case "team":
-			return counts.team;
+		case "sonar":
+			return counts.sonar;
+		case "blueprint":
+			return counts.blueprint;
+		case "voyage":
+			return counts.voyage;
+		case "octo":
+			return counts.octo;
 	}
 }
 

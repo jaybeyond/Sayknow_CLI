@@ -138,7 +138,7 @@ process.stdin.on("data", chunk => {
 function handle(frame) {
 	if (frame.type === "prompt") {
 		write({ id: frame.id, type: "response", command: "prompt", success: true });
-		write({ type: "workflow_gate", gate_id: "gate-1", stage: "ralplan", kind: "approval", schema: { type: "boolean" }, schema_hash: "mock-schema-hash", context: { method: "confirm" }, created_at: new Date().toISOString(), required: true });
+		write({ type: "workflow_gate", gate_id: "gate-1", stage: "blueprint", kind: "approval", schema: { type: "boolean" }, schema_hash: "mock-schema-hash", context: { method: "confirm" }, created_at: new Date().toISOString(), required: true });
 		return;
 	}
 	if (frame.type === "workflow_gate_response") {
@@ -163,7 +163,7 @@ function handle(frame) {
 			expect(gates).toHaveLength(1);
 			expect(gates[0]).toMatchObject({
 				gate_id: "gate-1",
-				stage: "ralplan",
+				stage: "blueprint",
 				kind: "approval",
 				schema: { type: "boolean" },
 				schema_hash: "mock-schema-hash",

@@ -16,7 +16,7 @@ import projectPromptTemplate from "./prompts/system/project-prompt.md" with { ty
 import systemPromptTemplate from "./prompts/system/system-prompt.md" with { type: "text" };
 import volatileProjectContextTemplate from "./prompts/system/volatile-project-context.md" with { type: "text" };
 import { escapePromptMetadata } from "./session/messages";
-import { resolveSkcWorkflowId } from "./skill-state/canonical-skills";
+import { isCanonicalSkcWorkflowSkill } from "./skill-state/canonical-skills";
 import { DEFAULT_ESSENTIAL_TOOL_NAMES } from "./tools";
 import { shortenPath } from "./tools/render-utils";
 import { AGENTS_MD_LIMIT, buildWorkspaceTree, type WorkspaceTree } from "./workspace-tree";
@@ -453,7 +453,7 @@ export function buildVolatileProjectContext(options: BuildVolatileProjectContext
  * are found through `skill_discovery`, so only they justify a discovery hint.
  */
 function isRuntimeSkill(skill: Skill): boolean {
-	return !skill.source.startsWith("bundled:") && !skill.hide && resolveSkcWorkflowId(skill.name) === undefined;
+	return !skill.source.startsWith("bundled:") && !skill.hide && !isCanonicalSkcWorkflowSkill(skill.name);
 }
 
 /** Build the system prompt with tools, guidelines, and context */

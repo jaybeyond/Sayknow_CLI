@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 const repoRoot = path.join(import.meta.dir, "..");
-const EXPECTED_DEFINITIONS = ["deep-interview", "ralplan", "team", "ultragoal"] as const;
+const EXPECTED_DEFINITIONS = ["blueprint", "octo", "sonar", "voyage"] as const;
 const EXPECTED_ROLE_AGENTS = ["architect", "critic", "executor", "planner"] as const;
 const EXPECTED_PUBLIC_PACKAGE_VERSION_CATALOG_KEY = "@sayknow-cli/coding-agent";
 const ALLOWED_PUBLIC_PACKAGE_VERSIONS = new Map<string, string>();
@@ -54,7 +54,7 @@ const FORBIDDEN_EXA_MCP_DOC_PATTERNS: readonly RegExp[] = [
 	/Exa search provider and Exa MCP/u,
 ];
 const FORBIDDEN_SKILL_PATTERNS: readonly RegExp[] = [
-	new RegExp(String.raw`\b` + "om" + "x" + String.raw`\s+(team|state|question|ultragoal|ralplan|deep-interview)`, "u"),
+	new RegExp(String.raw`\b` + "om" + "x" + String.raw`\s+[a-z][\w-]*`, "u"),
 	/\$ralph/u,
 	/\$autopilot/u,
 	/\$autoresearch/u,
@@ -341,7 +341,7 @@ async function verifyPublicDefinitionContent(): Promise<GateResult> {
 	for (const agent of EXPECTED_ROLE_AGENTS) {
 		const relativePath = `packages/coding-agent/src/prompts/agents/${agent}.md`;
 		const text = await readText(relativePath);
-		if (new RegExp(String.raw`\b` + "om" + "x" + String.raw`\b`, "iu").test(text)) findings.push(`${relativePath}: contains SKC team runtime naming`);
+		if (new RegExp(String.raw`\b` + "om" + "x" + String.raw`\b`, "iu").test(text)) findings.push(`${relativePath}: contains SKC octo runtime naming`);
 		for (const pattern of FORBIDDEN_SKILL_PATTERNS) {
 			if (pattern.test(text)) findings.push(`${relativePath}: ${pattern.source}`);
 		}

@@ -120,7 +120,7 @@ import { type CustomMessage, convertToLlm } from "../session/messages";
 import type { DetectedLanguage } from "../session/response-language";
 import { createReadonlySessionManager, SessionManager } from "../session/session-manager";
 import { formatNoModelsAvailableFallback } from "../setup/model-onboarding-guidance";
-import { getSkcWorkflowPublicName, resolveSkcWorkflowId } from "../skill-state/canonical-skills";
+import { isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
 import { closeAllConnections } from "../ssh/connection-manager";
 import { unmountAll } from "../ssh/sshfs-mount";
 import {
@@ -164,7 +164,7 @@ import { ToolContextStore } from "../tools/context";
 import { wrapUntrustedContent } from "../tools/fetch";
 import { getImageGenTools } from "../tools/image-gen";
 import { wrapToolWithMetaNotice } from "../tools/output-meta";
-import { guardToolForUltragoalAsk } from "../tools/ultragoal-ask-guard";
+import { guardToolForVoyageAsk } from "../tools/voyage-ask-guard";
 import { EventBus } from "../utils/event-bus";
 import { buildNamedToolChoice, buildNamedToolChoiceResult } from "../utils/tool-choice";
 import { buildWorkspaceTree, type WorkspaceTree } from "../workspace-tree";
@@ -920,20 +920,11 @@ function withEmbeddedDefaultSkcSkills(skills: Skill[], disabledExtensions: reado
 	const disabled = new Set(disabledExtensions);
 	const byName = new Map<string, Skill>();
 	for (const skill of skills) {
-		const id = resolveSkcWorkflowId(skill.name);
-		if (
-			id &&
-			(id !== skill.name || disabled.has(`skill:${id}`) || disabled.has(`skill:${getSkcWorkflowPublicName(id)}`))
-		)
-			continue;
+		if (isCanonicalSkcWorkflowSkill(skill.name) && disabled.has(`skill:${skill.name}`)) continue;
 		byName.set(skill.name, skill);
 	}
 	for (const defaultSkill of getEmbeddedDefaultSkcSkills()) {
-		if (
-			disabled.has(`skill:${defaultSkill.name}`) ||
-			disabled.has(`skill:${getSkcWorkflowPublicName(defaultSkill.name)}`)
-		)
-			continue;
+		if (disabled.has(`skill:${defaultSkill.name}`)) continue;
 		if (!byName.has(defaultSkill.name)) byName.set(defaultSkill.name, defaultSkill);
 	}
 	return withEmbeddedSkcSecuritySkills(withEmbeddedSkcUiSkills([...byName.values()]));
@@ -1360,7 +1351,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			settings.get("skills.includeSkills") ?? [],
 			settings.get("skills.ignoredSkills") ?? [],
 		);
-		skills = skills.filter(skill => !resolveSkcWorkflowId(skill.name) || allowsSkillName(skill.name));
+		skills = skills.filter(skill => !isCanonicalSkcWorkflowSkill(skill.name) || allowsSkillName(skill.name));
 
 		// Discover rules and bucket them in one pass to avoid repeated scans over large rule sets.
 		const { ttsrManager, rulebookRules, alwaysApplyRules } = await logger.time("discoverTtsrRules", async () => {
@@ -1491,7 +1482,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			isManagedSessionDestination: () => sessionManager.isManagedDestination(),
 			getActiveSkillState: () => session?.getActiveSkillState(),
 			getActiveSkillPhase: () => session?.getActiveSkillPhase(),
-			getDeepInterviewAskStage: () => session?.getDeepInterviewAskStage(),
+			getSonarAskStage: () => session?.getSonarAskStage(),
 			getHindsightSessionState: () => session?.getHindsightSessionState(),
 			getResponseLanguage: () => session?.getResponseLanguage(),
 			get model() {
@@ -1809,7 +1800,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		// from this process's env so it is never re-inherited by children this
 		// session later spawns (marker is per-spawn, not dynastic — each SKC child
 		// spawn site sets it explicitly). Suppression under `sessionScope=primary`
-		// keeps auto-spawned children (team workers, harness owners) silent while
+		// keeps auto-spawned children (octo workers, harness owners) silent while
 		// explicit SDK session opt-in (SKC_NOTIFICATIONS=1) still wins.
 		const spawnProvenance = process.env[SPAWN_PROVENANCE_ENV];
 		const spawnedBySkc = typeof spawnProvenance === "string" && spawnProvenance.trim().length > 0;
@@ -2497,7 +2488,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			.filter((tool): tool is AgentTool => tool !== undefined)
 			// AgentSession tool wrapping is not installed until after Agent construction.
 			.map(tool =>
-				guardToolForUltragoalAsk(
+				guardToolForVoyageAsk(
 					tool,
 					() => sessionManager.getCwd(),
 					() => ({

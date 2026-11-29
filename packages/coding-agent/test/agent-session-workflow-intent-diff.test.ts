@@ -43,7 +43,7 @@ describe("AgentSession workflow intent-diff tracking", () => {
 			agent,
 			sessionManager,
 			settings: Settings.isolated({ "compaction.enabled": false }),
-			customCommands: ["skill:sonar", "skill:deep-interview", "skill:sonar-extra"].map(name => ({
+			customCommands: ["skill:sonar", "skill:sonar", "skill:sonar-extra"].map(name => ({
 				path: "test-command.ts",
 				resolvedPath: path.join(tempDir.path(), "test-command.ts"),
 				source: "project",
@@ -75,13 +75,10 @@ describe("AgentSession workflow intent-diff tracking", () => {
 			);
 	}
 
-	it("reserves both slash spellings when a workflow is absent without reserving prefixes", async () => {
-		for (const spelling of ["sonar", "deep-interview"]) {
-			const prompt = `/skill:${spelling}`;
-			expect(session.isLocallyHandledSlashCommand(prompt)).toBe(false);
-			await session.prompt(prompt);
-			await session.waitForIdle();
-		}
+	it("reserves the workflow slash command when the workflow is absent without reserving prefixes", async () => {
+		expect(session.isLocallyHandledSlashCommand("/skill:sonar")).toBe(false);
+		await session.prompt("/skill:sonar");
+		await session.waitForIdle();
 		expect(executedCommands).toEqual([]);
 		expect(session.isLocallyHandledSlashCommand("/skill:sonar-extra")).toBe(true);
 		await session.prompt("/skill:sonar-extra");
@@ -139,19 +136,19 @@ describe("AgentSession workflow intent-diff tracking", () => {
 		);
 	});
 
-	it("records ralplan deliberate plus root-cause activation for high-risk sequence prompts", async () => {
+	it("records blueprint deliberate plus root-cause activation for high-risk sequence prompts", async () => {
 		await session.prompt("plan the auth migration sequence and explain the regression risk before implementation");
 		await session.prompt("avoid regression but migrate auth");
 
 		const [combinedRisk, contrastiveRisk] = workflowIntentEntries();
 		expect(combinedRisk?.data).toMatchObject({
-			route: "ralplan",
-			recommendedSkill: "ralplan",
+			route: "blueprint",
+			recommendedSkill: "blueprint",
 			recommendedInvocation: "/skill:blueprint --deliberate",
 			directTracking: "not-direct",
 			rootCausePhase: { status: "active" },
 			consensusReport: {
-				route: "ralplan",
+				route: "blueprint",
 				confidence: "high",
 				escalationGate: {
 					status: "required",
@@ -171,8 +168,8 @@ describe("AgentSession workflow intent-diff tracking", () => {
 			expect.arrayContaining(["regression", "high-risk transition"]),
 		);
 		expect(contrastiveRisk?.data).toMatchObject({
-			route: "ralplan",
-			recommendedSkill: "ralplan",
+			route: "blueprint",
+			recommendedSkill: "blueprint",
 			recommendedInvocation: "/skill:blueprint --deliberate",
 			directTracking: "not-direct",
 			rootCausePhase: { status: "active" },
@@ -181,7 +178,7 @@ describe("AgentSession workflow intent-diff tracking", () => {
 	});
 
 	it("records ambiguous and durable prompts as explicit workflow escalations", async () => {
-		// The first prompt hits the deep-interview keyword table, and the workflow it
+		// The first prompt hits the sonar keyword table, and the workflow it
 		// activates re-runs the agent through its stop gate after the turn; the session
 		// is still streaming when `prompt()` resolves. Wait it out between prompts.
 		await session.prompt("I'm not sure what this product should be, don't assume the requirements");
@@ -190,45 +187,45 @@ describe("AgentSession workflow intent-diff tracking", () => {
 		await session.waitForIdle();
 		await session.prompt("create a durable goal ledger for this production release");
 		await session.waitForIdle();
-		await session.prompt("use ultragoal to track this release");
+		await session.prompt("use voyage to track this release");
 		await session.waitForIdle();
-		await session.prompt("ultragoal로 이 작업 처리해줘");
+		await session.prompt("voyage로 이 작업 처리해줘");
 		await session.waitForIdle();
 
-		const [deepInterview, ultragoal, productionUltragoal, namedUltragoal, koreanUltragoal] = workflowIntentEntries();
-		expect(deepInterview?.data).toMatchObject({
-			route: "deep-interview",
-			recommendedSkill: "deep-interview",
+		const [sonar, voyage, productionVoyage, namedVoyage, koreanVoyage] = workflowIntentEntries();
+		expect(sonar?.data).toMatchObject({
+			route: "sonar",
+			recommendedSkill: "sonar",
 			recommendedInvocation: "/skill:sonar",
 			directTracking: "not-direct",
 		});
-		expect(ultragoal?.data).toMatchObject({
-			route: "ultragoal",
-			recommendedSkill: "ultragoal",
+		expect(voyage?.data).toMatchObject({
+			route: "voyage",
+			recommendedSkill: "voyage",
 			recommendedInvocation: "/skill:voyage",
 			directTracking: "not-direct",
 		});
-		expect(productionUltragoal?.data).toMatchObject({
-			route: "ultragoal",
-			recommendedSkill: "ultragoal",
+		expect(productionVoyage?.data).toMatchObject({
+			route: "voyage",
+			recommendedSkill: "voyage",
 			recommendedInvocation: "/skill:voyage",
 			directTracking: "not-direct",
 			rootCausePhase: { status: "active", triggers: ["high-risk transition"] },
 		});
-		expect(namedUltragoal?.data).toMatchObject({
-			route: "ultragoal",
-			recommendedSkill: "ultragoal",
+		expect(namedVoyage?.data).toMatchObject({
+			route: "voyage",
+			recommendedSkill: "voyage",
 		});
-		expect(koreanUltragoal?.data).toMatchObject({
-			route: "ultragoal",
-			recommendedSkill: "ultragoal",
+		expect(koreanVoyage?.data).toMatchObject({
+			route: "voyage",
+			recommendedSkill: "voyage",
 		});
 	});
 
-	it("keeps questions about ultragoal behavior on the direct path", async () => {
-		await session.prompt("How many consensus rounds does ultragoal run, and can I limit them?");
+	it("keeps questions about voyage behavior on the direct path", async () => {
+		await session.prompt("How many consensus rounds does voyage run, and can I limit them?");
 		await session.prompt(
-			"ultragoal 같은거 쓰면 합의 몇번이나 하게 되어 있음? 끝도 없이 하는 경우도 있는거 같은데 제약 할수 있는 옵션 있음?",
+			"voyage 같은거 쓰면 합의 몇번이나 하게 되어 있음? 끝도 없이 하는 경우도 있는거 같은데 제약 할수 있는 옵션 있음?",
 		);
 
 		const entries = workflowIntentEntries();
@@ -243,8 +240,8 @@ describe("AgentSession workflow intent-diff tracking", () => {
 	});
 
 	it("distinguishes slash-command invocations from questions that mention the command", async () => {
-		await session.prompt("How many consensus rounds does /skill:ultragoal run, and can I limit them?");
-		await session.prompt("/skill:ultragoal");
+		await session.prompt("How many consensus rounds does /skill:voyage run, and can I limit them?");
+		await session.prompt("/skill:voyage");
 
 		const [question, invocation] = workflowIntentEntries();
 		expect(question?.data).toMatchObject({
@@ -252,20 +249,20 @@ describe("AgentSession workflow intent-diff tracking", () => {
 			directTracking: "custom-entry-only",
 		});
 		expect(invocation?.data).toMatchObject({
-			route: "ultragoal",
-			recommendedSkill: "ultragoal",
+			route: "voyage",
+			recommendedSkill: "voyage",
 			recommendedInvocation: "/skill:voyage",
 			directTracking: "not-direct",
 		});
 	});
 
-	it("routes Korean object-particle ultragoal requests to the durable workflow", async () => {
-		await session.prompt("ultragoal을 사용해줘");
+	it("routes Korean object-particle voyage requests to the durable workflow", async () => {
+		await session.prompt("voyage을 사용해줘");
 
 		const [entry] = workflowIntentEntries();
 		expect(entry?.data).toMatchObject({
-			route: "ultragoal",
-			recommendedSkill: "ultragoal",
+			route: "voyage",
+			recommendedSkill: "voyage",
 			recommendedInvocation: "/skill:voyage",
 			directTracking: "not-direct",
 		});
@@ -277,14 +274,14 @@ describe("AgentSession workflow intent-diff tracking", () => {
 
 		const [naturalLanguage, policyPhrase] = workflowIntentEntries();
 		expect(naturalLanguage?.data).toMatchObject({
-			route: "deep-interview",
-			recommendedSkill: "deep-interview",
+			route: "sonar",
+			recommendedSkill: "sonar",
 			recommendedInvocation: "/skill:sonar",
 			directTracking: "not-direct",
 		});
 		expect(policyPhrase?.data).toMatchObject({
-			route: "deep-interview",
-			recommendedSkill: "deep-interview",
+			route: "sonar",
+			recommendedSkill: "sonar",
 			recommendedInvocation: "/skill:sonar",
 			directTracking: "not-direct",
 		});
@@ -295,8 +292,8 @@ describe("AgentSession workflow intent-diff tracking", () => {
 
 		const [entry] = workflowIntentEntries();
 		expect(entry?.data).toMatchObject({
-			route: "team",
-			recommendedSkill: "team",
+			route: "octo",
+			recommendedSkill: "octo",
 			recommendedInvocation: "/skill:octo",
 			directTracking: "not-direct",
 		});
@@ -308,6 +305,10 @@ describe("AgentSession workflow intent-diff tracking", () => {
 		await session.prompt("fix the production settings page typo");
 		await session.prompt("fix the ledger table typo");
 		await session.prompt("fix the checkpoint page typo");
+		await session.prompt("fix the sonar sensor dashboard typo");
+		await session.prompt("fix the voyage booking page typo");
+		await session.prompt("use Voyage AI embeddings for the search index");
+		await session.prompt("run sonar scan on the backend module");
 
 		for (const entry of workflowIntentEntries()) {
 			expect(entry.data).toMatchObject({
@@ -335,7 +336,7 @@ describe("AgentSession workflow intent-diff tracking", () => {
 
 		const [entry] = workflowIntentEntries();
 		expect(entry?.data).toMatchObject({
-			route: "ralplan",
+			route: "blueprint",
 			rootCausePhase: { status: "inactive", triggers: [] },
 		});
 	});

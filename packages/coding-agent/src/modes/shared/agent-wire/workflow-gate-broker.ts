@@ -14,7 +14,7 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import type { AskSelectedAckOutcome } from "../../../tools";
-import { classifyAskGateDisposition } from "./deep-interview-gate";
+import { classifyAskGateDisposition } from "./sonar-gate";
 import { answerHashOf, canonicalJson, compileGateSchema, schemaHash, validateGateAnswer } from "./workflow-gate-schema";
 import type {
 	WorkflowGate,

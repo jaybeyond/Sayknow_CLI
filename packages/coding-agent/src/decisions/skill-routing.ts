@@ -13,7 +13,7 @@
  *   keyword + learned (exact, free) -> one typed decision -> system prompt (as today)
  *
  * The stages fail in opposite directions, which is why all of them are kept. Measured
- * on the same 22 prompts, the literal stage is the one that catches `ultragoal this`
+ * on the same 22 prompts, the literal stage is the one that catches `voyage this`
  * and `consensus plan`; the semantic stage is the one that catches everything Korean.
  *
  * This file holds only the contract and the numbers, so the criteria cannot drift away
@@ -35,13 +35,12 @@ const WORKFLOW_MEANINGS: Record<CanonicalSkcWorkflowSkill, string> = {
 	// the spec, so a direct instruction to ask rather than assume — the request is not
 	// vague, it is an order about how to proceed — landed on `none`. Measured: that one
 	// prompt was the sole miss in the 23-case set.
-	"deep-interview":
-		"The user wants requirements drawn out of them by questioning before anything is built. Includes explicit instructions to ask rather than assume.",
-	ralplan:
+	sonar: "The user wants requirements drawn out of them by questioning before anything is built. Includes explicit instructions to ask rather than assume.",
+	blueprint:
 		"The user wants a deliberate plan, design comparison, or approval before any code is touched. Architecture or sequencing risk is involved.",
-	ultragoal:
+	voyage:
 		"The user wants an objective tracked in a durable ledger across many turns until every deliverable is verified.",
-	team: "The work is large enough to split across several coordinated workers running in parallel.",
+	octo: "The work is large enough to split across several coordinated workers running in parallel.",
 };
 
 export const ROUTING_INSTRUCTIONS =
@@ -94,7 +93,7 @@ export function promptSignalLength(text: string): number {
  * floor here therefore removes the observed error without removing a real activation.
  *
  * One prompt sits close to this line. "추측하지 말고 모르는 건 다 물어봐" resolves to
- * deep-interview in 8/8 samples but at 0.76-0.83, so the floor has roughly 0.01 of
+ * sonar in 8/8 samples but at 0.76-0.83, so the floor has roughly 0.01 of
  * headroom on it. Raising the floor would drop a correct activation; lowering it would
  * re-admit the 0.71 error. Treat 0.75 as fitted to a small sample and re-derive it from
  * real usage rather than nudging it on a hunch.

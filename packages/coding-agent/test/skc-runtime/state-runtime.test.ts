@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { deepInterviewCharacterCount } from "@sayknow-cli/coding-agent/skc-runtime/deep-interview-state";
 import {
 	activeSnapshotPath,
 	modeStatePath,
 	sessionStateDir,
 } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import { sonarCharacterCount } from "@sayknow-cli/coding-agent/skc-runtime/sonar-state";
 import { runNativeStateCommand } from "@sayknow-cli/coding-agent/skc-runtime/state-runtime";
 
 const TEST_SESSION_ID = "test-session";
@@ -56,28 +56,28 @@ describe("native skc state runtime", () => {
 	it("treats an empty first positional as absent instead of clearing state", async () => {
 		const root = await tempDir();
 		const seed = await runNativeStateCommand(
-			["write", "--mode", "ralplan", "--input", JSON.stringify({ marker: "seed" })],
+			["write", "--mode", "blueprint", "--input", JSON.stringify({ marker: "seed" })],
 			root,
 		);
 		expect(seed.status).toBe(0);
 
-		const result = await runNativeStateCommand(["", "clear", "--mode", "ralplan", "--json"], root);
+		const result = await runNativeStateCommand(["", "clear", "--mode", "blueprint", "--json"], root);
 		expect(result.status).toBe(0);
 		expect(envelopeState(result.stdout).marker).toBe("seed");
 
-		const retained = await runNativeStateCommand(["read", "--mode", "ralplan", "--json"], root);
+		const retained = await runNativeStateCommand(["read", "--mode", "blueprint", "--json"], root);
 		expect(envelopeState(retained.stdout).marker).toBe("seed");
 	});
 
 	it("treats an empty second positional as absent for an explicit skill read", async () => {
 		const root = await tempDir();
 		const seed = await runNativeStateCommand(
-			["write", "--mode", "ralplan", "--input", JSON.stringify({ marker: "seed" })],
+			["write", "--mode", "blueprint", "--input", JSON.stringify({ marker: "seed" })],
 			root,
 		);
 		expect(seed.status).toBe(0);
 
-		const result = await runNativeStateCommand(["ralplan", "", "--json"], root);
+		const result = await runNativeStateCommand(["blueprint", "", "--json"], root);
 		expect(result.status).toBe(0);
 		expect(envelopeState(result.stdout).marker).toBe("seed");
 	});
@@ -86,25 +86,25 @@ describe("native skc state runtime", () => {
 		const root = await tempDir();
 		const stateDir = sessionStateDir(root, TEST_SESSION_ID);
 		await fs.mkdir(stateDir, { recursive: true });
-		await fs.writeFile(path.join(stateDir, "ralplan-state.json"), "{not json");
+		await fs.writeFile(path.join(stateDir, "blueprint-state.json"), "{not json");
 
-		const read = await runNativeStateCommand(["read", "--mode", "ralplan", "--json"], root);
+		const read = await runNativeStateCommand(["read", "--mode", "blueprint", "--json"], root);
 		expect(read.status).toBe(0);
 		expect(envelopeState(read.stdout)).toEqual({});
 
-		const status = await runNativeStateCommand(["status", "--mode", "ralplan", "--json"], root);
+		const status = await runNativeStateCommand(["status", "--mode", "blueprint", "--json"], root);
 		expect(status.status).toBe(0);
 	});
 
 	it('supports the legacy --input \'{"mode":"..."}\' payload shape for read', async () => {
 		const root = await tempDir();
 		await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ state: { interview_id: "abc" } }), "--mode", "deep-interview"],
+			["write", "--input", JSON.stringify({ state: { interview_id: "abc" } }), "--mode", "sonar"],
 			root,
 		);
 
 		const result = await runNativeStateCommand(
-			["read", "--input", JSON.stringify({ mode: "deep-interview" }), "--json"],
+			["read", "--input", JSON.stringify({ mode: "sonar" }), "--json"],
 			root,
 		);
 
@@ -115,60 +115,64 @@ describe("native skc state runtime", () => {
 
 	it("prefers CLI --mode over --input payload mode", async () => {
 		const root = await tempDir();
-		await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ active: true }), "--mode", "deep-interview"],
-			root,
-		);
-		await runNativeStateCommand(["write", "--input", JSON.stringify({ active: true }), "--mode", "ralplan"], root);
+		await runNativeStateCommand(["write", "--input", JSON.stringify({ active: true }), "--mode", "sonar"], root);
+		await runNativeStateCommand(["write", "--input", JSON.stringify({ active: true }), "--mode", "blueprint"], root);
 
 		const result = await runNativeStateCommand(
-			["read", "--input", JSON.stringify({ mode: "deep-interview" }), "--mode", "ralplan", "--json"],
+			["read", "--input", JSON.stringify({ mode: "sonar" }), "--mode", "blueprint", "--json"],
 			root,
 		);
 
 		expect(result.status).toBe(0);
 		const parsed = envelopeState(result.stdout);
 		expect(parsed.active).toBe(true);
-		// ralplan-state.json was written but deep-interview-state.json contained `active:true` too;
+		// blueprint-state.json was written but sonar-state.json contained `active:true` too;
 		// verify CLI flag won by reading the underlying file path
-		const ralplanFile = modeStatePath(root, TEST_SESSION_ID, "ralplan");
-		expect(JSON.parse(await fs.readFile(ralplanFile, "utf-8")).active).toBe(true);
+		const blueprintFile = modeStatePath(root, TEST_SESSION_ID, "blueprint");
+		expect(JSON.parse(await fs.readFile(blueprintFile, "utf-8")).active).toBe(true);
 	});
 	it("preserves first-occurrence selector precedence for repeated mode flags", async () => {
 		const root = await tempDir();
 		const seed = await runNativeStateCommand(
-			["write", "--mode", "ralplan", "--input", JSON.stringify({ marker: "seed" })],
+			["write", "--mode", "blueprint", "--input", JSON.stringify({ marker: "seed" })],
 			root,
 		);
 		expect(seed.status).toBe(0);
 
 		const repeated = await runNativeStateCommand(
-			["write", "--mode", "", "--mode", "team", "--input", JSON.stringify({ marker: "runtime-first" })],
+			["write", "--mode", "", "--mode", "octo", "--input", JSON.stringify({ marker: "runtime-first" })],
 			root,
 		);
 		expect(repeated.status).toBe(0);
 
-		const ralplan = await runNativeStateCommand(["read", "--mode", "ralplan", "--json"], root);
-		const team = await runNativeStateCommand(["read", "--mode", "team", "--json"], root);
-		expect(envelopeState(ralplan.stdout).marker).toBe("runtime-first");
-		expect(envelopeState(team.stdout)).toEqual({});
+		const blueprint = await runNativeStateCommand(["read", "--mode", "blueprint", "--json"], root);
+		const octo = await runNativeStateCommand(["read", "--mode", "octo", "--json"], root);
+		expect(envelopeState(blueprint.stdout).marker).toBe("runtime-first");
+		expect(envelopeState(octo.stdout)).toEqual({});
 	});
 
 	it("preserves first-occurrence selector precedence for repeated input flags", async () => {
 		const root = await tempDir();
 		const seed = await runNativeStateCommand(
-			["write", "--mode", "ralplan", "--input", JSON.stringify({ marker: "seed" })],
+			["write", "--mode", "blueprint", "--input", JSON.stringify({ marker: "seed" })],
 			root,
 		);
 		expect(seed.status).toBe(0);
 
 		const repeated = await runNativeStateCommand(
-			["write", "--input", "{}", "--input", JSON.stringify({ mode: "ralplan", current_phase: "handoff" }), "--json"],
+			[
+				"write",
+				"--input",
+				"{}",
+				"--input",
+				JSON.stringify({ mode: "blueprint", current_phase: "handoff" }),
+				"--json",
+			],
 			root,
 		);
 		expect(repeated.status).toBe(0);
 
-		const result = await runNativeStateCommand(["read", "--mode", "ralplan", "--json"], root);
+		const result = await runNativeStateCommand(["read", "--mode", "blueprint", "--json"], root);
 		expect(envelopeState(result.stdout)).toMatchObject({ marker: "seed" });
 		expect(envelopeState(result.stdout).current_phase).not.toBe("handoff");
 	});
@@ -179,7 +183,7 @@ describe("native skc state runtime", () => {
 			[
 				"write",
 				"--mode",
-				"ralplan",
+				"blueprint",
 				"--input",
 				JSON.stringify({ marker: "manifest-compatible" }),
 				"--args",
@@ -189,7 +193,7 @@ describe("native skc state runtime", () => {
 		);
 
 		expect(result.status).toBe(0);
-		const state = await runNativeStateCommand(["read", "--mode", "ralplan", "--json"], root);
+		const state = await runNativeStateCommand(["read", "--mode", "blueprint", "--json"], root);
 		expect(envelopeState(state.stdout).marker).toBe("manifest-compatible");
 	});
 
@@ -205,7 +209,7 @@ describe("native skc state runtime", () => {
 					state: { interview_id: "abc", threshold_source: "user" },
 				}),
 				"--mode",
-				"deep-interview",
+				"sonar",
 			],
 			root,
 		);
@@ -216,16 +220,16 @@ describe("native skc state runtime", () => {
 				"--input",
 				JSON.stringify({ state: { current_ambiguity: 0.5, threshold_source: "user", interview_id: "abc" } }),
 				"--mode",
-				"deep-interview",
+				"sonar",
 			],
 			root,
 		);
 
 		expect(second.status).toBe(0);
 		const receipt = parseStdout(second.stdout);
-		expect(receipt).toMatchObject({ ok: true, skill: "deep-interview", active: true, current_phase: "interviewing" });
+		expect(receipt).toMatchObject({ ok: true, skill: "sonar", active: true, current_phase: "interviewing" });
 		expect(receipt.state).toBeUndefined();
-		const merged = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "deep-interview"), "utf-8"));
+		const merged = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "sonar"), "utf-8"));
 		expect(merged.state.current_ambiguity).toBe(0.5);
 		expect(merged.state.threshold_source).toBe("user");
 		expect(merged.state.interview_id).toBe("abc");
@@ -234,20 +238,20 @@ describe("native skc state runtime", () => {
 	it("deletes a key when the payload value is null", async () => {
 		const root = await tempDir();
 		await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ active: true, drop_me: "yes" }), "--mode", "deep-interview"],
+			["write", "--input", JSON.stringify({ active: true, drop_me: "yes" }), "--mode", "sonar"],
 			root,
 		);
 
 		const result = await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ drop_me: null }), "--mode", "deep-interview"],
+			["write", "--input", JSON.stringify({ drop_me: null }), "--mode", "sonar"],
 			root,
 		);
 
 		expect(result.status).toBe(0);
 		const receipt = parseStdout(result.stdout);
-		expect(receipt).toMatchObject({ ok: true, skill: "deep-interview", active: true });
+		expect(receipt).toMatchObject({ ok: true, skill: "sonar", active: true });
 		expect(receipt.state).toBeUndefined();
-		const merged = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "deep-interview"), "utf-8"));
+		const merged = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "sonar"), "utf-8"));
 		expect(merged.active).toBe(true);
 		expect(Object.hasOwn(merged, "drop_me")).toBe(false);
 	});
@@ -255,20 +259,20 @@ describe("native skc state runtime", () => {
 	it("--replace clobbers existing state instead of merging", async () => {
 		const root = await tempDir();
 		await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ active: true, keep_me: 1 }), "--mode", "deep-interview"],
+			["write", "--input", JSON.stringify({ active: true, keep_me: 1 }), "--mode", "sonar"],
 			root,
 		);
 
 		const result = await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ active: false }), "--mode", "deep-interview", "--replace"],
+			["write", "--input", JSON.stringify({ active: false }), "--mode", "sonar", "--replace"],
 			root,
 		);
 
 		expect(result.status).toBe(0);
 		const receipt = parseStdout(result.stdout);
-		expect(receipt).toMatchObject({ ok: true, skill: "deep-interview", active: false });
+		expect(receipt).toMatchObject({ ok: true, skill: "sonar", active: false });
 		expect(receipt.state).toBeUndefined();
-		const replaced = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "deep-interview"), "utf-8"));
+		const replaced = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "sonar"), "utf-8"));
 		expect(replaced.active).toBe(false);
 		expect(Object.hasOwn(replaced, "keep_me")).toBe(false);
 	});
@@ -278,15 +282,12 @@ describe("native skc state runtime", () => {
 		const payloadPath = path.join(root, "payload.json");
 		await fs.writeFile(payloadPath, JSON.stringify({ active: true, current_phase: "interviewing" }));
 
-		const result = await runNativeStateCommand(
-			["write", "--input", `@${payloadPath}`, "--mode", "deep-interview"],
-			root,
-		);
+		const result = await runNativeStateCommand(["write", "--input", `@${payloadPath}`, "--mode", "sonar"], root);
 
 		expect(result.status).toBe(0);
 		expect(parseStdout(result.stdout)).toMatchObject({
 			ok: true,
-			skill: "deep-interview",
+			skill: "sonar",
 			current_phase: "interviewing",
 		});
 	});
@@ -300,28 +301,22 @@ describe("native skc state runtime", () => {
 			JSON.stringify({
 				version: 1,
 				active: true,
-				skill: "deep-interview",
-				active_skills: [{ skill: "deep-interview", phase: "interviewing", active: true }],
+				skill: "sonar",
+				active_skills: [{ skill: "sonar", phase: "interviewing", active: true }],
 			}),
 		);
 		await runNativeStateCommand(
-			[
-				"write",
-				"--input",
-				JSON.stringify({ active: true, current_phase: "interviewing" }),
-				"--mode",
-				"deep-interview",
-			],
+			["write", "--input", JSON.stringify({ active: true, current_phase: "interviewing" }), "--mode", "sonar"],
 			root,
 		);
 
-		const result = await runNativeStateCommand(["clear", "--mode", "deep-interview"], root);
+		const result = await runNativeStateCommand(["clear", "--mode", "sonar"], root);
 
 		expect(result.status).toBe(0);
 		const cleared = parseStdout(result.stdout);
 		expect(cleared).toMatchObject({
 			ok: true,
-			skill: "deep-interview",
+			skill: "sonar",
 			active: false,
 			current_phase: "complete",
 		});
@@ -338,7 +333,7 @@ describe("native skc state runtime", () => {
 		delete process.env.SKC_SESSION_ID;
 		try {
 			const result = await runNativeStateCommand(
-				["write", "--input", JSON.stringify({ active: true }), "--mode", "deep-interview"],
+				["write", "--input", JSON.stringify({ active: true }), "--mode", "sonar"],
 				root,
 			);
 			expect(result.status).toBe(2);
@@ -354,10 +349,10 @@ describe("native skc state runtime", () => {
 		const prior = process.env.SKC_SESSION_ID;
 		delete process.env.SKC_SESSION_ID;
 		try {
-			const read = await runNativeStateCommand(["read", "--mode", "deep-interview", "--json"], root);
+			const read = await runNativeStateCommand(["read", "--mode", "sonar", "--json"], root);
 			expect(read.status).toBe(2);
 			expect(read.stderr).toContain("no active SKC session found");
-			const status = await runNativeStateCommand(["status", "--mode", "deep-interview", "--json"], root);
+			const status = await runNativeStateCommand(["status", "--mode", "sonar", "--json"], root);
 			expect(status.status).toBe(2);
 			expect(status.stderr).toContain("no active SKC session found");
 		} finally {
@@ -376,7 +371,7 @@ describe("native skc state runtime", () => {
 				"--input",
 				JSON.stringify({ active: true, current_phase: "interviewing" }),
 				"--mode",
-				"deep-interview",
+				"sonar",
 				"--session-id",
 				"only-session",
 			],
@@ -384,9 +379,9 @@ describe("native skc state runtime", () => {
 		);
 		delete process.env.SKC_SESSION_ID;
 		try {
-			const cleared = await runNativeStateCommand(["clear", "--mode", "deep-interview", "--force", "--json"], root);
+			const cleared = await runNativeStateCommand(["clear", "--mode", "sonar", "--force", "--json"], root);
 			expect(cleared.status).toBe(0);
-			const file = JSON.parse(await fs.readFile(modeStatePath(root, "only-session", "deep-interview"), "utf-8"));
+			const file = JSON.parse(await fs.readFile(modeStatePath(root, "only-session", "sonar"), "utf-8"));
 			expect(file.active).toBe(false);
 			expect(file.current_phase).toBe("complete");
 		} finally {
@@ -399,16 +394,16 @@ describe("native skc state runtime", () => {
 		const root = await tempDir();
 		const prior = process.env.SKC_SESSION_ID;
 		await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ active: true }), "--mode", "deep-interview", "--session-id", "sess-a"],
+			["write", "--input", JSON.stringify({ active: true }), "--mode", "sonar", "--session-id", "sess-a"],
 			root,
 		);
 		await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ active: true }), "--mode", "deep-interview", "--session-id", "sess-b"],
+			["write", "--input", JSON.stringify({ active: true }), "--mode", "sonar", "--session-id", "sess-b"],
 			root,
 		);
 		delete process.env.SKC_SESSION_ID;
 		try {
-			const cleared = await runNativeStateCommand(["clear", "--mode", "deep-interview", "--force", "--json"], root);
+			const cleared = await runNativeStateCommand(["clear", "--mode", "sonar", "--force", "--json"], root);
 			expect(cleared.status).toBe(2);
 			expect(cleared.stderr).toContain("ambiguous latest session");
 		} finally {
@@ -426,36 +421,30 @@ describe("native skc state runtime", () => {
 
 	it("rejects a blank --session-id with exit 2", async () => {
 		const root = await tempDir();
-		const result = await runNativeStateCommand(["read", "--mode", "deep-interview", "--session-id", ""], root);
+		const result = await runNativeStateCommand(["read", "--mode", "sonar", "--session-id", ""], root);
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("--session-id was provided but blank");
 	});
 
 	it("rejects write without --input", async () => {
 		const root = await tempDir();
-		const result = await runNativeStateCommand(["write", "--mode", "deep-interview"], root);
+		const result = await runNativeStateCommand(["write", "--mode", "sonar"], root);
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("--input");
 	});
 
 	it("rejects write with malformed --input JSON", async () => {
 		const root = await tempDir();
-		const result = await runNativeStateCommand(["write", "--input", "{not json", "--mode", "deep-interview"], root);
+		const result = await runNativeStateCommand(["write", "--input", "{not json", "--mode", "sonar"], root);
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("--input is not valid JSON");
 	});
 
-	it("rejects oversized deep-interview initial context without creating or changing state", async () => {
+	it("rejects oversized sonar initial context without creating or changing state", async () => {
 		const root = await tempDir();
-		const statePath = modeStatePath(root, TEST_SESSION_ID, "deep-interview");
+		const statePath = modeStatePath(root, TEST_SESSION_ID, "sonar");
 		const oversizedCreate = await runNativeStateCommand(
-			[
-				"write",
-				"--input",
-				JSON.stringify({ state: { initial_idea: "한".repeat(50_001) } }),
-				"--mode",
-				"deep-interview",
-			],
+			["write", "--input", JSON.stringify({ state: { initial_idea: "한".repeat(50_001) } }), "--mode", "sonar"],
 			root,
 		);
 		expect(oversizedCreate.status).toBe(2);
@@ -463,7 +452,7 @@ describe("native skc state runtime", () => {
 		await expect(fs.stat(statePath)).rejects.toThrow();
 
 		const valid = await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ state: { initial_idea: "valid" } }), "--mode", "deep-interview"],
+			["write", "--input", JSON.stringify({ state: { initial_idea: "valid" } }), "--mode", "sonar"],
 			root,
 		);
 		expect(valid.status).toBe(0);
@@ -474,7 +463,7 @@ describe("native skc state runtime", () => {
 				"--input",
 				JSON.stringify({ initial_idea: "😀".repeat(50_001), state: { initial_idea: "valid" } }),
 				"--mode",
-				"deep-interview",
+				"sonar",
 			],
 			root,
 		);
@@ -482,13 +471,7 @@ describe("native skc state runtime", () => {
 		expect(conflictingCopies.stderr).toContain("initial_idea exceeds max length 50000");
 		expect(await fs.readFile(statePath, "utf-8")).toBe(before);
 		const oversizedUpdate = await runNativeStateCommand(
-			[
-				"write",
-				"--input",
-				JSON.stringify({ state: { initial_context: "한".repeat(50_001) } }),
-				"--mode",
-				"deep-interview",
-			],
+			["write", "--input", JSON.stringify({ state: { initial_context: "한".repeat(50_001) } }), "--mode", "sonar"],
 			root,
 		);
 		expect(oversizedUpdate.status).toBe(2);
@@ -497,7 +480,7 @@ describe("native skc state runtime", () => {
 
 	it("counts emoji as code points and rejects oversized scoring payloads before state mutation", async () => {
 		const root = await tempDir();
-		const statePath = modeStatePath(root, TEST_SESSION_ID, "deep-interview");
+		const statePath = modeStatePath(root, TEST_SESSION_ID, "sonar");
 		const exactInitialContext = "😀".repeat(50_000);
 		expect(
 			(
@@ -507,7 +490,7 @@ describe("native skc state runtime", () => {
 						"--input",
 						JSON.stringify({ state: { initial_idea: exactInitialContext } }),
 						"--mode",
-						"deep-interview",
+						"sonar",
 					],
 					root,
 				)
@@ -518,69 +501,63 @@ describe("native skc state runtime", () => {
 		const structuredBase = { state: { ontology_snapshots: [""] } };
 		const exactStructured = {
 			state: {
-				ontology_snapshots: ["😀".repeat(100_000 - deepInterviewCharacterCount(JSON.stringify(structuredBase)))],
+				ontology_snapshots: ["😀".repeat(100_000 - sonarCharacterCount(JSON.stringify(structuredBase)))],
 			},
 		};
-		expect(deepInterviewCharacterCount(JSON.stringify(exactStructured))).toBe(100_000);
+		expect(sonarCharacterCount(JSON.stringify(exactStructured))).toBe(100_000);
 		expect(
-			(
-				await runNativeStateCommand(
-					["write", "--input", JSON.stringify(exactStructured), "--mode", "deep-interview"],
-					root,
-				)
-			).status,
+			(await runNativeStateCommand(["write", "--input", JSON.stringify(exactStructured), "--mode", "sonar"], root))
+				.status,
 		).toBe(0);
 		const afterExact = await fs.readFile(statePath, "utf-8");
 
 		const oversizedStructured = {
 			state: {
-				ontology_snapshots: ["😀".repeat(100_001 - deepInterviewCharacterCount(JSON.stringify(structuredBase)))],
+				ontology_snapshots: ["😀".repeat(100_001 - sonarCharacterCount(JSON.stringify(structuredBase)))],
 			},
 		};
-		expect(deepInterviewCharacterCount(JSON.stringify(oversizedStructured))).toBe(100_001);
+		expect(sonarCharacterCount(JSON.stringify(oversizedStructured))).toBe(100_001);
 		const rejected = await runNativeStateCommand(
-			["write", "--input", JSON.stringify(oversizedStructured), "--mode", "deep-interview"],
+			["write", "--input", JSON.stringify(oversizedStructured), "--mode", "sonar"],
 			root,
 		);
 		expect(rejected.status).toBe(2);
-		expect(rejected.stderr).toContain("structured deep-interview response exceeds max length 100000");
+		expect(rejected.stderr).toContain("structured Sonar response exceeds max length 100000");
 		expect(await fs.readFile(statePath, "utf-8")).toBe(afterExact);
 
 		const scoringBase = { state: { rounds: [{ scores: { scope: "" } }] } };
 		const oversizedScoring = {
 			state: {
-				rounds: [
-					{ scores: { scope: "😀".repeat(100_001 - deepInterviewCharacterCount(JSON.stringify(scoringBase))) } },
-				],
+				rounds: [{ scores: { scope: "😀".repeat(100_001 - sonarCharacterCount(JSON.stringify(scoringBase))) } }],
 			},
 		};
-		expect(deepInterviewCharacterCount(JSON.stringify(oversizedScoring))).toBe(100_001);
+		expect(sonarCharacterCount(JSON.stringify(oversizedScoring))).toBe(100_001);
 		const rejectedScoring = await runNativeStateCommand(
-			["write", "--input", JSON.stringify(oversizedScoring), "--mode", "deep-interview"],
+			["write", "--input", JSON.stringify(oversizedScoring), "--mode", "sonar"],
 			root,
 		);
 		expect(rejectedScoring.status).toBe(2);
-		expect(rejectedScoring.stderr).toContain("structured deep-interview response exceeds max length 100000");
+		expect(rejectedScoring.stderr).toContain("structured Sonar response exceeds max length 100000");
 		expect(await fs.readFile(statePath, "utf-8")).toBe(afterExact);
 		expect(afterExact).not.toBe(before);
 	});
 
 	it("preserves both writers' disjoint keys under interleaved write calls", async () => {
 		const root = await tempDir();
-		await runNativeStateCommand(["write", "--input", JSON.stringify({ a: 1 }), "--mode", "deep-interview"], root);
+		await runNativeStateCommand(["write", "--input", JSON.stringify({ a: 1 }), "--mode", "sonar"], root);
 		const [first, second] = await Promise.all([
-			runNativeStateCommand(["write", "--input", JSON.stringify({ b: 2 }), "--mode", "deep-interview"], root),
-			runNativeStateCommand(["write", "--input", JSON.stringify({ c: 3 }), "--mode", "deep-interview"], root),
+			runNativeStateCommand(["write", "--input", JSON.stringify({ b: 2 }), "--mode", "sonar"], root),
+			runNativeStateCommand(["write", "--input", JSON.stringify({ c: 3 }), "--mode", "sonar"], root),
 		]);
 		expect(first.status).toBe(0);
 		expect(second.status).toBe(0);
-		const final = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "deep-interview"), "utf-8"));
+		const final = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "sonar"), "utf-8"));
 		// `a` always survives because both writers started from it; whichever writer landed last contributes its key
 		expect(final.a).toBe(1);
 		expect(final.b === 2 || final.c === 3).toBe(true);
 	});
 
-	it("syncs skill-active HUD chips when writing a deep-interview receipt", async () => {
+	it("syncs skill-active HUD chips when writing a sonar receipt", async () => {
 		const root = await tempDir();
 		await runNativeStateCommand(
 			[
@@ -599,7 +576,7 @@ describe("native skc state runtime", () => {
 					},
 				}),
 				"--mode",
-				"deep-interview",
+				"sonar",
 			],
 			root,
 		);
@@ -610,7 +587,7 @@ describe("native skc state runtime", () => {
 				phase?: string;
 				hud?: { chips?: Array<{ label: string; value?: string }> };
 			}>
-		).find(e => e.skill === "deep-interview");
+		).find(e => e.skill === "sonar");
 		expect(entry).toBeTruthy();
 		expect(entry?.phase).toBe("interviewing");
 		const chipLabels = entry?.hud?.chips?.map(chip => chip.label) ?? [];
@@ -619,7 +596,7 @@ describe("native skc state runtime", () => {
 		expect(chipLabels).toContain("round");
 	});
 
-	it("syncs skill-active HUD chips when writing a ralplan receipt", async () => {
+	it("syncs skill-active HUD chips when writing a blueprint receipt", async () => {
 		const root = await tempDir();
 		await runNativeStateCommand(
 			[
@@ -627,7 +604,7 @@ describe("native skc state runtime", () => {
 				"--input",
 				JSON.stringify({ active: true, current_phase: "architect", iteration: 2, verdict: "ITERATE" }),
 				"--mode",
-				"ralplan",
+				"blueprint",
 			],
 			root,
 		);
@@ -637,7 +614,7 @@ describe("native skc state runtime", () => {
 				skill: string;
 				hud?: { chips?: Array<{ label: string; value?: string; severity?: string }> };
 			}>
-		).find(e => e.skill === "ralplan");
+		).find(e => e.skill === "blueprint");
 		expect(entry).toBeTruthy();
 		const chips = entry?.hud?.chips ?? [];
 		const stage = chips.find(c => c.label === "stage");
@@ -650,17 +627,17 @@ describe("native skc state runtime", () => {
 	it("clears the active entry when clearing a workflow receipt", async () => {
 		const root = await tempDir();
 		await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ active: true, current_phase: "planner" }), "--mode", "ralplan"],
+			["write", "--input", JSON.stringify({ active: true, current_phase: "planner" }), "--mode", "blueprint"],
 			root,
 		);
-		await runNativeStateCommand(["clear", "--mode", "ralplan"], root);
+		await runNativeStateCommand(["clear", "--mode", "blueprint"], root);
 		const active = JSON.parse(await fs.readFile(activeSnapshotPath(root, TEST_SESSION_ID), "utf-8"));
-		expect((active.active_skills as Array<{ skill: string }>).some(e => e.skill === "ralplan")).toBe(false);
+		expect((active.active_skills as Array<{ skill: string }>).some(e => e.skill === "blueprint")).toBe(false);
 	});
 
 	it("infers the active workflow for write when --mode/positional/input.skill are absent", async () => {
 		const root = await tempDir();
-		// Activate ralplan via the active-state file (simulating UserPromptSubmit hook output)
+		// Activate blueprint via the active-state file (simulating UserPromptSubmit hook output)
 		const stateDir = sessionStateDir(root, TEST_SESSION_ID);
 		await fs.mkdir(stateDir, { recursive: true });
 		await fs.writeFile(
@@ -668,8 +645,8 @@ describe("native skc state runtime", () => {
 			JSON.stringify({
 				version: 1,
 				active: true,
-				skill: "ralplan",
-				active_skills: [{ skill: "ralplan", phase: "planner", active: true }],
+				skill: "blueprint",
+				active_skills: [{ skill: "blueprint", phase: "planner", active: true }],
 			}),
 		);
 
@@ -681,21 +658,21 @@ describe("native skc state runtime", () => {
 
 		expect(result.status).toBe(0);
 		const parsed = JSON.parse(result.stdout ?? "{}") as Record<string, unknown>;
-		expect(parsed).toMatchObject({ ok: true, skill: "ralplan", current_phase: "architect" });
+		expect(parsed).toMatchObject({ ok: true, skill: "blueprint", current_phase: "architect" });
 		expect(parsed.state).toBeUndefined();
-		const onDisk = JSON.parse(await fs.readFile(path.join(stateDir, "ralplan-state.json"), "utf-8"));
+		const onDisk = JSON.parse(await fs.readFile(path.join(stateDir, "blueprint-state.json"), "utf-8"));
 		expect(onDisk.current_phase).toBe("architect");
 	});
 
 	it("infers the active workflow for clear too", async () => {
 		const root = await tempDir();
 		await runNativeStateCommand(
-			["write", "--input", JSON.stringify({ active: true, current_phase: "planner" }), "--mode", "ralplan"],
+			["write", "--input", JSON.stringify({ active: true, current_phase: "planner" }), "--mode", "blueprint"],
 			root,
 		);
 		const result = await runNativeStateCommand(["clear"], root);
 		expect(result.status).toBe(0);
-		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "ralplan"), "utf-8"));
+		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "blueprint"), "utf-8"));
 		expect(onDisk.active).toBe(false);
 	});
 

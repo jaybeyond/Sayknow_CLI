@@ -380,7 +380,7 @@ async function rpcInvariants(): Promise<void> {
 		const hostileGate: WorkflowGate = {
 			type: "workflow_gate",
 			gate_id: "HOSTILE<&>ID",
-			stage: "ralplan",
+			stage: "blueprint",
 			kind: "approval",
 			schema: { type: "string" },
 			schema_hash: "hash",

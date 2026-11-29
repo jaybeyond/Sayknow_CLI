@@ -12,12 +12,12 @@ import { runNativeStateCommand } from "@sayknow-cli/coding-agent/skc-runtime/sta
 import {
 	assertWorkflowMutationAllowed,
 	assertWorkflowMutationRawPathsAllowed,
-	DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE,
+	BLUEPRINT_MUTATION_BLOCK_MESSAGE,
 	getWorkflowMutationDecision,
 	isWorkflowMutationTool,
-	RALPLAN_MUTATION_BLOCK_MESSAGE,
 	readWorkflowGuardContext,
-	ULTRAGOAL_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE,
+	SONAR_MUTATION_BLOCK_MESSAGE,
+	VOYAGE_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE,
 } from "@sayknow-cli/coding-agent/skill-state/workflow-mutation-guard";
 import { ToolError } from "@sayknow-cli/coding-agent/tools/tool-errors";
 import { logger } from "@sayknow-cli/utils";
@@ -25,7 +25,7 @@ import { logger } from "@sayknow-cli/utils";
 const tempRoots: string[] = [];
 
 async function makeTempRoot(): Promise<string> {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-deep-interview-guard-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-sonar-guard-"));
 	tempRoots.push(root);
 	return root;
 }
@@ -53,19 +53,19 @@ async function removeDirLeafFirst(dir: string): Promise<void> {
 	await fs.rmdir(dir);
 }
 
-async function writeActiveDeepInterview(cwd: string, sessionId = "session-a", phase = "interviewing"): Promise<void> {
+async function writeActiveSonar(cwd: string, sessionId = "session-a", phase = "interviewing"): Promise<void> {
 	const now = new Date().toISOString();
 	const sessionDir = sessionStateDir(cwd, sessionId);
 	await fs.mkdir(sessionDir, { recursive: true });
 	const activeState = {
 		version: 1,
 		active: true,
-		skill: "deep-interview",
+		skill: "sonar",
 		phase,
 		updated_at: now,
 		active_skills: [
 			{
-				skill: "deep-interview",
+				skill: "sonar",
 				phase,
 				active: true,
 				updated_at: now,
@@ -75,14 +75,14 @@ async function writeActiveDeepInterview(cwd: string, sessionId = "session-a", ph
 	};
 	await Bun.write(activeSnapshotPath(cwd, sessionId), `${JSON.stringify(activeState, null, 2)}\n`);
 	await Bun.write(
-		modeStatePath(cwd, sessionId, "deep-interview"),
+		modeStatePath(cwd, sessionId, "sonar"),
 		`${JSON.stringify({ active: true, current_phase: phase, session_id: sessionId }, null, 2)}\n`,
 	);
 }
 
 async function writeActiveSkill(
 	cwd: string,
-	skill: "deep-interview" | "ralplan" | "ultragoal" | "team",
+	skill: "sonar" | "blueprint" | "voyage" | "octo",
 	phase: string,
 	sessionId = "session-a",
 ): Promise<void> {
@@ -209,7 +209,7 @@ afterEach(async () => {
 describe("workflow mutation guard", () => {
 	it("reuses one workflow guard context across mutation decisions", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 		const context = await readWorkflowGuardContext(cwd, { sessionId: "session-a" });
 
 		const decisions = await Promise.all(
@@ -224,12 +224,12 @@ describe("workflow mutation guard", () => {
 			),
 		);
 
-		expect(context.modeStates.get("deep-interview")?.current_phase).toBe("interviewing");
+		expect(context.modeStates.get("sonar")?.current_phase).toBe("interviewing");
 		expect(decisions.map(decision => decision.blocked)).toEqual([true, true]);
 	});
-	it("blocks product write/edit/ast_edit targets while deep-interview is active", async () => {
+	it("blocks product write/edit/ast_edit targets while sonar is active", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		for (const [name, args, extra = {}] of [
 			["write", { path: "packages/coding-agent/src/foo.ts", content: "x" }],
@@ -249,16 +249,16 @@ describe("workflow mutation guard", () => {
 			});
 			expect(decision.blocked).toBe(true);
 			expect(decision.reason).toBe("phase-boundary");
-			expect(decision.message).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+			expect(decision.message).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 			expect(decision.message).toContain("handoff/spec before code edits");
 		}
 	});
 
 	it("blocks direct planning artifact tools and canonical workflow state targets", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
-		for (const rawPath of [".skc/specs/deep-interview-x.md", ".skc/plans/plan.md"]) {
+		for (const rawPath of [".skc/specs/sonar-x.md", ".skc/plans/plan.md"]) {
 			const decision = await getWorkflowMutationDecision({
 				cwd,
 				sessionId: "session-a",
@@ -282,7 +282,7 @@ describe("workflow mutation guard", () => {
 				tool("write"),
 				{ path: ".skc/_session-session-a/state/skill-active-state.json", content: "{}" },
 			],
-			...(["deep-interview", "ralplan", "ultragoal"] as const).map(
+			...(["sonar", "blueprint", "voyage"] as const).map(
 				skill =>
 					[
 						`write ${skill}`,
@@ -290,7 +290,7 @@ describe("workflow mutation guard", () => {
 						{ path: `.skc/state/sessions/session-a/${skill}-state.json`, content: "{}" },
 					] as [string, AgentTool, unknown],
 			),
-			...(["deep-interview", "ralplan", "ultragoal"] as const).map(
+			...(["sonar", "blueprint", "voyage"] as const).map(
 				skill =>
 					[
 						`write generated ${skill}`,
@@ -308,7 +308,7 @@ describe("workflow mutation guard", () => {
 			[
 				"vim state",
 				tool("edit", { mode: "vim" }),
-				{ file: "src/foo.ts", steps: [{ kbd: [":edit .skc/state/sessions/session-a/ralplan-state.json<CR>"] }] },
+				{ file: "src/foo.ts", steps: [{ kbd: [":edit .skc/state/sessions/session-a/blueprint-state.json<CR>"] }] },
 			],
 			[
 				"ast_edit state",
@@ -328,18 +328,18 @@ describe("workflow mutation guard", () => {
 			if (decision.reason === "workflow-state-target" || decision.reason === "skc-target") {
 				expect(decision.message).toContain("runtime-owned");
 			} else {
-				expect(decision.message).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+				expect(decision.message).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 			}
 		}
 	});
 
-	it("allows neutral temp scratch but blocks in-project / non-temp writes during active deep-interview", async () => {
+	it("allows neutral temp scratch but blocks in-project / non-temp writes during active sonar", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		// Neutral temp scratch outside the project tree stays writable so specs can be
-		// staged and fed to `skc deep-interview --write --spec <path>`.
-		for (const rawPath of [path.join(os.tmpdir(), "deep-interview-scratch.md"), "/tmp/deep-interview-scratch.md"]) {
+		// staged and fed to `skc sonar --write --spec <path>`.
+		for (const rawPath of [path.join(os.tmpdir(), "sonar-scratch.md"), "/tmp/sonar-scratch.md"]) {
 			const decision = await getWorkflowMutationDecision({
 				cwd,
 				sessionId: "session-a",
@@ -358,7 +358,7 @@ describe("workflow mutation guard", () => {
 				args: { path: rawPath, content: "x" },
 			});
 			expect(decision.blocked).toBe(true);
-			expect(decision.message).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+			expect(decision.message).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 		}
 
 		for (const rawPath of [".skc/specs-evil/plan.md", ".skc/stateful/data.json"]) {
@@ -376,18 +376,18 @@ describe("workflow mutation guard", () => {
 			cwd,
 			sessionId: "session-a",
 			tool: tool("ast_edit"),
-			args: { paths: [".skc/state/deep-interview-state.json", "packages/**"], ops: [{ pat: "foo", out: "bar" }] },
+			args: { paths: [".skc/state/sonar-state.json", "packages/**"], ops: [{ pat: "foo", out: "bar" }] },
 		});
 		expect(mixed.blocked).toBe(true);
 	});
 
-	it("allows read-only bash during active deep-interview when no mutation target is extracted", async () => {
+	it("allows read-only bash during active sonar when no mutation target is extracted", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		for (const command of [
 			"git status --short",
-			"rg deep-interview packages/coding-agent/src",
+			"rg sonar packages/coding-agent/src",
 			"cat packages/coding-agent/package.json",
 			"sed -n '1,80p' packages/coding-agent/src/skill-state/workflow-mutation-guard.ts",
 
@@ -404,9 +404,9 @@ describe("workflow mutation guard", () => {
 		}
 	});
 
-	it("does not misread heredoc document bodies as mutations during active deep-interview (#false-positive)", async () => {
+	it("does not misread heredoc document bodies as mutations during active sonar (#false-positive)", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		// Markdown spec bodies contain `>` quotes, `a > b` prose, apostrophes, and
 		// even shell-looking lines — all inert data when the heredoc feeds a data
@@ -454,7 +454,7 @@ describe("workflow mutation guard", () => {
 
 	it("still blocks heredocs that mutate product paths or execute their body", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		for (const command of [
 			// Redirect target on the OPENER line is product code — blocked regardless of body.
@@ -539,12 +539,12 @@ describe("workflow mutation guard", () => {
 		}
 	});
 
-	it("blocks mutating bash targets during active deep-interview", async () => {
+	it("blocks mutating bash targets during active sonar", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		for (const command of [
-			"rm .skc/state/deep-interview-state.json",
+			"rm .skc/state/sonar-state.json",
 			"tee src/product.ts",
 			"cat <<EOF > src/product.ts\nx\nEOF",
 		]) {
@@ -560,8 +560,8 @@ describe("workflow mutation guard", () => {
 
 		for (const command of [
 			"mkdir -p .skc/specs",
-			"cp source.md .skc/specs/deep-interview-x.md",
-			"cat source.md > .skc/specs/deep-interview-x.md",
+			"cp source.md .skc/specs/sonar-x.md",
+			"cat source.md > .skc/specs/sonar-x.md",
 		]) {
 			const decision = await getWorkflowMutationDecision({
 				cwd,
@@ -576,10 +576,10 @@ describe("workflow mutation guard", () => {
 
 	it("blocks bash writes to another session's specs and plans during planning", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd, "session-a");
+		await writeActiveSonar(cwd, "session-a");
 
 		for (const command of [
-			"echo x > .skc/_session-session-b/specs/deep-interview-x.md",
+			"echo x > .skc/_session-session-b/specs/sonar-x.md",
 			"echo x > .skc/_session-session-b/plans/plan.md",
 			"mkdir -p .skc/_session-session-a-extra/specs",
 			"echo x > .skc/_session-session-a/specs/a.md; echo y > .skc/_session-session-b/plans/b.md",
@@ -591,10 +591,10 @@ describe("workflow mutation guard", () => {
 					tool: tool("bash"),
 					args: { command },
 				}),
-			).rejects.toThrow(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+			).rejects.toThrow(SONAR_MUTATION_BLOCK_MESSAGE);
 		}
 
-		await writeActiveDeepInterview(cwd, "a.b");
+		await writeActiveSonar(cwd, "a.b");
 		await expect(
 			assertWorkflowMutationAllowed({
 				cwd,
@@ -602,17 +602,17 @@ describe("workflow mutation guard", () => {
 				tool: tool("bash"),
 				args: { command: "echo x > .skc/_session-a.b/specs/x.md" },
 			}),
-		).rejects.toThrow(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+		).rejects.toThrow(SONAR_MUTATION_BLOCK_MESSAGE);
 	});
 
 	it("allows the current session's specs and plans and unscoped planning artifacts", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd, "session-a");
+		await writeActiveSonar(cwd, "session-a");
 
 		for (const command of [
-			"echo x > .skc/_session-session-a/specs/deep-interview-x.md",
+			"echo x > .skc/_session-session-a/specs/sonar-x.md",
 			"echo x > .skc/_session-session-a/plans/plan.md",
-			"cat source.md > .skc/specs/deep-interview-x.md",
+			"cat source.md > .skc/specs/sonar-x.md",
 			"mkdir -p .skc/plans",
 		]) {
 			await assertWorkflowMutationAllowed({
@@ -627,12 +627,12 @@ describe("workflow mutation guard", () => {
 			cwd,
 			sessionId: "session-a",
 			tool: tool("write"),
-			args: { path: ".skc/_session-session-a/specs/deep-interview-x.md", content: "x" },
+			args: { path: ".skc/_session-session-a/specs/sonar-x.md", content: "x" },
 		});
 		expect(directWrite.blocked).toBe(true);
 		expect(directWrite.reason).toBe("skc-target");
 
-		await writeActiveDeepInterview(cwd, "a.b");
+		await writeActiveSonar(cwd, "a.b");
 		await assertWorkflowMutationAllowed({
 			cwd,
 			sessionId: "a.b",
@@ -641,9 +641,9 @@ describe("workflow mutation guard", () => {
 		});
 	});
 
-	it("allows the /dev/null sink during active deep-interview", async () => {
+	it("allows the /dev/null sink during active sonar", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		for (const command of [
 			"echo hi > /dev/null",
@@ -664,9 +664,9 @@ describe("workflow mutation guard", () => {
 		}
 	});
 
-	it("blocks every descriptor alias during active deep-interview", async () => {
+	it("blocks every descriptor alias during active sonar", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		// `/dev/stdout`, `/dev/stderr`, and `/dev/fd/<n>` all name a descriptor that `exec` can
 		// rebind onto a real repository file, so none of them may be treated as a sink.
@@ -686,21 +686,21 @@ describe("workflow mutation guard", () => {
 		}
 	});
 
-	it("blocks sink-suppression bypasses during active deep-interview", async () => {
+	it("blocks sink-suppression bypasses during active sonar", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		// Every case pairs a real write with a `/dev/null` sink: suppressing the sink must not
 		// leave an empty target list that reads as "safe".
 		for (const command of [
 			"exec 1<>src/product.ts; printf x >/dev/stdout",
-			"exec 1<>.skc/_session-session-a/state/deep-interview-state.json; printf x >/dev/stdout",
+			"exec 1<>.skc/_session-session-a/state/sonar-state.json; printf x >/dev/stdout",
 			"/bin/dd if=/dev/zero of=src/product.ts count=1 2>/dev/null",
 			"printf x | /usr/bin/tee src/product.ts >/dev/null",
 			"dd if=/dev/zero of=/dev/null of=src/product.ts count=1",
 			"printf x >|src/product.ts 2>/dev/null",
 			"printf x >&src/product.ts 2>/dev/null",
-			"printf x >|.skc/_session-session-a/state/deep-interview-state.json 2>/dev/null",
+			"printf x >|.skc/_session-session-a/state/sonar-state.json 2>/dev/null",
 			'dd if=/dev/zero of=" /dev/null"',
 			'printf x >" src.ts"',
 		]) {
@@ -716,11 +716,11 @@ describe("workflow mutation guard", () => {
 
 	it("keeps project, .skc, mixed, dd, and exact-match-negative targets blocked", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		for (const command of [
 			"echo x > src/product.ts",
-			"echo x > .skc/_session-test/state/deep-interview-state.json",
+			"echo x > .skc/_session-test/state/sonar-state.json",
 			"echo hi > /dev/null; touch src/product.ts",
 			"dd if=/dev/zero of=src/product.ts",
 			"echo x > /dev/nullx",
@@ -739,7 +739,7 @@ describe("workflow mutation guard", () => {
 
 	it("blocks vim file-switches into .skc", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
 		const decision = await getWorkflowMutationDecision({
 			cwd,
@@ -747,7 +747,7 @@ describe("workflow mutation guard", () => {
 			tool: tool("edit", { mode: "vim" }),
 			args: {
 				file: "packages/coding-agent/src/product.ts",
-				steps: [{ kbd: [":edit .skc/specs/deep-interview-x.md<CR>", "iunsafe"] }],
+				steps: [{ kbd: [":edit .skc/specs/sonar-x.md<CR>", "iunsafe"] }],
 			},
 		});
 
@@ -755,9 +755,9 @@ describe("workflow mutation guard", () => {
 		expect(decision.message).toContain("runtime-owned");
 	});
 
-	it("does not block after deep-interview reaches a terminal phase", async () => {
+	it("does not block after sonar reaches a terminal phase", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd, "session-a", "complete");
+		await writeActiveSonar(cwd, "session-a", "complete");
 
 		const decision = await getWorkflowMutationDecision({
 			cwd,
@@ -768,10 +768,10 @@ describe("workflow mutation guard", () => {
 		expect(decision.blocked).toBe(false);
 	});
 
-	it("allows direct work after the deep-interview suitability gate clears seeded state", async () => {
+	it("allows direct work after the sonar suitability gate clears seeded state", async () => {
 		const cwd = await makeTempRoot();
 		const sessionId = "session-a";
-		await writeActiveDeepInterview(cwd, sessionId);
+		await writeActiveSonar(cwd, sessionId);
 
 		const beforeClear = await getWorkflowMutationDecision({
 			cwd,
@@ -782,13 +782,13 @@ describe("workflow mutation guard", () => {
 		expect(beforeClear.blocked).toBe(true);
 
 		const clear = await runNativeStateCommand(
-			["clear", "--mode", "deep-interview", "--session-id", sessionId, "--force", "--json"],
+			["clear", "--mode", "sonar", "--session-id", sessionId, "--force", "--json"],
 			cwd,
 		);
 		expect(clear.status).toBe(0);
 		expect(parseStateCommandJson(clear.stdout)).toMatchObject({
 			ok: true,
-			skill: "deep-interview",
+			skill: "sonar",
 			active: false,
 			current_phase: "complete",
 		});
@@ -802,11 +802,11 @@ describe("workflow mutation guard", () => {
 		expect(afterClear.blocked).toBe(false);
 	});
 
-	it("allows writes and logs when deep-interview mode state is invalid", async () => {
+	it("allows writes and logs when sonar mode state is invalid", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 		await Bun.write(
-			modeStatePath(cwd, "session-a", "deep-interview"),
+			modeStatePath(cwd, "session-a", "sonar"),
 			JSON.stringify({ active: "yes", current_phase: "interviewing", session_id: "session-a" }),
 		);
 		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
@@ -825,10 +825,10 @@ describe("workflow mutation guard", () => {
 		}
 	});
 
-	it("allows writes and logs when deep-interview mode state is corrupt JSON", async () => {
+	it("allows writes and logs when sonar mode state is corrupt JSON", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
-		await Bun.write(modeStatePath(cwd, "session-a", "deep-interview"), "{");
+		await writeActiveSonar(cwd);
+		await Bun.write(modeStatePath(cwd, "session-a", "sonar"), "{");
 		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
 		try {
 			const decision = await getWorkflowMutationDecision({
@@ -847,9 +847,9 @@ describe("workflow mutation guard", () => {
 
 	it("guards deferred ast_edit apply targets unless force override is explicit", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 
-		for (const rawPaths of [["src/product.ts"], [".skc/specs/deep-interview-x.md"], []]) {
+		for (const rawPaths of [["src/product.ts"], [".skc/specs/sonar-x.md"], []]) {
 			await expect(
 				assertWorkflowMutationRawPathsAllowed({
 					cwd,
@@ -868,9 +868,9 @@ describe("workflow mutation guard", () => {
 		).resolves.toBeUndefined();
 	});
 
-	it("blocks product mutation during active ralplan and allows neutral temp scratch", async () => {
+	it("blocks product mutation during active blueprint and allows neutral temp scratch", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 
 		const blocked = await getWorkflowMutationDecision({
 			cwd,
@@ -880,13 +880,13 @@ describe("workflow mutation guard", () => {
 		});
 		expect(blocked.blocked).toBe(true);
 		expect(blocked.reason).toBe("phase-boundary");
-		expect(blocked.message).toBe(RALPLAN_MUTATION_BLOCK_MESSAGE);
+		expect(blocked.message).toBe(BLUEPRINT_MUTATION_BLOCK_MESSAGE);
 
 		const temp = await getWorkflowMutationDecision({
 			cwd,
 			sessionId: "session-a",
 			tool: tool("write"),
-			args: { path: "/tmp/ralplan-scratch.md", content: "x" },
+			args: { path: "/tmp/blueprint-scratch.md", content: "x" },
 		});
 		expect(temp.blocked).toBe(false);
 
@@ -894,7 +894,7 @@ describe("workflow mutation guard", () => {
 			cwd,
 			sessionId: "session-a",
 			tool: tool("bash"),
-			args: { command: "skc ralplan --write --stage planner --stage_n 1 --artifact /tmp/plan.md" },
+			args: { command: "skc blueprint --write --stage planner --stage_n 1 --artifact /tmp/plan.md" },
 		});
 		expect(gjcBash.blocked).toBe(false);
 	});
@@ -902,9 +902,9 @@ describe("workflow mutation guard", () => {
 	it("keeps an unsigned stricter phase when the active entry has left planning", async () => {
 		const cwd = await makeTempRoot();
 		const sessionId = "session-a";
-		await writeActiveSkill(cwd, "ultragoal", "active", sessionId);
+		await writeActiveSkill(cwd, "voyage", "active", sessionId);
 		await fs.writeFile(
-			modeStatePath(cwd, sessionId, "ultragoal"),
+			modeStatePath(cwd, sessionId, "voyage"),
 			`${JSON.stringify({ active: true, current_phase: "goal-planning", session_id: sessionId }, null, 2)}\n`,
 		);
 		const edit = {
@@ -919,9 +919,9 @@ describe("workflow mutation guard", () => {
 		expect(decision.reason).toBe("phase-boundary");
 	});
 
-	it("blocks product mutation only during the ultragoal goal-planning phase", async () => {
+	it("blocks product mutation only during the voyage goal-planning phase", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ultragoal", "goal-planning");
+		await writeActiveSkill(cwd, "voyage", "goal-planning");
 
 		const planning = await getWorkflowMutationDecision({
 			cwd,
@@ -931,9 +931,9 @@ describe("workflow mutation guard", () => {
 		});
 		expect(planning.blocked).toBe(true);
 		expect(planning.reason).toBe("phase-boundary");
-		expect(planning.message).toBe(ULTRAGOAL_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE);
+		expect(planning.message).toBe(VOYAGE_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE);
 
-		await writeActiveSkill(cwd, "ultragoal", "active");
+		await writeActiveSkill(cwd, "voyage", "active");
 		const executing = await getWorkflowMutationDecision({
 			cwd,
 			sessionId: "session-a",
@@ -943,10 +943,10 @@ describe("workflow mutation guard", () => {
 		expect(executing.blocked).toBe(false);
 	});
 
-	it("keeps blocking ralplan at the pre-approval terminal phases (final, handoff)", async () => {
+	it("keeps blocking blueprint at the pre-approval terminal phases (final, handoff)", async () => {
 		const cwd = await makeTempRoot();
 		for (const phase of ["final", "handoff"]) {
-			await writeActiveSkill(cwd, "ralplan", phase);
+			await writeActiveSkill(cwd, "blueprint", phase);
 			const decision = await getWorkflowMutationDecision({
 				cwd,
 				sessionId: "session-a",
@@ -954,13 +954,13 @@ describe("workflow mutation guard", () => {
 				args: { path: "src/product.ts", content: "x" },
 			});
 			expect(decision.blocked).toBe(true);
-			expect(decision.message).toBe(RALPLAN_MUTATION_BLOCK_MESSAGE);
+			expect(decision.message).toBe(BLUEPRINT_MUTATION_BLOCK_MESSAGE);
 		}
 	});
 
-	it("keeps blocking deep-interview through its handoff phase but releases on complete", async () => {
+	it("keeps blocking sonar through its handoff phase but releases on complete", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "handoff");
+		await writeActiveSkill(cwd, "sonar", "handoff");
 		const handoff = await getWorkflowMutationDecision({
 			cwd,
 			sessionId: "session-a",
@@ -969,7 +969,7 @@ describe("workflow mutation guard", () => {
 		});
 		expect(handoff.blocked).toBe(true);
 
-		await writeActiveSkill(cwd, "deep-interview", "complete");
+		await writeActiveSkill(cwd, "sonar", "complete");
 		const complete = await getWorkflowMutationDecision({
 			cwd,
 			sessionId: "session-a",
@@ -981,8 +981,8 @@ describe("workflow mutation guard", () => {
 
 	it("re-blocks when a planning skill is re-activated after an executor goal completes (skill return)", async () => {
 		const cwd = await makeTempRoot();
-		// ultragoal finished executing -> not blocked.
-		await writeActiveSkill(cwd, "ultragoal", "complete");
+		// voyage finished executing -> not blocked.
+		await writeActiveSkill(cwd, "voyage", "complete");
 		const afterComplete = await getWorkflowMutationDecision({
 			cwd,
 			sessionId: "session-a",
@@ -991,8 +991,8 @@ describe("workflow mutation guard", () => {
 		});
 		expect(afterComplete.blocked).toBe(false);
 
-		// Returning to ralplan re-activates the planning posture.
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		// Returning to blueprint re-activates the planning posture.
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const afterReturn = await getWorkflowMutationDecision({
 			cwd,
 			sessionId: "session-a",
@@ -1000,7 +1000,7 @@ describe("workflow mutation guard", () => {
 			args: { path: "src/product.ts", content: "x" },
 		});
 		expect(afterReturn.blocked).toBe(true);
-		expect(afterReturn.message).toBe(RALPLAN_MUTATION_BLOCK_MESSAGE);
+		expect(afterReturn.message).toBe(BLUEPRINT_MUTATION_BLOCK_MESSAGE);
 	});
 
 	it("follows the current skill after a handoff demotes the prior planning skill", async () => {
@@ -1010,25 +1010,25 @@ describe("workflow mutation guard", () => {
 		const sessionDir = sessionStateDir(cwd, sessionId);
 		await fs.mkdir(sessionDir, { recursive: true });
 		// A real handoff demotes the prior planning skill to active:false and promotes the
-		// executor. The demoted deep-interview entry must not keep blocking the executor.
+		// executor. The demoted sonar entry must not keep blocking the executor.
 		await Bun.write(
 			activeSnapshotPath(cwd, sessionId),
 			`${JSON.stringify(
 				{
 					version: 1,
 					active: true,
-					skill: "ultragoal",
+					skill: "voyage",
 					phase: "active",
 					updated_at: now,
 					active_skills: [
-						{ skill: "ultragoal", phase: "active", active: true, updated_at: now, session_id: sessionId },
+						{ skill: "voyage", phase: "active", active: true, updated_at: now, session_id: sessionId },
 						{
-							skill: "deep-interview",
+							skill: "sonar",
 							phase: "handoff",
 							active: false,
 							updated_at: now,
 							session_id: sessionId,
-							handoff_to: "ultragoal",
+							handoff_to: "voyage",
 						},
 					],
 				},
@@ -1037,11 +1037,11 @@ describe("workflow mutation guard", () => {
 			)}\n`,
 		);
 		await Bun.write(
-			modeStatePath(cwd, sessionId, "ultragoal"),
+			modeStatePath(cwd, sessionId, "voyage"),
 			`${JSON.stringify({ active: true, current_phase: "active", session_id: sessionId }, null, 2)}\n`,
 		);
 		await Bun.write(
-			modeStatePath(cwd, sessionId, "deep-interview"),
+			modeStatePath(cwd, sessionId, "sonar"),
 			`${JSON.stringify({ active: false, current_phase: "handoff", session_id: sessionId }, null, 2)}\n`,
 		);
 
@@ -1056,14 +1056,14 @@ describe("workflow mutation guard", () => {
 
 	it("blocks product-mutating bash during a planning phase but allows sanctioned skc and artifact writes", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 
 		for (const command of [
-			"skc ralplan --write --stage planner --artifact /tmp/p.md ; tee src/product.ts",
+			"skc blueprint --write --stage planner --artifact /tmp/p.md ; tee src/product.ts",
 			"echo x > src/product.ts",
 			"skc state read && echo x | tee src/product.ts",
 			"skc state read && echo x > .skc/state/foo.json",
-			"skc ralplan --write --stage planner --artifact /tmp/p.md\ntouch src/product.ts",
+			"skc blueprint --write --stage planner --artifact /tmp/p.md\ntouch src/product.ts",
 			"skc state read\nrm .skc/state/foo.json",
 			"sed -i s/a/b/ src/product.ts",
 			'python -c \'open("src/product.ts", "w").write("x")\'',
@@ -1085,17 +1085,17 @@ describe("workflow mutation guard", () => {
 		}
 
 		for (const command of [
-			"skc ralplan --write --stage planner --artifact /tmp/p.md",
-			"cat sample.md > .skc/specs/deep-interview-sample.md",
+			"skc blueprint --write --stage planner --artifact /tmp/p.md",
+			"cat sample.md > .skc/specs/sonar-sample.md",
 			// Reading and inspecting must never be blocked during a planning phase,
 			// including commands the scanner does not model and read-only wrappers.
-			"skc deep-interview inspect --selector summary --json",
+			"skc sonar inspect --selector summary --json",
 			"cat package.json | jq .name",
 			"git status --short",
-			"bash -c 'skc deep-interview inspect --json'",
+			"bash -c 'skc sonar inspect --json'",
 			'bun -e \'const p=Bun.spawnSync(["skc","state","read"]); process.stdout.write(p.stdout)\'',
 			// Shell metacharacters inside a single-quoted argument value are inert data.
-			"skc deep-interview draft edit --op set --path /a --value 'uses `bun run release`; a > b | c'",
+			"skc sonar draft edit --op set --path /a --value 'uses `bun run release`; a > b | c'",
 		]) {
 			const allowed = await getWorkflowMutationDecision({
 				cwd,
@@ -1114,7 +1114,7 @@ describe("workflow mutation guard", () => {
 		await fs.mkdir(sessionDir, { recursive: true });
 		const older = new Date(Date.now() - 60_000).toISOString();
 		const newer = new Date().toISOString();
-		// Stale ralplan `final` (older) coexists with a newer ultragoal executor; the
+		// Stale blueprint `final` (older) coexists with a newer voyage executor; the
 		// newer executor must win so product mutation is allowed.
 		await Bun.write(
 			activeSnapshotPath(cwd, sessionId),
@@ -1122,12 +1122,12 @@ describe("workflow mutation guard", () => {
 				{
 					version: 1,
 					active: true,
-					skill: "ralplan",
+					skill: "blueprint",
 					phase: "final",
 					updated_at: older,
 					active_skills: [
-						{ skill: "ralplan", phase: "final", active: true, updated_at: older, session_id: sessionId },
-						{ skill: "ultragoal", phase: "active", active: true, updated_at: newer, session_id: sessionId },
+						{ skill: "blueprint", phase: "final", active: true, updated_at: older, session_id: sessionId },
+						{ skill: "voyage", phase: "active", active: true, updated_at: newer, session_id: sessionId },
 					],
 				},
 				null,
@@ -1135,11 +1135,11 @@ describe("workflow mutation guard", () => {
 			)}\n`,
 		);
 		await Bun.write(
-			modeStatePath(cwd, sessionId, "ralplan"),
+			modeStatePath(cwd, sessionId, "blueprint"),
 			`${JSON.stringify({ active: true, current_phase: "final", session_id: sessionId }, null, 2)}\n`,
 		);
 		await Bun.write(
-			modeStatePath(cwd, sessionId, "ultragoal"),
+			modeStatePath(cwd, sessionId, "voyage"),
 			`${JSON.stringify({ active: true, current_phase: "active", session_id: sessionId }, null, 2)}\n`,
 		);
 
@@ -1154,7 +1154,7 @@ describe("workflow mutation guard", () => {
 
 	it("blocks a temp symlink whose real target is inside the project tree", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 		await fs.mkdir(path.join(cwd, "src"), { recursive: true });
 		const linkDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-guard-symlink-"));
 		tempRoots.push(linkDir);
@@ -1174,7 +1174,7 @@ describe("workflow mutation guard", () => {
 		// The parent already imported the guard. The child imports it after `.env` exists.
 		for (const drop of ["unlink", "chdir"] as const) {
 			const workspace = await makeTempRoot();
-			await writeActiveDeepInterview(workspace);
+			await writeActiveSonar(workspace);
 			const projectTmp = await makeNonNeutralDir();
 			try {
 				const product = path.join(projectTmp, "src", "product.ts");
@@ -1190,7 +1190,7 @@ describe("workflow mutation guard", () => {
 					expectedTmpdir: projectTmp,
 				});
 				expect(decision.blocked, drop).toBe(true);
-				expect(decision.message, drop).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+				expect(decision.message, drop).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 				expect(await Bun.file(product).text(), drop).toBe("original\n");
 			} finally {
 				await removeDirLeafFirst(projectTmp);
@@ -1201,7 +1201,7 @@ describe("workflow mutation guard", () => {
 	it("uses the caller cwd dotenv snapshot when the guard was imported elsewhere", async () => {
 		const cwd = await makeTempRoot();
 		const processCwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 		const projectTmp = await makeNonNeutralDir();
 		try {
 			const product = path.join(projectTmp, "src", "product.ts");
@@ -1218,7 +1218,7 @@ describe("workflow mutation guard", () => {
 				expectedTmpdir: projectTmp,
 			});
 			expect(decision.blocked).toBe(true);
-			expect(decision.message).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+			expect(decision.message).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 			expect(await Bun.file(product).text()).toBe("original\n");
 		} finally {
 			await removeDirLeafFirst(projectTmp);
@@ -1228,7 +1228,7 @@ describe("workflow mutation guard", () => {
 	it("fails closed when the caller cwd dotenv exceeds the bounded snapshot size", async () => {
 		const cwd = await makeTempRoot();
 		const processCwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 		const projectTmp = await makeNonNeutralDir();
 		try {
 			const product = path.join(projectTmp, "src", "product.ts");
@@ -1244,7 +1244,7 @@ describe("workflow mutation guard", () => {
 				tmpdir: projectTmp,
 			});
 			expect(decision.blocked).toBe(true);
-			expect(decision.message).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+			expect(decision.message).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 			expect(await Bun.file(product).text()).toBe("original\n");
 		} finally {
 			await removeDirLeafFirst(projectTmp);
@@ -1253,7 +1253,7 @@ describe("workflow mutation guard", () => {
 
 	it("still allows the real OS temp dir during an active planning phase", async () => {
 		const workspace = await makeTempRoot();
-		await writeActiveDeepInterview(workspace);
+		await writeActiveSonar(workspace);
 		const realOsTemp = process.env.TMPDIR?.trim() || os.tmpdir();
 		const scratch = path.join(realOsTemp, `skc-plan-os-scratch-${process.pid}.md`);
 		const allowed = await runProjectTmpdirProbe({
@@ -1272,7 +1272,7 @@ describe("workflow mutation guard", () => {
 		await expect(
 			assertWorkflowMutationRawPathsAllowed({
 				cwd,
-				rawPaths: [".skc/state/ralplan-state.json"],
+				rawPaths: [".skc/state/blueprint-state.json"],
 				forceOverride: true,
 			}),
 		).rejects.toBeInstanceOf(ToolError);
@@ -1286,12 +1286,12 @@ describe("workflow mutation guard", () => {
 			"@sayknow-cli/coding-agent/skill-state/workflow-mutation-guard"
 		);
 		const cwd = await makeTempRoot();
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 		await fs.mkdir(path.join(cwd, "src"), { recursive: true });
 		const productPath = path.join(cwd, "src", "product.ts");
 		const productBefore = 'export const sentinel = "UNTOUCHED-PRODUCT-BYTES";\n';
 		await Bun.write(productPath, productBefore);
-		const modePath = modeStatePath(cwd, "session-a", "deep-interview");
+		const modePath = modeStatePath(cwd, "session-a", "sonar");
 		const modeBefore = await fs.readFile(modePath);
 
 		await expect(
@@ -1311,8 +1311,8 @@ describe("workflow mutation guard", () => {
 
 	it("keeps the planning block when mode-state is forged out of band", async () => {
 		for (const [skill, phase] of [
-			["ralplan", "planner"],
-			["deep-interview", "interviewing"],
+			["blueprint", "planner"],
+			["sonar", "interviewing"],
 		] as const) {
 			const cwd = await makeTempRoot();
 			const sessionId = "session-a";
@@ -1405,7 +1405,7 @@ describe("bash scanner command substitutions", () => {
 
 	it("scans command substitutions as the live code they are", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		// A substitution executes even inside a double-quoted span, so its body is
 		// a nested command list and must be scanned like an `sh -c` payload.
@@ -1426,7 +1426,7 @@ describe("bash scanner command substitutions", () => {
 
 	it("tracks quotes the way the shell does while locating substitutions", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		for (const command of [
 			// An apostrophe inside a double-quoted word is data, not a single-quote
@@ -1445,7 +1445,7 @@ describe("bash scanner command substitutions", () => {
 
 	it("fails closed on an unbalanced substitution", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 		for (const command of ['echo "$(rm -rf src/product.ts"', 'echo "`rm -rf src/product.ts"']) {
 			const decision = await decideBash(cwd, command);
 			expect(decision.blocked, command).toBe(true);
@@ -1455,7 +1455,7 @@ describe("bash scanner command substitutions", () => {
 
 	it("fails closed when substitution parser frames exceed their nesting bound", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 		const nested = `${"$(".repeat(128)}rm -rf src/product.ts${")".repeat(128)}`;
 		const decision = await decideBash(cwd, `printf "%s" "${nested}"`);
 		expect(decision.blocked).toBe(true);
@@ -1464,7 +1464,7 @@ describe("bash scanner command substitutions", () => {
 
 	it("ignores substitutions in literal data heredocs and shell comments", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		for (const command of [
 			"cat <<'EOF' > /tmp/spec.md\n$(rm -rf src/product.ts)\nEOF",
@@ -1480,7 +1480,7 @@ describe("bash scanner command substitutions", () => {
 
 	it("keeps live substitutions and executable or expanding heredocs blocked", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		for (const command of [
 			'printf "%s" "$(rm -rf src/product.ts)"',
@@ -1506,7 +1506,7 @@ describe("opaque interpreter writes during planning", () => {
 
 	it("fails closed on an opaque interpreter write that names no target", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		// These resolve to NO extracted target, so an allowance keyed on
 		// `paths.every(...)` alone is vacuously true and waves them through even
@@ -1527,7 +1527,7 @@ describe("bash scanner quoting model", () => {
 
 	it("treats shell metacharacters inside double-quoted prose as literal data", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		// Every one of these is a sanctioned CLI call whose quoted VALUE merely
 		// mentions `>`/`->` or a destructive word. None of them writes a file.
@@ -1546,7 +1546,7 @@ describe("bash scanner quoting model", () => {
 
 	it("still blocks real writes around and after quoted prose", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		for (const command of [
 			'echo "harmless -> prose" > src/product.ts',
@@ -1562,7 +1562,7 @@ describe("bash scanner quoting model", () => {
 
 	it("blocks mutators reached through a root-level compound command", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		// The mutation regex keys on a `;`/`|`/`&`/newline before the command word.
 		// A root compound puts the mutator after a KEYWORD instead, so these used to
@@ -1580,7 +1580,7 @@ describe("bash scanner quoting model", () => {
 
 	it("blocks mutators reached through an executable wrapper", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		for (const command of [
 			"command rm src/product.ts",
@@ -1598,7 +1598,7 @@ describe("bash scanner quoting model", () => {
 
 	it("normalizes ANSI-C and locale-quoted executable names", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		// Bash drops the `$` during quote removal, so these really execute `rm`.
 		for (const command of ["$'rm' src/product.ts", '$"rm" src/product.ts', "$'r''m' src/product.ts"]) {
@@ -1608,7 +1608,7 @@ describe("bash scanner quoting model", () => {
 
 	it("classifies single-quoted redirection operands like double-quoted ones", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		// `/dev/null` is a sanctioned sink in either quoting style.
 		for (const command of ["printf x > '/dev/null'", "printf x >> '/dev/null'", "dd if=a of='/dev/null'"]) {
@@ -1626,7 +1626,7 @@ describe("bash scanner quoting model", () => {
 
 	it("stays fail-closed on an unbalanced quote", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 		for (const command of ['echo "unterminated > src/product.ts', "echo 'unterminated > src/product.ts"]) {
 			expect((await decideBash(cwd, command)).blocked).toBe(true);
 		}
@@ -1634,7 +1634,7 @@ describe("bash scanner quoting model", () => {
 
 	it("blocks quote-boundary bypass attempts", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		for (const command of [
 			'skc autoresearch verdict --evidence "safe" > src/product.ts',
@@ -1665,8 +1665,8 @@ describe("bash scanner quoting model", () => {
 		];
 
 		for (const [skill, phase] of [
-			["deep-interview", "interviewing"],
-			["ralplan", "planner"],
+			["sonar", "interviewing"],
+			["blueprint", "planner"],
 		] as const) {
 			const cwd = await makeTempRoot();
 			await writeActiveSkill(cwd, skill, phase);
@@ -1678,9 +1678,9 @@ describe("bash scanner quoting model", () => {
 		}
 	});
 
-	it("fails closed on a recognized targetless mutator during a deep-interview", async () => {
+	it("fails closed on a recognized targetless mutator during a sonar", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		const decision = await decideBash(cwd, "rm -rf");
 		expect(decision.blocked).toBe(true);
@@ -1690,8 +1690,8 @@ describe("bash scanner quoting model", () => {
 
 	it("fails closed on unmodeled compound commands in live substitutions", async () => {
 		for (const [skill, phase] of [
-			["deep-interview", "interviewing"],
-			["ralplan", "planner"],
+			["sonar", "interviewing"],
+			["blueprint", "planner"],
 		] as const) {
 			const cwd = await makeTempRoot();
 			await writeActiveSkill(cwd, skill, phase);
@@ -1715,7 +1715,7 @@ describe("bash scanner quoting model", () => {
 
 	it("allows quoted non-mutator arguments while retaining quoted redirection targets", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 
 		for (const command of [
 			'git commit -m "rm src/product.ts"',
@@ -1735,7 +1735,7 @@ describe("bash scanner quoting model", () => {
 
 	it("treats an escaped quote as keeping the span open, matching the shell", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 		// A real shell prints `x " > src/product.ts` and creates no file: the
 		// escaped quote does not close the span, so the `>` never redirects.
 		expect((await decideBash(cwd, 'echo "x \\" > src/product.ts"')).blocked).toBe(false);
@@ -1747,28 +1747,28 @@ describe("bash scanner quoting model", () => {
 		expect(isWorkflowMutationTool("read")).toBe(false);
 	});
 
-	it("blocks eval and python product writes during ralplan through the public guard", async () => {
+	it("blocks eval and python product writes during blueprint through the public guard", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const cases: Array<[string, unknown]> = [
 			["python", { code: 'write("src/product.ts", "x")\n' }],
 			["python", { code: 'open("src/product.ts", "w").write("x")\n' }],
 			["python", { code: 'from pathlib import Path\nPath("src/product.ts").write_text("x")\n' }],
 			["python", { code: 'os.remove("src/product.ts")\n' }],
-			["python", { code: 'shutil.copy("/tmp/ralplan-scratch.md", "src/product.ts")\n' }],
-			["python", { code: 'os.rename("/tmp/ralplan-scratch.md", "src/product.ts")\n' }],
+			["python", { code: 'shutil.copy("/tmp/blueprint-scratch.md", "src/product.ts")\n' }],
+			["python", { code: 'os.rename("/tmp/blueprint-scratch.md", "src/product.ts")\n' }],
 			[
 				"eval",
-				{ cells: [{ language: "js", code: 'fs.renameSync("/tmp/ralplan-scratch.md", "src/product.ts")\n' }] },
+				{ cells: [{ language: "js", code: 'fs.renameSync("/tmp/blueprint-scratch.md", "src/product.ts")\n' }] },
 			],
 			[
 				"eval",
-				{ cells: [{ language: "js", code: 'fs.copyFileSync("/tmp/ralplan-scratch.md", "src/product.ts")\n' }] },
+				{ cells: [{ language: "js", code: 'fs.copyFileSync("/tmp/blueprint-scratch.md", "src/product.ts")\n' }] },
 			],
 			["eval", { cells: [{ language: "py", code: 'append("src/product.ts", "x")\n' }] }],
 			["eval", { cells: [{ language: "js", code: 'await write("src/product.ts", "x")\n' }] }],
 			["eval", { cells: [{ language: "js", code: 'await Bun.write("src/product.ts", "x")\n' }] }],
-			["python", { code: 'write("/tmp/ralplan-scratch.md", "x")\nwrite("src/product.ts", "y")\n' }],
+			["python", { code: 'write("/tmp/blueprint-scratch.md", "x")\nwrite("src/product.ts", "y")\n' }],
 		];
 		for (const [name, args] of cases) {
 			const input = { cwd, sessionId: "session-a", tool: tool(name), args };
@@ -1776,7 +1776,7 @@ describe("bash scanner quoting model", () => {
 			const decision = await getWorkflowMutationDecision(input);
 			expect(decision.blocked, name).toBe(true);
 			expect(decision.reason, `${name} ${JSON.stringify(args)}`).toBe("phase-boundary");
-			expect(decision.message).toBe(RALPLAN_MUTATION_BLOCK_MESSAGE);
+			expect(decision.message).toBe(BLUEPRINT_MUTATION_BLOCK_MESSAGE);
 		}
 		for (const [name, args] of [
 			["python", { code: 'exec("open(\\"src/product.ts\\",\\"w\\").write(\\"x\\")")\n' }],
@@ -1791,13 +1791,13 @@ describe("bash scanner quoting model", () => {
 		}
 	});
 
-	it("blocks eval and python product writes and copies during a deep-interview", async () => {
+	it("blocks eval and python product writes and copies during a sonar", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 		for (const [name, args] of [
 			["python", { action: "execute", code: 'write("src/product.ts", "x")\n' }],
 			["eval", { cells: [{ language: "js", code: 'fs.writeFileSync("src/product.ts", "x")\n' }] }],
-			["python", { code: 'shutil.copy("/tmp/ralplan-scratch.md", "src/product.ts")\n' }],
+			["python", { code: 'shutil.copy("/tmp/blueprint-scratch.md", "src/product.ts")\n' }],
 		] as const) {
 			const decision = await getWorkflowMutationDecision({
 				cwd,
@@ -1806,7 +1806,7 @@ describe("bash scanner quoting model", () => {
 				args,
 			});
 			expect(decision.blocked).toBe(true);
-			expect(decision.message).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+			expect(decision.message).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 		}
 	});
 
@@ -1823,7 +1823,7 @@ describe("bash scanner quoting model", () => {
 
 	it("fails closed when an eval or python write target is not a literal", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		for (const [name, args] of [
 			["python", { code: 'write(path, "x")\n' }],
 			["eval", { cells: [{ language: "js", code: "await write(target, 'x')\n" }] }],
@@ -1841,7 +1841,7 @@ describe("bash scanner quoting model", () => {
 
 	it("fails closed when a literal path prefix is followed by an expression", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const decision = await getWorkflowMutationDecision({
 			cwd,
 			sessionId: "session-a",
@@ -1854,7 +1854,7 @@ describe("bash scanner quoting model", () => {
 
 	it("finds Python open write mode after other keyword arguments", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const input = {
 			cwd,
 			sessionId: "session-a",
@@ -1888,7 +1888,7 @@ describe("bash scanner quoting model", () => {
 
 	it("blocks a qualified copy or rename destination when a gap precedes the attribute", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const cases: Array<[string, unknown]> = [
 			["python", { code: 'shutil .copy("/tmp/a.md", "src/product.ts")\n' }],
 			["python", { code: 'os .rename("/tmp/a.md", "src/product.ts")\n' }],
@@ -1912,7 +1912,7 @@ describe("bash scanner quoting model", () => {
 		expect(scratch.blocked).toBe(false);
 		expect(scratch.targets).toContain("/tmp/b.md");
 
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 		const research = await getWorkflowMutationDecision({
 			cwd,
 			sessionId: "session-a",
@@ -1921,7 +1921,7 @@ describe("bash scanner quoting model", () => {
 		});
 		expect(research.blocked).toBe(true);
 		expect(research.targets).toContain("src/product.ts");
-		expect(research.message).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+		expect(research.message).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 	});
 
 	it("still allows a gapped qualified copy when planning is inactive", async () => {
@@ -1937,7 +1937,7 @@ describe("bash scanner quoting model", () => {
 
 	it("fails closed when an open mode is a non-literal variable", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		for (const code of [
 			'encoding = "w"; open("src/product.ts", encoding).write("x")\n',
 			'open("src/product.ts", mode=encoding).write("x")\n',
@@ -1952,7 +1952,7 @@ describe("bash scanner quoting model", () => {
 
 	it("blocks Path writes and an unresolved Path receiver", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		for (const code of [
 			'Path("src", "product.ts").write_text("x")\n',
 			'Path("src", "product.ts").write_bytes(b"x")\n',
@@ -1990,7 +1990,7 @@ describe("bash scanner quoting model", () => {
 
 	it("resets a Path receiver at a later absolute component before the scratch check", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const productPath = path.join(cwd, "src", "product.ts");
 		const decision = await getWorkflowMutationDecision({
 			cwd,
@@ -2006,7 +2006,7 @@ describe("bash scanner quoting model", () => {
 	it("keeps planning Bash interpreter and inline-program boundaries fail-closed", async () => {
 		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "skc-plan workspace-"));
 		tempRoots.push(cwd);
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const scratch = path.join(os.tmpdir(), `skc-plan-multi-write-${process.pid}.txt`);
 		const escapedScratch = path.join(os.tmpdir(), `skc-plan-escaped\\${process.pid}.txt`);
 		const spacedProjectTarget = path.join(cwd, "src", "product.ts");
@@ -2454,7 +2454,7 @@ describe("bash scanner quoting model", () => {
 
 	it("blocks planning bash writes outside the old denylist and still allows read-only commands", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const scratch = path.join(os.tmpdir(), `skc-plan-bash-${process.pid}.txt`);
 		const escapedScratch = path.join(os.tmpdir(), `skc-plan-escaped\\${process.pid}.txt`);
 		const unknownTargetCommands = new Set([
@@ -2546,7 +2546,7 @@ describe("bash scanner quoting model", () => {
 			`python3 -c "import os; os.system('ls')"`,
 			`python3 -c "import pathlib; pathlib.Path('src/product.ts').open('r').read()"`,
 			`python3 -c 'from pathlib import Path as P; P("src").joinpath("product.ts").open("r").read()'`,
-			`python3 -c 'from pathlib import Path; Path("/tmp/ralplan-note.md").write_text("x")'`,
+			`python3 -c 'from pathlib import Path; Path("/tmp/blueprint-note.md").write_text("x")'`,
 			`python3 -c $'print("open(")'`,
 			`python3 -c "print('writeFileSync(')"`,
 			`python3 -c "print('shutil.copy(')"`,
@@ -2595,7 +2595,7 @@ describe("bash scanner quoting model", () => {
 	it("blocks sed writes whose destination contains spaces", async () => {
 		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "skc-plan workspace-"));
 		tempRoots.push(cwd);
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const destination = path.join(cwd, "src", "product.ts");
 		const decision = await getWorkflowMutationDecision({
 			cwd,
@@ -2610,9 +2610,9 @@ describe("bash scanner quoting model", () => {
 
 	it("allows a multi-part temp Path write and a non-writing Path read", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		for (const code of [
-			'Path("/tmp", "ralplan-note.md").write_text("x")\n',
+			'Path("/tmp", "blueprint-note.md").write_text("x")\n',
 			'Path("src", "product.ts").open("r").read()\n',
 			'Path("src", "product.ts").read_text()\n',
 			'open("src/product.ts", "r").read()\n',
@@ -2631,7 +2631,7 @@ describe("bash scanner quoting model", () => {
 
 	it("keeps generated write payloads blocked across equivalent shell quoting", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const guardContext = await readWorkflowGuardContext(cwd, { sessionId: "session-a" });
 		const random = makeSeededRandom(0x6801);
 
@@ -2706,7 +2706,7 @@ describe("bash scanner quoting model", () => {
 
 	it("preserves the merge-base opaque interpreter-write denylist floor", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const guardContext = await readWorkflowGuardContext(cwd, { sessionId: "session-a" });
 		const random = makeSeededRandom(0x6801_2026);
 		// Exact BASH_OPAQUE_INTERPRETER_WRITE_RE from merge-base 3756eeec.
@@ -2745,7 +2745,7 @@ describe("bash scanner quoting model", () => {
 
 	it("allows generated inert interpreter literals that resemble write APIs", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const guardContext = await readWorkflowGuardContext(cwd, { sessionId: "session-a" });
 		const random = makeSeededRandom(0x1_6801_2026);
 		const apiSpellings = ["open(", "writeFileSync(", "appendFileSync(", "shutil.copy(", ".write("];
@@ -2777,7 +2777,7 @@ describe("bash scanner quoting model", () => {
 	// Regression tests for review findings from #6895
 	it("blocks Node preload (-r) with stdout exemption", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		// Node -r loads code before -e, which is not scanned
 		const decision = await getWorkflowMutationDecision({
 			cwd,
@@ -2790,7 +2790,7 @@ describe("bash scanner quoting model", () => {
 
 	it("blocks assignment aliases of output streams across shell quoting", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		const guardContext = await readWorkflowGuardContext(cwd, { sessionId: "session-a" });
 		const random = makeSeededRandom(0x6947);
 		for (let sample = 0; sample < 8; sample++) {
@@ -2826,7 +2826,7 @@ describe("bash scanner quoting model", () => {
 
 	it("allows ordinary output with unrelated arrows and inert stream aliases", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		for (const source of [
 			`const format = x => x.toUpperCase();process.stdout.write(format("status"))`,
 			`const format = (x) => x;process.stderr.write(format("status"))`,
@@ -2847,7 +2847,7 @@ describe("bash scanner quoting model", () => {
 
 	it("blocks aliased stdout stream mutations", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		// Can reassign stdout through an alias and then write
 		const decision = await getWorkflowMutationDecision({
 			cwd,
@@ -2862,7 +2862,7 @@ describe("bash scanner quoting model", () => {
 
 	it("classifies Perl open mode operand, not unrelated strings", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		// Perl open with unrelated die string should not be treated as read-only
 		const decision = await getWorkflowMutationDecision({
 			cwd,
@@ -2877,7 +2877,7 @@ describe("bash scanner quoting model", () => {
 
 	it("detects imported os.system callable aliases in Python", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		// from os import system as run; run(...) should be detected
 		const decision = await getWorkflowMutationDecision({
 			cwd,
@@ -2895,7 +2895,7 @@ describe("bash scanner quoting model", () => {
 describe("workflow mutation guard (fork coverage)", () => {
 	it("does not block product mutation while team is active", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "team", "running");
+		await writeActiveSkill(cwd, "octo", "running");
 
 		const decision = await getWorkflowMutationDecision({
 			cwd,
@@ -2906,13 +2906,13 @@ describe("workflow mutation guard (fork coverage)", () => {
 		expect(decision.blocked).toBe(false);
 	});
 
-	it("blocks eval and python product writes during a deep-interview", async () => {
+	it("blocks eval and python product writes during a sonar", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "deep-interview", "interviewing");
+		await writeActiveSkill(cwd, "sonar", "interviewing");
 		for (const [name, args] of [
 			["python", { action: "execute", code: 'write("src/product.ts", "x")\n' }],
 			["eval", { cells: [{ language: "js", code: 'fs.writeFileSync("src/product.ts", "x")\n' }] }],
-			["python", { code: 'shutil.copy("/tmp/ralplan-scratch.md", "src/product.ts")\n' }],
+			["python", { code: 'shutil.copy("/tmp/blueprint-scratch.md", "src/product.ts")\n' }],
 		] as const) {
 			const decision = await getWorkflowMutationDecision({
 				cwd,
@@ -2921,13 +2921,13 @@ describe("workflow mutation guard (fork coverage)", () => {
 				args,
 			});
 			expect(decision.blocked).toBe(true);
-			expect(decision.message).toBe(DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+			expect(decision.message).toBe(SONAR_MUTATION_BLOCK_MESSAGE);
 		}
 	});
 
 	it("keeps non-mutating eval or python allowed during planning", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		for (const [name, args] of [
 			["python", { code: "print(1 + 1)\n" }],
 			["python", { code: 'text = read("package.json")\n' }],
@@ -2935,8 +2935,8 @@ describe("workflow mutation guard (fork coverage)", () => {
 			["python", { code: '# write("src/product.ts", "x")\nprint(1)\n' }],
 			["python", { code: "print(\"write('src/product.ts', 'x')\")\n" }],
 			["python", { action: "clear" }],
-			["python", { code: 'write("/tmp/ralplan-scratch.md", "x")\n' }],
-			["python", { code: 'shutil.copy("/tmp/ralplan-scratch.md", "/tmp/ralplan-other.md")\n' }],
+			["python", { code: 'write("/tmp/blueprint-scratch.md", "x")\n' }],
+			["python", { code: 'shutil.copy("/tmp/blueprint-scratch.md", "/tmp/blueprint-other.md")\n' }],
 			["eval", { cells: [{ language: "py", code: "print(1 + 1)\n" }] }],
 			["eval", { cells: [{ language: "js", code: 'await read("package.json")\n' }] }],
 			["eval", { cells: [{ language: "js", code: 'file.write("not-a-product-write")\n' }] }],
@@ -2953,7 +2953,7 @@ describe("workflow mutation guard (fork coverage)", () => {
 
 	it("blocks a multi-argument Path write and an unresolved Path receiver", async () => {
 		const cwd = await makeTempRoot();
-		await writeActiveSkill(cwd, "ralplan", "planner");
+		await writeActiveSkill(cwd, "blueprint", "planner");
 		for (const code of [
 			'Path("src", "product.ts").write_text("x")\n',
 			'Path("src", "product.ts").write_bytes(b"x")\n',

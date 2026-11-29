@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- Ask validation codes `ask-deep-interview-metadata-required`, `ask-deep-interview-single-question-required`, and `ask-deep-interview-metadata-requires-deep-interview-gate` are now `ask-sonar-metadata-required`, `ask-sonar-single-question-required`, and `ask-sonar-metadata-requires-sonar-gate`. The old codes are no longer emitted.
+
 ## [0.7.28] - 2026-11-27
 
 ## [0.7.26] - 2026-11-24

@@ -4,14 +4,11 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
-	createDeepInterviewIntentManifest,
-	reviewDeepInterviewIntent,
-} from "@sayknow-cli/coding-agent/skc-runtime/deep-interview-state";
-import {
 	activeSnapshotPath,
 	modeStatePath,
 	sessionStateDir,
 } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import { createSonarIntentManifest, reviewSonarIntent } from "@sayknow-cli/coding-agent/skc-runtime/sonar-state";
 import { runNativeStateCommand } from "../../src/skc-runtime/state-runtime";
 import { WORKFLOW_STATE_VERSION } from "../../src/skill-state/workflow-state-contract";
 
@@ -72,23 +69,20 @@ async function readJson(filePath: string): Promise<Record<string, unknown> | nul
 describe("skc state handoff", () => {
 	it("transitions caller -> callee atomically across mode-state and active-state", async () => {
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
 				updated_at: "2026-01-01T00:00:00.000Z",
 			});
 
-			const result = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
-				cwd,
-			);
+			const result = await runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd);
 			expect(result.status).toBe(0);
 			const payload = parseRequiredJson(result.stdout, "handoff stdout");
-			expect(payload.from).toBe("deep-interview");
-			expect(payload.to).toBe("ralplan");
+			expect(payload.from).toBe("sonar");
+			expect(payload.to).toBe("blueprint");
 			expect(typeof payload.handoff_at).toBe("string");
 			expect(payload.ok).toBe(true);
 			expect(payload.state).toBeUndefined();
@@ -97,13 +91,13 @@ describe("skc state handoff", () => {
 			const caller = await readJson(callerPath);
 			expect(caller?.active).toBe(false);
 			expect(caller?.current_phase).toBe("handoff");
-			expect(caller?.handoff_to).toBe("ralplan");
+			expect(caller?.handoff_to).toBe("blueprint");
 			expect(caller?.handoff_at).toBe(handoffAt);
 			expect(caller?.version).toBe(WORKFLOW_STATE_VERSION);
 
-			const callee = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "ralplan"));
+			const callee = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "blueprint"));
 			expect(callee?.active).toBe(true);
-			expect(callee?.handoff_from).toBe("deep-interview");
+			expect(callee?.handoff_from).toBe("sonar");
 			expect(callee?.handoff_at).toBe(handoffAt);
 			expect(callee?.version).toBe(WORKFLOW_STATE_VERSION);
 
@@ -112,24 +106,24 @@ describe("skc state handoff", () => {
 			// Handoff demotes the caller to active:false with handoff_to lineage so
 			// downstream readers can audit the transition; HUD readers filter on
 			// active!==false so the demoted entry stays out of the visible bar.
-			const ralplan = activeSkills.find(e => e.skill === "ralplan");
-			const di = activeSkills.find(e => e.skill === "deep-interview");
-			expect(ralplan?.active).toBe(true);
-			expect(ralplan?.handoff_from).toBe("deep-interview");
-			expect(typeof ralplan?.handoff_at).toBe("string");
+			const blueprint = activeSkills.find(e => e.skill === "blueprint");
+			const di = activeSkills.find(e => e.skill === "sonar");
+			expect(blueprint?.active).toBe(true);
+			expect(blueprint?.handoff_from).toBe("sonar");
+			expect(typeof blueprint?.handoff_at).toBe("string");
 			expect(di?.active).toBe(false);
-			expect(di?.handoff_to).toBe("ralplan");
+			expect(di?.handoff_to).toBe("blueprint");
 			expect(di?.handoff_at).toBe(handoffAt);
 		});
 	});
 
-	it("bounds referenced legacy specs before a deep-interview handoff mutates workflow state", async () => {
+	it("bounds referenced legacy specs before a sonar handoff mutates workflow state", async () => {
 		const writeLegacyCaller = async (cwd: string, spec: string) => {
 			const specPath = path.join(cwd, "legacy-spec.md");
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
 			await fs.writeFile(specPath, spec, "utf-8");
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: WORKFLOW_STATE_VERSION,
 				active: true,
 				current_phase: "handoff",
@@ -141,10 +135,7 @@ describe("skc state handoff", () => {
 
 		await withTempCwd(async cwd => {
 			await writeLegacyCaller(cwd, "😀".repeat(100_000));
-			const exact = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
-				cwd,
-			);
+			const exact = await runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd);
 			expect(exact.status).toBe(0);
 		});
 
@@ -152,13 +143,13 @@ describe("skc state handoff", () => {
 			const callerPath = await writeLegacyCaller(cwd, "😀".repeat(100_001));
 			const before = await fs.readFile(callerPath, "utf-8");
 			const rejected = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+				["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 				cwd,
 			);
 			expect(rejected.status).toBe(1);
-			expect(rejected.stderr).toContain("persisted deep-interview spec exceeds max length 100000");
+			expect(rejected.stderr).toContain("persisted Sonar spec exceeds max length 100000");
 			expect(await fs.readFile(callerPath, "utf-8")).toBe(before);
-			await expect(fs.access(modeStatePath(cwd, TEST_SESSION_ID, "ralplan"))).rejects.toThrow();
+			await expect(fs.access(modeStatePath(cwd, TEST_SESSION_ID, "blueprint"))).rejects.toThrow();
 			await expect(fs.access(activeSnapshotPath(cwd, TEST_SESSION_ID))).rejects.toThrow();
 			await expect(fs.access(path.join(sessionStateDir(cwd, TEST_SESSION_ID), "transactions"))).rejects.toThrow();
 		});
@@ -166,17 +157,17 @@ describe("skc state handoff", () => {
 
 	it("serializes a handoff with a concurrent state write to the callee mode-state", async () => {
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
-			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "ralplan");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
+			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: WORKFLOW_STATE_VERSION,
 				active: true,
 				current_phase: "interviewing",
 				updated_at: "2026-01-01T00:00:00.000Z",
 			});
 			await writeJson(calleePath, {
-				skill: "ralplan",
+				skill: "blueprint",
 				version: WORKFLOW_STATE_VERSION,
 				active: false,
 				current_phase: "planner",
@@ -184,9 +175,9 @@ describe("skc state handoff", () => {
 			});
 
 			const [handoff, write] = await Promise.all([
-				runNativeStateCommand(["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"], cwd),
+				runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd),
 				runNativeStateCommand(
-					["write", "--mode", "ralplan", "--input", '{"current_phase":"planner","concurrent":true}', "--json"],
+					["write", "--mode", "blueprint", "--input", '{"current_phase":"planner","concurrent":true}', "--json"],
 					cwd,
 				),
 			]);
@@ -195,31 +186,28 @@ describe("skc state handoff", () => {
 			expect(write.status).toBe(0);
 			const callee = await readJson(calleePath);
 			expect(callee?.state_revision).toBe(2);
-			expect(callee?.skill).toBe("ralplan");
+			expect(callee?.skill).toBe("blueprint");
 			expect(callee?.version).toBe(WORKFLOW_STATE_VERSION);
 		});
 	});
 
 	it("normalizes legacy caller and callee envelopes to v2 during handoff", async () => {
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
-			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "ralplan");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
+			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
 			});
 			await writeJson(calleePath, {
-				skill: "ralplan",
+				skill: "blueprint",
 				active: false,
 				current_phase: "planner",
 			});
 
-			const result = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
-				cwd,
-			);
+			const result = await runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd);
 
 			expect(result.status).toBe(0);
 			const caller = await readJson(callerPath);
@@ -231,46 +219,43 @@ describe("skc state handoff", () => {
 
 	it("bootstraps an absent callee mode-state during handoff", async () => {
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
-			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "ralplan");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
+			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
 			});
 
-			const result = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
-				cwd,
-			);
+			const result = await runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd);
 
 			expect(result.status).toBe(0);
 			const callee = await readJson(calleePath);
 			expect(callee?.active).toBe(true);
 			expect(callee?.current_phase).toBe("planner");
-			expect(callee?.handoff_from).toBe("deep-interview");
+			expect(callee?.handoff_from).toBe("sonar");
 		});
 	});
 
 	it("fails closed on missing or stale locked intent at shared handoff", async () => {
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: WORKFLOW_STATE_VERSION,
 				active: true,
 				current_phase: "handoff",
 				state: { intent_contract_required: true, rounds: [] },
 			});
 			const missing = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+				["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 				cwd,
 			);
 			expect(missing.status).toBe(2);
 			expect(missing.stderr).toContain("requires a locked Round 0 intent contract");
 			const runtimeMissing = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "made-up-skill", "--json"],
+				["handoff", "--mode", "sonar", "--to", "made-up-skill", "--json"],
 				cwd,
 			);
 			expect(runtimeMissing.status).toBe(2);
@@ -280,11 +265,11 @@ describe("skc state handoff", () => {
 		});
 
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
 			const answerHash = "a".repeat(64);
 			const items = [{ id: "artifact:report", category: "artifact" as const, statement: "Produce report" }];
-			const contract = createDeepInterviewIntentManifest(items, { round: 0, answer_hash: answerHash });
-			const review = reviewDeepInterviewIntent(contract, items, {
+			const contract = createSonarIntentManifest(items, { round: 0, answer_hash: answerHash });
+			const review = reviewSonarIntent(contract, items, {
 				status: "not_required",
 				supporting_substitutions: [],
 			});
@@ -292,7 +277,7 @@ describe("skc state handoff", () => {
 			const content = "# Intent\nartifact:report\n";
 			await fs.writeFile(specPath, content, "utf-8");
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: WORKFLOW_STATE_VERSION,
 				active: true,
 				current_phase: "handoff",
@@ -306,10 +291,7 @@ describe("skc state handoff", () => {
 				},
 			});
 			await fs.writeFile(specPath, `${content}tampered\n`, "utf-8");
-			const stale = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
-				cwd,
-			);
+			const stale = await runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd);
 			expect(stale.status).toBe(2);
 			expect(stale.stderr).toContain("spec hash mismatch");
 		});
@@ -317,10 +299,10 @@ describe("skc state handoff", () => {
 
 	it("rejects corrupt callee mode-state without --force and overwrites with --force", async () => {
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
-			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "ralplan");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
+			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
@@ -329,58 +311,58 @@ describe("skc state handoff", () => {
 			await fs.writeFile(calleePath, "{broken json", "utf-8");
 
 			const rejected = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+				["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 				cwd,
 			);
 			expect(rejected.status).toBe(2);
-			expect(rejected.stderr).toContain("existing state for ralplan is corrupt or tampered");
+			expect(rejected.stderr).toContain("existing state for blueprint is corrupt or tampered");
 			expect(await fs.readFile(calleePath, "utf-8")).toBe("{broken json");
 
 			const forced = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json", "--force"],
+				["handoff", "--mode", "sonar", "--to", "blueprint", "--json", "--force"],
 				cwd,
 			);
 			expect(forced.status).toBe(0);
 			const callee = await readJson(calleePath);
 			expect(callee?.active).toBe(true);
-			expect(callee?.handoff_from).toBe("deep-interview");
+			expect(callee?.handoff_from).toBe("sonar");
 		});
 	});
 
 	it("rejects corrupt caller mode-state without --force and proceeds with --force", async () => {
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
 			await fs.mkdir(path.dirname(callerPath), { recursive: true });
 			await fs.writeFile(callerPath, "{broken json", "utf-8");
 
 			const rejected = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+				["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 				cwd,
 			);
 			expect(rejected.status).toBe(2);
-			expect(rejected.stderr).toContain("existing state for deep-interview is corrupt or tampered");
+			expect(rejected.stderr).toContain("existing state for sonar is corrupt or tampered");
 			expect(await fs.readFile(callerPath, "utf-8")).toBe("{broken json");
 
 			const forced = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json", "--force"],
+				["handoff", "--mode", "sonar", "--to", "blueprint", "--json", "--force"],
 				cwd,
 			);
 			expect(forced.status).toBe(0);
 			const caller = await readJson(callerPath);
 			expect(caller?.active).toBe(false);
-			const callee = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "ralplan"));
-			expect(callee?.handoff_from).toBe("deep-interview");
+			const callee = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "blueprint"));
+			expect(callee?.handoff_from).toBe("sonar");
 		});
 	});
 
 	it("writes callee mode-state before caller mode-state using the caller-write failpoint", async () => {
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
-			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "ralplan");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
+			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
 			const handoffAt = "2026-06-03T00:00:00.000Z";
-			const mutationId = `deep-interview:handoff:ralplan:${handoffAt}`;
+			const mutationId = `sonar:handoff:blueprint:${handoffAt}`;
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
@@ -392,7 +374,7 @@ describe("skc state handoff", () => {
 			process.env.SKC_STATE_HANDOFF_FAIL_AFTER_CALLER = mutationId;
 			try {
 				const result = await runNativeStateCommand(
-					["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+					["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 					cwd,
 				);
 				expect(result.status).toBe(1);
@@ -407,22 +389,22 @@ describe("skc state handoff", () => {
 			const callee = await readJson(calleePath);
 			const caller = await readJson(callerPath);
 			expect(callee?.active).toBe(true);
-			expect(callee?.handoff_from).toBe("deep-interview");
+			expect(callee?.handoff_from).toBe("sonar");
 			expect(caller?.active).toBe(false);
-			expect(caller?.handoff_to).toBe("ralplan");
+			expect(caller?.handoff_to).toBe("blueprint");
 			expect(await readJson(activeSnapshotPath(cwd, TEST_SESSION_ID))).toBeNull();
 		});
 	});
 
 	it("rejects missing --to", async () => {
 		await withTempCwd(async cwd => {
-			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "deep-interview"), {
-				skill: "deep-interview",
+			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "sonar"), {
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
 			});
-			const result = await runNativeStateCommand(["handoff", "--mode", "deep-interview", "--json"], cwd);
+			const result = await runNativeStateCommand(["handoff", "--mode", "sonar", "--json"], cwd);
 			expect(result.status).toBe(2);
 			expect(result.stderr).toContain("--to");
 		});
@@ -430,22 +412,22 @@ describe("skc state handoff", () => {
 
 	it("demotes canonical caller without creating runtime mode-state when callee is a runtime skill", async () => {
 		await withTempCwd(async cwd => {
-			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "deep-interview"), {
-				skill: "deep-interview",
+			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "sonar"), {
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
 			});
 			const result = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "made-up-skill", "--json"],
+				["handoff", "--mode", "sonar", "--to", "made-up-skill", "--json"],
 				cwd,
 			);
 			expect(result.status).toBe(0);
 			const payload = parseRequiredJson(result.stdout, "runtime-callee handoff stdout");
-			expect(payload.from).toBe("deep-interview");
+			expect(payload.from).toBe("sonar");
 			expect(payload.to).toBe("made-up-skill");
 
-			const caller = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "deep-interview"));
+			const caller = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "sonar"));
 			expect(caller?.active).toBe(false);
 			expect(caller?.current_phase).toBe("handoff");
 			expect(caller?.handoff_to).toBe("made-up-skill");
@@ -454,7 +436,7 @@ describe("skc state handoff", () => {
 			const activeState = await readJson(activeSnapshotPath(cwd, TEST_SESSION_ID));
 			const activeSkills = (activeState?.active_skills as Array<Record<string, unknown>>) ?? [];
 			expect(activeSkills.find(e => e.skill === "made-up-skill")).toBeUndefined();
-			const callerEntry = activeSkills.find(e => e.skill === "deep-interview");
+			const callerEntry = activeSkills.find(e => e.skill === "sonar");
 			expect(callerEntry?.active).not.toBe(true);
 			if (callerEntry) expect(callerEntry.handoff_to).toBe("made-up-skill");
 		});
@@ -462,14 +444,14 @@ describe("skc state handoff", () => {
 
 	it("rejects unsafe runtime callee path components", async () => {
 		await withTempCwd(async cwd => {
-			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "deep-interview"), {
-				skill: "deep-interview",
+			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "sonar"), {
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
 			});
 			const result = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "../made-up-skill", "--json"],
+				["handoff", "--mode", "sonar", "--to", "../made-up-skill", "--json"],
 				cwd,
 			);
 			expect(result.status).toBe(2);
@@ -479,13 +461,16 @@ describe("skc state handoff", () => {
 
 	it("rejects --to equal to caller", async () => {
 		await withTempCwd(async cwd => {
-			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "ralplan"), {
-				skill: "ralplan",
+			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "blueprint"), {
+				skill: "blueprint",
 				version: 1,
 				active: true,
 				current_phase: "planning",
 			});
-			const result = await runNativeStateCommand(["handoff", "--mode", "ralplan", "--to", "ralplan", "--json"], cwd);
+			const result = await runNativeStateCommand(
+				["handoff", "--mode", "blueprint", "--to", "blueprint", "--json"],
+				cwd,
+			);
 			expect(result.status).toBe(2);
 			expect(result.stderr).toContain("must differ from caller");
 		});
@@ -493,10 +478,7 @@ describe("skc state handoff", () => {
 
 	it("rejects handoff when caller mode-state file does not exist", async () => {
 		await withTempCwd(async cwd => {
-			const result = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
-				cwd,
-			);
+			const result = await runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd);
 			expect(result.status).toBe(2);
 			expect(result.stderr).toContain("caller is not active");
 		});
@@ -510,8 +492,8 @@ describe("skc state handoff", () => {
 			// process cwd (the real CLI case) — otherwise the outer lock resolves
 			// against process.cwd() and lands on a different, unused path.
 			const priorCwd = process.cwd();
-			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "deep-interview"), {
-				skill: "deep-interview",
+			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "sonar"), {
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
@@ -520,49 +502,49 @@ describe("skc state handoff", () => {
 			try {
 				const started = Date.now();
 				const result = await runNativeStateCommand(
-					["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+					["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 					cwd,
 				);
 				const elapsed = Date.now() - started;
 				expect(result.status).toBe(0);
 				// A self-locked rebuild would exhaust 50 retries (~5s) before failing.
 				expect(elapsed).toBeLessThan(3000);
-				const callee = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "ralplan"));
+				const callee = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "blueprint"));
 				expect(callee?.active).toBe(true);
-				expect(callee?.handoff_from).toBe("deep-interview");
+				expect(callee?.handoff_from).toBe("sonar");
 			} finally {
 				process.chdir(priorCwd);
 			}
 		});
 	});
 
-	it("supports backward chain ultragoal -> ralplan", async () => {
+	it("supports backward chain voyage -> blueprint", async () => {
 		await withTempCwd(async cwd => {
-			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "ultragoal"), {
-				skill: "ultragoal",
+			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "voyage"), {
+				skill: "voyage",
 				version: 1,
 				active: true,
 				current_phase: "goal-planning",
 			});
 			const result = await runNativeStateCommand(
-				["handoff", "--mode", "ultragoal", "--to", "ralplan", "--json"],
+				["handoff", "--mode", "voyage", "--to", "blueprint", "--json"],
 				cwd,
 			);
 			expect(result.status).toBe(0);
-			const ultragoal = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "ultragoal"));
-			expect(ultragoal?.active).toBe(false);
-			expect(ultragoal?.current_phase).toBe("handoff");
-			expect(ultragoal?.handoff_to).toBe("ralplan");
-			const ralplan = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "ralplan"));
-			expect(ralplan?.active).toBe(true);
-			expect(ralplan?.handoff_from).toBe("ultragoal");
+			const voyage = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "voyage"));
+			expect(voyage?.active).toBe(false);
+			expect(voyage?.current_phase).toBe("handoff");
+			expect(voyage?.handoff_to).toBe("blueprint");
+			const blueprint = await readJson(modeStatePath(cwd, TEST_SESSION_ID, "blueprint"));
+			expect(blueprint?.active).toBe(true);
+			expect(blueprint?.handoff_from).toBe("voyage");
 		});
 	});
 	it("handoffs session-scoped state when --session-id is forwarded", async () => {
 		await withTempCwd(async cwd => {
 			const sessionId = "session-G007";
-			await writeJson(modeStatePath(cwd, sessionId, "deep-interview"), {
-				skill: "deep-interview",
+			await writeJson(modeStatePath(cwd, sessionId, "sonar"), {
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
@@ -570,44 +552,44 @@ describe("skc state handoff", () => {
 			});
 
 			const result = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--session-id", sessionId, "--json"],
+				["handoff", "--mode", "sonar", "--to", "blueprint", "--session-id", sessionId, "--json"],
 				cwd,
 			);
 			expect(result.status).toBe(0);
 
 			// Session-scoped caller mode-state demoted; root mode-state untouched.
 			const caller = parseRequiredJson(
-				await fs.readFile(modeStatePath(cwd, sessionId, "deep-interview"), "utf-8"),
+				await fs.readFile(modeStatePath(cwd, sessionId, "sonar"), "utf-8"),
 				"session caller mode state",
 			);
 			expect(caller.active).toBe(false);
 			expect(caller.current_phase).toBe("handoff");
 
 			const callee = parseRequiredJson(
-				await fs.readFile(modeStatePath(cwd, sessionId, "ralplan"), "utf-8"),
+				await fs.readFile(modeStatePath(cwd, sessionId, "blueprint"), "utf-8"),
 				"session callee mode state",
 			);
 			expect(callee.active).toBe(true);
-			expect(callee.handoff_from).toBe("deep-interview");
+			expect(callee.handoff_from).toBe("sonar");
 
 			// Root state files were NOT mutated for this session-scoped handoff.
-			await expect(fs.access(modeStatePath(cwd, TEST_SESSION_ID, "deep-interview"))).rejects.toThrow();
+			await expect(fs.access(modeStatePath(cwd, TEST_SESSION_ID, "sonar"))).rejects.toThrow();
 
 			// Session-scoped active-state has callee active and carries lineage.
 			const sessionActive = parseRequiredJson(
 				await fs.readFile(activeSnapshotPath(cwd, sessionId), "utf-8"),
 				"session active state",
 			) as { active_skills?: Array<Record<string, unknown>> };
-			const ralplanEntry = sessionActive.active_skills?.find(e => e.skill === "ralplan");
-			expect(ralplanEntry?.handoff_from).toBe("deep-interview");
-			expect(typeof ralplanEntry?.handoff_at).toBe("string");
+			const blueprintEntry = sessionActive.active_skills?.find(e => e.skill === "blueprint");
+			expect(blueprintEntry?.handoff_from).toBe("sonar");
+			expect(typeof blueprintEntry?.handoff_at).toBe("string");
 		});
 	});
 	it("propagates strict sync failure when active-state write fails after mode-state writes succeed", async () => {
 		await withTempCwd(async cwd => {
-			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "deep-interview");
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "sonar");
 			await writeJson(callerPath, {
-				skill: "deep-interview",
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
@@ -619,10 +601,7 @@ describe("skc state handoff", () => {
 			// transaction cannot complete.
 			await fs.mkdir(activeSnapshotPath(cwd, TEST_SESSION_ID), { recursive: true });
 
-			const result = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
-				cwd,
-			);
+			const result = await runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd);
 			expect(result.status).toBe(1);
 			expect(result.stderr).toMatch(/director(?:y|ies)|EISDIR/i);
 			// Mode-state writes precede strict active-state synchronization. Removing
@@ -632,29 +611,29 @@ describe("skc state handoff", () => {
 			expect(caller.current_phase).toBe("handoff");
 			expect(caller.active).toBe(false);
 			const callee = parseRequiredJson(
-				await fs.readFile(modeStatePath(cwd, TEST_SESSION_ID, "ralplan"), "utf-8"),
+				await fs.readFile(modeStatePath(cwd, TEST_SESSION_ID, "blueprint"), "utf-8"),
 				"callee mode state",
 			);
 			expect(callee.active).toBe(true);
-			expect(callee.handoff_from).toBe("deep-interview");
+			expect(callee.handoff_from).toBe("sonar");
 
 			await fs.rm(activeSnapshotPath(cwd, TEST_SESSION_ID), { recursive: true, force: true });
 			const retried = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+				["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 				cwd,
 			);
 			expect(retried.status).toBe(0);
 			const recoveredActive = await readJson(activeSnapshotPath(cwd, TEST_SESSION_ID));
 			const recoveredSkills = (recoveredActive?.active_skills as Array<Record<string, unknown>>) ?? [];
-			expect(recoveredSkills.find(entry => entry.skill === "deep-interview")?.handoff_to).toBe("ralplan");
-			expect(recoveredSkills.find(entry => entry.skill === "ralplan")?.handoff_from).toBe("deep-interview");
+			expect(recoveredSkills.find(entry => entry.skill === "sonar")?.handoff_to).toBe("blueprint");
+			expect(recoveredSkills.find(entry => entry.skill === "blueprint")?.handoff_from).toBe("sonar");
 		});
 	});
 
 	it("treats corrupt active-state JSON as a strict failure", async () => {
 		await withTempCwd(async cwd => {
-			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "deep-interview"), {
-				skill: "deep-interview",
+			await writeJson(modeStatePath(cwd, TEST_SESSION_ID, "sonar"), {
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
@@ -662,10 +641,7 @@ describe("skc state handoff", () => {
 			await fs.mkdir(sessionStateDir(cwd, TEST_SESSION_ID), { recursive: true });
 			await fs.writeFile(activeSnapshotPath(cwd, TEST_SESSION_ID), "{ not valid json");
 
-			const result = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
-				cwd,
-			);
+			const result = await runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd);
 			expect(result.status).toBe(1);
 			expect(result.stderr).toMatch(/json|parse|unexpected/i);
 			expect(await fs.readFile(activeSnapshotPath(cwd, TEST_SESSION_ID), "utf-8")).toBe("{ not valid json");
@@ -675,29 +651,26 @@ describe("skc state handoff", () => {
 	it("preserves D->R->U lineage while stripping owner_generation from successor and active-state records", async () => {
 		await withTempCwd(async cwd => {
 			const stateDir = sessionStateDir(cwd, TEST_SESSION_ID);
-			await writeJson(path.join(stateDir, "deep-interview-state.json"), {
-				skill: "deep-interview",
+			await writeJson(path.join(stateDir, "sonar-state.json"), {
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
-				owner_generation: "deep-interview-generation",
+				owner_generation: "sonar-generation",
 			});
 
 			// Step 1: D -> R.
-			const step1 = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
-				cwd,
-			);
+			const step1 = await runNativeStateCommand(["handoff", "--mode", "sonar", "--to", "blueprint", "--json"], cwd);
 			expect(step1.status).toBe(0);
 
-			// Bridge state for step 2: ralplan must look ready-to-hand-off.
+			// Bridge state for step 2: blueprint must look ready-to-hand-off.
 			await fs.writeFile(
-				path.join(stateDir, "ralplan-state.json"),
+				path.join(stateDir, "blueprint-state.json"),
 				JSON.stringify(
 					{
 						...(parseRequiredJson(
-							await fs.readFile(path.join(stateDir, "ralplan-state.json"), "utf-8"),
-							"ralplan bridge mode state",
+							await fs.readFile(path.join(stateDir, "blueprint-state.json"), "utf-8"),
+							"blueprint bridge mode state",
 						) as Record<string, unknown>),
 						current_phase: "handoff",
 					},
@@ -708,7 +681,7 @@ describe("skc state handoff", () => {
 
 			// Step 2: R -> U.
 			const step2 = await runNativeStateCommand(
-				["handoff", "--mode", "ralplan", "--to", "ultragoal", "--json", "--force"],
+				["handoff", "--mode", "blueprint", "--to", "voyage", "--json", "--force"],
 				cwd,
 			);
 			expect(step2.status).toBe(0);
@@ -718,31 +691,31 @@ describe("skc state handoff", () => {
 				active_skills?: Array<Record<string, unknown>>;
 			};
 			const skills = activeState?.active_skills ?? [];
-			const di = skills.find(e => e.skill === "deep-interview");
-			const rp = skills.find(e => e.skill === "ralplan");
-			const ug = skills.find(e => e.skill === "ultragoal");
+			const di = skills.find(e => e.skill === "sonar");
+			const rp = skills.find(e => e.skill === "blueprint");
+			const ug = skills.find(e => e.skill === "voyage");
 			expect(di?.active).toBe(false);
-			expect(di?.handoff_to).toBe("ralplan");
+			expect(di?.handoff_to).toBe("blueprint");
 			expect(rp?.active).toBe(false);
-			expect(rp?.handoff_to).toBe("ultragoal");
-			expect(rp?.handoff_from).toBe("deep-interview");
+			expect(rp?.handoff_to).toBe("voyage");
+			expect(rp?.handoff_from).toBe("sonar");
 			expect(ug?.active).toBe(true);
-			expect(ug?.handoff_from).toBe("ralplan");
+			expect(ug?.handoff_from).toBe("blueprint");
 			for (const entry of [di, rp, ug]) expect(entry?.owner_generation).toBeUndefined();
-			const demotedDeepInterview = await readJson(path.join(stateDir, "deep-interview-state.json"));
-			const successorRalplan = await readJson(path.join(stateDir, "ralplan-state.json"));
-			const finalUltragoal = await readJson(path.join(stateDir, "ultragoal-state.json"));
-			expect(demotedDeepInterview?.owner_generation).toBe("deep-interview-generation");
-			expect(successorRalplan?.owner_generation).toBeUndefined();
-			expect(finalUltragoal?.owner_generation).toBeUndefined();
-			expect(finalUltragoal?.handoff_from).toBe("ralplan");
+			const demotedSonar = await readJson(path.join(stateDir, "sonar-state.json"));
+			const successorBlueprint = await readJson(path.join(stateDir, "blueprint-state.json"));
+			const finalVoyage = await readJson(path.join(stateDir, "voyage-state.json"));
+			expect(demotedSonar?.owner_generation).toBe("sonar-generation");
+			expect(successorBlueprint?.owner_generation).toBeUndefined();
+			expect(finalVoyage?.owner_generation).toBeUndefined();
+			expect(finalVoyage?.handoff_from).toBe("blueprint");
 		});
 	});
 	it("defaults session-id from SKC_SESSION_ID env var when no --session-id flag is passed", async () => {
 		await withTempCwd(async cwd => {
 			const sessionId = "session-env-default";
-			await writeJson(modeStatePath(cwd, sessionId, "deep-interview"), {
-				skill: "deep-interview",
+			await writeJson(modeStatePath(cwd, sessionId, "sonar"), {
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
@@ -754,13 +727,13 @@ describe("skc state handoff", () => {
 			try {
 				// No --session-id flag; runtime must pick the env var.
 				const result = await runNativeStateCommand(
-					["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+					["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 					cwd,
 				);
 				expect(result.status).toBe(0);
 				// Session-scoped mode-state demoted (proves env default was applied).
 				const caller = parseRequiredJson(
-					await fs.readFile(modeStatePath(cwd, sessionId, "deep-interview"), "utf-8"),
+					await fs.readFile(modeStatePath(cwd, sessionId, "sonar"), "utf-8"),
 					"env-default caller mode state",
 				);
 				expect(caller.active).toBe(false);
@@ -774,9 +747,9 @@ describe("skc state handoff", () => {
 	it("supports the documented agent flow: write current_phase=handoff via env-defaulted session, then handoff CLI from skill tool", async () => {
 		await withTempCwd(async cwd => {
 			const sessionId = "session-docs-flow";
-			// Bootstrap: an active deep-interview session-scoped state exists.
-			await writeJson(modeStatePath(cwd, sessionId, "deep-interview"), {
-				skill: "deep-interview",
+			// Bootstrap: an active sonar session-scoped state exists.
+			await writeJson(modeStatePath(cwd, sessionId, "sonar"), {
+				skill: "sonar",
 				version: 1,
 				active: true,
 				current_phase: "interviewing",
@@ -788,12 +761,12 @@ describe("skc state handoff", () => {
 			try {
 				// Step 1 (agent shell): documented prep write — no --session-id flag, env picks it up.
 				const writeResult = await runNativeStateCommand(
-					["write", "--mode", "deep-interview", "--input", JSON.stringify({ current_phase: "handoff" }), "--json"],
+					["write", "--mode", "sonar", "--input", JSON.stringify({ current_phase: "handoff" }), "--json"],
 					cwd,
 				);
 				expect(writeResult.status).toBe(0);
 				const di1 = parseRequiredJson(
-					await fs.readFile(modeStatePath(cwd, sessionId, "deep-interview"), "utf-8"),
+					await fs.readFile(modeStatePath(cwd, sessionId, "sonar"), "utf-8"),
 					"documented-flow preparation state",
 				);
 				expect(di1.current_phase).toBe("handoff");
@@ -801,22 +774,22 @@ describe("skc state handoff", () => {
 
 				// Step 2 (skill tool path): handoff verb without --session-id; env defaults it.
 				const handoffResult = await runNativeStateCommand(
-					["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+					["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 					cwd,
 				);
 				expect(handoffResult.status).toBe(0);
 				const di2 = parseRequiredJson(
-					await fs.readFile(modeStatePath(cwd, sessionId, "deep-interview"), "utf-8"),
+					await fs.readFile(modeStatePath(cwd, sessionId, "sonar"), "utf-8"),
 					"documented-flow caller mode state",
 				);
 				expect(di2.active).toBe(false);
-				expect(di2.handoff_to).toBe("ralplan");
+				expect(di2.handoff_to).toBe("blueprint");
 				const rp = parseRequiredJson(
-					await fs.readFile(modeStatePath(cwd, sessionId, "ralplan"), "utf-8"),
+					await fs.readFile(modeStatePath(cwd, sessionId, "blueprint"), "utf-8"),
 					"documented-flow callee mode state",
 				);
 				expect(rp.active).toBe(true);
-				expect(rp.handoff_from).toBe("deep-interview");
+				expect(rp.handoff_from).toBe("sonar");
 			} finally {
 				restoreSessionId(prior);
 			}

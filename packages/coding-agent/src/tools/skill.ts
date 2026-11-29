@@ -25,8 +25,7 @@ import { buildSkillPromptMessage } from "../extensibility/skills";
 import skillDescription from "../prompts/tools/skill.md" with { type: "text" };
 import { SKILL_PROMPT_MESSAGE_TYPE } from "../session/messages";
 import { runNativeStateCommand } from "../skc-runtime/state-runtime";
-import { isCanonicalSkcWorkflowSkill } from "../skill-state/active-state";
-import { resolveSkcWorkflowId } from "../skill-state/canonical-skills";
+import { isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
 import type { ToolSession } from ".";
 import { ToolError } from "./tool-errors";
 
@@ -97,8 +96,7 @@ export class SkillTool implements AgentTool<typeof skillSchema, SkillToolDetails
 			}
 			const skills = this.#session.skills ?? [];
 			const inputName = normalizeSkillName(input.name);
-			const workflowId = resolveSkcWorkflowId(inputName);
-			const requestedName = workflowId ?? inputName;
+			const requestedName = inputName;
 			if (!requestedName) {
 				throw new ToolError("skill tool: `name` is required");
 			}
@@ -112,7 +110,7 @@ export class SkillTool implements AgentTool<typeof skillSchema, SkillToolDetails
 			// instead of spawning skill work that burns the whole turn budget.
 			if (SKILL_NAME_GLOB_PATTERN.test(requestedName)) {
 				throw new ToolError(
-					`skill tool: "${requestedName}" is not a valid skill name. The name must be a single concrete skill (e.g. "ralplan"), not a glob or wildcard pattern. Pass one exact skill name as shown in /skill:<name>.`,
+					`skill tool: "${requestedName}" is not a valid skill name. The name must be a single concrete skill (e.g. "blueprint"), not a glob or wildcard pattern. Pass one exact skill name as shown in /skill:<name>.`,
 				);
 			}
 			const activeState = this.#session.getActiveSkillState?.();
@@ -125,7 +123,7 @@ export class SkillTool implements AgentTool<typeof skillSchema, SkillToolDetails
 
 			const skill =
 				skills.find(s => s.name === requestedName) ??
-				(workflowId
+				(isCanonicalSkcWorkflowSkill(requestedName)
 					? undefined
 					: await findRuntimeSkillByName(this.#session.cwd, requestedName, this.#getRuntimeSkillPolicy()));
 			if (!skill) {

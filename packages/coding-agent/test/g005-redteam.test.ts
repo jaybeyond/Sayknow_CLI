@@ -67,7 +67,7 @@ describe("G005 red-team skill-state cache freshness", () => {
 			expect(await readVisibleSkillActiveState(cwd, sessionId, { tier: "security" })).toBeNull();
 
 			await writeExternalActiveEntry(cwd, sessionId, {
-				skill: "team",
+				skill: "octo",
 				phase: "running",
 				active: true,
 				session_id: sessionId,
@@ -75,7 +75,7 @@ describe("G005 red-team skill-state cache freshness", () => {
 			});
 
 			const visible = await readVisibleSkillActiveState(cwd, sessionId, { tier: "security" });
-			expect(activeSkillNames(visible)).toEqual(["team"]);
+			expect(activeSkillNames(visible)).toEqual(["octo"]);
 			expect(visible?.active_skills?.[0]?.phase).toBe("running");
 		});
 	});
@@ -84,14 +84,14 @@ describe("G005 red-team skill-state cache freshness", () => {
 		await withTempCwd(async cwd => {
 			const sessionId = "sess-remove";
 			const filePath = await writeExternalActiveEntry(cwd, sessionId, {
-				skill: "team",
+				skill: "octo",
 				phase: "running",
 				active: true,
 				session_id: sessionId,
 				updated_at: "2026-07-06T00:00:00.000Z",
 			});
 			expect(activeSkillNames(await readVisibleSkillActiveState(cwd, sessionId, { tier: "security" }))).toEqual([
-				"team",
+				"octo",
 			]);
 
 			await fs.rm(filePath);
@@ -100,22 +100,22 @@ describe("G005 red-team skill-state cache freshness", () => {
 		});
 	});
 
-	it("security tier detects ralplan mode-state phase changes", async () => {
+	it("security tier detects blueprint mode-state phase changes", async () => {
 		await withTempCwd(async cwd => {
-			const sessionId = "sess-ralplan-phase";
+			const sessionId = "sess-blueprint-phase";
 			await writeExternalActiveEntry(cwd, sessionId, {
-				skill: "ralplan",
+				skill: "blueprint",
 				phase: "entry-phase",
 				active: true,
 				session_id: sessionId,
 				updated_at: "2026-07-06T00:00:00.000Z",
 			});
-			await writeExternalModeState(cwd, sessionId, "ralplan", "handoff");
+			await writeExternalModeState(cwd, sessionId, "blueprint", "handoff");
 			expect(
 				(await readVisibleSkillActiveState(cwd, sessionId, { tier: "security" }))?.active_skills?.[0]?.phase,
 			).toBe("handoff");
 
-			await writeExternalModeState(cwd, sessionId, "ralplan", "complete");
+			await writeExternalModeState(cwd, sessionId, "blueprint", "complete");
 
 			expect(
 				(await readVisibleSkillActiveState(cwd, sessionId, { tier: "security" }))?.active_skills?.[0]?.phase,
@@ -127,7 +127,7 @@ describe("G005 red-team skill-state cache freshness", () => {
 		await withTempCwd(async cwd => {
 			const sessionId = "sess-hud-stale";
 			await writeExternalActiveEntry(cwd, sessionId, {
-				skill: "team",
+				skill: "octo",
 				phase: "first",
 				active: true,
 				session_id: sessionId,
@@ -138,7 +138,7 @@ describe("G005 red-team skill-state cache freshness", () => {
 			);
 
 			await writeExternalActiveEntry(cwd, sessionId, {
-				skill: "team",
+				skill: "octo",
 				phase: "second-after-external-change",
 				active: true,
 				session_id: sessionId,
@@ -160,8 +160,8 @@ describe("G005 red-team skill-state cache freshness", () => {
 			const sessionId = "sess-local-write";
 			expect(await readVisibleSkillActiveState(cwd, sessionId, { tier: "security" })).toBeNull();
 
-			await writeActiveEntry(cwd, sessionId, "team", {
-				skill: "team",
+			await writeActiveEntry(cwd, sessionId, "octo", {
+				skill: "octo",
 				phase: "local-write-visible",
 				active: true,
 				session_id: sessionId,
@@ -174,19 +174,19 @@ describe("G005 red-team skill-state cache freshness", () => {
 		});
 	});
 
-	it("mutation guard sees fresh external deep-interview activation and blocks product writes", async () => {
+	it("mutation guard sees fresh external sonar activation and blocks product writes", async () => {
 		await withTempCwd(async cwd => {
 			const sessionId = "sess-guard";
 			expect(await readVisibleSkillActiveState(cwd, sessionId, { tier: "security" })).toBeNull();
 
 			await writeExternalActiveEntry(cwd, sessionId, {
-				skill: "deep-interview",
+				skill: "sonar",
 				phase: "questions",
 				active: true,
 				session_id: sessionId,
 				updated_at: "2026-07-06T00:00:00.000Z",
 			});
-			await writeExternalModeState(cwd, sessionId, "deep-interview", "questions");
+			await writeExternalModeState(cwd, sessionId, "sonar", "questions");
 
 			const decision = await getWorkflowMutationDecision({
 				cwd,

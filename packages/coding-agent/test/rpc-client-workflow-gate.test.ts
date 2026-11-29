@@ -7,8 +7,8 @@ import type { RpcExtensionUIRequest, RpcWorkflowGate } from "@sayknow-cli/coding
 
 const gate: RpcWorkflowGate = {
 	type: "workflow_gate",
-	gate_id: "wg_test_ralplan_000001",
-	stage: "ralplan",
+	gate_id: "wg_test_blueprint_000001",
+	stage: "blueprint",
 	kind: "approval",
 	schema: { type: "object" },
 	schema_hash: "hash-1",

@@ -138,7 +138,7 @@ describe("AgentSession semantic workflow routing", () => {
 
 	it("asks the session provider's small model over the session transport and seeds the answer before the turn", async () => {
 		const { session, calls, sessionManager } = await createSession(
-			{ route: "ralplan" },
+			{ route: "blueprint" },
 			{ semanticWorkflowRouting: true },
 		);
 		const turn = session.prompt("결제 모듈 리팩터링인데 순서 잘못 잡으면 터져. 실행 전에 안 잡고 컨펌받자");
@@ -149,14 +149,14 @@ describe("AgentSession semantic workflow routing", () => {
 		expect(calls[0]?.model).toMatch(/haiku/);
 		expect(calls[0]?.toolChoice).toEqual({ type: "tool", name: "emit_decisions" });
 		expect(calls[1]?.model).toBe("claude-sonnet-4-5");
-		expect(await activeSkills(sessionManager)).toContain("ralplan");
+		expect(await activeSkills(sessionManager)).toContain("blueprint");
 
 		await session.abort();
 		await turn.catch(() => {});
 	});
 
 	it("a bare session never routes: the scripted transport sees only the turn", async () => {
-		const { session, calls, sessionManager } = await createSession({ route: "ralplan" });
+		const { session, calls, sessionManager } = await createSession({ route: "blueprint" });
 		const turn = session.prompt("결제 모듈 리팩터링인데 순서 잘못 잡으면 터져. 실행 전에 안 잡고 컨펌받자");
 		await waitFor(() => calls.length >= 1);
 		await Bun.sleep(50);
@@ -167,7 +167,7 @@ describe("AgentSession semantic workflow routing", () => {
 	});
 
 	it("the setting turns stage two off even when the host wired it", async () => {
-		const { session, calls } = await createSession({ route: "ralplan" }, { semanticWorkflowRouting: true });
+		const { session, calls } = await createSession({ route: "blueprint" }, { semanticWorkflowRouting: true });
 		session.settings.set("decisions.enabled", false);
 		const turn = session.prompt("결제 모듈 리팩터링인데 순서 잘못 잡으면 터져. 실행 전에 안 잡고 컨펌받자");
 		await waitFor(() => calls.length >= 1);
@@ -209,7 +209,7 @@ describe("AgentSession semantic workflow routing", () => {
 
 	it("workflow and UI skill are two questions in one call, not two calls", async () => {
 		const { session, calls } = await createSession(
-			{ route: "ralplan", uiSkill: "animate" },
+			{ route: "blueprint", uiSkill: "animate" },
 			{ semanticWorkflowRouting: true },
 		);
 		// No enumerated workflow keyword and no UI pattern: both questions are open.
@@ -265,7 +265,7 @@ describe("AgentSession semantic workflow routing", () => {
 		];
 		for (const [index, text] of prompts.entries()) {
 			session = undefined;
-			const host = await createSession({ route: "ralplan" }, { semanticWorkflowRouting: true });
+			const host = await createSession({ route: "blueprint" }, { semanticWorkflowRouting: true });
 			const turn = host.session.prompt(text);
 			await waitFor(() => host.calls.length >= 2);
 			await host.session.abort();
@@ -277,7 +277,7 @@ describe("AgentSession semantic workflow routing", () => {
 
 		const learned = await loadLearnedKeywordDefinitions();
 		expect(learned.length).toBeGreaterThan(0);
-		expect(learned.every(entry => entry.skill === "ralplan")).toBe(true);
+		expect(learned.every(entry => entry.skill === "blueprint")).toBe(true);
 		expect(learned.every(entry => entry.learned === true)).toBe(true);
 	});
 });

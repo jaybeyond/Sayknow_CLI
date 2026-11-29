@@ -43,10 +43,10 @@ function entry(name: string, over: Partial<SkcPluginRegistryEntry> = {}): SkcPlu
 function subskill(over: Partial<NormalizedSkcPluginSurfaces["subskills"][number]> = {}) {
 	const activationArg = over.activationArg ?? "arg";
 	return {
-		extensionId: `subskill:ralplan:planner:${activationArg}`,
+		extensionId: `subskill:blueprint:planner:${activationArg}`,
 		name: "design",
 		description: "metadata only",
-		parent: "ralplan",
+		parent: "blueprint",
 		phase: "planner",
 		activationArg,
 		relativePath: `${activationArg}.md`,
@@ -163,7 +163,7 @@ describe("Milestone 5 red-team Tier-1 advertisement rendering", () => {
 		const longDescription = `line1\nquote" <system> ${"z".repeat(190)} BODY_SENTINEL`;
 		const subs = [
 			subskill({
-				extensionId: "subskill:ralplan:planner:a0",
+				extensionId: "subskill:blueprint:planner:a0",
 				name: 'n"0<>&',
 				description: longDescription,
 				activationArg: 'a"0<>&',
@@ -172,7 +172,7 @@ describe("Milestone 5 red-team Tier-1 advertisement rendering", () => {
 		];
 		const block = buildSubskillAdvertisement(
 			[entry('p"<>&', { surfaces: surfaces({ subskills: subs }) })],
-			"ralplan",
+			"blueprint",
 			"planner",
 		);
 
@@ -189,14 +189,14 @@ describe("Milestone 5 red-team Tier-1 advertisement rendering", () => {
 	test("caps advertised items at 12 with an overflow note", () => {
 		const subs = Array.from({ length: 15 }, (_, i) =>
 			subskill({
-				extensionId: `subskill:ralplan:planner:cap${i}`,
+				extensionId: `subskill:blueprint:planner:cap${i}`,
 				activationArg: `cap${i}`,
 				description: "short metadata",
 			}),
 		);
 		const block = buildSubskillAdvertisement(
 			[entry("p", { surfaces: surfaces({ subskills: subs }) })],
-			"ralplan",
+			"blueprint",
 			"planner",
 		);
 
@@ -207,16 +207,16 @@ describe("Milestone 5 red-team Tier-1 advertisement rendering", () => {
 	});
 
 	test("is empty for parents with no bound subskills and ignores disabled surfaces", () => {
-		const enabled = subskill({ extensionId: "subskill:ralplan:planner:enabled", activationArg: "enabled" });
-		const disabled = subskill({ extensionId: "subskill:ralplan:planner:disabled", activationArg: "disabled" });
+		const enabled = subskill({ extensionId: "subskill:blueprint:planner:enabled", activationArg: "enabled" });
+		const disabled = subskill({ extensionId: "subskill:blueprint:planner:disabled", activationArg: "disabled" });
 		const e = entry("p", {
 			surfaces: surfaces({ subskills: [enabled, disabled] }),
 			disabledSurfaceIds: [disabled.extensionId],
 		});
 
-		expect(buildSubskillAdvertisement([e], "deep-interview")).toBe("");
+		expect(buildSubskillAdvertisement([e], "sonar")).toBe("");
 		expect(buildAgentSubskillAdvertisement([e], "executor")).toBe("");
-		const block = buildSubskillAdvertisement([e], "ralplan", "planner");
+		const block = buildSubskillAdvertisement([e], "blueprint", "planner");
 		expect(block).toContain('activation_arg="enabled"');
 		expect(block).not.toContain('activation_arg="disabled"');
 	});
@@ -225,17 +225,17 @@ describe("Milestone 5 red-team Tier-1 advertisement rendering", () => {
 		const a = entry("a", {
 			surfaces: surfaces({
 				subskills: [
-					subskill({ extensionId: "subskill:ralplan:planner:a2", activationArg: "a2" }),
-					subskill({ extensionId: "subskill:ralplan:planner:a1", activationArg: "a1" }),
+					subskill({ extensionId: "subskill:blueprint:planner:a2", activationArg: "a2" }),
+					subskill({ extensionId: "subskill:blueprint:planner:a1", activationArg: "a1" }),
 				],
 			}),
 		});
 		const b = entry("b", {
 			surfaces: surfaces({
-				subskills: [subskill({ extensionId: "subskill:ralplan:planner:b1", activationArg: "b1" })],
+				subskills: [subskill({ extensionId: "subskill:blueprint:planner:b1", activationArg: "b1" })],
 			}),
 		});
-		const block = buildSubskillAdvertisement([a, b], "ralplan", "planner");
+		const block = buildSubskillAdvertisement([a, b], "blueprint", "planner");
 
 		expect(block.indexOf('activation_arg="a2"')).toBeLessThan(block.indexOf('activation_arg="a1"'));
 		expect(block.indexOf('activation_arg="a1"')).toBeLessThan(block.indexOf('activation_arg="b1"'));

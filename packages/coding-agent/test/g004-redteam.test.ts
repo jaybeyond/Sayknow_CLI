@@ -173,7 +173,7 @@ describe("G004 sidecar cache and heartbeat red-team", () => {
 	});
 });
 
-describe("G004 team worker scheduler red-team", () => {
+describe("G004 octo worker scheduler red-team", () => {
 	it("single-flights, trailing-edge coalesces a burst into exactly one extra run, and flush waits until settled", async () => {
 		const requests = [deferred(), deferred()];
 		let calls = 0;

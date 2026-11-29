@@ -5,7 +5,7 @@ import { ConfigFile, type LoadResult } from "../../config/config-file";
 
 /**
  * Env marker set by SKC's own programmatic separate-process child spawn sites
- * (team workers, harness RPC owners) and carrying the spawning session id.
+ * (octo workers, harness RPC owners) and carrying the spawning session id.
  *
  * Presence — not the value — marks a session as SKC-spawned. It is consumed
  * (read once, then deleted from the child's own env) at startup so it is

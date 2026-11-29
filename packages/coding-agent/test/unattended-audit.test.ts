@@ -24,7 +24,7 @@ describe("UnattendedAuditLog", () => {
 			outcome: "accepted",
 			dedupe_key: "run-1:g1:accepted",
 			gate_id: "g1",
-			stage: "ralplan",
+			stage: "blueprint",
 			kind: "approval",
 			answer: "approve",
 			answer_hash: answerHash("approve"),

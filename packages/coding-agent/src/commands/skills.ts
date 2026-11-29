@@ -27,8 +27,8 @@ export default class Skills extends Command {
 
 	static examples = [
 		"# List bundled workflow skills\n  skc skills list",
-		"# Read an embedded workflow skill without requiring .skc files\n  skc skills read ultragoal",
-		"# Machine-readable embedded skill content\n  skc skills read ralplan --json",
+		"# Read an embedded workflow skill without requiring .skc files\n  skc skills read voyage",
+		"# Machine-readable embedded skill content\n  skc skills read blueprint --json",
 	];
 
 	async run(): Promise<void> {

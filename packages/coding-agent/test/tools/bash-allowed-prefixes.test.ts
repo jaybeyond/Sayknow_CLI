@@ -2,13 +2,16 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { runNativeBlueprintCommand } from "../../src/skc-runtime/blueprint-runtime";
+import { SKC_BLUEPRINT_ARTIFACT_ENV } from "../../src/skc-runtime/restricted-role-agent-bash";
 import { classifyStateArgv } from "../../src/skc-runtime/state-argv";
 import { checkBashAllowedPrefixes, type SkcSessionBinding } from "../../src/tools/bash-allowed-prefixes";
+import { RETIRED_WORKFLOW_IDS } from "../fixtures/retired-workflow-ids";
 
-const ROLE_AGENT_PREFIXES = ["skc ralplan --write", "skc state"] as const;
+const ROLE_AGENT_PREFIXES = ["skc blueprint --write", "skc state"] as const;
 describe("shared state argv classification", () => {
 	it("preserves argv and runtime first-occurrence precedence", () => {
-		const argv = ["write", "--mode", "", "--mode", "ralplan", "--input", "{}"];
+		const argv = ["write", "--mode", "", "--mode", "blueprint", "--input", "{}"];
 		const classification = classifyStateArgv(argv);
 
 		expect(classification.argv).toEqual(argv);
@@ -23,17 +26,17 @@ describe("shared state argv classification", () => {
 	});
 
 	it("classifies read migration by its runtime-effective action", () => {
-		const classification = classifyStateArgv(["ralplan", "read", "--migrate", "--force"]);
+		const classification = classifyStateArgv(["blueprint", "read", "--migrate", "--force"]);
 
 		expect(classification.action).toBe("read");
 		expect(classification.effectiveAction).toBe("migrate");
-		expect(classification.runtimeSelectorCandidates.find(candidate => candidate.value)?.value).toBe("ralplan");
+		expect(classification.runtimeSelectorCandidates.find(candidate => candidate.value)?.value).toBe("blueprint");
 	});
 	it("retains positional metadata while ignoring empty positional selectors", () => {
-		const explicitSkill = classifyStateArgv(["ralplan", "", "--json"]);
+		const explicitSkill = classifyStateArgv(["blueprint", "", "--json"]);
 		expect(explicitSkill.runtimeSelectorCandidates[1]).toEqual({
 			source: "positional",
-			value: "ralplan",
+			value: "blueprint",
 			index: 0,
 		});
 
@@ -47,7 +50,7 @@ describe("shared state argv classification", () => {
 	});
 
 	it("classifies known manifest flags with their declared arity", () => {
-		const classification = classifyStateArgv(["write", "--mode", "ralplan", "--args", "manifest-value", "--json"]);
+		const classification = classifyStateArgv(["write", "--mode", "blueprint", "--args", "manifest-value", "--json"]);
 
 		expect(classification.unknownFlags).toEqual([]);
 		expect(classification.flags.find(flag => flag.name === "--args")).toMatchObject({
@@ -64,20 +67,20 @@ describe("shared state argv classification", () => {
 	it("keeps classifier-effective actions and restricted policy decisions conformant", () => {
 		const cases = [
 			{
-				command: "skc state read --mode ralplan --json",
-				argv: ["read", "--mode", "ralplan", "--json"],
+				command: "skc state read --mode blueprint --json",
+				argv: ["read", "--mode", "blueprint", "--json"],
 				effectiveAction: "read",
 				allowed: true,
 			},
 			{
-				command: "skc state ralplan read --migrate --force --json",
-				argv: ["ralplan", "read", "--migrate", "--force", "--json"],
+				command: "skc state blueprint read --migrate --force --json",
+				argv: ["blueprint", "read", "--migrate", "--force", "--json"],
 				effectiveAction: "migrate",
 				allowed: false,
 			},
 			{
-				command: "skc state clear --mode ralplan --json",
-				argv: ["clear", "--mode", "ralplan", "--json"],
+				command: "skc state clear --mode blueprint --json",
+				argv: ["clear", "--mode", "blueprint", "--json"],
 				effectiveAction: "clear",
 				allowed: false,
 			},
@@ -100,45 +103,79 @@ describe("checkBashAllowedPrefixes", () => {
 		expect(checkBashAllowedPrefixes("git diff --stat", ["git diff"])).toEqual({ allowed: true });
 	});
 
-	it("allows ralplan artifact writes for role agents", () => {
+	it("allows blueprint artifact writes for role agents", () => {
 		expect(
 			checkBashAllowedPrefixes(
-				"skc ralplan --write --stage architect --stage_n 1 --artifact 'Architect verdict'",
+				"skc blueprint --write --stage architect --stage_n 1 --artifact 'Architect verdict'",
 				ROLE_AGENT_PREFIXES,
 			),
 		).toEqual({ allowed: true });
 	});
 
-	it("allows ralplan artifact env writes for role agents", () => {
+	it("allows blueprint artifact env writes for role agents", () => {
 		expect(
 			checkBashAllowedPrefixes(
-				"skc ralplan --write --stage critic --stage_n 1 --artifact-env SKC_RALPLAN_ARTIFACT --json",
+				"skc blueprint --write --stage critic --stage_n 1 --artifact-env SKC_BLUEPRINT_ARTIFACT --json",
 				ROLE_AGENT_PREFIXES,
 			),
 		).toEqual({ allowed: true });
 	});
 
-	it("blocks non-write ralplan commands", () => {
-		const result = checkBashAllowedPrefixes("skc ralplan --consensus 'task'", ROLE_AGENT_PREFIXES);
+	it("allows the canonical planner artifact env write and rejects the retired workflow write prefix", () => {
+		expect(
+			checkBashAllowedPrefixes(
+				"skc blueprint --write --stage planner --stage_n 1 --artifact-env SKC_BLUEPRINT_ARTIFACT --json",
+				ROLE_AGENT_PREFIXES,
+			),
+		).toEqual({ allowed: true });
+		for (const retired of Object.values(RETIRED_WORKFLOW_IDS)) {
+			const result = checkBashAllowedPrefixes(
+				`skc ${retired} --write --stage planner --stage_n 1 --artifact-env SKC_BLUEPRINT_ARTIFACT --json`,
+				ROLE_AGENT_PREFIXES,
+			);
+			expect(result.allowed).toBe(false);
+			expect(result.reason).toContain("skc blueprint --write");
+		}
+	});
+
+	it("rejects the retired blueprint artifact env name at the Blueprint write boundary", async () => {
+		// The prefix gate does not inspect env names (any name passes it); the Blueprint runtime is
+		// the boundary that pins --artifact-env to the single canonical variable.
+		const retiredEnv = `SKC_${RETIRED_WORKFLOW_IDS.blueprint.toUpperCase()}_ARTIFACT`;
+		const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-retired-artifact-env-"));
+		try {
+			const result = await runNativeBlueprintCommand(
+				["--write", "--stage", "planner", "--stage_n", "1", "--artifact-env", retiredEnv, "--json"],
+				cwd,
+			);
+			expect(result.status).toBe(2);
+			expect(result.stderr).toBe(`--artifact-env must be ${SKC_BLUEPRINT_ARTIFACT_ENV}\n`);
+		} finally {
+			fs.rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+
+	it("blocks non-write blueprint commands", () => {
+		const result = checkBashAllowedPrefixes("skc blueprint --consensus 'task'", ROLE_AGENT_PREFIXES);
 
 		expect(result.allowed).toBe(false);
-		expect(result.reason).toContain("skc ralplan --write");
+		expect(result.reason).toContain("skc blueprint --write");
 	});
 
 	it("allows SKC state writes through the sanctioned workflow CLI", () => {
 		expect(
 			checkBashAllowedPrefixes(
-				'skc state ralplan write --input \'{"current_phase":"handoff"}\' --json',
+				'skc state blueprint write --input \'{"current_phase":"handoff"}\' --json',
 				ROLE_AGENT_PREFIXES,
 			),
 		).toEqual({ allowed: true });
 	});
 	it("allows canonical SKC state reads, writes, and contracts", () => {
 		const commands = [
-			"skc state deep-interview",
-			"skc state read --mode ralplan --json",
-			'skc state ultragoal write --input \'{"current_phase":"handoff"}\' --json',
-			"skc state team contract",
+			"skc state sonar",
+			"skc state read --mode blueprint --json",
+			'skc state voyage write --input \'{"current_phase":"handoff"}\' --json',
+			"skc state octo contract",
 		];
 
 		for (const command of commands) {
@@ -156,29 +193,29 @@ describe("checkBashAllowedPrefixes", () => {
 		}
 	});
 	it("blocks equals-form state modes that the runtime does not recognize", () => {
-		const result = checkBashAllowedPrefixes("skc state write --mode=ralplan --input '{}'", ROLE_AGENT_PREFIXES);
+		const result = checkBashAllowedPrefixes("skc state write --mode=blueprint --input '{}'", ROLE_AGENT_PREFIXES);
 
 		expect(result.allowed).toBe(false);
 		expect(result.reason).toContain("documented `skc state` action shapes");
 	});
 
 	it("blocks destructive state clears", () => {
-		const result = checkBashAllowedPrefixes("skc state ralplan clear --json", ROLE_AGENT_PREFIXES);
+		const result = checkBashAllowedPrefixes("skc state blueprint clear --json", ROLE_AGENT_PREFIXES);
 
 		expect(result.allowed).toBe(false);
 		expect(result.reason).toContain("skc state clear");
 	});
 
 	it("blocks direct SKC state handoffs", () => {
-		const result = checkBashAllowedPrefixes("skc state ralplan handoff --to team --json", ROLE_AGENT_PREFIXES);
+		const result = checkBashAllowedPrefixes("skc state blueprint handoff --to octo --json", ROLE_AGENT_PREFIXES);
 
 		expect(result.allowed).toBe(false);
 		expect(result.reason).toContain("skc state handoff");
 	});
 	it("preserves empty quoted argv values when classifying destructive state actions", () => {
 		const commands = [
-			'skc state --thread-id "" handoff ralplan --to team --session-id SESSION --json',
-			"skc state --thread-id '' clear ralplan --session-id SESSION --json",
+			'skc state --thread-id "" handoff blueprint --to octo --session-id SESSION --json',
+			"skc state --thread-id '' clear blueprint --session-id SESSION --json",
 		];
 
 		for (const command of commands) {
@@ -189,7 +226,7 @@ describe("checkBashAllowedPrefixes", () => {
 	});
 
 	it("blocks state modifiers that change the runtime-effective action", () => {
-		const result = checkBashAllowedPrefixes("skc state ralplan read --migrate --force --json", ROLE_AGENT_PREFIXES);
+		const result = checkBashAllowedPrefixes("skc state blueprint read --migrate --force --json", ROLE_AGENT_PREFIXES);
 
 		expect(result.allowed).toBe(false);
 		expect(result.reason).toContain("skc state migrate");
@@ -197,7 +234,7 @@ describe("checkBashAllowedPrefixes", () => {
 
 	it("allows agreeing canonical state targets across distinct selector sources", () => {
 		const result = checkBashAllowedPrefixes(
-			`skc state ralplan write --input '{"mode":"ralplan","current_phase":"handoff"}' --json`,
+			`skc state blueprint write --input '{"mode":"blueprint","current_phase":"handoff"}' --json`,
 			ROLE_AGENT_PREFIXES,
 		);
 
@@ -205,8 +242,8 @@ describe("checkBashAllowedPrefixes", () => {
 	});
 	it("fails closed when canonical state target selectors conflict", () => {
 		const commands = [
-			"skc state ralplan write --mode team --input '{}'",
-			"skc state write --mode ralplan --mode team --input '{}'",
+			"skc state blueprint write --mode octo --input '{}'",
+			"skc state write --mode blueprint --mode octo --input '{}'",
 		];
 
 		for (const command of commands) {
@@ -217,13 +254,13 @@ describe("checkBashAllowedPrefixes", () => {
 	});
 	it("rejects repeated selectors when runtime first-occurrence precedence differs", () => {
 		const commands = [
-			`skc state write --mode "" --mode ralplan --input '{"current_phase":"handoff"}' --json`,
-			`skc state write --input '{}' --input '{"mode":"ralplan","current_phase":"handoff"}' --json`,
-			"skc state write --mode '' --mode ralplan --input '{}'",
-			"skc state write --mode ralplan --mode ralplan --input '{}'",
-			"skc state write --mode ralplan --input '{}' --input '{}'",
-			"skc state write --mode ralplan --input \"\" --input '{}'",
-			"skc state write --mode ralplan --input '' --input '{}'",
+			`skc state write --mode "" --mode blueprint --input '{"current_phase":"handoff"}' --json`,
+			`skc state write --input '{}' --input '{"mode":"blueprint","current_phase":"handoff"}' --json`,
+			"skc state write --mode '' --mode blueprint --input '{}'",
+			"skc state write --mode blueprint --mode blueprint --input '{}'",
+			"skc state write --mode blueprint --input '{}' --input '{}'",
+			"skc state write --mode blueprint --input \"\" --input '{}'",
+			"skc state write --mode blueprint --input '' --input '{}'",
 		];
 
 		for (const command of commands) {
@@ -235,8 +272,8 @@ describe("checkBashAllowedPrefixes", () => {
 
 	it("rejects selectors that disagree with runtime precedence", () => {
 		const commands = [
-			"skc state write team --mode ralplan --input '{}'",
-			'skc state write --mode ralplan --input \'{"mode":"team"}\'',
+			"skc state write octo --mode blueprint --input '{}'",
+			'skc state write --mode blueprint --input \'{"mode":"octo"}\'',
 		];
 
 		for (const command of commands) {
@@ -248,9 +285,9 @@ describe("checkBashAllowedPrefixes", () => {
 
 	it("rejects unknown and malformed state flags", () => {
 		const commands = [
-			"skc state ralplan read --unknown",
-			"skc state ralplan write --mode",
-			"skc state ralplan write --input",
+			"skc state blueprint read --unknown",
+			"skc state blueprint write --mode",
+			"skc state blueprint write --input",
 		];
 
 		for (const command of commands) {
@@ -261,7 +298,7 @@ describe("checkBashAllowedPrefixes", () => {
 	});
 	it("rejects file-backed state input", () => {
 		const result = checkBashAllowedPrefixes(
-			"skc state write --mode ralplan --input @payload.json",
+			"skc state write --mode blueprint --input @payload.json",
 			ROLE_AGENT_PREFIXES,
 		);
 
@@ -276,8 +313,8 @@ describe("checkBashAllowedPrefixes", () => {
 		for (const action of ["clear", "handoff"]) {
 			for (const selector of selectors) {
 				for (const empty of quoteForms) {
-					const suffix = action === "handoff" ? "--to team" : "--json";
-					const command = `skc state ${selector} ${empty} ${action} ralplan ${suffix}`;
+					const suffix = action === "handoff" ? "--to octo" : "--json";
+					const command = `skc state ${selector} ${empty} ${action} blueprint ${suffix}`;
 					expect(checkBashAllowedPrefixes(command, ROLE_AGENT_PREFIXES).allowed).toBe(false);
 				}
 			}
@@ -285,7 +322,7 @@ describe("checkBashAllowedPrefixes", () => {
 	});
 
 	it("blocks shell expansion that could synthesize a state action", () => {
-		const result = checkBashAllowedPrefixes("skc state ralplan $ACTION --json", ROLE_AGENT_PREFIXES);
+		const result = checkBashAllowedPrefixes("skc state blueprint $ACTION --json", ROLE_AGENT_PREFIXES);
 
 		expect(result.allowed).toBe(false);
 		expect(result.reason).toContain("shell expansion character");
@@ -294,7 +331,7 @@ describe("checkBashAllowedPrefixes", () => {
 	it("blocks double-quoted shell expansion that could synthesize a state action", () => {
 		const dollar = "$";
 		const result = checkBashAllowedPrefixes(
-			`skc state "${dollar}{X:-handoff}" --mode ralplan --to team`,
+			`skc state "${dollar}{X:-handoff}" --mode blueprint --to octo`,
 			ROLE_AGENT_PREFIXES,
 		);
 
@@ -421,14 +458,14 @@ describe("checkBashAllowedPrefixes", () => {
 	});
 
 	it("blocks backslash escape smuggling", () => {
-		const result = checkBashAllowedPrefixes("skc state ralplan\\ clear --json", ROLE_AGENT_PREFIXES);
+		const result = checkBashAllowedPrefixes("skc state blueprint\\ clear --json", ROLE_AGENT_PREFIXES);
 
 		expect(result.allowed).toBe(false);
 		expect(result.reason).toContain("backslash escapes");
 	});
 
 	it("blocks malformed or unknown state action shapes", () => {
-		const result = checkBashAllowedPrefixes("skc state ralplan nope --json", ROLE_AGENT_PREFIXES);
+		const result = checkBashAllowedPrefixes("skc state blueprint nope --json", ROLE_AGENT_PREFIXES);
 
 		expect(result.allowed).toBe(false);
 		expect(result.reason).toContain("documented `skc state` action shapes");
@@ -436,7 +473,7 @@ describe("checkBashAllowedPrefixes", () => {
 
 	it("blocks shell chaining that could smuggle destructive commands", () => {
 		const result = checkBashAllowedPrefixes(
-			"skc ralplan --write --stage critic --artifact ok; rm -rf .skc",
+			"skc blueprint --write --stage critic --artifact ok; rm -rf .skc",
 			ROLE_AGENT_PREFIXES,
 		);
 
@@ -466,10 +503,10 @@ describe("restricted skc session and worktree binding", () => {
 		try {
 			const options = { skcSessionBinding: binding(root) };
 			const foreign = [
-				'skc state ralplan write --session-id victim-session --input \'{"current_phase":"handoff"}\' --json',
-				'skc state ralplan write --input \'{"session_id":"victim-session","current_phase":"handoff"}\' --json',
-				"skc ralplan --write --session-id victim-session --stage critic --stage_n 1 --artifact x",
-				"skc ralplan --write --session-id owner-session --stage critic --stage_n 1 --artifact x",
+				'skc state blueprint write --session-id victim-session --input \'{"current_phase":"handoff"}\' --json',
+				'skc state blueprint write --input \'{"session_id":"victim-session","current_phase":"handoff"}\' --json',
+				"skc blueprint --write --session-id victim-session --stage critic --stage_n 1 --artifact x",
+				"skc blueprint --write --session-id owner-session --stage critic --stage_n 1 --artifact x",
 			];
 			for (const command of foreign) {
 				const result = checkBashAllowedPrefixes(command, ROLE_AGENT_PREFIXES, options);
@@ -477,10 +514,10 @@ describe("restricted skc session and worktree binding", () => {
 				expect(result.reason).toContain("current session");
 			}
 			const allowed = [
-				"skc state ralplan read --json",
-				'skc state ralplan write --session-id current-session --input \'{"current_phase":"handoff"}\' --json',
-				'skc state ralplan write --input \'{"session_id":"current-session","current_phase":"handoff"}\' --json',
-				"skc ralplan --write --session-id current-session --stage critic --stage_n 1 --artifact x",
+				"skc state blueprint read --json",
+				'skc state blueprint write --session-id current-session --input \'{"current_phase":"handoff"}\' --json',
+				'skc state blueprint write --input \'{"session_id":"current-session","current_phase":"handoff"}\' --json',
+				"skc blueprint --write --session-id current-session --stage critic --stage_n 1 --artifact x",
 			];
 			for (const command of allowed) {
 				expect(checkBashAllowedPrefixes(command, ROLE_AGENT_PREFIXES, options).allowed).toBe(true);
@@ -498,7 +535,7 @@ describe("restricted skc session and worktree binding", () => {
 			fs.symlinkSync(root, link);
 			const options = { skcSessionBinding: binding(root) };
 			const blocked = checkBashAllowedPrefixes(
-				`skc ralplan --write --worktree-root '${other}' --stage critic --stage_n 1 --artifact x`,
+				`skc blueprint --write --worktree-root '${other}' --stage critic --stage_n 1 --artifact x`,
 				ROLE_AGENT_PREFIXES,
 				options,
 			);
@@ -506,7 +543,7 @@ describe("restricted skc session and worktree binding", () => {
 			expect(blocked.reason).toContain("current repository");
 			expect(
 				checkBashAllowedPrefixes(
-					`skc ralplan --write --worktree-root '${link}' --stage critic --stage_n 1 --artifact x`,
+					`skc blueprint --write --worktree-root '${link}' --stage critic --stage_n 1 --artifact x`,
 					ROLE_AGENT_PREFIXES,
 					options,
 				).allowed,
@@ -540,13 +577,13 @@ describe("restricted skc session and worktree binding", () => {
 			const options = { skcSessionBinding: binding(linked) };
 			expect(
 				checkBashAllowedPrefixes(
-					`skc ralplan --write --worktree-root '${root}' --stage critic --stage_n 1 --artifact x`,
+					`skc blueprint --write --worktree-root '${root}' --stage critic --stage_n 1 --artifact x`,
 					ROLE_AGENT_PREFIXES,
 					options,
 				).allowed,
 			).toBe(true);
 			const blocked = checkBashAllowedPrefixes(
-				`skc ralplan --write --worktree-root '${foreign}' --stage critic --stage_n 1 --artifact x`,
+				`skc blueprint --write --worktree-root '${foreign}' --stage critic --stage_n 1 --artifact x`,
 				ROLE_AGENT_PREFIXES,
 				options,
 			);

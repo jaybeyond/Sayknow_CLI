@@ -348,7 +348,7 @@
 		"skc": {
 			"type": "object",
 			"properties": {
-				"deepInterview": {
+				"sonar": {
 					"type": "object",
 					"properties": {
 						"ambiguityThreshold": {
@@ -360,7 +360,7 @@
 					},
 					"additionalProperties": false
 				},
-				"ralplan": {
+				"blueprint": {
 					"type": "object",
 					"properties": {
 						"maxIterations": {
@@ -1603,7 +1603,7 @@
 			"properties": {
 				"enabled": {
 					"type": "boolean",
-					"description": "Model-backed second stage for workflow routing. The keyword table runs first on every turn and costs nothing; this handles the phrasings it cannot express, which is most wording that is not a literal match. Costs one small model call, only on turns the keyword table did not already answer, on the cheapest backend available: TypeSafe when a key is stored, else a local runtime that is running, else the small model of the provider you are chatting with. Any failure falls back to keyword-only behaviour, but a successful answer can also select a different workflow than the deep-interview ambiguity detector would have. Turn off to route on the keyword table alone.",
+					"description": "Model-backed second stage for workflow routing. The keyword table runs first on every turn and costs nothing; this handles the phrasings it cannot express, which is most wording that is not a literal match. Costs one small model call, only on turns the keyword table did not already answer, on the cheapest backend available: TypeSafe when a key is stored, else a local runtime that is running, else the small model of the provider you are chatting with. Any failure falls back to keyword-only behaviour, but a successful answer can also select a different workflow than the Sonar ambiguity detector would have. Turn off to route on the keyword table alone.",
 					"default": true
 				},
 				"keywordLearning": {

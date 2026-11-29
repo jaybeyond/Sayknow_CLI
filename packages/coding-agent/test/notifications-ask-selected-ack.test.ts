@@ -260,7 +260,7 @@ test("attaches unattended workflow gates installed after session_start", async (
 		emitGate?.({
 			type: "workflow_gate",
 			gate_id: "gate-1",
-			stage: "deep-interview",
+			stage: "sonar",
 			kind: "question",
 			schema: { type: "object" },
 			schema_hash: "hash",
@@ -335,7 +335,7 @@ async function startUnattendedGate(opts: {
 	emitGate?.({
 		type: "workflow_gate",
 		gate_id: "gate-1",
-		stage: "deep-interview",
+		stage: "sonar",
 		kind: "question",
 		schema: { type: "object" },
 		schema_hash: "hash",
@@ -417,7 +417,7 @@ async function startMixedUnattendedGate(onResolve: (options: NotificationGateRes
 	emitGate?.({
 		type: "workflow_gate",
 		gate_id: "gate-1",
-		stage: "deep-interview",
+		stage: "sonar",
 		kind: "question",
 		schema: { type: "object" },
 		schema_hash: "hash",

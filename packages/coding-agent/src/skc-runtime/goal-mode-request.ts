@@ -9,7 +9,7 @@ import {
 	type ModeChangeEntry,
 	type SessionEntry,
 } from "../session/session-manager";
-import { sessionStateDir, sessionUltragoalDir } from "./session-layout";
+import { sessionStateDir, sessionVoyageDir } from "./session-layout";
 import { resolveSkcSessionForRead, resolveSkcSessionForWrite, writeSessionActivityMarker } from "./session-resolution";
 import { removeFileAudited, writeJsonAtomic } from "./state-writer";
 
@@ -18,22 +18,22 @@ export const SKC_SESSION_ID_ENV = "SKC_SESSION_ID";
 export const SKC_SESSION_CWD_ENV = "SKC_SESSION_CWD";
 
 const REQUEST_VERSION = 1;
-export const DEFAULT_ULTRAGOAL_OBJECTIVE =
-	"Complete the durable ultragoal plan in .skc/ultragoal/goals.json, including later accepted/appended stories, under the original brief constraints; use .skc/ultragoal/ledger.jsonl as the audit trail.";
+export const DEFAULT_VOYAGE_OBJECTIVE =
+	"Complete the durable voyage plan in .skc/voyage/goals.json, including later accepted/appended stories, under the original brief constraints; use .skc/voyage/ledger.jsonl as the audit trail.";
 
 export interface PendingGoalModeRequest {
 	version: typeof REQUEST_VERSION;
 	kind: "goal_mode_request";
-	source: "ultragoal";
+	source: "voyage";
 	objective: string;
 	createdAt: string;
 	goalsPath?: string;
-	provenance: Extract<GoalProvenance, { source: "ultragoal" }>;
+	provenance: Extract<GoalProvenance, { source: "voyage" }>;
 
 	/**
 	 * Session id that produced this request (from SKC_SESSION_ID). When present,
 	 * only the originating session may consume it, so concurrent sessions sharing
-	 * the same `.skc` project state never auto-run each other's ultragoal.
+	 * the same `.skc` project state never auto-run each other's voyage.
 	 */
 	sessionId?: string;
 }
@@ -43,7 +43,7 @@ export type CurrentSessionGoalModeWriteResult =
 	| { status: "existing_goal"; goal: Goal }
 	| { status: "updated"; goal: Goal; sessionFile: string };
 
-interface UltragoalPlanShape {
+interface VoyagePlanShape {
 	skcObjective?: unknown;
 	goals?: Array<{ id?: unknown }>;
 }
@@ -58,42 +58,42 @@ function requestPath(cwd: string, sessionId: string): string {
 	return path.join(sessionStateDir(cwd, sessionId), "goal-mode-request.json");
 }
 
-function ultragoalGoalsPath(cwd: string, sessionId: string): string {
-	return path.join(sessionUltragoalDir(cwd, sessionId), "goals.json");
+function voyageGoalsPath(cwd: string, sessionId: string): string {
+	return path.join(sessionVoyageDir(cwd, sessionId), "goals.json");
 }
 
 function isCreateGoalsArg(value: string): boolean {
 	return value === "create-goals" || value === "create";
 }
 
-export function isUltragoalCreateGoalsInvocation(args: readonly string[]): boolean {
+export function isVoyageCreateGoalsInvocation(args: readonly string[]): boolean {
 	const command = args.find(arg => !arg.startsWith("-"));
 	return command !== undefined && isCreateGoalsArg(command);
 }
 
-export async function readUltragoalSkcObjective(
+export async function readVoyageSkcObjective(
 	cwd: string,
 	sessionId?: string | null,
-): Promise<{ objective: string; goalsPath: string; provenance: Extract<GoalProvenance, { source: "ultragoal" }> }> {
+): Promise<{ objective: string; goalsPath: string; provenance: Extract<GoalProvenance, { source: "voyage" }> }> {
 	const session = sessionId?.trim()
 		? { skcSessionId: sessionId.trim() }
 		: await resolveSkcSessionForRead(cwd, { envSessionId: process.env.SKC_SESSION_ID });
-	const goalsPath = ultragoalGoalsPath(cwd, session.skcSessionId);
+	const goalsPath = voyageGoalsPath(cwd, session.skcSessionId);
 	try {
-		const plan = (await Bun.file(goalsPath).json()) as UltragoalPlanShape;
+		const plan = (await Bun.file(goalsPath).json()) as VoyagePlanShape;
 		const objective = typeof plan.skcObjective === "string" ? plan.skcObjective.trim() : "";
 		const goalId = typeof plan.goals?.[0]?.id === "string" ? plan.goals[0].id : "aggregate";
 		return {
-			objective: objective || DEFAULT_ULTRAGOAL_OBJECTIVE,
+			objective: objective || DEFAULT_VOYAGE_OBJECTIVE,
 			goalsPath,
-			provenance: { source: "ultragoal", runId: session.skcSessionId, goalId },
+			provenance: { source: "voyage", runId: session.skcSessionId, goalId },
 		};
 	} catch (error) {
 		if (isEnoent(error)) {
 			return {
-				objective: DEFAULT_ULTRAGOAL_OBJECTIVE,
+				objective: DEFAULT_VOYAGE_OBJECTIVE,
 				goalsPath,
-				provenance: { source: "ultragoal", runId: session.skcSessionId, goalId: "aggregate" },
+				provenance: { source: "voyage", runId: session.skcSessionId, goalId: "aggregate" },
 			};
 		}
 
@@ -106,7 +106,7 @@ export async function writePendingGoalModeRequest(input: {
 	objective: string;
 	goalsPath?: string;
 	sessionId?: string | null;
-	provenance?: Extract<GoalProvenance, { source: "ultragoal" }>;
+	provenance?: Extract<GoalProvenance, { source: "voyage" }>;
 }): Promise<PendingGoalModeRequest> {
 	const objective = input.objective.trim();
 	if (!objective) throw new Error("goal objective is required");
@@ -117,11 +117,11 @@ export async function writePendingGoalModeRequest(input: {
 	const request: PendingGoalModeRequest = {
 		version: REQUEST_VERSION,
 		kind: "goal_mode_request",
-		source: "ultragoal",
+		source: "voyage",
 		objective,
 		createdAt: new Date().toISOString(),
 		goalsPath: input.goalsPath,
-		provenance: input.provenance ?? { source: "ultragoal", runId: sessionId, goalId: "aggregate" },
+		provenance: input.provenance ?? { source: "voyage", runId: sessionId, goalId: "aggregate" },
 
 		...(sessionId ? { sessionId } : {}),
 	};
@@ -144,7 +144,7 @@ function isNonTerminalGoal(goal: Goal | null): goal is Goal {
 
 function matchesGoalModeRequest(existingGoal: Goal, objective: string, provenance: Goal["provenance"]): boolean {
 	const existingProvenance = existingGoal.provenance;
-	if (existingProvenance?.source === "ultragoal" && provenance?.source === "ultragoal") {
+	if (existingProvenance?.source === "voyage" && provenance?.source === "voyage") {
 		return existingProvenance.runId === provenance.runId && existingProvenance.goalId === provenance.goalId;
 	}
 	// Legacy goals have no durable identity. Only an exact normalized objective can
@@ -155,8 +155,8 @@ function matchesGoalModeRequest(existingGoal: Goal, objective: string, provenanc
 function hasProvenDifferentDurablePlan(existingGoal: Goal, provenance: Goal["provenance"]): boolean {
 	const existingProvenance = existingGoal.provenance;
 	return (
-		existingProvenance?.source === "ultragoal" &&
-		provenance?.source === "ultragoal" &&
+		existingProvenance?.source === "voyage" &&
+		provenance?.source === "voyage" &&
 		existingProvenance.runId !== provenance.runId
 	);
 }
@@ -207,9 +207,9 @@ export async function writeCurrentSessionGoalModeState(input: {
 		if (matchesGoalModeRequest(existingGoal, objective, requestedProvenance)) {
 			return { status: "existing_goal", goal: existingGoal };
 		}
-		// A legacy or user goal cannot establish that the incoming ultragoal request
+		// A legacy or user goal cannot establish that the incoming voyage request
 		// belongs to a different durable plan. Preserve it rather than overwriting
-		// active user work; only a distinct ultragoal run ID may replace it.
+		// active user work; only a distinct voyage run ID may replace it.
 		if (!hasProvenDifferentDurablePlan(existingGoal, requestedProvenance)) {
 			return { status: "existing_goal", goal: existingGoal };
 		}
@@ -249,7 +249,7 @@ export async function consumePendingGoalModeRequest(
 	if (
 		candidate.version !== REQUEST_VERSION ||
 		candidate.kind !== "goal_mode_request" ||
-		candidate.source !== "ultragoal" ||
+		candidate.source !== "voyage" ||
 		typeof candidate.objective !== "string" ||
 		candidate.objective.trim().length === 0
 	) {

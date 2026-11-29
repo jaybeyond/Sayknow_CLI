@@ -81,11 +81,11 @@ describe("skc state no-lock concurrency fuzz", () => {
 		}
 	});
 
-	it("allows exactly one O_EXCL claim winner when workers race the same team claim file", async () => {
+	it("allows exactly one O_EXCL claim winner when workers race the same octo claim file", async () => {
 		const root = await tempDir();
 		const claimPath = path.relative(
 			root,
-			path.join(sessionStateDir(root, TEST_SESSION_ID), "team", "claims", "shared-task.json"),
+			path.join(sessionStateDir(root, TEST_SESSION_ID), "octo", "claims", "shared-task.json"),
 		);
 		const attempts = await Promise.all(
 			Array.from({ length: WORKER_COUNT }, async (_, index) => {

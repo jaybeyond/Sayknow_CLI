@@ -2,13 +2,13 @@
  * Prints the workflow settings resolved for the current working directory.
  * `SKC_CONFIG_DIR` is read at module load, so this must be a child process.
  */
-import { resolveRalplanMaxIterations } from "../../src/skc-runtime/ralplan-runtime";
-import { resolveUltragoalNudgeBudget } from "../../src/skc-runtime/ultragoal-runtime";
+import { resolveBlueprintMaxIterations } from "../../src/skc-runtime/blueprint-runtime";
+import { resolveVoyageNudgeBudget } from "../../src/skc-runtime/voyage-runtime";
 
 const cwd = process.cwd();
 console.log(
 	JSON.stringify({
-		ralplan: await resolveRalplanMaxIterations(cwd),
-		ultragoal: await resolveUltragoalNudgeBudget(cwd),
+		blueprint: await resolveBlueprintMaxIterations(cwd),
+		voyage: await resolveVoyageNudgeBudget(cwd),
 	}),
 );

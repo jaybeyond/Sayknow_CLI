@@ -13,13 +13,12 @@ import {
 	readVisibleSkillActiveState,
 	syncSkillActiveState,
 } from "../skill-state/active-state";
-import { resolveSkcWorkflowId } from "../skill-state/canonical-skills";
 import { initialPhaseForSkill } from "../skill-state/initial-phase";
 import {
-	buildRalplanHudSummary,
-	buildTeamHudSummary,
-	buildUltragoalHudSummary,
-	deriveDeepInterviewHud,
+	buildBlueprintHudSummary,
+	buildOctoHudSummary,
+	buildVoyageHudSummary,
+	deriveSonarHud,
 } from "../skill-state/workflow-hud";
 import {
 	type AuditEntry,
@@ -31,19 +30,6 @@ import {
 	type WorkflowStateReceipt,
 } from "../skill-state/workflow-state-contract";
 import { renderCliWriteReceipt } from "./cli-write-receipt";
-import { applyAmbiguityFloorToEnvelope } from "./deep-interview-ambiguity";
-import {
-	assertDeepInterviewEnvelopeInputLimits,
-	assertDeepInterviewInputWithinLimit,
-	assertDeepInterviewIntentManifest,
-	assertDeepInterviewIntentReview,
-	assertDeepInterviewStructuredResponseWithinLimit,
-	assertNoDeepInterviewKeyAliasConflict,
-	type DeepInterviewIntentManifest,
-	MAX_DEEP_INTERVIEW_STRUCTURED_RESPONSE_LENGTH,
-	mergeDeepInterviewEnvelope,
-	normalizeDeepInterviewEnvelope,
-} from "./deep-interview-state";
 import { activeSnapshotPath, auditPath, modeStatePath, sessionStateDir } from "./session-layout";
 import {
 	resolveSkcSessionForRead,
@@ -51,6 +37,19 @@ import {
 	SessionResolutionError,
 	writeSessionActivityMarker,
 } from "./session-resolution";
+import { applyAmbiguityFloorToEnvelope } from "./sonar-ambiguity";
+import {
+	assertNoSonarKeyAliasConflict,
+	assertSonarEnvelopeInputLimits,
+	assertSonarInputWithinLimit,
+	assertSonarIntentManifest,
+	assertSonarIntentReview,
+	assertSonarStructuredResponseWithinLimit,
+	MAX_SONAR_STRUCTURED_RESPONSE_LENGTH,
+	mergeSonarEnvelope,
+	normalizeSonarEnvelope,
+	type SonarIntentManifest,
+} from "./sonar-state";
 import { classifyStateArgv, firstStateFlagValue, type StateAction, type StateArgvClassification } from "./state-argv";
 import { renderStateGraph, type StateGraphFormat } from "./state-graph";
 import { migrateAndPersistLegacyState, migrateWorkflowState } from "./state-migrations";
@@ -178,7 +177,7 @@ async function resolveSelectors(args: readonly string[], cwd: string, action: St
 	let mode: string | undefined;
 	for (const candidate of candidates) {
 		if (candidate) {
-			mode = resolveSkcWorkflowId(candidate) ?? candidate;
+			mode = candidate;
 			break;
 		}
 	}
@@ -397,7 +396,7 @@ function modeStatePhase(value: unknown): string | undefined {
 	if (!isPlainObject(value) || typeof value.current_phase !== "string") return undefined;
 	const phase = value.current_phase.trim();
 	if (!phase) return undefined;
-	if (value.active === false && !getSkillManifest("ralplan").canonicalOverrides.includes(phase)) return undefined;
+	if (value.active === false && !getSkillManifest("blueprint").canonicalOverrides.includes(phase)) return undefined;
 	return phase;
 }
 
@@ -630,7 +629,7 @@ async function handleDoctor(
 	positionalSkill: string | undefined,
 ): Promise<StateCommandResult> {
 	const requested = flagValue(args, "--skill")?.trim() || flagValue(args, "--mode")?.trim() || positionalSkill?.trim();
-	const rawSkill = requested ? (resolveSkcWorkflowId(requested) ?? requested) : undefined;
+	const rawSkill = requested || undefined;
 	if (rawSkill) assertKnownMode(rawSkill);
 	const payload = await readInputJson(flagValue(args, "--input"), cwd);
 	const session = await resolveSkcSessionForRead(cwd, {
@@ -851,9 +850,9 @@ function buildHudForMode(
 	const updatedAt = new Date().toISOString();
 	const phase = typeof payload.current_phase === "string" ? payload.current_phase : undefined;
 	switch (mode) {
-		case "deep-interview":
-			return deriveDeepInterviewHud(payload, { updatedAt });
-		case "ralplan": {
+		case "sonar":
+			return deriveSonarHud(payload, { updatedAt });
+		case "blueprint": {
 			const stage =
 				typeof payload.current_phase === "string"
 					? (payload.current_phase as string)
@@ -864,7 +863,7 @@ function buildHudForMode(
 			const verdict = typeof rawVerdict === "string" ? rawVerdict : undefined;
 			const iteration = typeof payload.iteration === "number" ? (payload.iteration as number) : undefined;
 			const pendingApproval = payload.pending_approval === true || stage === "final";
-			return buildRalplanHudSummary({
+			return buildBlueprintHudSummary({
 				stage,
 				verdict,
 				iteration,
@@ -872,7 +871,7 @@ function buildHudForMode(
 				updatedAt,
 			});
 		}
-		case "ultragoal": {
+		case "voyage": {
 			const goals = Array.isArray(payload.goals)
 				? (payload.goals as Array<{ id?: string; title?: string; status?: string }>).filter(
 						g => g && typeof g.id === "string" && typeof g.title === "string" && typeof g.status === "string",
@@ -911,7 +910,7 @@ function buildHudForMode(
 						}
 					: undefined;
 			const status = typeof payload.status === "string" ? (payload.status as string) : (phase ?? "pending");
-			return buildUltragoalHudSummary({
+			return buildVoyageHudSummary({
 				status,
 				currentGoal: currentGoalRaw
 					? {
@@ -926,8 +925,8 @@ function buildHudForMode(
 				updatedAt,
 			});
 		}
-		case "team": {
-			const teamPhase = typeof payload.phase === "string" ? (payload.phase as string) : (phase ?? "running");
+		case "octo": {
+			const octoPhase = typeof payload.phase === "string" ? (payload.phase as string) : (phase ?? "running");
 			const taskCounts =
 				typeof payload.task_counts === "object" && payload.task_counts && !Array.isArray(payload.task_counts)
 					? (payload.task_counts as Record<string, number>)
@@ -941,8 +940,8 @@ function buildHudForMode(
 							status: typeof w.status === "string" ? (w.status as string) : undefined,
 						}))
 				: [];
-			return buildTeamHudSummary({
-				phase: teamPhase,
+			return buildOctoHudSummary({
+				phase: octoPhase,
 				task_total: taskTotal,
 				task_counts: taskCounts,
 				workers,
@@ -987,8 +986,8 @@ async function syncWorkflowSkillState(options: {
 /**
  * Reconcile a workflow skill's mode-state + active-state/HUD from a caller-derived
  * payload. Unlike `skc state write`, this is a derived repair: callers reconcile from
- * an authoritative source (e.g. the ultragoal plan/ledger), where intermediate
- * aggregate phases like ultragoal `active -> pending` are legitimate, so it bypasses
+ * an authoritative source (e.g. the voyage plan/ledger), where intermediate
+ * aggregate phases like voyage `active -> pending` are legitimate, so it bypasses
  * ONLY verb transition-edge validation while preserving schema validation,
  * unknown-phase rejection, version/checksum stamping, and audit/out-of-band tamper
  * detection. Receipts carry `owner: "skc-runtime"` and `verb: "reconcile"` so the
@@ -1021,10 +1020,10 @@ async function reconcileWorkflowSkillStateUnlocked(
 ): Promise<{ stateFile: string }> {
 	const { cwd, mode, threadId, turnId, active, payload } = options;
 	const filePath = modeStateFile(cwd, mode, sessionId);
-	if (mode === "deep-interview") {
+	if (mode === "sonar") {
 		try {
-			assertDeepInterviewStructuredResponseWithinLimit(payload);
-			assertNoDeepInterviewKeyAliasConflict(payload);
+			assertSonarStructuredResponseWithinLimit(payload);
+			assertNoSonarKeyAliasConflict(payload);
 		} catch (error) {
 			throw new StateCommandError(2, error instanceof Error ? error.message : String(error));
 		}
@@ -1057,15 +1056,15 @@ async function reconcileWorkflowSkillStateUnlocked(
 	receipt.to_phase = trimmedPhase;
 
 	const merged =
-		mode === "deep-interview"
+		mode === "sonar"
 			? // Enforce the deterministic ambiguity floor on every reconcile so a
 				// self-reported score can never undercut persisted contradiction evidence.
-				(applyAmbiguityFloorToEnvelope(mergeDeepInterviewEnvelope(existingPayload, payload)).envelope as Record<
+				(applyAmbiguityFloorToEnvelope(mergeSonarEnvelope(existingPayload, payload)).envelope as Record<
 					string,
 					unknown
 				>)
 			: mergeWithNullDelete(existingPayload, payload);
-	if (mode === "deep-interview") assertDeepInterviewEnvelopeInputLimits(merged);
+	if (mode === "sonar") assertSonarEnvelopeInputLimits(merged);
 	merged.skill = mode;
 	merged.current_phase = trimmedPhase;
 	merged.active = active;
@@ -1229,10 +1228,10 @@ async function handleWrite(args: readonly string[], cwd: string): Promise<StateC
 			"skc state write requires --mode <skill>, positional <skill>, input.skill, or an active workflow in the current session active state",
 		);
 
-	if (mode === "deep-interview") {
+	if (mode === "sonar") {
 		try {
-			assertDeepInterviewStructuredResponseWithinLimit(payload);
-			assertNoDeepInterviewKeyAliasConflict(payload);
+			assertSonarStructuredResponseWithinLimit(payload);
+			assertNoSonarKeyAliasConflict(payload);
 		} catch (error) {
 			throw new StateCommandError(2, error instanceof Error ? error.message : String(error));
 		}
@@ -1271,16 +1270,16 @@ async function handleWrite(args: readonly string[], cwd: string): Promise<StateC
 							? (innerState.current_phase as string).trim()
 							: undefined;
 			let merged: Record<string, unknown>;
-			if (mode === "deep-interview") {
-				// Deep-interview keeps interview data nested under `state` and merges rounds
+			if (mode === "sonar") {
+				// Sonar keeps interview data nested under `state` and merges rounds
 				// losslessly by durable key; never flatten or delete `state` (that drops recorder history).
 				// The deterministic ambiguity floor is applied after the merge so a reported
 				// score written through the CLI can never undercut persisted contradiction evidence.
 				merged = applyAmbiguityFloorToEnvelope(
-					mergeDeepInterviewEnvelope(existingPayload, payload, { replace: hasFlag(args, "--replace") }),
+					mergeSonarEnvelope(existingPayload, payload, { replace: hasFlag(args, "--replace") }),
 				).envelope;
 				try {
-					assertDeepInterviewEnvelopeInputLimits(merged);
+					assertSonarEnvelopeInputLimits(merged);
 				} catch (error) {
 					throw new StateCommandError(2, error instanceof Error ? error.message : String(error));
 				}
@@ -1481,9 +1480,9 @@ async function handleClear(args: readonly string[], cwd: string): Promise<StateC
 	);
 }
 
-const DEEP_INTERVIEW_INTENT_ID_RE = /(?:artifact|surface|integration|constraint):[a-z0-9][a-z0-9._/-]{0,127}/g;
+const SONAR_INTENT_ID_RE = /(?:artifact|surface|integration|constraint):[a-z0-9][a-z0-9._/-]{0,127}/g;
 
-async function assertDeepInterviewHandoffReady(state: Record<string, unknown>): Promise<void> {
+async function assertSonarHandoffReady(state: Record<string, unknown>): Promise<void> {
 	const specPath = typeof state.spec_path === "string" ? state.spec_path : undefined;
 	const expectedSha = typeof state.spec_sha256 === "string" ? state.spec_sha256 : undefined;
 	let content: string | undefined;
@@ -1493,30 +1492,26 @@ async function assertDeepInterviewHandoffReady(state: Record<string, unknown>): 
 		} catch (error) {
 			throw new StateCommandError(
 				2,
-				`deep-interview handoff cannot read persisted spec: ${error instanceof Error ? error.message : String(error)}`,
+				`Sonar handoff cannot read persisted spec: ${error instanceof Error ? error.message : String(error)}`,
 			);
 		}
 		const boundedContent = content.endsWith("\n") ? content.slice(0, -1) : content;
-		assertDeepInterviewInputWithinLimit(
-			boundedContent,
-			MAX_DEEP_INTERVIEW_STRUCTURED_RESPONSE_LENGTH,
-			"persisted deep-interview spec",
-		);
+		assertSonarInputWithinLimit(boundedContent, MAX_SONAR_STRUCTURED_RESPONSE_LENGTH, "persisted Sonar spec");
 	}
-	const envelope = normalizeDeepInterviewEnvelope(state);
+	const envelope = normalizeSonarEnvelope(state);
 	const inner = envelope.state;
 	if (!inner) return;
 	if (inner.intent_contract === undefined) {
 		if (inner.intent_contract_required === true)
-			throw new StateCommandError(2, "deep-interview handoff requires a locked Round 0 intent contract");
+			throw new StateCommandError(2, "Sonar handoff requires a locked Round 0 intent contract");
 		return;
 	}
-	assertDeepInterviewIntentManifest(inner.intent_contract);
+	assertSonarIntentManifest(inner.intent_contract);
 	if (!specPath || !expectedSha || content === undefined)
-		throw new StateCommandError(2, "deep-interview handoff requires a persisted intent-validated spec");
+		throw new StateCommandError(2, "Sonar handoff requires a persisted intent-validated spec");
 	if (createHash("sha256").update(content).digest("hex") !== expectedSha)
-		throw new StateCommandError(2, "deep-interview handoff spec hash mismatch");
-	const observedIds = [...new Set(content.match(DEEP_INTERVIEW_INTENT_ID_RE) ?? [])].sort();
+		throw new StateCommandError(2, "Sonar handoff spec hash mismatch");
+	const observedIds = [...new Set(content.match(SONAR_INTENT_ID_RE) ?? [])].sort();
 	const rounds = Array.isArray(inner.rounds)
 		? inner.rounds
 				.filter(
@@ -1526,16 +1521,11 @@ async function assertDeepInterviewHandoffReady(state: Record<string, unknown>): 
 				.map(round => ({ round: round.round, answer_hash: round.answer_hash }))
 		: [];
 	try {
-		assertDeepInterviewIntentReview(
-			inner.intent_review,
-			inner.intent_contract as DeepInterviewIntentManifest,
-			observedIds,
-			rounds,
-		);
+		assertSonarIntentReview(inner.intent_review, inner.intent_contract as SonarIntentManifest, observedIds, rounds);
 	} catch (error) {
 		throw new StateCommandError(
 			2,
-			`deep-interview handoff intent validation failed: ${error instanceof Error ? error.message : String(error)}`,
+			`Sonar handoff intent validation failed: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
 }
@@ -1574,7 +1564,7 @@ async function handleHandoffUnlocked(args: readonly string[], cwd: string): Prom
 		throw new StateCommandError(2, "skc state handoff requires --to <callee>");
 	}
 	assertSafePathComponent(calleeRaw, "to");
-	const callee = resolveSkcWorkflowId(calleeRaw) ?? calleeRaw;
+	const callee = calleeRaw;
 	const calleeIsWorkflow = isKnownMode(callee);
 	if (callee === caller) {
 		throw new StateCommandError(2, `skc state handoff: --to must differ from caller (both are "${caller}")`);
@@ -1610,13 +1600,10 @@ async function handleHandoffUnlocked(args: readonly string[], cwd: string): Prom
 		mutationId,
 	});
 	const normalizedCaller =
-		caller === "deep-interview"
-			? (normalizeDeepInterviewEnvelope(migrateWorkflowState(existingCaller, caller).state) as Record<
-					string,
-					unknown
-				>)
+		caller === "sonar"
+			? (normalizeSonarEnvelope(migrateWorkflowState(existingCaller, caller).state) as Record<string, unknown>)
 			: migrateWorkflowState(existingCaller, caller).state;
-	if (caller === "deep-interview") await assertDeepInterviewHandoffReady(normalizedCaller);
+	if (caller === "sonar") await assertSonarHandoffReady(normalizedCaller);
 
 	// Runtime callees have no native mode-state to clear later, so do not
 	// persist them as active-state entries; the prompt observer tracks them
@@ -1720,11 +1707,8 @@ async function handleHandoffUnlocked(args: readonly string[], cwd: string): Prom
 
 	const calleeInitial = initialPhaseForSkill(callee);
 	const normalizedCallee =
-		callee === "deep-interview"
-			? (normalizeDeepInterviewEnvelope(migrateWorkflowState(existingCallee, callee).state) as Record<
-					string,
-					unknown
-				>)
+		callee === "sonar"
+			? (normalizeSonarEnvelope(migrateWorkflowState(existingCallee, callee).state) as Record<string, unknown>)
 			: migrateWorkflowState(existingCallee, callee).state;
 	const mergedCalleeState: Record<string, unknown> = {
 		...normalizedCallee,
@@ -2048,7 +2032,7 @@ async function buildGcSummary(
 ): Promise<GcSummary> {
 	const requested =
 		flagValue(args, "--skill")?.trim() || flagValue(args, "--mode")?.trim() || positionalSkill?.trim() || "all";
-	const rawSkill = resolveSkcWorkflowId(requested) ?? requested;
+	const rawSkill = requested;
 	if (rawSkill !== "all") assertKnownMode(rawSkill);
 	const skills = rawSkill === "all" ? CANONICAL_SKC_WORKFLOW_SKILLS : [rawSkill as CanonicalSkcWorkflowSkill];
 	const session = await resolveSkcSessionForRead(cwd, {
@@ -2104,7 +2088,7 @@ async function handleGraph(
 	}
 	const requested =
 		flagValue(args, "--skill")?.trim() || flagValue(args, "--mode")?.trim() || positionalSkill?.trim() || "all";
-	const rawSkill = resolveSkcWorkflowId(requested) ?? requested;
+	const rawSkill = requested;
 	if (rawSkill !== "all") assertKnownMode(rawSkill);
 	const format = flagValue(args, "--format")?.trim() || "ascii";
 	if (!GRAPH_FORMATS.has(format)) {

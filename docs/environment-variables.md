@@ -242,11 +242,11 @@ providers:
 
 ### SKC workflow bridge commands
 
-`skc ralplan`, `skc deep-interview`, and `skc state` are private runtime bridge commands. They require `SKC_RUNTIME_BINARY` (or legacy `SKC_LEGACY_RUNTIME_BINARY`) to point at the private runtime executable; public bundled workflow use remains through `/skill:ralplan` and `/skill:deep-interview` inside a SKC session.
+`skc blueprint`, `skc sonar`, and `skc state` are private runtime bridge commands. They require `SKC_RUNTIME_BINARY` (or legacy `SKC_LEGACY_RUNTIME_BINARY`) to point at the private runtime executable; public bundled workflow use remains through `/skill:blueprint` and `/skill:sonar` inside a SKC session.
 
 | Variable | Behavior |
 | --- | --- |
-| `SKC_RUNTIME_BINARY` | Private runtime bridge binary for `skc ralplan`, `skc deep-interview`, and `skc state` |
+| `SKC_RUNTIME_BINARY` | Private runtime bridge binary for `skc blueprint`, `skc sonar`, and `skc state` |
 | `SKC_LEGACY_RUNTIME_BINARY` | Legacy fallback bridge binary name |
 
 ### Interactive `--tmux` startup and scroll/mouse profile
@@ -265,7 +265,7 @@ Set `mouse.enabled: true` to let SKC capture the wheel for virtual session scrol
 | --- | --- |
 | `SKC_LAUNCH_POLICY` | Launch policy for `--tmux` startup: `tmux` (default) or `direct` (skip the tmux session) |
 | `SKC_TMUX_SESSION` | Explicit tmux session name override for `--tmux` startup. Use a unique value (for example `SKC_TMUX_SESSION=skc-fresh-$(date +%s) skc --tmux`) to force a fresh named session. |
-| `SKC_TMUX_COMMAND` | tmux binary/name override for every SKC tmux flow (`SKC_TEAM_TMUX_COMMAND` is honored as a team-path alias). This is not a shell command line; include only the executable path/name, not flags. |
+| `SKC_TMUX_COMMAND` | tmux binary/name override for every SKC tmux flow (`SKC_OCTO_TMUX_COMMAND` is honored as an Octo-path alias). This is not a shell command line; include only the executable path/name, not flags. |
 | `SKC_TMUX_PROFILE` | Set `0`/`false`/`off` to apply only the required ownership tags and skip the scroll/mouse/clipboard profile |
 | `SKC_MOUSE` | Set `0`/`false`/`off` to skip the managed profile's tmux `mouse on`; this does not disable SKC's own mouse support |
 | `SKC_PSMUX_COMMAND` | Identifies a psmux wrapper for Windows alias resolution. The value must resolve to the same executable identity as the selected `tmux` command; unresolved or conflicting evidence fails closed. |
@@ -274,21 +274,21 @@ Set `mouse.enabled: true` to let SKC capture the wheel for virtual session scrol
 
 #### Windows psmux support
 
-On native Windows, [psmux](https://github.com/psmux/psmux) is the supported tmux-compatible multiplexer for `skc --tmux`, `skc session`, and `skc team`. Psmux may be installed as `psmux.exe` or through its `tmux.exe` / `pmux.exe` aliases; the same guidance applies when `SKC_TMUX_COMMAND` is left at the default `tmux` but the executable on PATH is actually psmux.
+On native Windows, [psmux](https://github.com/psmux/psmux) is the supported tmux-compatible multiplexer for `skc --tmux`, `skc session`, and `skc octo`. Psmux may be installed as `psmux.exe` or through its `tmux.exe` / `pmux.exe` aliases; the same guidance applies when `SKC_TMUX_COMMAND` is left at the default `tmux` but the executable on PATH is actually psmux.
 
 Detection runs once per process: SKC walks `psmux`, then `pmux`, then `tmux` on Windows PATH, picks the first binary that resolves, and probes it with `<binary> -V`. The probe verdict is cached for the lifetime of the process. The cached verdict keys off the resolved binary path, so renaming or installing a different binary in the same PATH slot still gets re-probed on next launch.
 
 The probe matches the `psmux` and `pmux` substrings in the version banner. If psmux is installed under a custom wrapper that hides the version banner, set `SKC_PSMUX_COMMAND` to that wrapper path so the multiplexer is treated as psmux without a probe. To turn detection off entirely (for example to debug a non-psmux Windows tmux port), set `SKC_PSMUX_DETECTION=off`.
 
-Native Windows `skc --tmux` builds a real PowerShell-encoded plan when psmux is on PATH: `pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ...` invokes skc inside a psmux-managed session, the same ownership-tag (`@skc-profile`) and project/branch/session-identity markers round-trip via `set-option` / `show-options` / `list-sessions -F`, and `skc team` spawns worker panes via `split-window` against the same psmux session. Worker commands are emitted with PowerShell-safe `$env:VAR = 'value';` assignments so psmux's ConPTY panes inherit `SKC_TEAM_*` correctly.
+Native Windows `skc --tmux` builds a real PowerShell-encoded plan when psmux is on PATH: `pwsh -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ...` invokes skc inside a psmux-managed session, the same ownership-tag (`@skc-profile`) and project/branch/session-identity markers round-trip via `set-option` / `show-options` / `list-sessions -F`, and `skc octo` spawns worker panes via `split-window` against the same psmux session. Worker commands are emitted with PowerShell-safe `$env:VAR = 'value';` assignments so psmux's ConPTY panes inherit `SKC_OCTO_*` correctly.
 
-The `mouse`, `set-clipboard`, and `mode-style` UX profile options are filtered out of the emitted profile when the resolved multiplexer is psmux because psmux historically does not round-trip those keys; the `@skc-profile` ownership tag and the branch / project / session identity markers are still emitted because those are the ones that gate `skc session` and `skc team`. If you want the full UX profile on Windows, set `SKC_TMUX_COMMAND=tmux` against a real tmux binary (via WSL or a separate install).
+The `mouse`, `set-clipboard`, and `mode-style` UX profile options are filtered out of the emitted profile when the resolved multiplexer is psmux because psmux historically does not round-trip those keys; the `@skc-profile` ownership tag and the branch / project / session identity markers are still emitted because those are the ones that gate `skc session` and `skc octo`. If you want the full UX profile on Windows, set `SKC_TMUX_COMMAND=tmux` against a real tmux binary (via WSL or a separate install).
 
 #### Windows psmux namespace boundary
 
 psmux follows tmux-style server semantics: `new-session -c <path>`, `new-window -c <path>`, and SKC's `skc --tmux` cwd only choose the start directory for the session/window/pane. They do **not** create a per-project server namespace. psmux server isolation uses the tmux-compatible global flag `-L <namespace>`.
 
-SKC does not currently expose a supported `SKC_TMUX_NAMESPACE` runtime knob or parse flags from `SKC_TMUX_COMMAND`. Do not set `SKC_TMUX_COMMAND="psmux -L my-project"`; SKC treats the value as one executable path/name. Runtime `-L` support requires a structured tmux command resolver so launch, `skc session`, and `skc team` all target the same namespace. Until that exists, manage psmux namespaces explicitly outside SKC (for example by starting `psmux -L <namespace>` yourself before `skc --tmux` and letting SKC attach) and treat them as unsupported for SKC ownership-tag/team guarantees.
+SKC does not currently expose a supported `SKC_TMUX_NAMESPACE` runtime knob or parse flags from `SKC_TMUX_COMMAND`. Do not set `SKC_TMUX_COMMAND="psmux -L my-project"`; SKC treats the value as one executable path/name. Runtime `-L` support requires a structured tmux command resolver so launch, `skc session`, and `skc octo` all target the same namespace. Until that exists, manage psmux namespaces explicitly outside SKC (for example by starting `psmux -L <namespace>` yourself before `skc --tmux` and letting SKC attach) and treat them as unsupported for SKC ownership-tag/Octo guarantees.
 
 #### WSL / Windows Terminal scrolling
 
@@ -296,19 +296,19 @@ SKC's SGR mouse support is disabled by default, so tmux or Windows Terminal reta
 
 Set `mouse.enabled: true` to make the wheel scroll SKC's virtual session viewport three rows at a time, including inside `skc --tmux`. PageUp/PageDown page the visible transcript lane, moving by its height minus one row. Set `SKC_MOUSE=off` as well as leaving SKC mouse support disabled to skip tmux mouse capture and let Windows Terminal handle its native scrollback. Keyboard fallback for tmux copy-mode remains `Ctrl-b [`, followed by `PgUp`/arrows; press `q` to exit.
 
-### Team tmux backend, dry-run, and state paths
+### Octo tmux backend, dry-run, and state paths
 
-`skc team ...` starts tmux worker panes from the current tmux-backed leader session. Start that leader with `skc --tmux` first; `skc team` intentionally does not create or attach the leader session itself.
+`skc octo ...` starts tmux worker panes from the current tmux-backed leader session. Start that leader with `skc --tmux` first; `skc octo` intentionally does not create or attach the leader session itself.
 
-`skc team ... --dry-run --json` creates the same machine-readable state tree as a team launch without starting tmux panes. By default that state is written under `<cwd>/.skc/state/team/<team>/`; treat it as ephemeral smoke-test/review state. Do not commit generated `.skc/state/team` contents. Remove the generated team directory after a dry-run when the harness no longer needs it.
+`skc octo ... --dry-run --json` creates the same machine-readable state tree as an Octo launch without starting tmux panes. By default that state is written under `<cwd>/.skc/_session-{sessionid}/state/octo/<octo-name>/`; treat it as ephemeral smoke-test/review state. Do not commit generated `.skc/_session-*/state/octo` contents. Remove the generated octo directory after a dry-run when the harness no longer needs it.
 
 | Variable | Behavior |
 | --- | --- |
-| `SKC_TEAM_STATE_ROOT` | Overrides the team state root (default `<cwd>/.skc/state/team`) |
-| `SKC_TEAM_TMUX_COMMAND` | tmux binary/command override for team launch |
-| `SKC_TEAM_WORKER_COMMAND` | Worker SKC command override |
-| `SKC_TEAM_WORKER_CLI` | Team worker CLI selector; accepted values are `auto` or `skc` |
-| `SKC_TEAM_WORKER_CLI_MAP` | Comma-separated worker CLI selector map; entries must be `auto` or `skc` |
+| `SKC_OCTO_STATE_ROOT` | Overrides the Octo state root (default `<cwd>/.skc/_session-{sessionid}/state/octo`) |
+| `SKC_OCTO_TMUX_COMMAND` | tmux binary/command override for octo launch |
+| `SKC_OCTO_WORKER_COMMAND` | Worker SKC command override |
+| `SKC_OCTO_WORKER_CLI` | Octo worker CLI selector; accepted values are `auto` or `skc` |
+| `SKC_OCTO_WORKER_CLI_MAP` | Comma-separated worker CLI selector map; entries must be `auto` or `skc` |
 
 ### Hermes MCP bridge
 

@@ -11,7 +11,7 @@
 - `packages/coding-agent/src/skc-runtime/session-state-sidecar.ts`: sidecar state writer/reader boundary.
 - `packages/tui/src/components/editor.ts`: TUI editor owns paste, autocomplete, slash-command matching, and Enter behavior.
 - Upstream issues/PRs: #1409/#1410 fixed submit key; #1416/#1417 fixed multiline paste preservation; #1418 preserved tmux sessions after PTY close.
-- Live repro after #1417: multiline prompt is preserved, but runtime still does not emit `turn_start`; pane shows slash autocomplete state for `skill:ultragoal`, so Enter is likely being consumed by slash-command autocomplete rather than submitting the pasted prompt.
+- Live repro after #1417: multiline prompt is preserved, but runtime still does not emit `turn_start`; pane shows slash autocomplete state for `skill:voyage`, so Enter is likely being consumed by slash-command autocomplete rather than submitting the pasted prompt.
 - Existing tests: mostly mock Coordinator command runners or fake runtime scripts; no true live-runtime Coordinator MCP E2E that launches actual `skc --worktree` and verifies real sidecar ack.
 
 ## Non-goals
@@ -46,7 +46,7 @@ Upgrade trigger: if real E2E remains flaky after a narrow TUI submit fix, or if 
 - `packages/tui/test/editor-autocomplete-actions.test.ts`
 - `packages/coding-agent/test/coordinator-mcp-server.test.ts`
 
-**Invariant:** A multi-line pasted delegated prompt beginning with `/skill:ultragoal` must submit as a prompt when Coordinator sends Enter, not remain in autocomplete selection state.
+**Invariant:** A multi-line pasted delegated prompt beginning with `/skill:voyage` must submit as a prompt when Coordinator sends Enter, not remain in autocomplete selection state.
 
 ### Task 3: Patch narrow submit/autocomplete behavior
 **Objective:** Prevent pasted multi-line delegated prompts from being hijacked by slash autocomplete on submit.

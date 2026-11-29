@@ -320,13 +320,13 @@ import { omitPluginMcpNameShadows, retainPluginMcpMandatoryNames } from "../runt
 import type { NotificationSessionController } from "../sdk/bus/session-control";
 import { deobfuscateSessionContext, obfuscateMessages, type SecretObfuscator } from "../secrets/obfuscator";
 import { formatNoCredentialOnboardingError, formatNoModelOnboardingError } from "../setup/model-onboarding-guidance";
-import { assertDeepInterviewIntentManifest } from "../skc-runtime/deep-interview-state";
 import { buildSkcRuntimeSessionEnv, consumePendingGoalModeRequest } from "../skc-runtime/goal-mode-request";
 import {
 	isMemoryGuardClaimsLease,
 	isMemoryGuardClaimsLeaseForStateDir,
 	type MemoryGuardClaimsLease,
 } from "../skc-runtime/memory-guard-owner-claims";
+import { requestSkcWorkerIntegrationAttempt } from "../skc-runtime/octo-runtime";
 import {
 	assertNonEmptySkcSessionId,
 	modeStatePath as sessionModeStatePath,
@@ -337,14 +337,14 @@ import {
 	persistCoordinatorRuntimeStateFromEvent,
 	registerCoordinatorRuntimeStateFinalizer,
 } from "../skc-runtime/session-state-sidecar";
-import { requestSkcWorkerIntegrationAttempt } from "../skc-runtime/team-runtime";
+import { assertSonarIntentManifest } from "../skc-runtime/sonar-state";
 import {
 	type CanonicalSkcWorkflowSkill,
 	isCanonicalSkcWorkflowSkill,
 	readVisibleSkillActiveState,
 	syncSkillActiveState,
 } from "../skill-state/active-state";
-import { isReservedSkcWorkflowCommand, resolveSkcWorkflowId } from "../skill-state/canonical-skills";
+import { isReservedSkcWorkflowCommand } from "../skill-state/canonical-skills";
 import {
 	assertWorkflowMutationAllowed,
 	assertWorkflowMutationRawPathsAllowed,
@@ -380,7 +380,7 @@ import { registerResourceGcSession } from "../tools/resource-gc";
 import { getLatestTodoPhasesFromEntries, type TodoItem, type TodoPhase } from "../tools/todo-write";
 import { ToolAbortError, ToolError } from "../tools/tool-errors";
 import { clampTimeout } from "../tools/tool-timeouts";
-import { guardToolForUltragoalAsk } from "../tools/ultragoal-ask-guard";
+import { guardToolForVoyageAsk } from "../tools/voyage-ask-guard";
 import { parseCommandArgs } from "../utils/command-args";
 import { type EditMode, resolveEditMode } from "../utils/edit-mode";
 import { resolveFileDisplayMode } from "../utils/file-display-mode";
@@ -2051,14 +2051,14 @@ export class AgentSession {
 	// Todo completion reminder state
 	#todoReminderCount = 0;
 	#todoWriteFailureCount = 0;
-	#deepInterviewUserIntentEpoch = 0;
-	#deepInterviewTurnOwnerEpoch = 0;
-	#deepInterviewGenuineUserMessageEpochs = new WeakMap<object, number>();
-	#deepInterviewPreclaimedCustomInputEpochs = new WeakMap<object, number>();
-	#deepInterviewAssistantIdentities = new WeakMap<object, string>();
-	#nextDeepInterviewAssistantFallbackId = 0;
-	#handledDeepInterviewAssistantIds = new Set<string>();
-	#deepInterviewContinuationBudget = { epoch: 0, committed: 0, reserved: 0 };
+	#sonarUserIntentEpoch = 0;
+	#sonarTurnOwnerEpoch = 0;
+	#sonarGenuineUserMessageEpochs = new WeakMap<object, number>();
+	#sonarPreclaimedCustomInputEpochs = new WeakMap<object, number>();
+	#sonarAssistantIdentities = new WeakMap<object, string>();
+	#nextSonarAssistantFallbackId = 0;
+	#handledSonarAssistantIds = new Set<string>();
+	#sonarContinuationBudget = { epoch: 0, committed: 0, reserved: 0 };
 	#lastGoalReminderAssistantTimestamp: number | undefined = undefined;
 	#suppressNextGoalReminderAfterAbortGoalId: string | undefined = undefined;
 	#todoPhases: TodoPhase[] = [];
@@ -2648,7 +2648,7 @@ export class AgentSession {
 				(async signal => {
 					await requestSkcWorkerIntegrationAttempt(this.sessionManager.getCwd(), process.env, { signal }).catch(
 						error => {
-							logger.warn("SKC team worker integration request failed", { error: String(error) });
+							logger.warn("SKC octo worker integration request failed", { error: String(error) });
 						},
 					);
 				}),
@@ -2978,8 +2978,8 @@ export class AgentSession {
 			return undefined;
 		}
 	}
-	/** Provider-facing ask metadata must expose only the active deep-interview phase. */
-	getDeepInterviewAskStage(): "topology" | "post-topology" | undefined {
+	/** Provider-facing ask metadata must expose only the active sonar phase. */
+	getSonarAskStage(): "topology" | "post-topology" | undefined {
 		const currentSessionId = this.sessionManager.getSessionId();
 		const inMemory = this.#activeSkillState;
 		const active =
@@ -2988,9 +2988,9 @@ export class AgentSession {
 				: this.#restoredWorkflowSkillState?.sessionId === currentSessionId
 					? this.#restoredWorkflowSkillState
 					: undefined;
-		if (active?.skill !== "deep-interview") return undefined;
+		if (active?.skill !== "sonar") return undefined;
 		try {
-			assertNonEmptySkcSessionId(currentSessionId, "AgentSession.getDeepInterviewAskStage");
+			assertNonEmptySkcSessionId(currentSessionId, "AgentSession.getSonarAskStage");
 			const stateDir = sessionStateDir(this.sessionManager.getCwd(), currentSessionId);
 			const filePath = path.join(
 				stateDir,
@@ -3003,7 +3003,7 @@ export class AgentSession {
 			if (parsed.current_phase !== "interviewing") return undefined;
 			const intentContract = parsed.state?.intent_contract;
 			if (intentContract === undefined) return "topology";
-			assertDeepInterviewIntentManifest(intentContract);
+			assertSonarIntentManifest(intentContract);
 			return "post-topology";
 		} catch {
 			return undefined;
@@ -3736,19 +3736,19 @@ export class AgentSession {
 		// a later raw listener cannot revive a cancelled/replaced continuation.
 		const maintenanceGeneration =
 			event.type === "agent_end" && event.stopReason === "maintenance" ? this.#promptGeneration : undefined;
-		// Same pre-yield capture for ordinary agent_end stops: the deep-interview
+		// Same pre-yield capture for ordinary agent_end stops: the sonar
 		// continuation check reads durable stop-state asynchronously and must stay
 		// bound to the generation that produced this stop.
 		const agentEndGeneration = event.type === "agent_end" ? this.#promptGeneration : undefined;
 		const maintenanceWasDisposed = this.#isDisposed;
-		const agentEndOwnerEpoch = event.type === "agent_end" ? this.#deepInterviewTurnOwnerEpoch : undefined;
+		const agentEndOwnerEpoch = event.type === "agent_end" ? this.#sonarTurnOwnerEpoch : undefined;
 		// When a user message starts, check if it's from either queue and remove it BEFORE emitting
 		// This ensures the UI sees the updated queue state
 		if (event.type === "message_start") {
-			const epoch = this.#deepInterviewGenuineUserMessageEpochs.get(event.message);
+			const epoch = this.#sonarGenuineUserMessageEpochs.get(event.message);
 			if (epoch !== undefined) {
-				this.#deepInterviewContinuationBudget = { epoch, committed: 0, reserved: 0 };
-				this.#deepInterviewTurnOwnerEpoch = epoch;
+				this.#sonarContinuationBudget = { epoch, committed: 0, reserved: 0 };
+				this.#sonarTurnOwnerEpoch = epoch;
 			}
 		}
 		const userMessageText =
@@ -3885,7 +3885,7 @@ export class AgentSession {
 			}
 		}
 
-		if (event.type === "turn_start") this.#deepInterviewTurnOwnerEpoch = this.#deepInterviewUserIntentEpoch;
+		if (event.type === "turn_start") this.#sonarTurnOwnerEpoch = this.#sonarUserIntentEpoch;
 		if (event.type === "turn_start" && this.#goalRuntime.shouldTrackTurnBaseline()) {
 			const usage = this.getSessionStats().tokens;
 			this.#goalRuntime.onTurnStart(`turn-${++this.#goalTurnCounter}`, {
@@ -4335,7 +4335,7 @@ export class AgentSession {
 					return;
 				}
 				if (
-					(await this.#checkActiveDeepInterviewCompletion(msg, agentEndGeneration, agentEndOwnerEpoch)) !==
+					(await this.#checkActiveSonarCompletion(msg, agentEndGeneration, agentEndOwnerEpoch)) !==
 					"not_applicable"
 				) {
 					return;
@@ -6459,7 +6459,7 @@ export class AgentSession {
 		return [
 			"workflow-mutation-v1",
 
-			"ultragoal-ask-v1",
+			"voyage-ask-v1",
 			`active=${activeSkill}:${activeSkillSession}`,
 			`acp=${acpEnabled ? "on" : "off"}:sdk=${sdkEnabled ? "on" : "off"}:${this.#acpPermissionWrapperVersion}`,
 		].join("|");
@@ -6472,7 +6472,7 @@ export class AgentSession {
 		if (cached) return cached as T;
 		const wrapped = this.#wrapToolForWorkflowMutationGuard(
 			this.#wrapToolForAcpPermission(
-				guardToolForUltragoalAsk(
+				guardToolForVoyageAsk(
 					tool,
 					() => this.sessionManager.getCwd(),
 					() => ({
@@ -7313,7 +7313,7 @@ export class AgentSession {
 		options?: Pick<PromptOptions, "onPreflightAccepted" | "onPreflightAcceptCommit" | "onSkillPrepared">,
 	): Promise<{ name: string; path: string; args?: string; lineCount?: number }> {
 		const requestedName = name.trim();
-		const skillName = resolveSkcWorkflowId(requestedName) ?? requestedName;
+		const skillName = requestedName;
 		if (!skillName) throw Object.assign(new Error("skill.invoke requires a skill name."), { code: "invalid_input" });
 		if (typeof args !== "string")
 			throw Object.assign(new Error("skill.invoke args must be a string."), { code: "invalid_input" });
@@ -7323,7 +7323,7 @@ export class AgentSession {
 			const availableHint = available.length > 0 ? ` Available: ${available.join(", ")}.` : "";
 			throw Object.assign(new Error(`Skill ${skillName} was not found.${availableHint}`), { code: "invalid_input" });
 		}
-		const deepInterviewUserIntentEpoch = this.#claimDeepInterviewUserIntent();
+		const sonarUserIntentEpoch = this.#claimSonarUserIntent();
 		const activation = await resolveSubskillActivationForSkillInvocation({
 			cwd: this.sessionManager.getCwd(),
 			sessionId: this.sessionId,
@@ -7343,7 +7343,7 @@ export class AgentSession {
 			details: built.details,
 			attribution: "user" as const,
 		};
-		this.#deepInterviewPreclaimedCustomInputEpochs.set(skillPromptMessage, deepInterviewUserIntentEpoch);
+		this.#sonarPreclaimedCustomInputEpochs.set(skillPromptMessage, sonarUserIntentEpoch);
 		options?.onSkillPrepared?.({
 			name: skill.name,
 			path: skill.filePath,
@@ -7889,7 +7889,7 @@ export class AgentSession {
 
 	/**
 	 * The active workflow skill's instructions, when compaction has summarized the
-	 * original skill prompt out of live context. A workflow (ralplan, ultragoal, ...)
+	 * original skill prompt out of live context. A workflow (blueprint, voyage, ...)
 	 * spans many turns and follows its SKILL.md step by step; a summary of it is not
 	 * enough to keep following it, and the model otherwise re-reads the file.
 	 * Returns null while the skill prompt (or a restored copy) is still in context.
@@ -8309,20 +8309,20 @@ export class AgentSession {
 		assertImagePlaceholdersHavePayload(expandedText, options?.images);
 		const workflowIntentDiff = options?.synthetic ? null : buildWorkflowIntentDiff(expandedText);
 		const claimsGenuineUserIntent = !options?.synthetic && options?.attribution !== "agent";
-		const deepInterviewUserIntentEpoch =
-			claimsGenuineUserIntent && !this.isStreaming ? this.#claimDeepInterviewUserIntent() : undefined;
+		const sonarUserIntentEpoch =
+			claimsGenuineUserIntent && !this.isStreaming ? this.#claimSonarUserIntent() : undefined;
 
 		// The keyword table in `hooks/skill-keywords.ts` is a list of literal strings, so a
 		// Korean phrasing of "plan this before you touch code" activates nothing. Ask a
 		// cheap model instead, and only for real user turns. Any failure leaves routing to
 		// the system prompt, exactly as before.
 		//
-		// Ordering matters: this runs *after* the deep-interview intent claim above but
+		// Ordering matters: this runs *after* the sonar intent claim above but
 		// before streaming, so a workflow it activates is in place before the ambiguity
-		// detector in `skc-runtime/deep-interview-ambiguity.ts` would otherwise seed one.
+		// detector in `skc-runtime/sonar-ambiguity.ts` would otherwise seed one.
 		// Verified end to end: "설계가 위험해 보여 … 승인받을 문서부터 만들자" seeds
-		// deep-interview with the setting off and ralplan with it on. Both are plausible
-		// readings and ralplan is the better one here, but the point is that enabling this
+		// sonar with the setting off and blueprint with it on. Both are plausible
+		// readings and blueprint is the better one here, but the point is that enabling this
 		// can *change* an activation rather than only add one where there was none.
 		if (claimsGenuineUserIntent && !this.isStreaming) {
 			const routingGeneration = this.#promptGeneration;
@@ -8384,8 +8384,7 @@ export class AgentSession {
 						timestamp: Date.now(),
 					}
 				: { role: "user" as const, content: userContent, attribution: promptAttribution, timestamp: Date.now() };
-			if (deepInterviewUserIntentEpoch !== undefined)
-				this.#deepInterviewGenuineUserMessageEpochs.set(message, deepInterviewUserIntentEpoch);
+			if (sonarUserIntentEpoch !== undefined) this.#sonarGenuineUserMessageEpochs.set(message, sonarUserIntentEpoch);
 			await this.refreshSkcSubskillTools();
 
 			if (eagerTodoPrelude?.toolChoice) {
@@ -8436,7 +8435,7 @@ export class AgentSession {
 		// workflow skills can always call it.
 		if (active && isCanonicalSkcWorkflowSkill(skill)) this.#attachAskTool();
 		const sessionId = this.sessionManager.getSessionId();
-		// Canonical SKC workflow skills (deep-interview, ralplan, ultragoal, team)
+		// Canonical SKC workflow skills (sonar, blueprint, voyage, octo)
 		// own their `.skc/state/skill-active-state.json` row through the
 		// `skc state handoff` and `skc state clear` runtime verbs. The prompt
 		// observer must not overwrite an existing row (that clobbered handoff
@@ -8506,11 +8505,11 @@ export class AgentSession {
 						.map(content => content.text)
 						.join("");
 		const claimsGenuineUserIntent = message.attribution === "user";
-		const preclaimedUserIntentEpoch = this.#deepInterviewPreclaimedCustomInputEpochs.get(message);
-		this.#deepInterviewPreclaimedCustomInputEpochs.delete(message);
-		const deepInterviewUserIntentEpoch =
+		const preclaimedUserIntentEpoch = this.#sonarPreclaimedCustomInputEpochs.get(message);
+		this.#sonarPreclaimedCustomInputEpochs.delete(message);
+		const sonarUserIntentEpoch =
 			claimsGenuineUserIntent && !this.isStreaming
-				? (preclaimedUserIntentEpoch ?? this.#claimDeepInterviewUserIntent())
+				? (preclaimedUserIntentEpoch ?? this.#claimSonarUserIntent())
 				: preclaimedUserIntentEpoch;
 
 		if (this.isStreaming) {
@@ -8518,7 +8517,7 @@ export class AgentSession {
 				throw new AgentBusyError();
 			}
 			if (preclaimedUserIntentEpoch !== undefined)
-				this.#deepInterviewPreclaimedCustomInputEpochs.set(message, preclaimedUserIntentEpoch);
+				this.#sonarPreclaimedCustomInputEpochs.set(message, preclaimedUserIntentEpoch);
 			await this.sendCustomMessage(message, {
 				deliverAs: options.streamingBehavior,
 				followUpQueuePolicy: options.followUpQueuePolicy,
@@ -8539,8 +8538,8 @@ export class AgentSession {
 				attribution: message.attribution ?? "agent",
 				timestamp: Date.now(),
 			};
-			if (deepInterviewUserIntentEpoch !== undefined)
-				this.#deepInterviewGenuineUserMessageEpochs.set(customMessage, deepInterviewUserIntentEpoch);
+			if (sonarUserIntentEpoch !== undefined)
+				this.#sonarGenuineUserMessageEpochs.set(customMessage, sonarUserIntentEpoch);
 
 			await this.#syncSkillPromptActiveStateSafely(customMessage, true);
 			try {
@@ -9111,8 +9110,8 @@ export class AgentSession {
 		if (images && images.length > 0) content.push(...images);
 		const message = { role: "user" as const, content, attribution: "user" as const, timestamp: Date.now() };
 		if (options?.claimsGenuineUserIntent) {
-			const epoch = this.#claimDeepInterviewUserIntent();
-			this.#deepInterviewGenuineUserMessageEpochs.set(message, epoch);
+			const epoch = this.#claimSonarUserIntent();
+			this.#sonarGenuineUserMessageEpochs.set(message, epoch);
 		}
 		this.agent.steer(message);
 		// A live agent loop polls the steering queue at every tool/turn boundary
@@ -9146,8 +9145,8 @@ export class AgentSession {
 		if (images && images.length > 0) content.push(...images);
 		const message = { role: "user" as const, content, attribution: "user" as const, timestamp: Date.now() };
 		if (options?.claimsGenuineUserIntent) {
-			const epoch = this.#claimDeepInterviewUserIntent();
-			this.#deepInterviewGenuineUserMessageEpochs.set(message, epoch);
+			const epoch = this.#claimSonarUserIntent();
+			this.#sonarGenuineUserMessageEpochs.set(message, epoch);
 		}
 		this.agent.followUp(message, options?.forceOneAtATime ? { forceOneAtATime: true } : undefined);
 		// When fully idle AND the session is in a resumable assistant-ended state,
@@ -9327,11 +9326,11 @@ export class AgentSession {
 			attribution: message.attribution ?? "agent",
 			timestamp: Date.now(),
 		};
-		const preclaimedUserIntentEpoch = this.#deepInterviewPreclaimedCustomInputEpochs.get(message);
-		this.#deepInterviewPreclaimedCustomInputEpochs.delete(message);
+		const preclaimedUserIntentEpoch = this.#sonarPreclaimedCustomInputEpochs.get(message);
+		this.#sonarPreclaimedCustomInputEpochs.delete(message);
 		if (appMessage.attribution === "user") {
-			const epoch = preclaimedUserIntentEpoch ?? this.#claimDeepInterviewUserIntent();
-			this.#deepInterviewGenuineUserMessageEpochs.set(appMessage, epoch);
+			const epoch = preclaimedUserIntentEpoch ?? this.#claimSonarUserIntent();
+			this.#sonarGenuineUserMessageEpochs.set(appMessage, epoch);
 		}
 		if (this.isStreaming) {
 			// A handoff transition owns the session; a background/custom trigger (cron,
@@ -12921,26 +12920,26 @@ export class AgentSession {
 		this.#scheduleAgentContinue({ generation: this.#promptGeneration });
 		return true;
 	}
-	#claimDeepInterviewUserIntent(): number {
-		return ++this.#deepInterviewUserIntentEpoch;
+	#claimSonarUserIntent(): number {
+		return ++this.#sonarUserIntentEpoch;
 	}
 
-	#deepInterviewAssistantIdentity(message: AssistantMessage): string {
-		const existingIdentity = this.#deepInterviewAssistantIdentities.get(message);
+	#sonarAssistantIdentity(message: AssistantMessage): string {
+		const existingIdentity = this.#sonarAssistantIdentities.get(message);
 		if (existingIdentity) return existingIdentity;
 		const entryId = getSessionMessageEntryId(message);
-		const identity = entryId ? `entry:${entryId}` : `object:${++this.#nextDeepInterviewAssistantFallbackId}`;
-		this.#deepInterviewAssistantIdentities.set(message, identity);
+		const identity = entryId ? `entry:${entryId}` : `object:${++this.#nextSonarAssistantFallbackId}`;
+		this.#sonarAssistantIdentities.set(message, identity);
 		return identity;
 	}
 
-	async #checkActiveDeepInterviewCompletion(
+	async #checkActiveSonarCompletion(
 		assistantMessage: AssistantMessage,
 		agentEndGeneration: number | undefined,
 		ownerEpoch: number | undefined,
 	): Promise<"not_applicable" | "continued" | "superseded" | "already_handled"> {
-		const identity = this.#deepInterviewAssistantIdentity(assistantMessage);
-		if (this.#handledDeepInterviewAssistantIds.has(identity)) return "already_handled";
+		const identity = this.#sonarAssistantIdentity(assistantMessage);
+		if (this.#handledSonarAssistantIds.has(identity)) return "already_handled";
 
 		const output = await buildSkillStopOutput({
 			cwd: this.sessionManager.getCwd(),
@@ -12952,22 +12951,22 @@ export class AgentSession {
 			ownerEpoch === undefined ||
 			this.#isDisposed ||
 			agentEndGeneration !== this.#promptGeneration ||
-			ownerEpoch !== this.#deepInterviewUserIntentEpoch
+			ownerEpoch !== this.#sonarUserIntentEpoch
 		) {
-			this.#handledDeepInterviewAssistantIds.add(identity);
+			this.#handledSonarAssistantIds.add(identity);
 			return "superseded";
 		}
 		const stopReason = typeof output?.stopReason === "string" ? output.stopReason : "";
 		if (output?.decision !== "block") return "not_applicable";
-		if (stopReason !== "skc_skill_deep_interview_interviewing") {
-			if (!stopReason.startsWith("skc_skill_deep_interview_")) return "not_applicable";
-			this.#handledDeepInterviewAssistantIds.add(identity);
+		if (stopReason !== "skc_skill_sonar_interviewing") {
+			if (!stopReason.startsWith("skc_skill_sonar_")) return "not_applicable";
+			this.#handledSonarAssistantIds.add(identity);
 			return "already_handled";
 		}
-		if (this.#handledDeepInterviewAssistantIds.has(identity)) return "already_handled";
-		this.#handledDeepInterviewAssistantIds.add(identity);
+		if (this.#handledSonarAssistantIds.has(identity)) return "already_handled";
+		this.#handledSonarAssistantIds.add(identity);
 
-		const budget = this.#deepInterviewContinuationBudget;
+		const budget = this.#sonarContinuationBudget;
 		if (budget.epoch !== ownerEpoch) return "superseded";
 		if (budget.committed + budget.reserved >= 2) return "already_handled";
 		budget.reserved++;
@@ -12976,7 +12975,7 @@ export class AgentSession {
 			if (
 				this.#isDisposed ||
 				agentEndGeneration !== this.#promptGeneration ||
-				ownerEpoch !== this.#deepInterviewUserIntentEpoch
+				ownerEpoch !== this.#sonarUserIntentEpoch
 			) {
 				return "superseded";
 			}
@@ -12985,7 +12984,7 @@ export class AgentSession {
 			committed = true;
 			const reminder = [
 				"<system-reminder>",
-				`You stopped while the SKC deep-interview workflow is still active (stop gate: ${stopReason}).`,
+				`You stopped while the SKC Sonar workflow is still active (stop gate: ${stopReason}).`,
 				"Continue the active round immediately: score and persist the answered round, report progress, then use the ask tool for the next question.",
 				"Only stop after crystallizing the spec, recording a handoff, or explicitly cancelling the workflow.",
 				`(Continuation ${budget.committed}/2 for this prompt)`,
@@ -13002,7 +13001,7 @@ export class AgentSession {
 			this.#scheduleAgentContinue({
 				generation: agentEndGeneration,
 				skipCompactionCheck: true,
-				shouldContinue: () => ownerEpoch === this.#deepInterviewUserIntentEpoch,
+				shouldContinue: () => ownerEpoch === this.#sonarUserIntentEpoch,
 			});
 			return "continued";
 		} finally {

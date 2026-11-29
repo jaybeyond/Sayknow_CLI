@@ -252,7 +252,7 @@ export function applySkcTmuxProfile(context: SkcTmuxProfileContext): SkcTmuxProf
 	const branchSlug = context.branch ? buildSkcTmuxSessionSlug(context.branch) : (context.branchSlug ?? null);
 	// The psmux UX filter (mouse / set-clipboard / mode-style /
 	// set-window-option) now lives in buildSkcTmuxProfileCommands so every
-	// caller — skc --tmux planning, skc session create, skc team bootstrap —
+	// caller — skc --tmux planning, skc session create, skc octo bootstrap —
 	// applies the same drop set when the active multiplexer is psmux. We pass
 	// the resolved tmuxCommand through the new opts seam so the filter
 	// engages for this exact command, not whatever the resolver returns at

@@ -48,8 +48,8 @@ async function runBun(args: string[]): Promise<{ stdout: string; stderr: string;
 
 describe("workflow command-reference proof spike", () => {
 	it("renders deterministic command-reference blocks", () => {
-		const first = renderCommandRefBlock("ralplan");
-		const second = renderCommandRefBlock("ralplan");
+		const first = renderCommandRefBlock("blueprint");
+		const second = renderCommandRefBlock("blueprint");
 		expect(first).toEqual(second);
 		expect(first.bytes).toContain("<!-- skc:cmdref:start state -->");
 		expect(first.bytes).toContain("skc state blueprint handoff --to <octo|voyage>");

@@ -95,7 +95,7 @@ describe("issue #2643 — OpenAI completions AskTool wire contract", () => {
 		const parameters = ask.function.parameters;
 		assertMetadataBranches(parameters);
 		const schemas = objectsIn(parameters);
-		const question = schemas.find(schema => hasProperties(schema, ["id", "question", "options", "deepInterview"]));
+		const question = schemas.find(schema => hasProperties(schema, ["id", "question", "options", "sonar"]));
 		expect(question).toBeDefined();
 		expect(hasProperties(question as JsonObject, ["workflowGate"])).toBe(true);
 	});

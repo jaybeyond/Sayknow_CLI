@@ -7,7 +7,6 @@ import type { SkillsSettings } from "../config/settings";
 import { type Skill as CapabilitySkill, loadCapability } from "../discovery";
 import { compareSkillOrder, scanSkillsFromDir } from "../discovery/helpers";
 import type { SkillPromptDetails } from "../session/messages";
-import { getSkcWorkflowPublicName, resolveSkcWorkflowId } from "../skill-state/canonical-skills";
 import { expandTilde } from "../tools/path-utils";
 import type { LoadedSubskillActivation } from "./skc-plugins";
 import { buildSubskillInjection } from "./skc-plugins/injection";
@@ -281,7 +280,7 @@ export interface BuildSkillPromptMessageContext {
 }
 
 export function getSkillSlashCommandName(skill: Pick<Skill, "name">): string {
-	return `skill:${getSkcWorkflowPublicName(skill.name)}`;
+	return `skill:${skill.name}`;
 }
 
 export function isNamespacedSkillSlashCommandName(commandName: string): boolean {
@@ -293,12 +292,7 @@ export function getSkillSlashCommandNames(skill: Pick<Skill, "name">): string[] 
 }
 
 export function isSkillSlashCommandName(commandName: string, skill: Pick<Skill, "name">): boolean {
-	const id = resolveSkcWorkflowId(skill.name);
-	return id
-		? skill.name === id &&
-				resolveSkcWorkflowId(commandName.slice(6)) === id &&
-				isNamespacedSkillSlashCommandName(commandName)
-		: commandName === getSkillSlashCommandName(skill);
+	return commandName === getSkillSlashCommandName(skill);
 }
 
 export interface ResolvedSkillSlashCommand {
@@ -347,11 +341,7 @@ export function parseSkillInvocations(
 	for (const match of trimmedText.matchAll(canonicalSkillCommandPattern)) {
 		const commandName = match[2];
 		if (!commandName) continue;
-		const id = resolveSkcWorkflowId(commandName.slice(6));
-		const skill = id
-			? (skillsByCommandName.get(`skill:${getSkcWorkflowPublicName(id)}`) ?? skillsByCommandName.get(`skill:${id}`))
-			: skillsByCommandName.get(commandName);
-		if (id && skill?.name !== id) continue;
+		const skill = skillsByCommandName.get(commandName);
 		if (!skill) continue;
 		const leading = match[1] ?? "";
 		const index = (match.index ?? 0) + leading.length;
@@ -393,8 +383,6 @@ export function resolveSkillSlashCommands(
 	const claimedNames = new Set<string>();
 	for (const skill of skills) {
 		if (skill.hide === true) continue;
-		const id = resolveSkcWorkflowId(skill.name);
-		if (id && id !== skill.name) continue;
 		for (const name of getSkillSlashCommandNames(skill)) {
 			if (claimedNames.has(name)) {
 				continue;

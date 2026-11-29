@@ -54,7 +54,7 @@ function assistantMessage(
 }
 
 /**
- * Resilient-retry contract (deep-interview spec):
+ * Resilient-retry contract (sonar spec):
  *  - configured transient + unknown/no-code errors retry according to the legacy policy,
  *    capped at retry.maxDelayMs (ceiling, not give-up);
  *  - clearly-terminal coded errors (auth/400/not-found) surface immediately;

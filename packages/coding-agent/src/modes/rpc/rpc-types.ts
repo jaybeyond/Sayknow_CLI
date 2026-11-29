@@ -433,13 +433,13 @@ export type RpcCommandType = RpcCommand["type"];
 
 /**
  * Lifecycle stages that emit machine-addressable gates. v1 is single-agent;
- * `team` parallel execution over RPC is deferred, so it is intentionally absent
+ * `octo` parallel execution over RPC is deferred, so it is intentionally absent
  * from this union. Gate construction rejects any other stage value.
  */
-export type RpcWorkflowStage = "deep-interview" | "ralplan" | "ultragoal";
+export type RpcWorkflowStage = "sonar" | "blueprint" | "voyage";
 
 /** Reserved stage names that are explicitly not part of the v1 contract. */
-export const RESERVED_WORKFLOW_STAGES: readonly string[] = ["team"];
+export const RESERVED_WORKFLOW_STAGES: readonly string[] = ["octo"];
 
 export type RpcWorkflowGateKind = "question" | "approval" | "execution";
 

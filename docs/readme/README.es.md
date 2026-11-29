@@ -48,8 +48,8 @@ los nombres de marca/técnicos (Claude, OpenAI, MCP, …) se mantienen literales
 Sayknow-CLI (`skc`) es un arnés externo de agentes de codificación. Se ejecuta desde el repositorio o worktree que elijas y luego le da al agente una superficie de flujo de trabajo pequeña y explícita:
 
 ```text
-deep-interview -> ralplan -> ultragoal
-                         └─ optional team execution when parallel tmux workers help
+sonar -> blueprint -> voyage
+                     └─ optional octo execution when parallel tmux workers help
 ```
 
 Intencionadamente no es un plugin oculto para Codex CLI, Claude Code, OpenCode o Claw Code. Inicia `skc` junto a esas herramientas cuando quieras planificación estructurada, evidencia persistente, workers respaldados por tmux o un worktree aislado.
@@ -85,20 +85,20 @@ cd ../my-task-worktree && skc --tmux
 Dentro de una sesión de SKC, usa la superficie pública del flujo de trabajo:
 
 ```text
-/skill:deep-interview clarify ambiguous requirements
-/skill:ralplan build and critique the implementation plan
-skc ultragoal create-goals --brief-file <approved-plan>
-skc ultragoal complete-goals
+/skill:sonar clarify ambiguous requirements
+/skill:blueprint build and critique the implementation plan
+skc voyage create-goals --brief-file <approved-plan>
+skc voyage complete-goals
 ```
 
-Añade `skc team ...` solo cuando los workers coordinados de tmux ayuden de forma significativa.
+Añade `skc octo ...` solo cuando los workers coordinados de tmux ayuden de forma significativa.
 
 ## Capacidades principales
 
-- **Entrevistar antes de suponer**: `deep-interview` convierte solicitudes vagas en requisitos concretos.
-- **Planificar antes de mutar**: `ralplan` revisa el enfoque antes de los cambios de código.
-- **Ejecutar con evidencia**: `ultragoal` rastrea objetivos, revisiones, comprobaciones y evidencia de finalización.
-- **Paralelizar cuando sea útil**: `team` coordina workers respaldados por tmux para tareas más grandes.
+- **Entrevistar antes de suponer**: `sonar` convierte solicitudes vagas en requisitos concretos.
+- **Planificar antes de mutar**: `blueprint` revisa el enfoque antes de los cambios de código.
+- **Ejecutar con evidencia**: `voyage` rastrea objetivos, revisiones, comprobaciones y evidencia de finalización.
+- **Paralelizar cuando sea útil**: `octo` coordina workers respaldados por tmux para tareas más grandes.
 - **Mantenerse externo y revisable**: ejecútalo desde un repositorio o worktree elegido sin parchear otro runtime de agente.
 - **Seguir adelante cuando falla un proveedor**: cuando el modelo predeterminado está bloqueado (sin credenciales, sin cuota, errores de autenticación o del servidor), la sesión continúa con un modelo de otro proveedor; `/fallback` muestra y edita esa cadena. Un paso interrumpido por un reinicio o un fallo transitorio se reanuda solo una vez, con el mismo modelo. Las respuestas de cuota como Z.AI `1113` pasan al siguiente modelo tras una sola solicitud en lugar de agotar el presupuesto de reintentos.
 - **Las sesiones largas no se salen de la ventana de contexto**: tras la compactación, Codex parte de una base nueva visible para el proveedor en lugar de crecer hasta `context_length_exceeded`, y los resúmenes de compactación se redactan para que los proveedores no los rechacen.
@@ -114,10 +114,10 @@ Sayknow-CLI incluye cuatro skills de flujo de trabajo predeterminadas:
 
 | Skill            | Qué hace                                                              |
 | ---------------- | --------------------------------------------------------------------- |
-| `deep-interview` | Aclara requisitos ambiguos antes de planificar o cambiar código.      |
-| `ralplan`        | Construye y critica un plan de implementación antes de mutar.         |
-| `ultragoal`      | Rastrea objetivos a través de ejecución, revisión, verificación y evidencia. |
-| `team`           | Coordina workers respaldados por tmux cuando vale la pena la ejecución paralela. |
+| `sonar`          | Aclara requisitos ambiguos antes de planificar o cambiar código.      |
+| `blueprint`      | Construye y critica un plan de implementación antes de mutar.         |
+| `voyage`         | Rastrea objetivos a través de ejecución, revisión, verificación y evidencia. |
+| `octo`           | Coordina workers respaldados por tmux cuando vale la pena la ejecución paralela. |
 
 Y cuatro agentes de rol incluidos:
 

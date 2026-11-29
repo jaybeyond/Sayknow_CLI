@@ -23,9 +23,9 @@ const ALLOWED_WRITER_RELATIVE = path.join("packages", "coding-agent", "src", "sk
 // Remaining intentional non-writer direct operations: empty mailbox directory creation and legacy
 // session-directory lifecycle moves/removes. These do not write state file contents.
 const KNOWN_ALLOWED_SITES = new Set<string>([
-	"packages/coding-agent/src/skc-runtime/team-runtime.ts:1610:fs.mkdir",
-	"packages/coding-agent/src/skc-runtime/team-runtime.ts:1612:fs.mkdir",
-	"packages/coding-agent/src/skc-runtime/team-runtime.ts:1623:fs.mkdir",
+	"packages/coding-agent/src/skc-runtime/octo-runtime.ts:1610:fs.mkdir",
+	"packages/coding-agent/src/skc-runtime/octo-runtime.ts:1612:fs.mkdir",
+	"packages/coding-agent/src/skc-runtime/octo-runtime.ts:1623:fs.mkdir",
 	"packages/coding-agent/src/session/session-manager.ts:399:renameSync",
 	"packages/coding-agent/src/session/session-manager.ts:402:rmSync",
 	"packages/coding-agent/src/session/session-manager.ts:406:rmSync",
@@ -47,8 +47,8 @@ const SKC_REFERENCE_PATTERNS: readonly RegExp[] = [
 	/\bstateDirFor\b/u,
 	/\bmodeStateFile\b/u,
 	/\bworkflowStateStoragePath\b/u,
-	/\bresolveSkcTeamStateRoot\b/u,
-	/\bdeepInterviewStatePath\b/u,
+	/\bresolveSkcOctoStateRoot\b/u,
+	/\bsonarStatePath\b/u,
 	/\bspecsDir\b/u,
 	/\brunDir\b/u,
 	/\bledgerPath\b/u,
@@ -57,7 +57,7 @@ const SKC_REFERENCE_PATTERNS: readonly RegExp[] = [
 	/\bintegrationReportPath\b/u,
 	/\bbreadcrumbFile\b/u,
 	/\bhandoffFilePath\b/u,
-	/\bgetUltragoalPaths\b/u,
+	/\bgetVoyagePaths\b/u,
 ];
 
 interface Finding {

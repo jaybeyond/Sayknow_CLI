@@ -166,8 +166,8 @@ function manifest(input: {
 }
 
 export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest> = {
-	"deep-interview": manifest({
-		skill: "deep-interview",
+	sonar: manifest({
+		skill: "sonar",
 		states: ["interviewing", "handoff", "complete"],
 		terminalStates: ["handoff", "complete"],
 		transitions: [
@@ -190,7 +190,7 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 			{ name: "stage", type: "enum", enumValues: ["final"], appliesToVerbs: ["write-spec"] },
 			{ name: "slug", type: "string", appliesToVerbs: ["write-spec"] },
 			{ name: "spec", type: "string", required: true, appliesToVerbs: ["write-spec"] },
-			{ name: "handoff", type: "enum", enumValues: ["ralplan"], appliesToVerbs: ["write-spec"] },
+			{ name: "handoff", type: "enum", enumValues: ["blueprint"], appliesToVerbs: ["write-spec"] },
 			{ name: "deliberate", type: "boolean", appliesToVerbs: ["write-spec"] },
 			{
 				name: "json",
@@ -211,10 +211,10 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 		],
 		retention: [STATE_RETENTION, ARTIFACT_RETENTION, PRUNE_RETENTION, FORCE_RETENTION],
 		hudFields: ["current_phase", "ambiguity_score", "threshold", "spec_slug", "spec_path", "topology"],
-		graphLabel: "Deep Interview",
+		graphLabel: "Sonar",
 	}),
-	ralplan: manifest({
-		skill: "ralplan",
+	blueprint: manifest({
+		skill: "blueprint",
 		states: ["planner", "architect", "critic", "revision", "post-interview", "adr", "final", "handoff"],
 		terminalStates: ["final", "handoff"],
 		transitions: [
@@ -255,12 +255,12 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 		],
 		retention: [STATE_RETENTION, ARTIFACT_RETENTION, LEDGER_RETENTION, PRUNE_RETENTION, FORCE_RETENTION],
 		hudFields: ["current_phase", "mode", "run_id", "stage", "stage_n", "plan_path"],
-		graphLabel: "Ralplan",
+		graphLabel: "Blueprint",
 		phaseLock: ["final", "handoff", "complete", "completed", "failed", "cancelled", "canceled", "inactive"],
 		canonicalOverrides: ["final", "handoff", "complete", "completed", "failed", "cancelled", "canceled", "inactive"],
 	}),
-	ultragoal: manifest({
-		skill: "ultragoal",
+	voyage: manifest({
+		skill: "voyage",
 		states: ["missing", "goal-planning", "pending", "active", "blocked", "failed", "complete", "handoff"],
 		terminalStates: ["missing", "failed", "complete", "handoff"],
 		transitions: [
@@ -293,6 +293,7 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 				"start-pipeline-overlap",
 				"join-pipeline-overlap",
 				"rebaseline-pipeline-overlap",
+				"succession",
 			]),
 			...plannedVerbs(PLANNED_ADMIN_VERBS),
 		],
@@ -466,6 +467,7 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 					"start-pipeline-overlap",
 					"join-pipeline-overlap",
 					"rebaseline-pipeline-overlap",
+					"succession",
 				],
 			},
 			{ name: "directive-json", type: "string", appliesToVerbs: ["steer"], planned: true },
@@ -474,10 +476,10 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 		],
 		retention: [STATE_RETENTION, ARTIFACT_RETENTION, LEDGER_RETENTION, PRUNE_RETENTION, FORCE_RETENTION],
 		hudFields: ["current_phase", "active_goal_id", "status", "counts", "ledger_path", "brief_path"],
-		graphLabel: "Ultragoal",
+		graphLabel: "Voyage",
 	}),
-	team: manifest({
-		skill: "team",
+	octo: manifest({
+		skill: "octo",
 		states: ["starting", "running", "awaiting_integration", "complete", "failed", "cancelled", "handoff"],
 		terminalStates: ["complete", "failed", "cancelled", "handoff"],
 		transitions: [
@@ -577,8 +579,8 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 			PRUNE_RETENTION,
 			FORCE_RETENTION,
 		],
-		hudFields: ["current_phase", "team_name", "workers", "task_counts", "phase", "integration"],
-		graphLabel: "Team",
+		hudFields: ["current_phase", "octo_name", "workers", "task_counts", "phase", "integration"],
+		graphLabel: "Octo",
 	}),
 };
 

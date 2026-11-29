@@ -491,7 +491,7 @@ describe("resource GC controller", () => {
 		expect(runGc).toHaveBeenCalledTimes(1);
 	});
 
-	it("routes eligible team worker pressure through the registered session adapter", async () => {
+	it("routes eligible octo worker pressure through the registered session adapter", async () => {
 		const settings = Settings.isolated({
 			"memoryGuard.enabled": true,
 			"memoryGuard.policyLimitMb": 100,
@@ -501,8 +501,8 @@ describe("resource GC controller", () => {
 			"computer.screenshotGc.enabled": false,
 		});
 		let cwd = "/workspace";
-		registerResourceGcSession({ sessionId: "team-session", settings, cwd: () => cwd });
-		const applyTeamWorkerGuard = vi.fn(async () => undefined);
+		registerResourceGcSession({ sessionId: "octo-session", settings, cwd: () => cwd });
+		const applyOctoWorkerGuard = vi.fn(async () => undefined);
 		let monotonicNow = 0;
 		const deps = baseDeps({
 			monotonicNow: () => monotonicNow,
@@ -512,19 +512,19 @@ describe("resource GC controller", () => {
 				parentBytes: 5 * MB,
 				source: "linux_cgroup_v2",
 			}),
-			listTeamWorkers: async () => [{ workerId: "team-a/worker-1", bytes: 95 * MB, accepted: true }],
-			applyTeamWorkerGuard,
+			listOctoWorkers: async () => [{ workerId: "octo-a/worker-1", bytes: 95 * MB, accepted: true }],
+			applyOctoWorkerGuard,
 		});
 		await sweepOnce(deps);
 		cwd = "/moved-workspace";
 		monotonicNow = 30_000;
 		await sweepOnce(deps);
-		expect(applyTeamWorkerGuard).toHaveBeenCalledWith(
+		expect(applyOctoWorkerGuard).toHaveBeenCalledWith(
 			"/moved-workspace",
-			"team-session",
-			"team-a/worker-1",
+			"octo-session",
+			"octo-a/worker-1",
 			expect.any(Number),
-			"worker-pressure:team-session:0",
+			"worker-pressure:octo-session:0",
 		);
 	});
 
@@ -539,7 +539,7 @@ describe("resource GC controller", () => {
 		});
 		registerResourceGcSession({ sessionId: "shared-a", settings, cwd: "/workspace/a" });
 		registerResourceGcSession({ sessionId: "shared-b", settings, cwd: "/workspace/b" });
-		const applyTeamWorkerGuard = vi.fn(
+		const applyOctoWorkerGuard = vi.fn(
 			async (_cwd: string, _sessionId: string, _workerId: string, _excessBytes: number, _incidentId: string) =>
 				undefined,
 		);
@@ -552,19 +552,19 @@ describe("resource GC controller", () => {
 				parentBytes: 5 * MB,
 				source: "linux_cgroup_v2",
 			}),
-			listTeamWorkers: async (_cwd, sessionId) => [
+			listOctoWorkers: async (_cwd, sessionId) => [
 				{ workerId: `${sessionId}/worker-1`, bytes: 95 * MB, accepted: true },
 			],
-			applyTeamWorkerGuard,
+			applyOctoWorkerGuard,
 		});
 		await sweepOnce(deps);
 		monotonicNow = 30_000;
 		await sweepOnce(deps);
-		expect(applyTeamWorkerGuard).toHaveBeenCalledTimes(1);
+		expect(applyOctoWorkerGuard).toHaveBeenCalledTimes(1);
 		monotonicNow = 60_000;
 		await sweepOnce(deps);
-		expect(applyTeamWorkerGuard).toHaveBeenCalledTimes(2);
-		expect(applyTeamWorkerGuard.mock.calls[1]?.[1]).toBe("shared-b");
+		expect(applyOctoWorkerGuard).toHaveBeenCalledTimes(2);
+		expect(applyOctoWorkerGuard.mock.calls[1]?.[1]).toBe("shared-b");
 	});
 	it("schedules an enabled guard at its configured check interval", async () => {
 		const clock = controlledScheduler();

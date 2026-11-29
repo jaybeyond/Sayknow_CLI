@@ -356,8 +356,8 @@ function taskNeedsNative(key: string): boolean {
 		key === "cli-smoke" ||
 		key === "runtime-check" ||
 		key === "wrapper-version" ||
-		key === "deep-interview-definitions" ||
-		key === "deep-interview-runtime" ||
+		key === "sonar-definitions" ||
+		key === "sonar-runtime" ||
 		key === "bridge-client-sdk-package-smoke" ||
 		key.startsWith("test:")
 	);
@@ -729,15 +729,15 @@ export function planTasks(paths: readonly string[], packages: readonly Workspace
 	const publishChanged = paths.some(isReleasePublishPath);
 	const wrapperChanged = paths.some(isUnscopedWrapperPath);
 	const toolingScriptChanged = paths.some(isToolingScriptPath);
-	const deepInterviewOnly = isDeepInterviewOnly(paths);
-	const needsNativeRuntime = !deepInterviewOnly && (paths.some(isCodingAgentRuntimePath) || wrapperChanged || fullWorkspace);
+	const sonarOnly = isSonarOnly(paths);
+	const needsNativeRuntime = !sonarOnly && (paths.some(isCodingAgentRuntimePath) || wrapperChanged || fullWorkspace);
 	const workflowHarnessOnly = paths.length > 0 && paths.every(isWorkflowHarnessPath);
 	const ciOnly = paths.length > 0 && paths.every(changedPath => changedPath.startsWith(".github/"));
 
-	if (deepInterviewOnly) {
+	if (sonarOnly) {
 		addNativeBuild(tasks);
-		add(tasks, "deep-interview-definitions", "Deep interview default definition tests", ["bun", "test", "packages/coding-agent/test/default-skc-definitions.test.ts"]);
-		add(tasks, "deep-interview-runtime", "Deep interview runtime tests", ["bun", "test", "packages/coding-agent/test/skc-runtime/deep-interview-runtime.test.ts"]);
+		add(tasks, "sonar-definitions", "Sonar default definition tests", ["bun", "test", "packages/coding-agent/test/default-skc-definitions.test.ts"]);
+		add(tasks, "sonar-runtime", "Sonar runtime tests", ["bun", "test", "packages/coding-agent/test/skc-runtime/sonar-runtime.test.ts"]);
 		return Array.from(tasks.values());
 	}
 
@@ -1217,12 +1217,12 @@ function isBridgeClientSdkPackageSmokePath(changedPath: string): boolean {
 	);
 }
 
-function isDeepInterviewOnly(paths: readonly string[]): boolean {
+function isSonarOnly(paths: readonly string[]): boolean {
 	const allowed = new Set([
-		"packages/coding-agent/src/defaults/skc/skills/deep-interview/SKILL.md",
-		"packages/coding-agent/src/skc-runtime/deep-interview-runtime.ts",
+		"packages/coding-agent/src/defaults/skc/skills/sonar/SKILL.md",
+		"packages/coding-agent/src/skc-runtime/sonar-runtime.ts",
 		"packages/coding-agent/test/default-skc-definitions.test.ts",
-		"packages/coding-agent/test/skc-runtime/deep-interview-runtime.test.ts",
+		"packages/coding-agent/test/skc-runtime/sonar-runtime.test.ts",
 	]);
 	return paths.length > 0 && paths.every(changedPath => allowed.has(changedPath));
 }

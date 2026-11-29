@@ -290,7 +290,7 @@ describe("SKC tmux session management", () => {
 			/cwd\/start-directory flags such as `-c` do not isolate the server namespace/,
 		);
 		expect(() => statusSkcTmuxSession("psmux_session", { SKC_TMUX_COMMAND: "psmux" })).toThrow(
-			/SKC_TMUX_COMMAND and SKC_TEAM_TMUX_COMMAND are binary overrides, not shell command lines/,
+			/SKC_TMUX_COMMAND and SKC_OCTO_TMUX_COMMAND are binary overrides, not shell command lines/,
 		);
 		expect(() => statusSkcTmuxSession("psmux_session", { SKC_TMUX_COMMAND: "psmux" })).toThrow(/not fully supported/);
 	});

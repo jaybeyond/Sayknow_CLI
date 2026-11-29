@@ -45,7 +45,7 @@ import {
 	type TaskToolDetails,
 	type TaskToolSchemaInstance,
 } from "./types";
-import { parseExecutorExecutionMode } from "./ultragoal-redteam-activation";
+import { parseExecutorExecutionMode } from "./voyage-redteam-activation";
 
 // Import review tools for side effects (registers subagent tool handlers)
 import "../tools/review";

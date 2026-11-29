@@ -24,8 +24,8 @@ GATE_SERVER = textwrap.dedent(
     emit({"type": "ready"})
     emit({
         "type": "workflow_gate",
-        "gate_id": "wg_test_ralplan_000001",
-        "stage": "ralplan",
+        "gate_id": "wg_test_blueprint_000001",
+        "stage": "blueprint",
         "kind": "approval",
         "schema": {"type": "object", "properties": {"decision": {"type": "string"}}, "required": ["decision"]},
         "schema_hash": "hash-1",
@@ -76,7 +76,7 @@ class WorkflowGateClientTest(unittest.TestCase):
         client.start()
         try:
             self.assertTrue(done.wait(timeout=2.0))
-            self.assertEqual(received[0].gate_id, "wg_test_ralplan_000001")
+            self.assertEqual(received[0].gate_id, "wg_test_blueprint_000001")
             self.assertEqual(received[0].kind, "approval")
         finally:
             client.stop()
@@ -85,8 +85,8 @@ class WorkflowGateClientTest(unittest.TestCase):
         client = self.make_client()
         client.start()
         try:
-            resolution = client.respond_gate("wg_test_ralplan_000001", {"decision": "approve"}, idempotency_key="idem-1")
-            self.assertEqual(resolution["gate_id"], "wg_test_ralplan_000001")
+            resolution = client.respond_gate("wg_test_blueprint_000001", {"decision": "approve"}, idempotency_key="idem-1")
+            self.assertEqual(resolution["gate_id"], "wg_test_blueprint_000001")
             self.assertEqual(resolution["status"], "accepted")
             self.assertEqual(resolution["answer_hash"], "sha256:test")
         finally:

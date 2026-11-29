@@ -170,7 +170,7 @@ Rate these like any other candidate, by who can write the file and what runs it.
 
 ## How it fits with the rest of SKC
 
-This is not a workflow skill and has no `skc state` mode state. For an audit that spans many packages, plan it with `ralplan` and track it with `ultragoal`; read-only subtree sweeps suit `architect`, and bounded fixes suit `executor`. Pass each of them the scope rules above.
+This is not a workflow skill and has no `skc state` mode state. For an audit that spans many packages, plan it with `blueprint` and track it with `voyage`; read-only subtree sweeps suit `architect`, and bounded fixes suit `executor`. Pass each of them the scope rules above.
 
 ---
 

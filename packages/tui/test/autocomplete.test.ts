@@ -352,15 +352,15 @@ describe("inline slash command suggestions", () => {
 
 	it("matches normalized inline slash command prefixes", async () => {
 		const provider = new CombinedAutocompleteProvider(
-			[{ name: "skill:team", description: "Run team workflow", value: "skill:team" }],
+			[{ name: "skill:octo", description: "Run octo workflow", value: "skill:octo" }],
 			"/tmp",
 		);
-		const line = "explain this /skill-te";
+		const line = "explain this /skill-oc";
 		const result = await provider.getSuggestions([line], 0, line.length);
 
 		expect(result).not.toBeNull();
-		expect(result!.prefix).toBe("/skill-te");
-		expect(result!.items.map(item => item.value)).toEqual(["skill:team"]);
+		expect(result!.prefix).toBe("/skill-oc");
+		expect(result!.items.map(item => item.value)).toEqual(["skill:octo"]);
 	});
 
 	it("applies inline slash command completion without replacing prior text", () => {
@@ -481,54 +481,54 @@ describe("trySyncSlashCompletion", () => {
 				// Lower priority, but exact-prefix match would normally win on fuzzy score.
 				{ name: "skim", description: "Skim the file", value: "skim" },
 				// Higher priority: pinned regardless of fuzzy score.
-				{ name: "skill:ralplan", description: "Plan the work", value: "skill:ralplan", priority: 100 },
+				{ name: "skill:blueprint", description: "Plan the work", value: "skill:blueprint", priority: 100 },
 			],
 			"/tmp",
 		);
 		const result = provider.trySyncSlashCompletion("/sk");
 		expect(result).not.toBeNull();
 		const values = result!.items.map(i => i.value);
-		expect(values[0]).toBe("skill:ralplan");
+		expect(values[0]).toBe("skill:blueprint");
 		expect(values).toContain("skim");
 	});
 
 	it("uses priority as a tie-breaker within the same slash match tier", () => {
 		const provider = new CombinedAutocompleteProvider(
 			[
-				{ name: "skill:team", description: "Team orchestration", value: "skill:team", priority: 100 },
-				{ name: "slash:team", description: "Alternate team command", value: "slash:team" },
+				{ name: "skill:octo", description: "Octo orchestration", value: "skill:octo", priority: 100 },
+				{ name: "slash:octo", description: "Alternate octo command", value: "slash:octo" },
 			],
 			"/tmp",
 		);
-		const result = provider.trySyncSlashCompletion("/team");
+		const result = provider.trySyncSlashCompletion("/octo");
 		expect(result).not.toBeNull();
-		expect(result!.items.map(i => i.value)).toEqual(["skill:team", "slash:team"]);
+		expect(result!.items.map(i => i.value)).toEqual(["skill:octo", "slash:octo"]);
 	});
 
 	it("ranks stronger slash text matches above higher-priority fallback matches", () => {
 		const provider = new CombinedAutocompleteProvider(
 			[
-				{ name: "init", description: "Generate team files", value: "init", priority: 100 },
-				{ name: "skill:team", description: "Team orchestration", value: "skill:team" },
+				{ name: "init", description: "Generate octo files", value: "init", priority: 100 },
+				{ name: "skill:octo", description: "Octo orchestration", value: "skill:octo" },
 			],
 			"/tmp",
 		);
-		const result = provider.trySyncSlashCompletion("/team");
+		const result = provider.trySyncSlashCompletion("/octo");
 		expect(result).not.toBeNull();
-		expect(result!.items.map(i => i.value)).toEqual(["skill:team", "init"]);
+		expect(result!.items.map(i => i.value)).toEqual(["skill:octo", "init"]);
 	});
 
 	it("normalizes separators for structured slash command prefixes", () => {
 		const provider = new CombinedAutocompleteProvider(
 			[
 				{ name: "init", description: "Initialize skill template", value: "init", priority: 100 },
-				{ name: "skill:team", description: "Team orchestration", value: "skill:team" },
+				{ name: "skill:octo", description: "Octo orchestration", value: "skill:octo" },
 			],
 			"/tmp",
 		);
-		const dashed = provider.trySyncSlashCompletion("/skill-te");
-		const colon = provider.trySyncSlashCompletion("/skill:te");
-		expect(dashed?.items[0]?.value).toBe("skill:team");
-		expect(colon?.items[0]?.value).toBe("skill:team");
+		const dashed = provider.trySyncSlashCompletion("/skill-oc");
+		const colon = provider.trySyncSlashCompletion("/skill:oc");
+		expect(dashed?.items[0]?.value).toBe("skill:octo");
+		expect(colon?.items[0]?.value).toBe("skill:octo");
 	});
 });

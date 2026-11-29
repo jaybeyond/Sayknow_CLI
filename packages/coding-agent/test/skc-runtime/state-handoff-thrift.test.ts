@@ -5,15 +5,12 @@ import * as path from "node:path";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import type { Skill } from "@sayknow-cli/coding-agent/extensibility/skills";
 import { SKILL_PROMPT_MESSAGE_TYPE } from "@sayknow-cli/coding-agent/session/messages";
-import { appendOrMergeDeepInterviewRound } from "@sayknow-cli/coding-agent/skc-runtime/deep-interview-recorder";
-import { runNativeDeepInterviewCommand } from "@sayknow-cli/coding-agent/skc-runtime/deep-interview-runtime";
-import { runNativeRalplanCommand } from "@sayknow-cli/coding-agent/skc-runtime/ralplan-runtime";
+import { runNativeBlueprintCommand } from "@sayknow-cli/coding-agent/skc-runtime/blueprint-runtime";
 import { modeStatePath } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import { appendOrMergeSonarRound } from "@sayknow-cli/coding-agent/skc-runtime/sonar-recorder";
+import { runNativeSonarCommand } from "@sayknow-cli/coding-agent/skc-runtime/sonar-runtime";
 import { runNativeStateCommand } from "@sayknow-cli/coding-agent/skc-runtime/state-runtime";
-import {
-	createUltragoalPlan,
-	runNativeUltragoalCommand,
-} from "@sayknow-cli/coding-agent/skc-runtime/ultragoal-runtime";
+import { createVoyagePlan, runNativeVoyageCommand } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { SkillTool } from "@sayknow-cli/coding-agent/tools/skill";
 
@@ -115,20 +112,20 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 		process.env.SKC_SESSION_ID = TEST_SESSION_ID;
 		const root = await tempDir();
 
-		const ralplanReceipt = await runNativeRalplanCommand(
+		const blueprintReceipt = await runNativeBlueprintCommand(
 			["--write", "--stage", "final", "--stage_n", "2", "--artifact", "# Final", "--run-id", "run-b", "--json"],
 			root,
 		);
-		expect(ralplanReceipt.status).toBe(0);
-		const ralplanReceiptPayload = parseRequiredJson(ralplanReceipt.stdout, "ralplan receipt stdout");
-		const ralplanReceiptBinding = ralplanReceiptPayload.repository_binding;
-		expect(ralplanReceiptBinding).toEqual({
+		expect(blueprintReceipt.status).toBe(0);
+		const blueprintReceiptPayload = parseRequiredJson(blueprintReceipt.stdout, "blueprint receipt stdout");
+		const blueprintReceiptBinding = blueprintReceiptPayload.repository_binding;
+		expect(blueprintReceiptBinding).toEqual({
 			schema: "skc.repository_binding.v1",
 			worktreeRoot: root,
 			commonDir: null,
 			displayPath: root,
 		});
-		assertKeys(ralplanReceiptPayload, [
+		assertKeys(blueprintReceiptPayload, [
 			"run_id",
 			"path",
 			"stage",
@@ -138,7 +135,7 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 			"created_at",
 			"pending_approval_path",
 		]);
-		expect(scrub(ralplanReceipt.stdout ?? "")).toMatchInlineSnapshot(`
+		expect(scrub(blueprintReceipt.stdout ?? "")).toMatchInlineSnapshot(`
 			"{
 			  "run_id": "run-b",
 			  "path": "/tmp/SCRUBBED",
@@ -156,17 +153,17 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 			}
 			"
 			`);
-		const deduplicatedRalplanReceipt = await runNativeRalplanCommand(
+		const deduplicatedBlueprintReceipt = await runNativeBlueprintCommand(
 			["--write", "--stage", "final", "--stage_n", "2", "--artifact", "# Final", "--run-id", "run-b", "--json"],
 			root,
 		);
-		expect(deduplicatedRalplanReceipt.status).toBe(0);
+		expect(deduplicatedBlueprintReceipt.status).toBe(0);
 		const deduplicatedPayload = parseRequiredJson(
-			deduplicatedRalplanReceipt.stdout,
-			"deduplicated ralplan receipt stdout",
+			deduplicatedBlueprintReceipt.stdout,
+			"deduplicated blueprint receipt stdout",
 		);
 		expect(deduplicatedPayload.deduplicated).toBe(true);
-		expect(deduplicatedPayload.repository_binding).toEqual(ralplanReceiptBinding);
+		expect(deduplicatedPayload.repository_binding).toEqual(blueprintReceiptBinding);
 		assertKeys(deduplicatedPayload, [
 			"run_id",
 			"path",
@@ -178,36 +175,36 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 			"pending_approval_path",
 		]);
 
-		const ralplanSeed = await runNativeRalplanCommand(["--json", "scope the work"], root);
-		expect(ralplanSeed.status).toBe(0);
-		const ralplanSeedPayload = parseRequiredJson(ralplanSeed.stdout, "ralplan seed stdout");
-		expect(ralplanSeedPayload.repository_binding).toEqual(ralplanReceiptBinding);
-		expect(scrub(ralplanSeed.stdout ?? "")).toMatchInlineSnapshot(`
-			"{"ok":true,"skill":"ralplan","mode":"short","state_path":"/tmp/SCRUBBED","run_id":"run-b","handoff":"/skill:ralplan","repository_binding":{"schema":"skc.repository_binding.v1","worktreeRoot":"/tmp/SCRUBBED","commonDir":null,"displayPath":"/tmp/SCRUBBED"}}
+		const blueprintSeed = await runNativeBlueprintCommand(["--json", "scope the work"], root);
+		expect(blueprintSeed.status).toBe(0);
+		const blueprintSeedPayload = parseRequiredJson(blueprintSeed.stdout, "blueprint seed stdout");
+		expect(blueprintSeedPayload.repository_binding).toEqual(blueprintReceiptBinding);
+		expect(scrub(blueprintSeed.stdout ?? "")).toMatchInlineSnapshot(`
+			"{"ok":true,"skill":"blueprint","mode":"short","state_path":"/tmp/SCRUBBED","run_id":"run-b","handoff":"/skill:blueprint","repository_binding":{"schema":"skc.repository_binding.v1","worktreeRoot":"/tmp/SCRUBBED","commonDir":null,"displayPath":"/tmp/SCRUBBED"}}
 			"
 			`);
 
-		const deepSeed = await runNativeDeepInterviewCommand(
+		const deepSeed = await runNativeSonarCommand(
 			["--standard", "--threshold", "0.05", "--threshold-source", "flag:explicit", "--json", "clarify this idea"],
 			root,
 		);
 		expect(deepSeed.status).toBe(0);
-		const deepSeedPayload = parseRequiredJson(deepSeed.stdout, "deep-interview seed stdout");
+		const deepSeedPayload = parseRequiredJson(deepSeed.stdout, "sonar seed stdout");
 		assertKeys(deepSeedPayload, ["state_path", "handoff"]);
-		expect(deepSeedPayload.handoff).toBe("/skill:deep-interview");
+		expect(deepSeedPayload.handoff).toBe("/skill:sonar");
 		expect(scrub(deepSeed.stdout ?? "")).toMatchInlineSnapshot(`
-			"{"skill":"deep-interview","resolution":"standard","threshold":0.05,"threshold_source":"flag:explicit","idea":"clarify this idea","state_path":"/tmp/SCRUBBED","handoff":"/skill:deep-interview"}
+			"{"skill":"sonar","resolution":"standard","threshold":0.05,"threshold_source":"flag:explicit","idea":"clarify this idea","state_path":"/tmp/SCRUBBED","handoff":"/skill:sonar"}
 			"
 			`);
-		const blockedDeepWrite = await runNativeDeepInterviewCommand(
+		const blockedDeepWrite = await runNativeSonarCommand(
 			["--write", "--stage", "final", "--slug", "matrix", "--spec", "# Spec", "--deliberate", "--json"],
 			root,
 		);
 		expect(blockedDeepWrite.status).toBe(2);
 		expect(blockedDeepWrite.stderr).toContain("missing Round 0 intent contract");
-		await appendOrMergeDeepInterviewRound(
+		await appendOrMergeSonarRound(
 			root,
-			modeStatePath(root, TEST_SESSION_ID, "deep-interview"),
+			modeStatePath(root, TEST_SESSION_ID, "sonar"),
 			{
 				round: 0,
 				questionId: "intent-confirmation",
@@ -223,7 +220,7 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 			{ sessionId: TEST_SESSION_ID },
 		);
 
-		const deepWrite = await runNativeDeepInterviewCommand(
+		const deepWrite = await runNativeSonarCommand(
 			[
 				"--write",
 				"--stage",
@@ -238,7 +235,7 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 			root,
 		);
 		expect(deepWrite.status).toBe(0);
-		const deepWritePayload = parseRequiredJson(deepWrite.stdout, "deep-interview write stdout");
+		const deepWritePayload = parseRequiredJson(deepWrite.stdout, "sonar write stdout");
 		assertKeys(deepWritePayload, ["path", "sha256", "spec_path", "sha", "state_path", "handoff"]);
 		expect(deepWritePayload.spec_path).toBe(deepWritePayload.path);
 		expect(deepWritePayload.sha).toBe(deepWritePayload.sha256);
@@ -247,19 +244,19 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 		const handoff = deepWritePayload.handoff as Record<string, unknown>;
 		assertKeys(handoff, ["to", "run_id", "state_path"]);
 		expect(scrub(deepWrite.stdout ?? "")).toMatchInlineSnapshot(`
-			"{"skill":"deep-interview","stage":"final","slug":"matrix","path":"/tmp/SCRUBBED","sha256":"<sha256>","spec_path":"/tmp/SCRUBBED","sha":"<sha256>","created_at":"<iso>","state_path":"/tmp/SCRUBBED","handoff":{"to":"ralplan","mode":"deliberate","state_path":"/tmp/SCRUBBED","run_id":"run-b"}}
+			"{"skill":"sonar","stage":"final","slug":"matrix","path":"/tmp/SCRUBBED","sha256":"<sha256>","spec_path":"/tmp/SCRUBBED","sha":"<sha256>","created_at":"<iso>","state_path":"/tmp/SCRUBBED","handoff":{"to":"blueprint","mode":"deliberate","state_path":"/tmp/SCRUBBED","run_id":"run-b"}}
 			"
 			`);
 
-		await writeJson(modeStatePath(root, TEST_SESSION_ID, "deep-interview"), {
-			skill: "deep-interview",
+		await writeJson(modeStatePath(root, TEST_SESSION_ID, "sonar"), {
+			skill: "sonar",
 			version: 1,
 			active: true,
 			current_phase: "interviewing",
-			owner_generation: "deep-interview-generation",
+			owner_generation: "sonar-generation",
 		});
 		const stateHandoff = await runNativeStateCommand(
-			["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+			["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 			root,
 		);
 		expect(stateHandoff.status).toBe(0);
@@ -267,33 +264,33 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 		assertKeys(statePayload, ["ok", "from", "to", "handoff_at", "phases", "receipts", "paths"]);
 		expect(statePayload.state).toBeUndefined();
 		const preservedCaller = parseRequiredJson(
-			await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "deep-interview"), "utf-8"),
-			"deep-interview mode state",
+			await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "sonar"), "utf-8"),
+			"sonar mode state",
 		);
 		const successor = parseRequiredJson(
-			await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "ralplan"), "utf-8"),
-			"ralplan mode state",
+			await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "blueprint"), "utf-8"),
+			"blueprint mode state",
 		);
-		expect(preservedCaller.owner_generation).toBe("deep-interview-generation");
+		expect(preservedCaller.owner_generation).toBe("sonar-generation");
 		expect(successor.owner_generation).toBeUndefined();
 		expect(scrub(stateHandoff.stdout ?? "")).toMatchInlineSnapshot(`
-			"{"ok":true,"from":"deep-interview","to":"ralplan","handoff_at":"<iso>","phases":{"from":"handoff","to":"planner"},"receipts":{"from":{"mutation_id":"deep-interview:handoff:ralplan:<iso>","status":"fresh","content_sha256":{"algorithm":"sha256","value":"<sha256>","covered_path":"/tmp/SCRUBBED","computed_at":"<iso>"}},"to":{"mutation_id":"deep-interview:handoff:ralplan:<iso>","status":"fresh","content_sha256":{"algorithm":"sha256","value":"<sha256>","covered_path":"/tmp/SCRUBBED","computed_at":"<iso>"}}},"paths":{"from":"/tmp/SCRUBBED","to":"/tmp/SCRUBBED","active_state":"/tmp/SCRUBBED"}}
+			"{"ok":true,"from":"sonar","to":"blueprint","handoff_at":"<iso>","phases":{"from":"handoff","to":"planner"},"receipts":{"from":{"mutation_id":"sonar:handoff:blueprint:<iso>","status":"fresh","content_sha256":{"algorithm":"sha256","value":"<sha256>","covered_path":"/tmp/SCRUBBED","computed_at":"<iso>"}},"to":{"mutation_id":"sonar:handoff:blueprint:<iso>","status":"fresh","content_sha256":{"algorithm":"sha256","value":"<sha256>","covered_path":"/tmp/SCRUBBED","computed_at":"<iso>"}}},"paths":{"from":"/tmp/SCRUBBED","to":"/tmp/SCRUBBED","active_state":"/tmp/SCRUBBED"}}
 			"
 			`);
 
-		await createUltragoalPlan({ cwd: root, brief: "Ship the compact output" });
-		const ultragoalHandoff = await runNativeUltragoalCommand(["complete-goals"], root);
-		expect(ultragoalHandoff.status).toBe(0);
-		expect(ultragoalHandoff.stdout).toContain("objective=");
-		expect(ultragoalHandoff.stdout).toContain("next-action=execute-goal");
-		expect(scrub(ultragoalHandoff.stdout ?? "")).toMatchInlineSnapshot(`
-			"ultragoal next-action=execute-goal goal-id=G001
+		await createVoyagePlan({ cwd: root, brief: "Ship the compact output" });
+		const voyageHandoff = await runNativeVoyageCommand(["complete-goals"], root);
+		expect(voyageHandoff.status).toBe(0);
+		expect(voyageHandoff.stdout).toContain("objective=");
+		expect(voyageHandoff.stdout).toContain("next-action=execute-goal");
+		expect(scrub(voyageHandoff.stdout ?? "")).toMatchInlineSnapshot(`
+			"voyage next-action=execute-goal goal-id=G001
 			objective=Ship the compact output
-			skc-objective=Complete the durable ultragoal plan in .skc/ultragoal/goals.json, including later accepted/appended stories, under the original brief constraints; use .skc/ultragoal/ledger.jsonl as the audit trail.
+			skc-objective=Complete the durable voyage plan in .skc/voyage/goals.json, including later accepted/appended stories, under the original brief constraints; use .skc/voyage/ledger.jsonl as the audit trail.
 			checkpoint requires=review:CLEAR+APPROVE,verify:passed
 			"
 			`);
-		const checkpoint = await runNativeUltragoalCommand(
+		const checkpoint = await runNativeVoyageCommand(
 			[
 				"checkpoint",
 				"--goal-id",
@@ -310,15 +307,15 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 		expect(checkpoint.status).toBe(0);
 		expect(checkpoint.stdout).toContain("Checkpointed G001 as blocked");
 		expect(checkpoint.stdout).toContain(
-			"Blocked ultragoal work must be resolved with explicit blocker work or steering before final completion.",
+			"Blocked Voyage work must be resolved with explicit blocker work or steering before final completion.",
 		);
 		expect(checkpoint.stdout).toMatchInlineSnapshot(`
 		  "Checkpointed G001 as blocked.
-		  Blocked ultragoal work must be resolved with explicit blocker work or steering before final completion.
+		  Blocked Voyage work must be resolved with explicit blocker work or steering before final completion.
 		  "
 		`);
 
-		const skill = await makeSkill("ralplan", "---\nname: ralplan\n---\n# Ralplan\nBody");
+		const skill = await makeSkill("blueprint", "---\nname: blueprint\n---\n# Blueprint\nBody");
 		const captured: Array<{ message: { customType: string; content: unknown }; options?: unknown }> = [];
 		const session: ToolSession = {
 			cwd: root,
@@ -332,27 +329,27 @@ describe("CONSUMER/KEY-FIELD MATRIX for compact handoff payloads", () => {
 			},
 		};
 		const tool = SkillTool.createIf(session)!;
-		const skillResult = await tool.execute("call", { name: "ralplan", args: "review" });
+		const skillResult = await tool.execute("call", { name: "blueprint", args: "review" });
 		const skillText = skillResult.content[0]?.type === "text" ? skillResult.content[0].text : undefined;
 		const skillPayload = parseRequiredJson(skillText, "skill tool stdout");
 		assertKeys(skillPayload, ["callee", "path", "args", "lineCount"]);
 		expect(captured[0]?.message.customType).toBe(SKILL_PROMPT_MESSAGE_TYPE);
-		expect(captured[0]?.message.content).toContain("# Ralplan");
+		expect(captured[0]?.message.content).toContain("# Blueprint");
 		expect(scrub(skillResult.content[0]?.type === "text" ? skillResult.content[0].text : "")).toMatchInlineSnapshot(
-			`"{"callee":"ralplan","path":"/tmp/SCRUBBED","args":"review","lineCount":2}"`,
+			`"{"callee":"blueprint","path":"/tmp/SCRUBBED","args":"review","lineCount":2}"`,
 		);
 	});
 
-	it("documents the ralplan receipt-only guideline for role agents", async () => {
+	it("documents the blueprint receipt-only guideline for role agents", async () => {
 		const skillDoc = await fs.readFile(
-			path.join(repoRoot, "packages/coding-agent/src/defaults/skc/skills/ralplan/SKILL.md"),
+			path.join(repoRoot, "packages/coding-agent/src/defaults/skc/skills/blueprint/SKILL.md"),
 			"utf-8",
 		);
 		expect(skillDoc).toContain("RECEIPT-ONLY guideline");
 		expect(skillDoc).toContain("planner");
 		expect(skillDoc).toContain("architect");
 		expect(skillDoc).toContain("critic");
-		expect(skillDoc).toContain("skc ralplan --write");
+		expect(skillDoc).toContain("skc blueprint --write");
 		expect(skillDoc).toContain("run_id");
 		expect(skillDoc).toContain("path");
 		expect(skillDoc).toContain("sha256");

@@ -24,9 +24,9 @@ Usable report. Verdict: **B-** with **16 findings**: **2 P1**, **5 P2**, **9 P3*
 
 Top fixes:
 
-1. Add a persistence-context gate to `architect.md` and `critic.md` so `skc ralplan --write` is used only inside an active ralplan lane; otherwise return the full review in `yield.result.data`.
+1. Add a persistence-context gate to `architect.md` and `critic.md` so `skc blueprint --write` is used only inside an active blueprint lane; otherwise return the full review in `yield.result.data`.
 2. Wire `report_finding` into the architect output contract and define the severity mapping `CRITICAL -> P0`, `HIGH -> P1`, `MEDIUM -> P2`, `LOW -> P3`.
-3. Extract the ultragoal red-team executor QA block from the always-loaded executor prompt into an ultragoal-only injected fragment or assignment contract.
+3. Extract the voyage red-team executor QA block from the always-loaded executor prompt into a voyage-only injected fragment or assignment contract.
 
 ### ToolPrompts
 
@@ -45,7 +45,7 @@ Grade **C**, **12 findings** (1 P1, 6 P2, 5 P3). Top fixes: remove the `<soul>` 
 
 ### SkillMiscPrompts (re-run)
 
-Grade **C**, **9 findings** (1 P1, 4 P2, 4 P3). Top fixes: fix unrendered `{{ARGUMENTS}}` in deep-interview SKILL; remove dead `plan` skill / `--research-setup` / `skc sparkshell` / `team_cleanup` references; complete the ultragoal `executorQa` replay contract. See `skill-misc-prompts.rerun.json`.
+Grade **C**, **9 findings** (1 P1, 4 P2, 4 P3). Top fixes: fix unrendered `{{ARGUMENTS}}` in sonar SKILL; remove dead `plan` skill / `--research-setup` / `skc sparkshell` / `octo_cleanup` references; complete the voyage `executorQa` replay contract. See `skill-misc-prompts.rerun.json`.
 
 ## Status
 

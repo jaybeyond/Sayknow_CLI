@@ -70,7 +70,7 @@ describe("launch card content", () => {
 		expect(text).toContain("/fork is back");
 		expect(text).not.toContain("Second note");
 		expect(text).toContain("/changelog");
-		for (const gone of ["workspace", "roles", "preset", "MCP", "LSP", "Workflows", "/deep-interview", "Flow keys"]) {
+		for (const gone of ["workspace", "roles", "preset", "MCP", "LSP", "Workflows", "/sonar", "Flow keys"]) {
 			expect(text).not.toContain(gone);
 		}
 	});

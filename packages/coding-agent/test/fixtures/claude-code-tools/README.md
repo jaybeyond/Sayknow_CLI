@@ -59,7 +59,7 @@ test will flag mismatches.
 
 ## Hard gate
 
-Per the ralplan consensus plan (Phase 0):
+Per the blueprint consensus plan (Phase 0):
 
 - If upstream provides no monitor/BashOutput-like schema → stop and return to planning.
 - If upstream provides no cron/scheduler schema → stop and return to planning.

@@ -262,7 +262,7 @@ export function renderHistoryMarkdown(history: {
 	return `${lines.join("\n")}\n`;
 }
 
-export function renderUltragoalStatusMarkdown(summary: {
+export function renderVoyageStatusMarkdown(summary: {
 	exists: boolean;
 	status: string;
 	paths: { goalsPath: string; ledgerPath?: string };
@@ -278,12 +278,12 @@ export function renderUltragoalStatusMarkdown(summary: {
 }): string {
 	const goalsPath = terminalLine(summary.paths.goalsPath);
 	if (!summary.exists)
-		return `# ultragoal status\n\n- status: missing\n- No ultragoal plan found at ${goalsPath}. Run \`skc ultragoal create-goals --brief "..."\` first.\n`;
+		return `# Voyage status\n\n- status: missing\n- No Voyage plan found at ${goalsPath}. Run \`skc voyage create-goals --brief "..."\` first.\n`;
 	const counts = Object.entries(summary.counts)
 		.map(([key, value]) => `${terminalLine(key)}=${value}`)
 		.join(" ");
 	const lines = [
-		"# ultragoal status",
+		"# Voyage status",
 		"",
 		`- status: ${terminalLine(summary.status)}`,
 		`- goals: ${summary.goals.length} (${counts})`,
@@ -304,8 +304,8 @@ export function renderUltragoalStatusMarkdown(summary: {
 	return `${lines.join("\n")}\n`;
 }
 
-export function renderTeamStatusMarkdown(snapshot: {
-	team_name: string;
+export function renderOctoStatusMarkdown(snapshot: {
+	octo_name: string;
 	phase: string;
 	tmux_target?: string;
 	tmux_session?: string;
@@ -320,9 +320,9 @@ export function renderTeamStatusMarkdown(snapshot: {
 		.map(([key, value]) => `${key}=${value}`)
 		.join(" ");
 	const lines = [
-		"# team status",
+		"# octo status",
 		"",
-		`- team: ${snapshot.team_name}`,
+		`- octo: ${snapshot.octo_name}`,
 		`- phase: ${snapshot.phase}`,
 		`- tmux: ${snapshot.tmux_target || snapshot.tmux_session || "none"}`,
 		`- state: ${snapshot.state_dir}`,

@@ -62,7 +62,7 @@ export class SkillMessageComponent extends Container {
 		this.#box.clear();
 
 		const details = this.message.details;
-		const name = details?.name ?? "unknown";
+		const name = details?.name || "unknown";
 		const args = details?.args?.trim();
 
 		// Collapsed view keeps args readable without exposing the full prompt body.

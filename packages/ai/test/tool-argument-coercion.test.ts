@@ -1017,7 +1017,7 @@ describe("Tool argument coercion", () => {
 				}),
 				toolCall,
 			),
-		).toThrow("deepInterview.intent_review is post-Round-0 only and requires a positive round");
+		).toThrow("sonar.intent_review is post-Round-0 only and requires a positive round");
 
 		const untrusted = "untrusted-".repeat(2_000);
 		let message = "";

@@ -41,7 +41,7 @@ function stripInlineCode(line: string): string {
 }
 
 function isRoleSelectorVerb(line: string, commandEndIndex: number): boolean {
-	return line.slice(0, commandEndIndex).endsWith("skc team executor") && /\bskc\s+team\s+executor\s+["'`]/u.test(line);
+	return line.slice(0, commandEndIndex).endsWith("skc octo executor") && /\bskc\s+octo\s+executor\s+["'`]/u.test(line);
 }
 
 
@@ -51,7 +51,7 @@ function collectCommandRefs(file: string, content: string): CommandRef[] {
 	const lines = content.split("\n");
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i] ?? "";
-		const commandPattern = /\bskc\s+(?:state\s+)?(deep-interview|ralplan|ultragoal|team)\s+([a-z][a-z0-9-]*)\b/gu;
+		const commandPattern = /\bskc\s+(?:state\s+)?(sonar|blueprint|voyage|octo)\s+([a-z][a-z0-9-]*)\b/gu;
 		for (const match of line.matchAll(commandPattern)) {
 			const skill = match[1];
 			if (!isSkill(skill)) continue;

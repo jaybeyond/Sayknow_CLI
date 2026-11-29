@@ -7,14 +7,14 @@ function createProvider() {
 		commands: [
 			{ name: "fast", description: "Built-in fast mode" },
 			{ name: "model", description: "Select model" },
-			{ name: "skill:deep-interview", description: "Deep interview" },
-			{ name: "skill:ralplan", description: "Consensus planning" },
-			{ name: "skill:ultragoal", description: "Durable goal execution" },
+			{ name: "skill:sonar", description: "Requirements interview" },
+			{ name: "skill:blueprint", description: "Consensus planning" },
+			{ name: "skill:voyage", description: "Durable goal execution" },
 			{ name: "skill:fast", description: "Colliding skill" },
 			{ name: "skill:mode", description: "Mode skill" },
-			{ name: "skill:team", description: "Multi-worker team orchestration" },
-			{ name: "init", description: "Generate team AGENTS.md for current codebase" },
-			{ name: "goal", description: "Toggle team goal mode for this session" },
+			{ name: "skill:octo", description: "Multi-worker octo orchestration" },
+			{ name: "init", description: "Generate octo AGENTS.md for current codebase" },
+			{ name: "goal", description: "Toggle octo goal mode for this session" },
 		],
 		basePath: "/tmp",
 		keybindings: { getKeys: () => [], getDisplayString: () => "" } as unknown as KeybindingsManager,
@@ -35,31 +35,31 @@ function createProvider() {
 describe("prompt action skill autocomplete", () => {
 	it("normalizes direct skill-name typing to the canonical skill command", async () => {
 		const provider = createProvider();
-		const suggestions = await provider.getSuggestions(["/deep"], 0, 5);
-		expect(suggestions?.prefix).toBe("/deep");
-		expect(suggestions?.items[0]?.value).toBe("skill:deep-interview");
-		const applied = provider.applyCompletion(["/deep"], 0, 5, suggestions!.items[0]!, suggestions!.prefix);
-		expect(applied.lines[0]).toBe("/skill:deep-interview ");
+		const suggestions = await provider.getSuggestions(["/sona"], 0, 5);
+		expect(suggestions?.prefix).toBe("/sona");
+		expect(suggestions?.items[0]?.value).toBe("skill:sonar");
+		const applied = provider.applyCompletion(["/sona"], 0, 5, suggestions!.items[0]!, suggestions!.prefix);
+		expect(applied.lines[0]).toBe("/skill:sonar ");
 	});
 
 	it("normalizes inline direct skill-name typing to the canonical skill command", async () => {
 		const provider = createProvider();
-		const line = "please use /ra";
+		const line = "please use /bl";
 		const suggestions = await provider.getSuggestions([line], 0, line.length);
-		expect(suggestions?.prefix).toBe("/ra");
-		expect(suggestions?.items[0]?.value).toBe("skill:ralplan");
+		expect(suggestions?.prefix).toBe("/bl");
+		expect(suggestions?.items[0]?.value).toBe("skill:blueprint");
 		const applied = provider.applyCompletion([line], 0, line.length, suggestions!.items[0]!, suggestions!.prefix);
-		expect(applied.lines[0]).toBe("please use /skill:ralplan ");
+		expect(applied.lines[0]).toBe("please use /skill:blueprint ");
 	});
 
 	it("normalizes slash-skill-name typing at intermediate positions", async () => {
 		const provider = createProvider();
-		const line = "/skill:deep-interview first /skill-deep";
+		const line = "/skill:sonar first /skill-son";
 		const suggestions = await provider.getSuggestions([line], 0, line.length);
-		expect(suggestions?.prefix).toBe("/skill-deep");
-		expect(suggestions?.items[0]?.value).toBe("skill:deep-interview");
+		expect(suggestions?.prefix).toBe("/skill-son");
+		expect(suggestions?.items[0]?.value).toBe("skill:sonar");
 		const applied = provider.applyCompletion([line], 0, line.length, suggestions!.items[0]!, suggestions!.prefix);
-		expect(applied.lines[0]).toBe("/skill:deep-interview first /skill:deep-interview ");
+		expect(applied.lines[0]).toBe("/skill:sonar first /skill:sonar ");
 	});
 
 	it("does not offer skill completions from a bare top-level slash token", async () => {
@@ -86,7 +86,7 @@ describe("prompt action skill autocomplete", () => {
 		const line = "please use /skill";
 		const suggestions = await provider.getSuggestions([line], 0, line.length);
 		expect(suggestions?.prefix).toBe("/skill");
-		expect(suggestions?.items.map(item => item.value)).toContain("skill:team");
+		expect(suggestions?.items.map(item => item.value)).toContain("skill:octo");
 		expect(suggestions?.items.map(item => item.value)).not.toContain("model");
 	});
 
@@ -106,18 +106,18 @@ describe("prompt action skill autocomplete", () => {
 	});
 	it("ranks skill word matches before weaker merged slash candidates", async () => {
 		const provider = createProvider();
-		const suggestions = await provider.getSuggestions(["/team"], 0, 5);
-		expect(suggestions?.prefix).toBe("/team");
-		expect(suggestions?.items[0]?.value).toBe("skill:team");
+		const suggestions = await provider.getSuggestions(["/octo"], 0, 5);
+		expect(suggestions?.prefix).toBe("/octo");
+		expect(suggestions?.items[0]?.value).toBe("skill:octo");
 		expect(suggestions?.items.map(item => item.value)).toEqual(
-			expect.arrayContaining(["init", "goal", "skill:team"]),
+			expect.arrayContaining(["init", "goal", "skill:octo"]),
 		);
 	});
 
 	it("ranks normalized skill prefixes before weaker merged slash candidates", async () => {
 		const provider = createProvider();
-		const suggestions = await provider.trySyncSlashCompletion("/skill-te");
-		expect(suggestions?.prefix).toBe("/skill-te");
-		expect(suggestions?.items[0]?.value).toBe("skill:team");
+		const suggestions = await provider.trySyncSlashCompletion("/skill-oc");
+		expect(suggestions?.prefix).toBe("/skill-oc");
+		expect(suggestions?.items[0]?.value).toBe("skill:octo");
 	});
 });

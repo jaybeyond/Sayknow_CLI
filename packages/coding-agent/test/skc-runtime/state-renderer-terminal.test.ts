@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { modeStatePath, sessionUltragoalDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import { modeStatePath, sessionVoyageDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import { sanitizeDisplayLine, sanitizeText } from "@sayknow-cli/utils";
 import fc from "fast-check";
 import {
@@ -11,10 +11,10 @@ import {
 	renderHistoryMarkdown,
 	renderStateMarkdown,
 	renderStateStatusLine,
-	renderUltragoalStatusMarkdown,
+	renderVoyageStatusMarkdown,
 } from "../../src/skc-runtime/state-renderer";
 import { runNativeStateCommand } from "../../src/skc-runtime/state-runtime";
-import { runNativeUltragoalCommand } from "../../src/skc-runtime/ultragoal-runtime";
+import { runNativeVoyageCommand } from "../../src/skc-runtime/voyage-runtime";
 import type { SkillManifest, WorkflowTransition } from "../../src/skc-runtime/workflow-manifest";
 
 const SESSION = "term-session";
@@ -32,7 +32,7 @@ function assertNoTerminalControls(text: string | undefined): void {
 
 function manifestFor(transitions: WorkflowTransition[]): SkillManifest {
 	return {
-		skill: "ultragoal",
+		skill: "voyage",
 		states: [],
 		initialState: "pending",
 		terminalStates: [],
@@ -41,7 +41,7 @@ function manifestFor(transitions: WorkflowTransition[]): SkillManifest {
 		typedArgs: [],
 		retention: [],
 		hudFields: [],
-		graphLabel: "ultragoal",
+		graphLabel: "voyage",
 		stopReleasingPhases: [],
 		phaseLock: [],
 		canonicalOverrides: [],
@@ -89,13 +89,13 @@ async function withSession(fn: (cwd: string) => Promise<void>): Promise<void> {
 }
 
 async function plantState(cwd: string, state: Record<string, unknown>): Promise<void> {
-	const file = modeStatePath(cwd, SESSION, "ultragoal");
+	const file = modeStatePath(cwd, SESSION, "voyage");
 	await fs.mkdir(path.dirname(file), { recursive: true });
 	await fs.writeFile(file, JSON.stringify(state));
 }
 
 async function plantGoals(cwd: string, plan: Record<string, unknown>): Promise<void> {
-	const dir = sessionUltragoalDir(cwd, SESSION);
+	const dir = sessionVoyageDir(cwd, SESSION);
 	await fs.mkdir(dir, { recursive: true });
 	await fs.writeFile(path.join(dir, "goals.json"), JSON.stringify(plan));
 }
@@ -104,7 +104,7 @@ describe("state terminal text", () => {
 	it("state read strips OSC and CSI from a planted phase, receipt, and artifact", async () => {
 		await withSession(async cwd => {
 			await plantState(cwd, {
-				skill: "ultragoal",
+				skill: "voyage",
 				active: true,
 				current_phase: `pending${OSC52}${CSI}`,
 				updated_at: "2026-01-01T00:00:00.000Z",
@@ -115,7 +115,7 @@ describe("state terminal text", () => {
 				},
 				artifact_path: `notes/out${OSC52}`,
 			});
-			const read = await runNativeStateCommand(["read", "--mode", "ultragoal"], cwd);
+			const read = await runNativeStateCommand(["read", "--mode", "voyage"], cwd);
 			expect(read.status).toBe(0);
 			assertNoTerminalControls(read.stdout);
 			expect(read.stdout).toContain("Current phase: pending");
@@ -127,8 +127,8 @@ describe("state terminal text", () => {
 
 	it("state read matches transitions on the stored phase, not the stripped text", async () => {
 		await withSession(async cwd => {
-			await plantState(cwd, { skill: "ultragoal", active: true, current_phase: "pen\u0000ding" });
-			const read = await runNativeStateCommand(["read", "--mode", "ultragoal"], cwd);
+			await plantState(cwd, { skill: "voyage", active: true, current_phase: "pen\u0000ding" });
+			const read = await runNativeStateCommand(["read", "--mode", "voyage"], cwd);
 			expect(read.status).toBe(0);
 			assertNoTerminalControls(read.stdout);
 			expect(read.stdout).toContain("Current phase: pending");
@@ -138,8 +138,8 @@ describe("state terminal text", () => {
 
 	it("state status strips OSC from a planted phase", async () => {
 		await withSession(async cwd => {
-			await plantState(cwd, { skill: "ultragoal", active: true, current_phase: `pending${OSC52}` });
-			const status = await runNativeStateCommand(["status", "--mode", "ultragoal"], cwd);
+			await plantState(cwd, { skill: "voyage", active: true, current_phase: `pending${OSC52}` });
+			const status = await runNativeStateCommand(["status", "--mode", "voyage"], cwd);
 			expect(status.status).toBe(0);
 			assertNoTerminalControls(status.stdout);
 			expect(status.stdout).toContain("phase=pending");
@@ -148,21 +148,21 @@ describe("state terminal text", () => {
 
 	it("state status flattens a break in the phase row", async () => {
 		await withSession(async cwd => {
-			await plantState(cwd, { skill: "ultragoal", active: true, current_phase: "pending\nactive" });
-			const status = await runNativeStateCommand(["status", "--mode", "ultragoal"], cwd);
+			await plantState(cwd, { skill: "voyage", active: true, current_phase: "pending\nactive" });
+			const status = await runNativeStateCommand(["status", "--mode", "voyage"], cwd);
 			expect(status.status).toBe(0);
-			expect(status.stdout).toBe("ultragoal: phase=pending active stale next=none\n");
+			expect(status.stdout).toBe("voyage: phase=pending active stale next=none\n");
 		});
 	});
 
-	it("ultragoal status strips OSC from a planted objective and goal id", async () => {
+	it("voyage status strips OSC from a planted objective and goal id", async () => {
 		await withSession(async cwd => {
 			await plantGoals(cwd, {
 				version: 1,
 				skcObjective: `Ship the status text${OSC52}`,
 				goals: [{ id: `G001${OSC0}`, title: "Title", objective: "Do the work", status: "pending" }],
 			});
-			const status = await runNativeUltragoalCommand(["status"], cwd);
+			const status = await runNativeVoyageCommand(["status"], cwd);
 			expect(status.status).toBe(0);
 			assertNoTerminalControls(status.stdout);
 			expect(status.stdout).toContain("- objective: Ship the status text");
@@ -173,14 +173,14 @@ describe("state terminal text", () => {
 	it("state read keeps a plain phase, receipt, and artifact path", async () => {
 		await withSession(async cwd => {
 			await plantState(cwd, {
-				skill: "ultragoal",
+				skill: "voyage",
 				active: true,
 				current_phase: "pending",
 				updated_at: "2026-01-01T00:00:00.000Z",
 				receipt: { status: "fresh", mutation_id: "m1", fresh_until: "2099-01-01T00:00:00.000Z" },
 				artifact_path: "notes/plan.md",
 			});
-			const read = await runNativeStateCommand(["read", "--mode", "ultragoal"], cwd);
+			const read = await runNativeStateCommand(["read", "--mode", "voyage"], cwd);
 			expect(read.status).toBe(0);
 			expect(read.stdout).toContain("Current phase: pending");
 			expect(read.stdout).toContain("Valid next transitions: active, handoff");
@@ -192,8 +192,8 @@ describe("state terminal text", () => {
 
 	it("state read keeps a line break in the phase prose", async () => {
 		await withSession(async cwd => {
-			await plantState(cwd, { skill: "ultragoal", active: true, current_phase: "pending\nactive" });
-			const read = await runNativeStateCommand(["read", "--mode", "ultragoal"], cwd);
+			await plantState(cwd, { skill: "voyage", active: true, current_phase: "pending\nactive" });
+			const read = await runNativeStateCommand(["read", "--mode", "voyage"], cwd);
 			expect(read.status).toBe(0);
 			expect(read.stdout).toContain("Current phase: pending\nactive");
 		});
@@ -201,32 +201,32 @@ describe("state terminal text", () => {
 
 	it("state status keeps a plain phase and its next labels", async () => {
 		await withSession(async cwd => {
-			await plantState(cwd, { skill: "ultragoal", active: true, current_phase: "pending" });
-			const status = await runNativeStateCommand(["status", "--mode", "ultragoal"], cwd);
+			await plantState(cwd, { skill: "voyage", active: true, current_phase: "pending" });
+			const status = await runNativeStateCommand(["status", "--mode", "voyage"], cwd);
 			expect(status.status).toBe(0);
-			expect(status.stdout).toBe("ultragoal: phase=pending stale next=active,handoff\n");
+			expect(status.stdout).toBe("voyage: phase=pending stale next=active,handoff\n");
 		});
 	});
 
 	it("state status json keeps the stored phase", async () => {
 		await withSession(async cwd => {
 			const phase = `pending${OSC52}`;
-			await plantState(cwd, { skill: "ultragoal", active: true, current_phase: phase });
-			const status = await runNativeStateCommand(["status", "--mode", "ultragoal", "--json"], cwd);
+			await plantState(cwd, { skill: "voyage", active: true, current_phase: phase });
+			const status = await runNativeStateCommand(["status", "--mode", "voyage", "--json"], cwd);
 			expect(status.status).toBe(0);
 			const parsed = JSON.parse(status.stdout ?? "{}") as { phase?: string };
 			expect(parsed.phase).toBe(phase);
 		});
 	});
 
-	it("ultragoal status keeps a plain objective and goal id", async () => {
+	it("voyage status keeps a plain objective and goal id", async () => {
 		await withSession(async cwd => {
 			await plantGoals(cwd, {
 				version: 1,
 				skcObjective: "Ship the status text",
 				goals: [{ id: "G001", title: "Title", objective: "Do the work", status: "pending" }],
 			});
-			const status = await runNativeUltragoalCommand(["status"], cwd);
+			const status = await runNativeVoyageCommand(["status"], cwd);
 			expect(status.status).toBe(0);
 			expect(status.stdout).toContain("- status: pending");
 			expect(status.stdout).toContain("- objective: Ship the status text");
@@ -235,20 +235,20 @@ describe("state terminal text", () => {
 		});
 	});
 
-	it("ultragoal status keeps a line break in the objective", async () => {
+	it("voyage status keeps a line break in the objective", async () => {
 		await withSession(async cwd => {
 			await plantGoals(cwd, {
 				version: 1,
 				skcObjective: "Ship the status text\nand the follow-up",
 				goals: [{ id: "G001", title: "Title", objective: "Do the work", status: "pending" }],
 			});
-			const status = await runNativeUltragoalCommand(["status"], cwd);
+			const status = await runNativeVoyageCommand(["status"], cwd);
 			expect(status.status).toBe(0);
 			expect(status.stdout).toContain("- objective: Ship the status text\nand the follow-up");
 		});
 	});
 
-	it("ultragoal status json keeps the stored objective", async () => {
+	it("voyage status json keeps the stored objective", async () => {
 		await withSession(async cwd => {
 			const objective = `Ship the status text${OSC52}`;
 			await plantGoals(cwd, {
@@ -256,7 +256,7 @@ describe("state terminal text", () => {
 				skcObjective: objective,
 				goals: [{ id: "G001", title: "Title", objective: "Do the work", status: "pending" }],
 			});
-			const status = await runNativeUltragoalCommand(["status", "--json"], cwd);
+			const status = await runNativeVoyageCommand(["status", "--json"], cwd);
 			expect(status.status).toBe(0);
 			const parsed = JSON.parse(status.stdout ?? "{}") as { skcObjective?: string };
 			expect(parsed.skcObjective).toBe(objective);
@@ -265,49 +265,49 @@ describe("state terminal text", () => {
 
 	it("state contract keeps the skill heading", async () => {
 		await withSession(async cwd => {
-			const result = await runNativeStateCommand(["contract", "--mode", "ultragoal"], cwd);
+			const result = await runNativeStateCommand(["contract", "--mode", "voyage"], cwd);
 			expect(result.status).toBe(0);
-			expect(result.stdout).toContain("# ultragoal state contract");
+			expect(result.stdout).toContain("# voyage state contract");
 		});
 	});
 
 	it("contract text strips a control from a string field", () => {
-		const text = renderContractMarkdown("ultragoal", { note: `ok${OSC52}` });
+		const text = renderContractMarkdown("voyage", { note: `ok${OSC52}` });
 		assertNoTerminalControls(text);
 		expect(text).toContain("- note: ok");
 	});
 
 	it("contract text keeps a plain string field", () => {
-		const text = renderContractMarkdown("ultragoal", { note: "operator note" });
+		const text = renderContractMarkdown("voyage", { note: "operator note" });
 		expect(text).toContain("- note: operator note");
 	});
 
 	it("history text strips a control from an audit verb", () => {
 		const text = renderHistoryMarkdown({
-			entries: [{ ts: "2026-01-01T00:00:00.000Z", skill: "ultragoal", verb: `write${OSC0}` }],
+			entries: [{ ts: "2026-01-01T00:00:00.000Z", skill: "voyage", verb: `write${OSC0}` }],
 			limit: 10,
 			truncated: false,
 		});
 		assertNoTerminalControls(text);
-		expect(text).toContain("- 2026-01-01T00:00:00.000Z ultragoal write");
+		expect(text).toContain("- 2026-01-01T00:00:00.000Z voyage write");
 	});
 
 	it("history text keeps a plain audit row", () => {
 		const text = renderHistoryMarkdown({
-			entries: [{ ts: "2026-01-01T00:00:00.000Z", skill: "ultragoal", verb: "write" }],
+			entries: [{ ts: "2026-01-01T00:00:00.000Z", skill: "voyage", verb: "write" }],
 			limit: 10,
 			since: "2026-01-01T00:00:00.000Z",
 			truncated: false,
 		});
 		expect(text).toContain("- since: 2026-01-01T00:00:00.000Z");
-		expect(text).toContain("- 2026-01-01T00:00:00.000Z ultragoal write");
+		expect(text).toContain("- 2026-01-01T00:00:00.000Z voyage write");
 	});
 
 	it("property: status row stays one line and drops generated controls", () => {
 		fc.assert(
 			fc.property(noisy, noisy, (phase, nextLabel) => {
 				const summary = {
-					skill: "ultragoal" as const,
+					skill: "voyage" as const,
 					phase,
 					active: true,
 					fresh: false,
@@ -320,7 +320,7 @@ describe("state terminal text", () => {
 				const phaseShown = sanitizeDisplayLine(phase);
 				const nextShown = sanitizeDisplayLine(nextLabel);
 				expect(summary).toEqual(before);
-				expect(rendered).toBe(`ultragoal: phase=${phaseShown} stale next=${nextShown}\n`);
+				expect(rendered).toBe(`voyage: phase=${phaseShown} stale next=${nextShown}\n`);
 				expect(rendered.slice(0, -1)).not.toMatch(/[\r\n]/);
 				expect(CONTROL.test(rendered)).toBe(false);
 				const again = renderStateStatusLine({ ...summary, phase: phaseShown, next: [nextShown] });
@@ -341,8 +341,8 @@ describe("state terminal text", () => {
 				const manifest = manifestFor(transitions);
 				const state = { current_phase: rawPhase, active: true };
 				const before = structuredClone(state);
-				const summary = buildStateStatusSummary("ultragoal", state, manifest, "store");
-				const rendered = renderStateMarkdown("ultragoal", state, manifest);
+				const summary = buildStateStatusSummary("voyage", state, manifest, "store");
+				const rendered = renderStateMarkdown("voyage", state, manifest);
 				const expected = transitions
 					.filter(item => item.from === rawPhase)
 					.map(item => sanitizeDisplayLine(item.to));
@@ -363,9 +363,9 @@ describe("state terminal text", () => {
 			fc.property(noisy, plain, plain, (extra, left, right) => {
 				const phase = `${left}\n${right}${extra}`;
 				const manifest = manifestFor([]);
-				const once = renderStateMarkdown("ultragoal", { current_phase: phase }, manifest);
+				const once = renderStateMarkdown("voyage", { current_phase: phase }, manifest);
 				const shown = sanitizeText(phase.trim());
-				const twice = renderStateMarkdown("ultragoal", { current_phase: shown }, manifest);
+				const twice = renderStateMarkdown("voyage", { current_phase: shown }, manifest);
 				expect(CONTROL.test(once)).toBe(false);
 				expect(once).toContain(`Current phase: ${shown}`);
 				expect(once).toContain(`${left}\n${right}`);
@@ -375,7 +375,7 @@ describe("state terminal text", () => {
 		);
 	});
 
-	it("property: ultragoal prose keeps line breaks and drops controls", () => {
+	it("property: voyage prose keeps line breaks and drops controls", () => {
 		fc.assert(
 			fc.property(noisy, plain, (extra, word) => {
 				const objective = `${word}\nfollow-up`;
@@ -389,7 +389,7 @@ describe("state terminal text", () => {
 					goals: [{}],
 				};
 				const before = structuredClone(summary);
-				const rendered = renderUltragoalStatusMarkdown(summary);
+				const rendered = renderVoyageStatusMarkdown(summary);
 				expect(summary).toEqual(before);
 				expect(CONTROL.test(rendered)).toBe(false);
 				expect(rendered).toContain(`- objective: ${sanitizeText(`${objective}${extra}`)}`);
@@ -405,11 +405,11 @@ describe("state terminal text", () => {
 	it("property: contract and history text drop generated controls", () => {
 		fc.assert(
 			fc.property(noisy, plain, (extra, note) => {
-				const contract = renderContractMarkdown("ultragoal", { [`note${extra}`]: `${note}${extra}` });
+				const contract = renderContractMarkdown("voyage", { [`note${extra}`]: `${note}${extra}` });
 				expect(CONTROL.test(contract)).toBe(false);
 				expect(contract).toContain(`- ${sanitizeDisplayLine(`note${extra}`)}: ${sanitizeText(`${note}${extra}`)}`);
 				const history = renderHistoryMarkdown({
-					entries: [{ ts: `t${extra}`, skill: "ultragoal", verb: `write${extra}` }],
+					entries: [{ ts: `t${extra}`, skill: "voyage", verb: `write${extra}` }],
 					limit: 4,
 					since: `s${extra}`,
 					truncated: false,

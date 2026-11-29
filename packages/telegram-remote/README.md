@@ -248,7 +248,7 @@ export SKC_TELEGRAM_REMOTE_BOT_TOKEN="123456:telegram-bot-token"
 export SKC_TELEGRAM_REMOTE_ALLOWED_USER_IDS="11111111"   # comma-separated
 export SKC_TELEGRAM_REMOTE_PRESETS='[
   {"id":"proj","workdir":"/home/bot/src/project","sessionCommand":"skc --worktree",
-   "taskTemplate":"Use /skill:ralplan to plan: {{task}}","taskMaxLen":2000}
+   "taskTemplate":"Use /skill:blueprint to plan: {{task}}","taskMaxLen":2000}
 ]'
 export SKC_TELEGRAM_REMOTE_ENABLE_STOP="true"            # optional; enables /stop
 

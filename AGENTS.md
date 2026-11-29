@@ -8,10 +8,10 @@ SKC intentionally exposes exactly four default workflow skills. Do not add, docu
 
 | Workflow skill | Purpose | Bundled source file |
 | --- | --- | --- |
-| `sonar` | Socratic requirements interview; writes approved specs under `.skc/specs/`. | `packages/coding-agent/src/defaults/skc/skills/deep-interview/SKILL.md` |
-| `blueprint` | Consensus planning and approval gate; writes plans under `.skc/plans/`. | `packages/coding-agent/src/defaults/skc/skills/ralplan/SKILL.md` |
-| `voyage` | Durable multi-goal execution ledger under `.skc/ultragoal/`. | `packages/coding-agent/src/defaults/skc/skills/ultragoal/SKILL.md` |
-| `octo` | Tmux-backed parallel execution using `.skc/state/team/`. | `packages/coding-agent/src/defaults/skc/skills/team/SKILL.md` |
+| `sonar` | Socratic requirements interview; writes approved specs under `.skc/specs/`. | `packages/coding-agent/src/defaults/skc/skills/sonar/SKILL.md` |
+| `blueprint` | Consensus planning and approval gate; writes plans under `.skc/plans/`. | `packages/coding-agent/src/defaults/skc/skills/blueprint/SKILL.md` |
+| `voyage` | Durable multi-goal execution ledger under `.skc/_session-*/voyage/`. | `packages/coding-agent/src/defaults/skc/skills/voyage/SKILL.md` |
+| `octo` | Tmux-backed parallel execution using `.skc/_session-*/state/octo/`. | `packages/coding-agent/src/defaults/skc/skills/octo/SKILL.md` |
 
 | Role agent | Purpose | Bundled source file |
 | --- | --- | --- |
@@ -23,11 +23,11 @@ SKC intentionally exposes exactly four default workflow skills. Do not add, docu
 Rules:
 - Bundled default workflow skills load from `packages/coding-agent/src/defaults/skc/skills`.
 - Bundled role agents load from `packages/coding-agent/src/prompts/agents`.
-- `architect`, `planner`, and `critic` remain read-only for product files, but may use their restricted `bash` tool only for sanctioned workflow CLI persistence (`skc ralplan --write ...`), SKC workflow state read/write/contract commands (`skc state ...`), and read-only git inspection (`git status`, `git log`, `git show`, `git diff`, `git blame`, `git rev-parse`, `git ls-files`); the bash tool blocks arbitrary env overrides, direct handoffs, state clears, artifact file-path ingestion, mutating git commands (`git commit`, `git push`, `git reset`, `git checkout`, `git branch -D`, `git config`, ...), and all other command shapes for those role agents, allowing only `SKC_RALPLAN_ARTIFACT` for `skc ralplan --write ... --artifact-env SKC_RALPLAN_ARTIFACT`.
+- `architect`, `planner`, and `critic` remain read-only for product files, but may use their restricted `bash` tool only for sanctioned workflow CLI persistence (`skc blueprint --write ...`), SKC workflow state read/write/contract commands (`skc state ...`), and read-only git inspection (`git status`, `git log`, `git show`, `git diff`, `git blame`, `git rev-parse`, `git ls-files`); the bash tool blocks arbitrary env overrides, direct handoffs, state clears, artifact file-path ingestion, mutating git commands (`git commit`, `git push`, `git reset`, `git checkout`, `git branch -D`, `git config`, ...), and all other command shapes for those role agents, allowing only `SKC_BLUEPRINT_ARTIFACT` for `skc blueprint --write ... --artifact-env SKC_BLUEPRINT_ARTIFACT`.
 - Do not commit repo-visible `.skc` default definitions; runtime user/project `.skc` discovery remains supported for local overrides and installed configs.
 - Runtime state, plans, specs, and workflow ledgers belong under `.skc/`.
 - Preserve upstream attribution in source comments/docs where appropriate, but public commands, paths, and examples must use `skc` and `.skc`.
-- `deep-interview`, `ralplan`, `ultragoal`, and `team` are retained internal workflow IDs and direct invocation aliases, not additional public workflows.
+- Workflow IDs are the public names `sonar`, `blueprint`, `voyage`, and `octo` everywhere (commands, state paths, settings keys, env vars, wire values). There are no aliases for retired names.
 - Keep source-bundled workflow skills and role agents in sync with tests/gates; do not rely on committed `.skc` copies.
 
 ## Workflow routing
@@ -35,12 +35,12 @@ Rules:
 Use the smallest workflow that satisfies the request:
 
 1. Direct implementation for clear, low-risk edits.
-2. `deep-interview` when intent, scope, or acceptance criteria are ambiguous.
-3. `ralplan` when requirements are clear enough to plan but architecture, sequencing, or verification needs consensus.
-4. `ultragoal` when work should be split into durable goals with an auditable ledger.
-5. `team` when approved work benefits from parallel workers.
+2. `sonar` when intent, scope, or acceptance criteria are ambiguous.
+3. `blueprint` when requirements are clear enough to plan but architecture, sequencing, or verification needs consensus.
+4. `voyage` when work should be split into durable goals with an auditable ledger.
+5. `octo` when approved work benefits from parallel workers.
 
-Do not execute implementation from `deep-interview` or `ralplan` unless the user explicitly approves execution. Planning artifacts must remain `pending approval` until that approval exists.
+Do not execute implementation from `sonar` or `blueprint` unless the user explicitly approves execution. Planning artifacts must remain `pending approval` until that approval exists.
 
 Subagent await timeouts are observation windows, not failure signals. Do not cancel a subagent merely because `subagent await` timed out; inspect/list, continue independent work, and cancel only when the subagent has actually failed, gone off-track, or become unrecoverably wrong.
 
@@ -123,7 +123,7 @@ Apply sanitization to success, error, diff, and streaming render paths.
 
 ## UI design and visual QA
 
-For frontend UI, web, dashboard, mobile-web, animation, visual-polish, and faux product UI work, invoke `stageshow` first, then the matching bundled UI skill, before writing or reviewing that surface. The skills are compiled into SKC (`packages/coding-agent/src/defaults/skc/ui-skills`); users do not install them. They are not a fifth public workflow — the four workflows remain `deep-interview`, `ralplan`, `ultragoal`, and `team`.
+For frontend UI, web, dashboard, mobile-web, animation, visual-polish, and faux product UI work, invoke `stageshow` first, then the matching bundled UI skill, before writing or reviewing that surface. The skills are compiled into SKC (`packages/coding-agent/src/defaults/skc/ui-skills`); users do not install them. They are not a fifth public workflow — the four workflows remain `sonar`, `blueprint`, `voyage`, and `octo`.
 
 | Skill | Use when |
 | --- | --- |

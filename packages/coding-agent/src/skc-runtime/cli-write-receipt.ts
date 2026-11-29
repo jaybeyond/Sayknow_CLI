@@ -3,8 +3,8 @@
  *
  * `CliWriteReceipt` is the compact **stdout presentation** returned by a SKC
  * mutation command. It carries only routing/audit fields a caller needs; it
- * NEVER echoes the persisted body (full `state` envelope, ultragoal `plan`,
- * team task body, ralplan `task`, etc.) — echoing those back is a redundant
+ * NEVER echoes the persisted body (full `state` envelope, voyage `plan`,
+ * Octo task body, blueprint `task`, etc.) — echoing those back is a redundant
  * token leak because the caller already has the content it just wrote.
  *
  * This is intentionally a *separate* concept from the persisted

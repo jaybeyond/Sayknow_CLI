@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { RETIRED_WORKFLOW_IDS } from "./fixtures/retired-workflow-ids";
 
 const repoRoot = path.resolve(import.meta.dir, "..", "..", "..");
 const cliEntry = path.join(repoRoot, "packages", "coding-agent", "src", "cli.ts");
@@ -210,7 +211,7 @@ describe("CLI help load order", () => {
 		expect(stdout).toContain("skc harness");
 		expect(stdout).toContain("skc config");
 		for (const name of ["sonar", "blueprint", "octo", "voyage"]) expect(stdout).toContain(`skc ${name}`);
-		for (const name of ["deep-interview", "ralplan", "team", "ultragoal"]) {
+		for (const name of Object.values(RETIRED_WORKFLOW_IDS)) {
 			expect(stdout).not.toMatch(new RegExp(`^  skc ${name}\\s+-`, "m"));
 		}
 		expect(stdout).toContain("skc mcp");

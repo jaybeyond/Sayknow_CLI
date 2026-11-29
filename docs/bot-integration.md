@@ -115,9 +115,9 @@ High-level delegation tools:
 
 - `skc_delegate_plan`
 - `skc_delegate_execute`
-- `skc_delegate_team`
+- `skc_delegate_octo`
 
-The `skc_delegate_*` tools package common SKC workflows for hosts that want to delegate an entire planning, execution, or team turn without manually composing `start_session` and `send_prompt`. They use the same coordinator mutation gates and workdir allowlists as the lower-level session tools.
+The `skc_delegate_*` tools package common SKC workflows for hosts that want to delegate an entire planning, execution, or Octo turn without manually composing `start_session` and `send_prompt`. They use the same coordinator mutation gates and workdir allowlists as the lower-level session tools.
 
 ### Start a managed SKC session
 
@@ -156,7 +156,7 @@ Send one bounded task prompt and persist the returned `turn_id`:
 ```json
 {
   "session_id": "skc-demo",
-  "prompt": "Use /skill:ralplan to build a plan for ...",
+  "prompt": "Use /skill:blueprint to build a plan for ...",
   "idempotency_key": "send-skc-demo-1",
   "allow_mutation": true
 }
@@ -273,7 +273,7 @@ This Coordinator MCP pull loop is separate from #2549/#2551 and unattended plain
 Use `skc_coordinator_list_artifacts` to inspect safe roots and `skc_coordinator_read_artifact` to read a bounded artifact:
 
 ```json
-{ "path": "/path/to/repo/.skc/ultragoal/ledger.jsonl" }
+{ "path": "/path/to/repo/.skc/voyage/ledger.jsonl" }
 ```
 
 Artifact paths are canonicalized, symlink escapes are rejected, and output is byte-capped. Use `skc_coordinator_read_coordination_status` for status reports written through `skc_coordinator_report_status`.
@@ -349,7 +349,7 @@ Example controller loop:
 ```text
 1. Start `skc mcp-serve coordinator` with repo/worktree roots allowlisted.
 2. Call `skc_coordinator_start_session` for a SKC-managed worktree session.
-3. Send `/skill:deep-interview`, `/skill:ralplan`, or an approved `skc ultragoal ...` task as one turn.
+3. Send `/skill:sonar`, `/skill:blueprint`, or an approved `skc voyage ...` task as one turn.
 4. Await the turn; answer `skc_coordinator_list_questions` entries using bot policy.
 5. Report terminal status with evidence paths.
 6. Read artifacts/reports for the user-facing bot response.

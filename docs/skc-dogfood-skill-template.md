@@ -51,7 +51,7 @@ Use SKC first for coding, review, planning, and follow-up sessions. Treat OMX as
 ## During work
 
 - Keep session names and branch names issue-scoped.
-- Prefer SKC workflow skills only when they fit: `deep-interview` for unclear requirements, `ralplan` for planning, `ultragoal` for durable ledgers, and `team` for coordinated tmux execution.
+- Prefer SKC workflow skills only when they fit: `sonar` for unclear requirements, `blueprint` for planning, `voyage` for durable ledgers, and `octo` for coordinated tmux execution.
 - Keep evidence in the session: issue reads, focused tests/checks, screenshots only when visual behavior matters, and PR URLs.
 - When SKC is weaker than OMX, finish the urgent work with the smallest safe fallback and file a sayknow-cli follow-up issue with the missing capability, exact command/session context, expected behavior, and evidence.
 

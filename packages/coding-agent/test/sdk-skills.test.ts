@@ -9,7 +9,7 @@ import { BUNDLED_SKC_UI_SKILL_NAMES } from "@sayknow-cli/coding-agent/defaults/s
 import type { Skill } from "@sayknow-cli/coding-agent/sdk";
 import { createAgentSession } from "@sayknow-cli/coding-agent/sdk";
 import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
-import { SKC_WORKFLOW_PUBLIC_NAMES } from "@sayknow-cli/coding-agent/skill-state/canonical-skills";
+import { CANONICAL_SKC_WORKFLOW_SKILLS } from "@sayknow-cli/coding-agent/skill-state/canonical-skills";
 import { cleanupTempHome } from "./helpers/temp-home-cleanup";
 
 function createIsolatedSkillsSettings(): Settings {
@@ -91,7 +91,7 @@ Loaded via symbolic link.
 		expect(session.skills.every(skill => skill.filePath.startsWith("embedded:skc/"))).toBe(true);
 	}, 15_000);
 
-	it("disables both workflow spellings when skills are explicitly disabled", async () => {
+	it("disables every workflow skill when skills are explicitly disabled", async () => {
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir: tempDir,
@@ -100,7 +100,7 @@ Loaded via symbolic link.
 		});
 		try {
 			expect(session.getAllToolNames()).not.toContain("skill");
-			for (const name of Object.entries(SKC_WORKFLOW_PUBLIC_NAMES).flat()) {
+			for (const name of CANONICAL_SKC_WORKFLOW_SKILLS) {
 				expect(session.resolvePromptSkillInvocation(`/skill:${name}`)).toBeUndefined();
 			}
 		} finally {
@@ -108,27 +108,26 @@ Loaded via symbolic link.
 		}
 	});
 
-	it.each(["deep-interview", "sonar"])("filters both reserved aliases when %s is ignored", async name => {
+	it("filters the workflow skill named in skills.ignoredSkills", async () => {
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir: tempDir,
 			sessionManager: SessionManager.inMemory(),
-			settings: Settings.isolated({ "skills.ignoredSkills": [name] }),
+			settings: Settings.isolated({ "skills.ignoredSkills": ["sonar"] }),
 		});
 		try {
 			const tool = session.getToolByName("skill");
 			if (!tool) throw new Error("Expected skill tool for other workflows");
-			for (const spelling of ["deep-interview", "sonar"]) {
-				expect(session.resolvePromptSkillInvocation(`/skill:${spelling}`)).toBeUndefined();
-				await expect(tool.execute("test-filter", { name: spelling })).rejects.toThrow("unknown skill");
-			}
+			expect(session.resolvePromptSkillInvocation("/skill:sonar")).toBeUndefined();
+			await expect(tool.execute("test-filter", { name: "sonar" })).rejects.toThrow("unknown skill");
+			expect(session.resolvePromptSkillInvocation("/skill:blueprint")?.skill.name).toBe("blueprint");
 		} finally {
 			await session.dispose();
 		}
 	});
 
-	it.each(["deep-interview", "sonar"])("shares the disabled workflow ID for %s", async name => {
-		const settings = Settings.isolated({ "skills.enabled": true, disabledExtensions: [`skill:${name}`] });
+	it("disables the workflow skill named in disabledExtensions", async () => {
+		const settings = Settings.isolated({ "skills.enabled": true, disabledExtensions: ["skill:sonar"] });
 		const { session } = await createAgentSession({
 			cwd: tempDir,
 			agentDir: tempDir,
@@ -138,32 +137,22 @@ Loaded via symbolic link.
 		try {
 			const tool = session.getToolByName("skill");
 			if (!tool) throw new Error("Expected skill tool for enabled workflows");
-			for (const spelling of ["deep-interview", "sonar"]) {
-				expect(session.resolvePromptSkillInvocation(`/skill:${spelling}`)).toBeUndefined();
-				await expect(tool.execute("test", { name: spelling })).rejects.toThrow("unknown skill");
-			}
+			expect(session.resolvePromptSkillInvocation("/skill:sonar")).toBeUndefined();
+			await expect(tool.execute("test", { name: "sonar" })).rejects.toThrow("unknown skill");
+			expect(session.resolvePromptSkillInvocation("/skill:voyage")?.skill.name).toBe("voyage");
 		} finally {
 			await session.dispose();
 		}
 	});
 
-	it.each(
-		Object.entries(SKC_WORKFLOW_PUBLIC_NAMES).flatMap(
-			([id, name]) =>
-				[
-					[id, id, name],
-					[name, id, name],
-				] as const,
-		),
-	)("dispatches %s to the same project override", async (spelling, id, publicName) => {
+	it.each(CANONICAL_SKC_WORKFLOW_SKILLS)("dispatches %s to the project override", async id => {
 		const makeProjectSkill = async (name: string, body: string) => {
 			const file = path.join(path.dirname(skillsDir), name, "SKILL.md");
-			await Bun.write(file, `---\nname: ${name}\ndescription: SDK alias fixture\n---\n\n${body}\n`);
+			await Bun.write(file, `---\nname: ${name}\ndescription: SDK override fixture\n---\n\n${body}\n`);
 			return file;
 		};
-		const override = await makeProjectSkill(id, "Override body for both names.");
-		await makeProjectSkill(publicName, "Reserved collision body.");
-		const prefix = await makeProjectSkill(`${publicName}-extra`, "Prefix skill body.");
+		const override = await makeProjectSkill(id, "Override body.");
+		const prefix = await makeProjectSkill(`${id}-extra`, "Prefix skill body.");
 		const manager = SessionManager.inMemory(tempDir);
 		const { session } = await createAgentSession({
 			cwd: tempDir,
@@ -172,14 +161,13 @@ Loaded via symbolic link.
 			settings: createIsolatedSkillsSettings(),
 		});
 		try {
-			expect(session.resolvePromptSkillInvocation(`/skill:${spelling}`)?.skill.filePath).toBe(override);
-			expect(session.resolvePromptSkillInvocation(`/skill:${publicName}-extra`)?.skill.filePath).toBe(prefix);
+			expect(session.resolvePromptSkillInvocation(`/skill:${id}`)?.skill.filePath).toBe(override);
+			expect(session.resolvePromptSkillInvocation(`/skill:${id}-extra`)?.skill.filePath).toBe(prefix);
 			const tool = session.getToolByName("skill");
 			if (!tool) throw new Error("Expected skill tool");
-			const result = await tool.execute("test-override", { name: spelling });
+			const result = await tool.execute("test-override", { name: id });
 			expect(result.details).toMatchObject({ name: id, path: override });
-			expect(JSON.stringify(manager.getEntries())).toContain("Override body for both names.");
-			expect(JSON.stringify(manager.getEntries())).not.toContain("Reserved collision body.");
+			expect(JSON.stringify(manager.getEntries())).toContain("Override body.");
 		} finally {
 			await session.dispose();
 		}

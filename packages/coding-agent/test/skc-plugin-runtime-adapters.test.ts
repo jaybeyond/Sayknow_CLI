@@ -101,12 +101,12 @@ describe("always-on plugin tool runtime activation", () => {
 			readFileSpy.mock.calls.filter(args => typeof args[0] === "string" && args[0].startsWith(installedRoot)).length;
 
 		try {
-			const first = await renderSkillAdvertisement({ cwd, skillName: "ralplan", phase: "planner" });
+			const first = await renderSkillAdvertisement({ cwd, skillName: "blueprint", phase: "planner" });
 			expect(first).toContain('activation_arg="design"');
 			const afterFirst = pluginReadCount();
 			expect(afterFirst).toBeGreaterThan(0);
 
-			const second = await renderSkillAdvertisement({ cwd, skillName: "ralplan", phase: "planner" });
+			const second = await renderSkillAdvertisement({ cwd, skillName: "blueprint", phase: "planner" });
 			expect(second).toContain('activation_arg="design"');
 			expect(pluginReadCount()).toBe(afterFirst);
 		} finally {
@@ -124,7 +124,7 @@ describe("always-on plugin tool runtime activation", () => {
 			readFileSpy.mock.calls.filter(args => typeof args[0] === "string" && args[0].startsWith(installedRoot)).length;
 
 		try {
-			await renderSkillAdvertisement({ cwd, skillName: "ralplan", phase: "planner" });
+			await renderSkillAdvertisement({ cwd, skillName: "blueprint", phase: "planner" });
 			const afterPriming = pluginReadCount();
 			await fs.appendFile(installed, "\n// tampered after cache priming\n");
 
@@ -160,7 +160,7 @@ describe("always-on plugin tool runtime activation", () => {
 	test("registry enablement changes invalidate the validated-registry cache", async () => {
 		const cwd = await mkCwd();
 		await installSkcPluginBundle(sixSurface, { scope: "project", cwd });
-		const before = await renderSkillAdvertisement({ cwd, skillName: "ralplan", phase: "planner" });
+		const before = await renderSkillAdvertisement({ cwd, skillName: "blueprint", phase: "planner" });
 		expect(before).toContain('activation_arg="design"');
 
 		const registryPath = path.join(cwd, ".skc", "skc-plugins", "registry.json");
@@ -168,7 +168,7 @@ describe("always-on plugin tool runtime activation", () => {
 		registry.plugins[0].enabled = false;
 		await fs.writeFile(registryPath, `${JSON.stringify(registry, null, 2)}\n`);
 
-		const after = await renderSkillAdvertisement({ cwd, skillName: "ralplan", phase: "planner" });
+		const after = await renderSkillAdvertisement({ cwd, skillName: "blueprint", phase: "planner" });
 		expect(after).toBe("");
 	});
 });

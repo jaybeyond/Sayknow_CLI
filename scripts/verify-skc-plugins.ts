@@ -67,7 +67,7 @@ const delegateToolSet = new Set<string>(delegateTools);
 gate(
 	"delegate tools in contract",
 	delegateTools.length === 3 &&
-		["skc_delegate_plan", "skc_delegate_execute", "skc_delegate_team"].every(tool =>
+		["skc_delegate_plan", "skc_delegate_execute", "skc_delegate_octo"].every(tool =>
 			delegateToolSet.has(tool),
 		),
 	`found: ${delegateTools.join(", ") || "none"}`,

@@ -23,7 +23,7 @@ beforeAll(async () => {
 	setThemeInstance(themeInstance);
 });
 
-const TITLE = "Deep Interview question body\n\nLong explanation line one\nLong explanation line two";
+const TITLE = "Sonar question body\n\nLong explanation line one\nLong explanation line two";
 const OPTIONS = ["1. Option A", "2. Option B", "3. Other (type your own)"];
 const OTHER = OPTIONS[2]!;
 
@@ -100,7 +100,7 @@ describe("HookSelectorComponent inline custom input", () => {
 		component.handleInput("\r");
 
 		const rendered = renderText(component);
-		expect(rendered).toContain("Deep Interview question body");
+		expect(rendered).toContain("Sonar question body");
 		expect(rendered).toContain("1. Option A");
 		expect(rendered).toContain("2. Option B");
 		expect(rendered).toContain("3. Other (type your own)");
@@ -261,10 +261,10 @@ describe("HookSelectorComponent inline custom input", () => {
 		component.handleInput("\r");
 
 		const before = renderText(component);
-		expect(before).toContain("Deep Interview question body");
+		expect(before).toContain("Sonar question body");
 		component.handleInput("\x1b[6~"); // PgDn scrolls the title, not the editor
 		const after = renderText(component);
-		expect(after).not.toContain("Deep Interview question body");
+		expect(after).not.toContain("Sonar question body");
 		expect(after).toContain("esc back to options");
 	});
 

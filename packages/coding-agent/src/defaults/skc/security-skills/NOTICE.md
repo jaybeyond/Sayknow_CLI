@@ -2,8 +2,8 @@
 
 `security-review/SKILL.md` lets SKC sessions run a white-box security review of
 the user's own code without a separate install. It is **not** an SKC public
-workflow skill: the four public workflows remain `deep-interview`, `ralplan`,
-`ultragoal`, and `team`.
+workflow skill: the four public workflows remain `sonar`, `blueprint`,
+`voyage`, and `octo`.
 
 Regenerate with:
 

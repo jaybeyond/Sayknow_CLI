@@ -960,16 +960,15 @@ export function validateToolCall(tools: Tool[], toolCall: ToolCall): ToolCall["a
 
 const RAW_ARGUMENT_REJECTION_MESSAGES: Record<RawArgumentRejectionCode, string> = {
 	"ask-question-body-required": "ask question bodies must contain non-whitespace text; remove empty extra questions",
-	"ask-deep-interview-metadata-required":
-		"active deep-interview questions require structured deepInterview metadata; question prose and workflowGate do not record an answer",
-	"ask-deep-interview-single-question-required":
-		"active deep-interview asks require exactly one question; include metadata on that question, never as an extra question",
+	"ask-sonar-metadata-required":
+		"active sonar questions require structured sonar metadata; question prose and workflowGate do not record an answer",
+	"ask-sonar-single-question-required":
+		"active sonar asks require exactly one question; include metadata on that question, never as an extra question",
 	"ask-intent-review-requires-positive-round":
-		"deepInterview.intent_review is post-Round-0 only and requires a positive round",
+		"sonar.intent_review is post-Round-0 only and requires a positive round",
 	"ask-intent-contract-requires-non-empty-authority":
-		"deepInterview.intent_contract requires non-empty items and confirmation_options",
-	"ask-deep-interview-metadata-requires-deep-interview-gate":
-		"deepInterview metadata cannot be combined with a non-deep-interview workflowGate",
+		"sonar.intent_contract requires non-empty items and confirmation_options",
+	"ask-sonar-metadata-requires-sonar-gate": "sonar metadata cannot be combined with a non-sonar workflowGate",
 };
 
 /**

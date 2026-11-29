@@ -36,7 +36,7 @@ const boundedGateGroups: Record<string, readonly (readonly string[])[]> = {
 	],
 	runtime: [
 	// NOTE: state-writer-drift.test.ts imports recordSkillActivation (hooks) and
-	// persistSkcTeamModeStateSummary (team-runtime), which load the @sayknow-cli/natives
+	// persistSkcOctoModeStateSummary (octo-runtime), which load the @sayknow-cli/natives
 	// addon transitively, so it runs in the heavier "Affected path validation" job, not
 	// this native-free gate.
 	["bun", "test", "packages/coding-agent/test/skc-runtime/state-runtime.test.ts"],

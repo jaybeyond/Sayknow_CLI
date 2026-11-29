@@ -1,22 +1,22 @@
 /**
  * Pure parse + summarize for ledger-backed skill observability.
  *
- * Workflow progress for ultragoal/ralplan cannot be observed via subagent tool
+ * Workflow progress for voyage/blueprint cannot be observed via subagent tool
  * events (those skills persist through `bash`-backed `skc` CLI calls whose tool
  * `details` carry no structured payload). The durable source of truth is the
  * append-only ledgers:
- *   - ultragoal: `.skc/ultragoal/ledger.jsonl`
- *   - ralplan:   `.skc/plans/ralplan/<run-id>/index.jsonl`
+ *   - voyage: `.skc/voyage/ledger.jsonl`
+ *   - blueprint:   `.skc/plans/blueprint/<run-id>/index.jsonl`
  *
  * This module is I/O-free: callers read the files and pass lines or already-parsed
  * rows. It feeds the compact HUD chip builders in `skill-state/workflow-hud.ts`
  * via the runtime sync paths. Display-string helpers stay theme-free.
  */
 
-/* ------------------------------- ultragoal ------------------------------- */
+/* ------------------------------- voyage ------------------------------- */
 
-/** Minimal projection of an ultragoal ledger row used for the HUD chip. */
-export interface UltragoalLedgerEventLite {
+/** Minimal projection of a voyage ledger row used for the HUD chip. */
+export interface VoyageLedgerEventLite {
 	/** Normalized from the row's `event` field, or `type` for reconcile rows. */
 	event: string;
 	goalId?: string;
@@ -31,18 +31,18 @@ export interface UltragoalLedgerEventLite {
  * reconcile-failure row (`type: "reconcile_failed"`). Returns undefined when no
  * event/type discriminator is present.
  */
-export function coerceUltragoalLedgerEvent(row: Record<string, unknown>): UltragoalLedgerEventLite | undefined {
+export function coerceVoyageLedgerEvent(row: Record<string, unknown>): VoyageLedgerEventLite | undefined {
 	const event = typeof row.event === "string" ? row.event : typeof row.type === "string" ? row.type : undefined;
 	if (!event) return undefined;
-	const lite: UltragoalLedgerEventLite = { event };
+	const lite: VoyageLedgerEventLite = { event };
 	if (typeof row.goalId === "string") lite.goalId = row.goalId;
 	if (typeof row.status === "string") lite.status = row.status;
 	if (typeof row.timestamp === "string") lite.timestamp = row.timestamp;
 	return lite;
 }
 
-/** Parse a single ultragoal ledger JSONL line; undefined for blank/malformed lines. */
-export function parseUltragoalLedgerLine(line: string): UltragoalLedgerEventLite | undefined {
+/** Parse a single voyage ledger JSONL line; undefined for blank/malformed lines. */
+export function parseVoyageLedgerLine(line: string): VoyageLedgerEventLite | undefined {
 	const trimmed = line.trim();
 	if (!trimmed) return undefined;
 	let row: unknown;
@@ -52,13 +52,11 @@ export function parseUltragoalLedgerLine(line: string): UltragoalLedgerEventLite
 		return undefined;
 	}
 	if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
-	return coerceUltragoalLedgerEvent(row as Record<string, unknown>);
+	return coerceVoyageLedgerEvent(row as Record<string, unknown>);
 }
 
 /** The most recent event, or undefined when the ledger is empty. */
-export function latestUltragoalLedgerEvent(
-	events: readonly UltragoalLedgerEventLite[],
-): UltragoalLedgerEventLite | undefined {
+export function latestVoyageLedgerEvent(events: readonly VoyageLedgerEventLite[]): VoyageLedgerEventLite | undefined {
 	return events.length > 0 ? events[events.length - 1] : undefined;
 }
 
@@ -67,27 +65,27 @@ export function latestUltragoalLedgerEvent(
  * blank/malformed rows so a torn or hand-edited ledger never throws on the HUD
  * path. Strict receipt consumers should keep using the validating reader.
  */
-export function latestUltragoalLedgerEventFromText(text: string): UltragoalLedgerEventLite | undefined {
-	const events: UltragoalLedgerEventLite[] = [];
+export function latestVoyageLedgerEventFromText(text: string): VoyageLedgerEventLite | undefined {
+	const events: VoyageLedgerEventLite[] = [];
 	for (const line of text.split(/\r?\n/)) {
-		const event = parseUltragoalLedgerLine(line);
+		const event = parseVoyageLedgerLine(line);
 		if (event) events.push(event);
 	}
-	return latestUltragoalLedgerEvent(events);
+	return latestVoyageLedgerEvent(events);
 }
 
-/* -------------------------------- ralplan -------------------------------- */
+/* -------------------------------- blueprint -------------------------------- */
 
-/** Minimal projection of a ralplan `index.jsonl` row. */
-export interface RalplanIndexRow {
+/** Minimal projection of a blueprint `index.jsonl` row. */
+export interface BlueprintIndexRow {
 	stage: string;
 	stageN?: number;
 }
 
 /** Stages that open a new consensus iteration when they appear in append order. */
-const RALPLAN_ITERATION_OPENERS = new Set(["planner", "revision"]);
+const BLUEPRINT_ITERATION_OPENERS = new Set(["planner", "revision"]);
 
-const RALPLAN_STAGE_CODES: Record<string, string> = {
+const BLUEPRINT_STAGE_CODES: Record<string, string> = {
 	planner: "P",
 	revision: "R",
 	architect: "A",
@@ -99,8 +97,8 @@ const RALPLAN_STAGE_CODES: Record<string, string> = {
 
 const DEFAULT_STAGE_PRESENCE_CAP = 6;
 
-/** Parse a single ralplan index JSONL line; undefined for blank/malformed lines. */
-export function parseRalplanIndexLine(line: string): RalplanIndexRow | undefined {
+/** Parse a single blueprint index JSONL line; undefined for blank/malformed lines. */
+export function parseBlueprintIndexLine(line: string): BlueprintIndexRow | undefined {
 	const trimmed = line.trim();
 	if (!trimmed) return undefined;
 	let row: unknown;
@@ -112,12 +110,12 @@ export function parseRalplanIndexLine(line: string): RalplanIndexRow | undefined
 	if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
 	const record = row as Record<string, unknown>;
 	if (typeof record.stage !== "string") return undefined;
-	const out: RalplanIndexRow = { stage: record.stage };
+	const out: BlueprintIndexRow = { stage: record.stage };
 	if (typeof record.stage_n === "number") out.stageN = record.stage_n;
 	return out;
 }
 
-export interface RalplanIndexSummary {
+export interface BlueprintIndexSummary {
 	/** Number of consensus iterations (planner/revision boundaries), >= 0. */
 	iteration: number;
 	/** Stage names present in the current (latest) iteration, in append order. */
@@ -132,11 +130,11 @@ export interface RalplanIndexSummary {
  * a `planner` or `revision` row opens a new iteration and subsequent rows attach
  * to it. No verdict is derived here (index rows carry none).
  */
-export function summarizeRalplanIndex(rows: readonly RalplanIndexRow[]): RalplanIndexSummary {
+export function summarizeBlueprintIndex(rows: readonly BlueprintIndexRow[]): BlueprintIndexSummary {
 	let iteration = 0;
 	let currentStages: string[] = [];
 	for (const row of rows) {
-		if (RALPLAN_ITERATION_OPENERS.has(row.stage)) {
+		if (BLUEPRINT_ITERATION_OPENERS.has(row.stage)) {
 			iteration += 1;
 			currentStages = [row.stage];
 		} else {
@@ -148,16 +146,16 @@ export function summarizeRalplanIndex(rows: readonly RalplanIndexRow[]): Ralplan
 }
 
 /**
- * Compact, theme-free presence string for the ralplan `stages` chip, e.g.
+ * Compact, theme-free presence string for the blueprint `stages` chip, e.g.
  * `P·A·C`. Collapses past `cap` with a "… N more" suffix. Returns undefined when
  * there are no stages.
  */
-export function formatRalplanStagePresence(
+export function formatBlueprintStagePresence(
 	stages: readonly string[],
 	cap = DEFAULT_STAGE_PRESENCE_CAP,
 ): string | undefined {
 	if (stages.length === 0) return undefined;
-	const codes = stages.map(stage => RALPLAN_STAGE_CODES[stage] ?? stage.charAt(0).toUpperCase());
+	const codes = stages.map(stage => BLUEPRINT_STAGE_CODES[stage] ?? stage.charAt(0).toUpperCase());
 	if (codes.length <= cap) return codes.join("·");
 	const shown = codes.slice(0, cap).join("·");
 	const remaining = codes.length - cap;

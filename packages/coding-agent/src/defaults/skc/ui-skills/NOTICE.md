@@ -3,7 +3,7 @@
 These `SKILL.md` files are vendored from upstream skill repositories so SKC
 sessions can invoke frontend UI/UX craft skills without a separate user
 install. They are **not** SKC public workflow skills: the four public
-workflows remain `deep-interview`, `ralplan`, `ultragoal`, and `team`.
+workflows remain `sonar`, `blueprint`, `voyage`, and `octo`.
 
 Regenerate with:
 

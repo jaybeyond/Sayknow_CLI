@@ -7,7 +7,7 @@ import {
 	trustedManagedOwnerLaunchSessionFile,
 	trustedManagedOwnerTranscriptPath,
 } from "@sayknow-cli/coding-agent/skc-runtime/managed-owner-admission";
-import { sessionStateDir, sessionUltragoalDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import { sessionStateDir, sessionVoyageDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import { lifecyclePaths } from "@sayknow-cli/coding-agent/skc-runtime/tmux-owner-isolation";
 
 const recoveryReads = process.platform === "linux";
@@ -155,18 +155,18 @@ describe.skipIf(!recoveryReads)("managed owner transcript provenance through adm
 });
 
 async function journal(cwd: string): Promise<string> {
-	return await fsp.readFile(path.join(sessionStateDir(cwd, sessionId), "ultragoal-owner-loss-recovery.jsonl"), "utf8");
+	return await fsp.readFile(path.join(sessionStateDir(cwd, sessionId), "voyage-owner-loss-recovery.jsonl"), "utf8");
 }
 
 async function removeJournal(cwd: string): Promise<void> {
-	await fsp.rm(path.join(sessionStateDir(cwd, sessionId), "ultragoal-owner-loss-recovery.jsonl"), { force: true });
+	await fsp.rm(path.join(sessionStateDir(cwd, sessionId), "voyage-owner-loss-recovery.jsonl"), { force: true });
 }
 
 async function writeTerminal(cwd: string): Promise<void> {
-	const ultragoal = sessionUltragoalDir(cwd, sessionId);
-	await fsp.mkdir(ultragoal, { recursive: true });
-	await fsp.writeFile(path.join(ultragoal, "goals.json"), '{"goals":[]}');
-	await fsp.writeFile(path.join(ultragoal, "ledger.jsonl"), '{"event":"started"}\n');
+	const voyage = sessionVoyageDir(cwd, sessionId);
+	await fsp.mkdir(voyage, { recursive: true });
+	await fsp.writeFile(path.join(voyage, "goals.json"), '{"goals":[]}');
+	await fsp.writeFile(path.join(voyage, "ledger.jsonl"), '{"event":"started"}\n');
 	await fsp.writeFile(path.join(cwd, "predecessor.jsonl"), transcriptBody);
 }
 

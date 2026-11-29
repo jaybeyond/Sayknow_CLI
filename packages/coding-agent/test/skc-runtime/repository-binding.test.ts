@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { runNativeRalplanCommand } from "../../src/skc-runtime/ralplan-runtime";
+import { runNativeBlueprintCommand } from "../../src/skc-runtime/blueprint-runtime";
 import {
 	assertCwdMatchesRepositoryBinding,
 	assertExecutionRootMatchesRepositoryBinding,
@@ -168,8 +168,8 @@ describe("repository binding (#2901)", () => {
 		expect(receipt.repositoryBinding).toEqual(binding);
 	});
 
-	it("enforces ralplan repository binding on stage write after seed", async () => {
-		const parent = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), "skc-ralplan-bind-")));
+	it("enforces blueprint repository binding on stage write after seed", async () => {
+		const parent = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), "skc-blueprint-bind-")));
 		tempRoots.push(parent);
 		const left = path.join(parent, "left");
 		const right = path.join(parent, "right");
@@ -182,14 +182,14 @@ describe("repository binding (#2901)", () => {
 		const envSession = process.env.SKC_SESSION_ID;
 		process.env.SKC_SESSION_ID = sessionId;
 		try {
-			const seed = await runNativeRalplanCommand(["--json", "binding enforce dogfood"], left);
+			const seed = await runNativeBlueprintCommand(["--json", "binding enforce dogfood"], left);
 			expect(seed.status).toBe(0);
 			const seedPayload = JSON.parse(seed.stdout ?? "{}") as { repository_binding?: { worktreeRoot?: string } };
 			expect(seedPayload.repository_binding?.worktreeRoot).toBeTruthy();
 
 			const artifactPath = path.join(left, "planner-note.md");
 			await fsp.writeFile(artifactPath, "# planner\n");
-			const okWrite = await runNativeRalplanCommand(
+			const okWrite = await runNativeBlueprintCommand(
 				["--write", "--stage", "planner", "--stage_n", "1", "--artifact", artifactPath, "--json"],
 				left,
 			);
@@ -201,12 +201,12 @@ describe("repository binding (#2901)", () => {
 			// instead re-seed is not needed: enforce uses LEFT seed when cwd is RIGHT only if
 			// state lives under RIGHT. Product path: seed on LEFT, then invoke write with cwd=RIGHT
 			// cannot see LEFT state — so test sibling by reusing LEFT binding via explicit fail path:
-			const leftState = path.join(left, ".skc", `_session-${sessionId}`, "state", "ralplan-state.json");
+			const leftState = path.join(left, ".skc", `_session-${sessionId}`, "state", "blueprint-state.json");
 			const rightStateDir = path.join(right, ".skc", `_session-${sessionId}`, "state");
 			await fsp.mkdir(rightStateDir, { recursive: true });
-			await fsp.copyFile(leftState, path.join(rightStateDir, "ralplan-state.json"));
+			await fsp.copyFile(leftState, path.join(rightStateDir, "blueprint-state.json"));
 
-			const siblingWrite = await runNativeRalplanCommand(
+			const siblingWrite = await runNativeBlueprintCommand(
 				["--write", "--stage", "architect", "--stage_n", "1", "--artifact", "# arch\n", "--json"],
 				right,
 			);

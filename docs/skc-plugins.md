@@ -5,7 +5,7 @@ SKC supports two distinct plugin families. Do not confuse them:
 1. **Legacy marketplace / npm plugins** (`packages/coding-agent/src/extensibility/plugins`) — installed through the existing `skc plugin install <marketplace-ref|npm-spec>` marketplace/npm flows. Unchanged by this system.
 2. **SKC plugin bundles** — directories whose root contains a **`sayknow-plugin.json`** manifest (`kind: "sayknow-cli-plugin"`). These *extend* existing SKC capabilities and are the subject of this document.
 
-A SKC plugin bundle may only **extend** existing skills/agents — it can never register a new top-level skill, slash-command, command, or agent. SKC exposes exactly four default workflow skills (`deep-interview`, `ralplan`, `team`, `ultragoal`) and four role agents (`executor`, `architect`, `planner`, `critic`); bundles add sub-skills/appendices/tools/hooks/MCPs to those existing parents only.
+A SKC plugin bundle may only **extend** existing skills/agents — it can never register a new top-level skill, slash-command, command, or agent. SKC exposes exactly four default workflow skills (`sonar`, `blueprint`, `octo`, `voyage`) and four role agents (`executor`, `architect`, `planner`, `critic`); bundles add sub-skills/appendices/tools/hooks/MCPs to those existing parents only.
 
 ## Manifest (`sayknow-plugin.json`)
 
@@ -14,7 +14,7 @@ A SKC plugin bundle may only **extend** existing skills/agents — it can never 
   "kind": "sayknow-cli-plugin",
   "name": "example-domain-bundle",
   "version": "1.0.0",
-  "subskills": ["subskills/ralplan-design/SKILL.md"],
+  "subskills": ["subskills/blueprint-design/SKILL.md"],
   "tools": [
     { "name": "domain_note", "path": "tools/domain-note.ts", "description": "..." }
   ],
@@ -73,7 +73,7 @@ Idempotency: re-installing identical content is a no-op; different content requi
 ## Sub-skills: Tier-1 vs Tier-2
 
 - **Tier-1 advertisement** (metadata-only): when a parent skill/agent prompt is built, installed sub-skills bound to it are advertised as a bounded list (`plugin` / `name` / `description` / `activation_arg` / `phase`; max 12 items, 200-char descriptions, 4 KiB block, with an overflow note). No body content; rendered only in the target parent prompt, never the global public-workflow surface.
-- **Tier-2 activation** (full body): on explicit activation (e.g. `deep-interview --autoresearch`) or an agent's contextual choice, the full sub-skill body is injected as a `<skc-subskill>` block at the matching phase.
+- **Tier-2 activation** (full body): on explicit activation (e.g. `sonar --autoresearch`) or an agent's contextual choice, the full sub-skill body is injected as a `<skc-subskill>` block at the matching phase.
 
 ## Registry, enablement, and quarantine
 

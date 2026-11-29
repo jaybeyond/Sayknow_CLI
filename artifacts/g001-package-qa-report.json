@@ -4,7 +4,7 @@
 	"story": "G001 Phase A — rename sayknow-cli-sdk",
 	"pass": 2,
 	"generatedAt": "2026-07-10T12:55:00Z",
-	"note": "Pass-2 adversarial cases re-executed by the Ultragoal leader after the QA subagent stalled and was cancelled; pass-1 subagent evidence retained where still valid.",
+	"note": "Pass-2 adversarial cases re-executed by the Voyage leader after the QA subagent stalled and was cancelled; pass-1 subagent evidence retained where still valid.",
 	"cases": [
 		{
 			"id": "required-file-flag-token-bypass",

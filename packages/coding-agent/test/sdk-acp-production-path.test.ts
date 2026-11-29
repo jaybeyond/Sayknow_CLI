@@ -263,10 +263,10 @@ test("production ACP preserves lifecycle, turn, replay, and connection ownership
 									]
 								: frame.query === "skill.list/state"
 									? [
-											{ name: "deep-interview", description: "Interview requirements" },
-											{ name: "ralplan", description: "Build a consensus plan" },
-											{ name: "ultragoal", description: "Execute durable goals" },
-											{ name: "team", description: "Run parallel workers" },
+											{ name: "sonar", description: "Interview requirements" },
+											{ name: "blueprint", description: "Build a consensus plan" },
+											{ name: "voyage", description: "Execute durable goals" },
+											{ name: "octo", description: "Run parallel workers" },
 										]
 									: frame.query === "session.metadata"
 										? [{ sessionId: "owned-session", name: "MCP List Request", cwd }]

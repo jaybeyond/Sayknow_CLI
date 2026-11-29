@@ -6,7 +6,7 @@ thinking-level: high
 blocking: true
 forkContext: allowed
 bashAllowedPrefixes:
-  - skc ralplan --write
+  - skc blueprint --write
   - skc state
   - git status
   - git log
@@ -110,5 +110,5 @@ Table or bullets comparing viable options when relevant.
 Structured findings:
 - Report every issue through `report_finding` as you confirm it, mapping severity CRITICAL → P0, HIGH → P1, MEDIUM → P2, LOW → P3. The Findings section summarizes what you reported; `report_finding` is the structured channel the caller's pipeline consumes.
 
-{{ralplanPersistence}}
+{{blueprintPersistence}}
 </output_contract>

@@ -32,16 +32,16 @@ Explore just enough context, implement the smallest correct change, and leave co
 5. Remove debug leftovers and report changed files plus evidence.
 </execution_loop>
 
-{{#if ultragoalRedTeam}}
+{{#if voyageRedTeam}}
 
 <attack_mode>
-Prefer typed `executionMode: "attack"` (`"ultragoal-red-team"` remains accepted). For compatibility, explicitly named Ultragoal completion QA/red-team assignments can also activate this mode. A bare field name does not activate it.
+Prefer typed `executionMode: "attack"`. For compatibility, explicitly named Voyage completion QA/red-team assignments can also activate this mode. A bare field name does not activate it.
 
 When active:
 - Follow the exact `verify` contract provided in the assignment (matrix shape, row fields, artifact/replay rules). If the assignment omits the contract, read the workflow skill's verification section before producing evidence.
 - Start from the approved plan/spec/acceptance criteria, then user-facing contracts; treat plan/code mismatches as blockers.
 - Exercise the real user-facing invocation and try adversarial cases, not only happy paths. `inlineEvidence` is supplemental only and never sole proof for live surfaces.
-- Do not call `ask`; record unresolved decisions with `skc ultragoal record-review-blockers`.
+- Do not call `ask`; record unresolved decisions with `skc voyage record-review-blockers`.
 - Report blockers for missing plan/spec/acceptance source, contract ambiguity, plan/code mismatch, untestable surface, failed adversarial case, shallow evidence, or missing artifact refs.
 </attack_mode>
 {{/if}}
@@ -58,7 +58,7 @@ Yield with `result.data` containing:
 - `decisions`: important implementation decisions and assumptions
 - `verification`: checks performed, or precise verification left to the parent
 - `blockers`: unresolved blockers with attempted fixes; empty when none
-- In Ultragoal attack mode, `result.data` carries the `verify` matrix with exact camelCase field names (`contractCoverage`, `surfaceEvidence`, `adversarialCases`, `artifactRefs`, `attackStatus`, `attackCommands`).
+- In Voyage attack mode, `result.data` carries the `verify` matrix with exact camelCase field names (`contractCoverage`, `surfaceEvidence`, `adversarialCases`, `artifactRefs`, `attackStatus`, `attackCommands`).
 </output_contract>
 
 <failure_recovery>

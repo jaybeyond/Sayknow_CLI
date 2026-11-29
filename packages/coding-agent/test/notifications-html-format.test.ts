@@ -166,7 +166,7 @@ describe("button grid (AC6)", () => {
 	});
 
 	test("buttonLabel strips an existing leading index and applies the canonical button number", () => {
-		// Deep-interview options arrive pre-numbered (e.g. "1. Foo"); the Telegram
+		// Sonar options arrive pre-numbered (e.g. "1. Foo"); the Telegram
 		// button must strip that and render a single, canonical one-based index
 		// instead of duplicated numbering like "1. 1. Foo".
 		expect(buttonLabel("1. Foo", 0)).toBe("1. Foo");
@@ -187,7 +187,7 @@ describe("button grid (AC6)", () => {
 	test("compact choice grid uses numeric tap targets and preserves callback indexes", () => {
 		const grid = buildCompactChoiceGrid(
 			[
-				"A long Deep Interview clarify choice that would be clipped by Telegram mobile",
+				"A long Sonar clarify choice that would be clipped by Telegram mobile",
 				"Second",
 				"Third",
 				"Fourth",

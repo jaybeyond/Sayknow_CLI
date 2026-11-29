@@ -50,9 +50,9 @@ packages/ai/test/.temp-images/
 .skc/context/
 .skc/interviews/
 .skc/plans/
-.skc/ralplan/
+.skc/blueprint/
 .skc/specs/
-.skc/ultragoal/
+.skc/voyage/
 .skc/verification/
 .skc/logs/
 .skc/rlm/

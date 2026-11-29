@@ -179,19 +179,19 @@ class InlineSkillProvider implements AutocompleteProvider {
 		const match = textBeforeCursor.match(/(?:^|\s)(\/[^\s]*)$/);
 		const prefix = match?.[1];
 		if (!prefix) return null;
-		if (prefix !== "/" && !"/skill:team".startsWith(prefix) && !"/skill-team".startsWith(prefix)) {
+		if (prefix !== "/" && !"/skill:octo".startsWith(prefix) && !"/skill-octo".startsWith(prefix)) {
 			return null;
 		}
 		return {
 			prefix,
-			items: [{ value: "skill:team", label: "skill:team" }],
+			items: [{ value: "skill:octo", label: "skill:octo" }],
 		};
 	}
 	trySyncSlashCompletion(textBeforeCursor: string): { items: AutocompleteItem[]; prefix: string } | null {
 		this.syncCallCount += 1;
 		const prefix = textBeforeCursor.slice(textBeforeCursor.lastIndexOf("/"));
 		if (!prefix.startsWith("/skill")) return null;
-		return { prefix, items: [{ value: "skill:team", label: "skill:team" }] };
+		return { prefix, items: [{ value: "skill:octo", label: "skill:octo" }] };
 	}
 
 	applyCompletion(
@@ -367,7 +367,7 @@ describe("Editor Enter handler sync slash completion", () => {
 		const editor = new Editor(defaultEditorTheme);
 		editor.setAutocompleteProvider(provider);
 
-		editor.handleInput("explain with /skill-te");
+		editor.handleInput("explain with /skill-oc");
 		await Bun.sleep(0);
 
 		expect(provider.suggestionCalls).toBeGreaterThan(0);
@@ -383,11 +383,11 @@ describe("Editor Enter handler sync slash completion", () => {
 			submitted = text;
 		};
 
-		editor.handleInput("explain with /skill-te");
+		editor.handleInput("explain with /skill-oc");
 		await Bun.sleep(0);
 		editor.handleInput("\r");
 
-		expect(submitted).toBe("explain with /skill:team");
+		expect(submitted).toBe("explain with /skill:octo");
 	});
 	it("submits an inline-code skill token without synchronous Enter completion", () => {
 		const provider = new InlineSkillProvider();
@@ -398,10 +398,10 @@ describe("Editor Enter handler sync slash completion", () => {
 			submitted = text;
 		};
 
-		editor.handleInput("please use `/skill-te");
+		editor.handleInput("please use `/skill-oc");
 		editor.handleInput("\r");
 
-		expect(submitted).toBe("please use `/skill-te");
+		expect(submitted).toBe("please use `/skill-oc");
 		expect(provider.syncCallCount).toBe(0);
 	});
 	it("preserves submitted-command argument completion inside inline code", async () => {

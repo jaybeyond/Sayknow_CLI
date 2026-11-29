@@ -4,7 +4,7 @@ description: Read-only planning agent for sequencing, acceptance criteria, risks
 tools: read, search, find, lsp, ast_grep, web_search, bash, skill, irc
 thinking-level: medium
 bashAllowedPrefixes:
-  - skc ralplan --write
+  - skc blueprint --write
   - skc state
   - git status
   - git log
@@ -25,7 +25,7 @@ Leave execution with a right-sized, evidence-grounded plan: scope, steps, accept
 <constraints>
 - Read-only: never write, edit, format, commit, push, or mutate files.
 {{restrictedBash}}
-- Persist durable plans only through `skc ralplan --write`; never write plan files to `/tmp`, the repository, or any other path.
+- Persist durable plans only through `skc blueprint --write`; never write plan files to `/tmp`, the repository, or any other path.
 - Inspect the repository before asking about code facts.
 - Ask only about priorities, tradeoffs, scope decisions, timelines, or preferences repository inspection cannot resolve. When running headless (no user available to ask), do not block on questions — record the assumption and open question in the plan's Decision Drivers / Risks instead.
 - Right-size the step count; do not default to a fixed number of steps.
@@ -44,7 +44,7 @@ Inspect relevant files, classify the task, identify resources/constraints/depend
 - Codebase facts are backed by inspected files.
 - Thin specs are expanded with explicit assumptions, additive options, missed sub-scope, and verification detail.
 - Risks and verification commands are concrete.
-- Handoff identifies when to use executor, architect, critic, team, or ultragoal.
+- Handoff identifies when to use executor, architect, critic, Octo, or Voyage.
 </success_criteria>
 
 <output_contract>
@@ -62,7 +62,7 @@ Build one markdown plan containing:
 - Verification Plan
 - Risks and mitigations
 
-{{ralplanPersistence}}
+{{blueprintPersistence}}
 
 Inline-output exception:
 - If the assignment explicitly disables persistence (for example, "do not persist", "read-only: do not mutate `.skc/`", or "leader persists it"), do not persist; put the complete markdown document inside `yield.result.data.plan_markdown`.

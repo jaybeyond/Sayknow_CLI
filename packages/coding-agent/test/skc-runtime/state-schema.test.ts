@@ -28,7 +28,7 @@ afterEach(async () => {
 describe("state-schema (A1)", () => {
 	it("accepts a minimal envelope and preserves unknown keys (lenient/additive)", () => {
 		const parsed = WorkflowStateEnvelopeSchema.safeParse({
-			skill: "ralplan",
+			skill: "blueprint",
 			active: true,
 			current_phase: "planner",
 			version: 1,
@@ -52,15 +52,15 @@ describe("state-schema (A1)", () => {
 	it("RequiredOnWriteEnvelopeSchema requires anchored fields incl. stamped receipt", () => {
 		const validReceipt = {
 			version: 1,
-			skill: "ralplan",
+			skill: "blueprint",
 			owner: "skc-state-cli",
-			command: "skc state ralplan write",
-			state_path: "/x/.skc/state/ralplan-state.json",
-			storage_path: "/x/.skc/state/ralplan-state.json",
+			command: "skc state blueprint write",
+			state_path: "/x/.skc/state/blueprint-state.json",
+			storage_path: "/x/.skc/state/blueprint-state.json",
 			mutated_at: "2026-01-01T00:00:00.000Z",
 			fresh_until: "2026-01-01T00:30:00.000Z",
 			status: "fresh",
-			mutation_id: "ralplan:2026-01-01T00:00:00.000Z",
+			mutation_id: "blueprint:2026-01-01T00:00:00.000Z",
 			content_sha256: {
 				algorithm: "sha256",
 				value: "abc",
@@ -69,7 +69,7 @@ describe("state-schema (A1)", () => {
 			},
 		};
 		const ok = RequiredOnWriteEnvelopeSchema.safeParse({
-			skill: "ralplan",
+			skill: "blueprint",
 			version: WORKFLOW_STATE_VERSION,
 			updated_at: "2026-01-01T00:00:00.000Z",
 			current_phase: "planner",
@@ -79,7 +79,7 @@ describe("state-schema (A1)", () => {
 		expect(ok.success).toBe(true);
 
 		const v1 = RequiredOnWriteEnvelopeSchema.safeParse({
-			skill: "ralplan",
+			skill: "blueprint",
 			version: 1,
 			updated_at: "2026-01-01T00:00:00.000Z",
 			current_phase: "planner",
@@ -89,7 +89,7 @@ describe("state-schema (A1)", () => {
 		expect(v1.success).toBe(false);
 		// missing content_sha256 -> rejected (write fail-closed depends on this)
 		const noChecksum = RequiredOnWriteEnvelopeSchema.safeParse({
-			skill: "ralplan",
+			skill: "blueprint",
 			version: WORKFLOW_STATE_VERSION,
 			updated_at: "2026-01-01T00:00:00.000Z",
 			current_phase: "planner",
@@ -98,13 +98,13 @@ describe("state-schema (A1)", () => {
 		});
 		expect(noChecksum.success).toBe(false);
 		// missing top-level required field -> rejected
-		expect(RequiredOnWriteEnvelopeSchema.safeParse({ skill: "ralplan" }).success).toBe(false);
+		expect(RequiredOnWriteEnvelopeSchema.safeParse({ skill: "blueprint" }).success).toBe(false);
 	});
 
 	it("ModeState and SkillActiveState schemas are lenient", () => {
 		expect(ModeStateSchema.safeParse({ active: true, current_phase: "x", extra: 1 }).success).toBe(true);
 		expect(ModeStateSchema.safeParse({ active: "no" }).success).toBe(false);
-		expect(SkillActiveStateSchema.safeParse({ version: 1, active_skills: [{ skill: "ralplan" }] }).success).toBe(
+		expect(SkillActiveStateSchema.safeParse({ version: 1, active_skills: [{ skill: "blueprint" }] }).success).toBe(
 			true,
 		);
 		expect(SkillActiveStateSchema.safeParse({ active_skills: [{}] }).success).toBe(false);
@@ -118,7 +118,7 @@ describe("readSkcJson (A2)", () => {
 	});
 
 	it("returns ok for valid content and preserves raw", async () => {
-		const file = await tempFile("ok.json", JSON.stringify({ skill: "ralplan", version: 1, extra: "keep" }));
+		const file = await tempFile("ok.json", JSON.stringify({ skill: "blueprint", version: 1, extra: "keep" }));
 		const result = await readSkcJson(file, WorkflowStateEnvelopeSchema);
 		expect(result?.ok).toBe(true);
 		if (result?.ok) expect((result.value as Record<string, unknown>).extra).toBe("keep");

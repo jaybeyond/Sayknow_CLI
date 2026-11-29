@@ -11,7 +11,7 @@
     {
       "name": "sayknow-cli",
       "source": "./sayknow-cli",
-      "description": "Delegate SKC planning/execution/team workflows via coordinator MCP.",
+      "description": "Delegate SKC planning/execution/octo workflows via coordinator MCP.",
       "version": "0.7.28",
       "author": {
         "name": "Sayknow-CLI"

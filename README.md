@@ -48,8 +48,8 @@ brand/technical names (Claude, OpenAI, protocol labels, …) stay verbatim acros
 Sayknow-CLI (`skc`) is an external coding-agent harness. It runs from the repository or worktree you choose, then gives the agent a small, explicit workflow surface:
 
 ```text
-deep-interview -> ralplan -> ultragoal
-                         └─ optional team execution when parallel tmux workers help
+sonar -> blueprint -> voyage
+                     └─ optional octo execution when parallel tmux workers help
 ```
 
 It is intentionally not a hidden plugin for Codex CLI, Claude Code, OpenCode, or Claw Code. Start `skc` beside those tools when you want structured planning, persistent evidence, tmux-backed workers, or an isolated worktree.
@@ -169,10 +169,10 @@ Add `skc octo ...` only when coordinated tmux workers materially help. The previ
 
 ## Core capabilities
 
-- **Interview before guessing**: `deep-interview` turns vague requests into concrete requirements.
-- **Plan before mutation**: `ralplan` reviews the approach before code changes.
-- **Execute with evidence**: `ultragoal` tracks goals, revisions, checks, and completion evidence.
-- **Parallelize when useful**: `team` coordinates tmux-backed workers for larger tasks.
+- **Interview before guessing**: `sonar` turns vague requests into concrete requirements.
+- **Plan before mutation**: `blueprint` reviews the approach before code changes.
+- **Execute with evidence**: `voyage` tracks goals, revisions, checks, and completion evidence.
+- **Parallelize when useful**: `octo` coordinates tmux-backed workers for larger tasks.
 - **Stay external and reviewable**: run from a chosen repo or worktree without patching another agent runtime.
 - **Keep going when a provider fails**: when the default model is blocked (no credentials, quota, auth or server errors) the session continues on a model from another provider; `/fallback` shows and edits that chain. A step interrupted by a restart or a transient failure resumes once on its own, on the same model. Quota answers such as Z.AI `1113` move on after one request instead of burning the retry budget.
 - **Long sessions stay inside the context window**: after compaction, Codex starts from a fresh provider-visible baseline instead of growing toward `context_length_exceeded`, and compaction summaries are worded so providers do not refuse them.
@@ -186,12 +186,12 @@ Add `skc octo ...` only when coordinated tmux workers materially help. The previ
 
 Sayknow-CLI ships four default workflow skills:
 
-| Skill            | What it does                                                          |
-| ---------------- | --------------------------------------------------------------------- |
-| `deep-interview` | Clarifies ambiguous requirements before planning or code changes.     |
-| `ralplan`        | Builds and critiques an implementation plan before mutation.          |
-| `ultragoal`      | Tracks goals through execution, revision, verification, and evidence. |
-| `team`           | Coordinates tmux-backed workers when parallel execution is worth it.  |
+| Skill       | What it does                                                          |
+| ----------- | --------------------------------------------------------------------- |
+| `sonar`     | Clarifies ambiguous requirements before planning or code changes.     |
+| `blueprint` | Builds and critiques an implementation plan before mutation.          |
+| `voyage`    | Tracks goals through execution, revision, verification, and evidence. |
+| `octo`      | Coordinates tmux-backed workers when parallel execution is worth it.  |
 
 And four bundled role agents:
 

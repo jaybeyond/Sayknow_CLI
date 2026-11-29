@@ -27,7 +27,7 @@ import {
 } from "../runtime/memory-guard";
 import type { MemoryGuardPolicy, MemoryGuardWorkerSample } from "../runtime/memory-guard-contract";
 import { resolveEffectiveMemoryLimit } from "../runtime/memory-limit";
-import { executeSkcTeamApiOperation, listSkcTeams, readSkcWorkerHeartbeat } from "../skc-runtime/team-runtime";
+import { executeSkcOctoApiOperation, listSkcOctos, readSkcWorkerHeartbeat } from "../skc-runtime/octo-runtime";
 import { listTabsForGc, releaseTabIfGcEligible, type TabGcSnapshot } from "./browser/tab-supervisor";
 import { cleanupStaleScreenshotFallbackDirs, hasCreatedScreenshotFallbackDir } from "./computer-gc";
 
@@ -91,8 +91,8 @@ export interface ResourceGcDeps {
 	releaseTab: (name: string, policy: { now: () => number; idleMs: number }) => Promise<boolean>;
 	cleanupScreenshots: (opts: { now: () => number; staleMs: number }) => Promise<{ scanned: number; removed: number }>;
 	screenshotArmed: () => boolean;
-	listTeamWorkers?: (cwd: string, sessionId: string) => Promise<MemoryGuardWorkerSample[]>;
-	applyTeamWorkerGuard?: (
+	listOctoWorkers?: (cwd: string, sessionId: string) => Promise<MemoryGuardWorkerSample[]>;
+	applyOctoWorkerGuard?: (
 		cwd: string,
 		sessionId: string,
 		workerId: string,
@@ -112,9 +112,9 @@ const defaultDeps: ResourceGcDeps = {
 	releaseTab: (name, policy) => releaseTabIfGcEligible(name, policy),
 	cleanupScreenshots: opts => cleanupStaleScreenshotFallbackDirs(opts),
 	screenshotArmed: () => hasCreatedScreenshotFallbackDir(),
-	listTeamWorkers: (cwd, sessionId) => sampleTeamWorkers(cwd, sessionId),
-	applyTeamWorkerGuard: (cwd, sessionId, workerId, excessBytes, incidentId) =>
-		applySelectedTeamWorker(cwd, sessionId, workerId, excessBytes, incidentId),
+	listOctoWorkers: (cwd, sessionId) => sampleOctoWorkers(cwd, sessionId),
+	applyOctoWorkerGuard: (cwd, sessionId, workerId, excessBytes, incidentId) =>
+		applySelectedOctoWorker(cwd, sessionId, workerId, excessBytes, incidentId),
 };
 
 // ── Controller state (process-global; tabs/browsers are module-global too) ──────────────────
@@ -545,14 +545,14 @@ async function readLinuxProcessStartTime(pid: number): Promise<string | null> {
 	}
 }
 
-async function sampleTeamWorkers(cwd: string, sessionId: string): Promise<MemoryGuardWorkerSample[]> {
+async function sampleOctoWorkers(cwd: string, sessionId: string): Promise<MemoryGuardWorkerSample[]> {
 	if (process.platform !== "linux") return [];
 	const samples: MemoryGuardWorkerSample[] = [];
-	for (const team of await listSkcTeams(cwd, { ...process.env, SKC_SESSION_ID: sessionId })) {
-		if (team.phase === "complete" || team.phase === "cancelled") continue;
-		for (const worker of team.workers) {
+	for (const octo of await listSkcOctos(cwd, { ...process.env, SKC_SESSION_ID: sessionId })) {
+		if (octo.phase === "complete" || octo.phase === "cancelled") continue;
+		for (const worker of octo.workers) {
 			try {
-				const heartbeat = await readSkcWorkerHeartbeat(team.team_name, worker.id, cwd, {
+				const heartbeat = await readSkcWorkerHeartbeat(octo.octo_name, worker.id, cwd, {
 					...process.env,
 					SKC_SESSION_ID: sessionId,
 				});
@@ -565,16 +565,16 @@ async function sampleTeamWorkers(cwd: string, sessionId: string): Promise<Memory
 					(await readLinuxProcessStartTime(heartbeat.pid)) !== heartbeat.process_start_time
 				)
 					continue;
-				const guard = (await executeSkcTeamApiOperation(
+				const guard = (await executeSkcOctoApiOperation(
 					"read-worker-memory-guard",
-					{ team_name: team.team_name, worker: worker.id, platform: process.platform },
+					{ octo_name: octo.octo_name, worker: worker.id, platform: process.platform },
 					cwd,
 					{ ...process.env, SKC_SESSION_ID: sessionId },
 				)) as { automatic_action_allowed?: boolean; state?: string };
 				if (!guard.automatic_action_allowed || guard.state === "blocked") continue;
 				const bytes = await readLinuxWorkerRssBytes(heartbeat.pid);
 				if (bytes === null) continue;
-				samples.push({ workerId: `${team.team_name}/${worker.id}`, bytes, accepted: true });
+				samples.push({ workerId: `${octo.octo_name}/${worker.id}`, bytes, accepted: true });
 			} catch {
 				// Missing or malformed worker authority is not eligible for automatic mutation.
 			}
@@ -583,7 +583,7 @@ async function sampleTeamWorkers(cwd: string, sessionId: string): Promise<Memory
 	return samples;
 }
 
-async function applySelectedTeamWorker(
+async function applySelectedOctoWorker(
 	cwd: string,
 	sessionId: string,
 	workerId: string,
@@ -592,12 +592,12 @@ async function applySelectedTeamWorker(
 ): Promise<void> {
 	const separator = workerId.lastIndexOf("/");
 	if (separator <= 0 || separator === workerId.length - 1) return;
-	const teamName = workerId.slice(0, separator);
+	const octoName = workerId.slice(0, separator);
 	const worker = workerId.slice(separator + 1);
-	await executeSkcTeamApiOperation(
+	await executeSkcOctoApiOperation(
 		"apply-worker-memory-guard",
 		{
-			team_name: teamName,
+			octo_name: octoName,
 			worker,
 			platform: process.platform,
 			reason: "production_memory_pressure_sweep",
@@ -646,7 +646,7 @@ async function sweepEnabledMemoryPressureGuard(d: ResourceGcDeps): Promise<void>
 			memoryGuardRestartCooldownUntil.delete(sessionId);
 			continue;
 		}
-		const workerSamples = await (d.listTeamWorkers ?? (async () => []))(cwd, sessionId);
+		const workerSamples = await (d.listOctoWorkers ?? (async () => []))(cwd, sessionId);
 		const domain = computeMemoryGuardDomain({
 			effectiveLimitBytes: limit.effectiveBytes,
 			totalUsageBytes: pressure.totalUsageBytes,
@@ -696,7 +696,7 @@ async function sweepEnabledMemoryPressureGuard(d: ResourceGcDeps): Promise<void>
 			memoryGuardWorkerIncidentIds.get(sessionId) ?? `worker-pressure:${sessionId}:${Math.trunc(aboveSince)}`;
 		let workerActionAttemptedForSession = false;
 		if (decision.kind === "execute" && decision.target.kind === "worker" && !workerActionTaken) {
-			const refreshedWorkers = await (d.listTeamWorkers ?? (async () => []))(cwd, sessionId);
+			const refreshedWorkers = await (d.listOctoWorkers ?? (async () => []))(cwd, sessionId);
 			const refreshedDomain = computeMemoryGuardDomain({
 				effectiveLimitBytes: limit.effectiveBytes,
 				totalUsageBytes: pressure.totalUsageBytes,
@@ -715,7 +715,7 @@ async function sweepEnabledMemoryPressureGuard(d: ResourceGcDeps): Promise<void>
 			workerActionTaken = true;
 			workerActionAttemptedForSession = true;
 			try {
-				await (d.applyTeamWorkerGuard ?? (async () => undefined))(
+				await (d.applyOctoWorkerGuard ?? (async () => undefined))(
 					cwd,
 					sessionId,
 					revalidated.target.workerId,
@@ -723,7 +723,7 @@ async function sweepEnabledMemoryPressureGuard(d: ResourceGcDeps): Promise<void>
 					workerIncidentId,
 				);
 			} catch (error) {
-				d.logWarn("Memory guard: team worker action failed; continuing sweep", {
+				d.logWarn("Memory guard: octo worker action failed; continuing sweep", {
 					sessionId,
 					workerId: revalidated.target.workerId,
 					error: String(error),
@@ -859,8 +859,8 @@ export function __setResourceGcDepsForTest(overrides: Partial<ResourceGcDeps>): 
 		...defaultDeps,
 		...overrides,
 		monotonicNow: overrides.monotonicNow ?? overrides.now ?? defaultDeps.monotonicNow,
-		listTeamWorkers: overrides.listTeamWorkers ?? (async () => []),
-		applyTeamWorkerGuard: overrides.applyTeamWorkerGuard ?? (async () => undefined),
+		listOctoWorkers: overrides.listOctoWorkers ?? (async () => []),
+		applyOctoWorkerGuard: overrides.applyOctoWorkerGuard ?? (async () => undefined),
 	};
 }
 

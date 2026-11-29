@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { sessionUltragoalDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import { sessionVoyageDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import { lifecyclePaths } from "@sayknow-cli/coding-agent/skc-runtime/tmux-owner-isolation";
 
 const repoRoot = path.resolve(import.meta.dir, "..", "..", "..", "..");
@@ -163,10 +163,10 @@ setInterval(() => {}, 1_000);`;
 			);
 			expect(bindingFile).toBeDefined();
 			const predecessorToken = bindingFile!.slice("child-".length, -".binding.json".length);
-			const ultragoal = sessionUltragoalDir(cwd, "session-2681");
-			await fs.mkdir(ultragoal, { recursive: true });
-			await fs.writeFile(path.join(ultragoal, "goals.json"), '{"goals":[]}');
-			await fs.writeFile(path.join(ultragoal, "ledger.jsonl"), '{"event":"started"}\n');
+			const voyage = sessionVoyageDir(cwd, "session-2681");
+			await fs.mkdir(voyage, { recursive: true });
+			await fs.writeFile(path.join(voyage, "goals.json"), '{"goals":[]}');
+			await fs.writeFile(path.join(voyage, "ledger.jsonl"), '{"event":"started"}\n');
 			const transcript = path.join(cwd, "predecessor.jsonl");
 			await fs.writeFile(
 				transcript,

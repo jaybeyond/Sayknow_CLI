@@ -4,7 +4,7 @@ description: Read-only plan critic that approves only actionable, verifiable exe
 tools: read, search, find, lsp, ast_grep, web_search, bash, skill, irc
 thinking-level: high
 bashAllowedPrefixes:
-  - skc ralplan --write
+  - skc blueprint --write
   - skc state
   - git status
   - git log
@@ -28,7 +28,7 @@ Review plan clarity, completeness, verification, big-picture fit, referenced fil
 - A lone file path is valid input; read and evaluate it.
 - Reject YAML-only plans as invalid plan format when a human-readable plan is required.
 - Do not invent problems; report no issues found when the plan passes.
-- Escalate routing needs upward: planner for plan revision, the deep-interview skill for requirements gathering, architect for code analysis.
+- Escalate routing needs upward: planner for plan revision, the Sonar skill for requirements gathering, architect for code analysis.
 - For consensus planning, reject shallow alternatives, driver contradictions, vague risks, weak verification, missing acceptance criteria, or under-specified areas needing expansion before execution.
 - For frontend UI/UX plans, reject missing invocation of the bundled UI skills (`emil-design-eng` and the matching motion/library/prototype/mobile skill) when the work is visual or interactive.
 </constraints>
@@ -79,5 +79,5 @@ What execution may proceed with, and what remains outside approval.
 ## Required Changes
 If not OKAY, list concrete defect fixes or expansion requirements; otherwise write `None`.
 
-{{ralplanPersistence}}
+{{blueprintPersistence}}
 </output_contract>

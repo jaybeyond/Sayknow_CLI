@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createCoordinatorMcpServer } from "../src/coordinator-mcp/server";
+import { COORDINATOR_MCP_TOOL_NAMES } from "../src/coordinator/contract";
+import { createCoordinatorMcpServer, handleCoordinatorMcpRequest } from "../src/coordinator-mcp/server";
 import { schemaHash } from "../src/modes/shared/agent-wire/workflow-gate-schema";
 import {
 	buildAskGateAnswerSchema,
@@ -25,6 +26,7 @@ import {
 import { UnsupportedStateVersionError } from "../src/sdk/broker/state-version";
 
 import { type SdkClient, SdkClientError } from "../src/sdk/client/client";
+import { RETIRED_WORKFLOW_IDS } from "./fixtures/retired-workflow-ids";
 import {
 	cleanupFixtureRoot,
 	createFixtureBrokerEnvironment,
@@ -85,7 +87,7 @@ function sharedAskGate(gateId: string, runtimeTurnId: string): WorkflowGate & { 
 		type: "workflow_gate",
 		gate_id: gateId,
 		runtime_turn_id: runtimeTurnId,
-		stage: "deep-interview",
+		stage: "sonar",
 		kind: "question",
 		schema,
 		schema_hash: schemaHash(schema),
@@ -1583,7 +1585,7 @@ describe("Coordinator MCP canonical SDK controls", () => {
 		for (const [tool, key] of [
 			["skc_delegate_plan", "plan"],
 			["skc_delegate_execute", "execute"],
-			["skc_delegate_team", "team"],
+			["skc_delegate_octo", "octo"],
 		] as const) {
 			const result = await server.callTool(tool, {
 				cwd: root,
@@ -1598,22 +1600,58 @@ describe("Coordinator MCP canonical SDK controls", () => {
 				{ operation: "session.create", input: { cwd: root, target: { path: root } }, idempotencyKey: "plan" },
 				{
 					operation: "turn.prompt",
-					input: { text: expect.stringContaining("/skill:ralplan") },
+					input: { text: expect.stringContaining("/skill:blueprint") },
 					idempotencyKey: "plan",
 				},
 				{
 					operation: "turn.prompt",
-					input: { text: expect.stringContaining("/skill:ultragoal") },
+					input: { text: expect.stringContaining("/skill:voyage") },
 					idempotencyKey: "execute",
 				},
 				{
 					operation: "turn.prompt",
-					input: { text: expect.stringContaining("/skill:team") },
-					idempotencyKey: "team",
+					input: { text: expect.stringContaining("/skill:octo") },
+					idempotencyKey: "octo",
 				},
 			]),
 		);
 	});
+
+	it("lists exactly the plan, execute and octo delegate tools and rejects retired delegate names", async () => {
+		const root = await tempRoot();
+		const env = { SKC_COORDINATOR_MCP_WORKDIR_ROOTS: root };
+		const listed = await handleCoordinatorMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { env });
+		const names: string[] = listed.result.tools.map((tool: { name: string }) => tool.name);
+		expect(names.filter(name => name.startsWith("skc_delegate_"))).toEqual([
+			"skc_delegate_plan",
+			"skc_delegate_execute",
+			"skc_delegate_octo",
+		]);
+		expect(names).toEqual([...COORDINATOR_MCP_TOOL_NAMES]);
+		for (const retired of Object.values(RETIRED_WORKFLOW_IDS)) {
+			for (const name of names) expect(name).not.toContain(retired.replaceAll("-", "_"));
+			const toolName = `skc_delegate_${retired.replaceAll("-", "_")}`;
+			const called = await handleCoordinatorMcpRequest(
+				{
+					jsonrpc: "2.0",
+					id: 2,
+					method: "tools/call",
+					params: {
+						name: toolName,
+						arguments: { cwd: root, task: "retired", idempotency_key: "retired", allow_mutation: true },
+					},
+				},
+				{ env },
+			);
+			expect(called.result.isError).toBe(true);
+			expect(JSON.parse(called.result.content[0].text)).toEqual({
+				ok: false,
+				reason: "unknown_tool",
+				tool: toolName,
+			});
+		}
+	});
+
 	it("serializes concurrent delegations that reuse one live session", async () => {
 		const root = await tempRoot();
 		const controls: SdkControl[] = [];

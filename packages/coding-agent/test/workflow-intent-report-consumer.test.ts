@@ -44,14 +44,14 @@ describe("workflow intent report consumer", () => {
 		};
 		const entries: readonly SessionEntry[] = [
 			customEntry("direct-1", directIntentWithExtras),
-			customEntry("ignored-custom", { route: "ralplan" }, "other-extension"),
-			workflowEntry("ralplan-1", "plan the architecture sequence before implementation"),
-			workflowEntry("ralplan-2", "plan the auth migration sequence and regression risk"),
+			customEntry("ignored-custom", { route: "blueprint" }, "other-extension"),
+			workflowEntry("blueprint-1", "plan the architecture sequence before implementation"),
+			workflowEntry("blueprint-2", "plan the auth migration sequence and regression risk"),
 		];
 
 		const collection = collectWorkflowIntentReports(entries);
-		expect(collection.entries.map(entry => entry.entryId)).toEqual(["direct-1", "ralplan-1", "ralplan-2"]);
-		expect(collection.latest?.entryId).toBe("ralplan-2");
+		expect(collection.entries.map(entry => entry.entryId)).toEqual(["direct-1", "blueprint-1", "blueprint-2"]);
+		expect(collection.latest?.entryId).toBe("blueprint-2");
 		const [firstEntry] = collection.entries;
 		if (!firstEntry) throw new Error("Expected a sanitized first workflow intent report");
 		expect("ignoredExtra" in firstEntry.intent).toBe(false);
@@ -60,10 +60,10 @@ describe("workflow intent report consumer", () => {
 			total: 3,
 			byRoute: {
 				direct: 1,
-				"deep-interview": 0,
-				ralplan: 2,
-				ultragoal: 0,
-				team: 0,
+				sonar: 0,
+				blueprint: 2,
+				voyage: 0,
+				octo: 0,
 			},
 			escalationRequired: 2,
 			rootCauseActive: 1,
@@ -72,7 +72,7 @@ describe("workflow intent report consumer", () => {
 		const summary = summarizeWorkflowConsensus(collection.entries.map(entry => entry.intent));
 		expect(summary).toEqual({
 			total: 3,
-			dominantRoute: "ralplan",
+			dominantRoute: "blueprint",
 			confidence: "medium",
 			escalationGate: {
 				required: true,
@@ -85,7 +85,7 @@ describe("workflow intent report consumer", () => {
 				triggers: ["regression", "high-risk transition"],
 			},
 			observerSignals: expect.arrayContaining([
-				{ observer: "intent-router", conclusion: "ralplan", count: 2 },
+				{ observer: "intent-router", conclusion: "blueprint", count: 2 },
 				{ observer: "escalation-gate", conclusion: "required", count: 2 },
 				{ observer: "root-cause-schema", conclusion: "active", count: 1 },
 			]),
@@ -98,10 +98,10 @@ describe("workflow intent report consumer", () => {
 			...directIntent,
 			consensusReport: {
 				...directIntent.consensusReport,
-				route: "team",
-				escalationGate: { status: "required", reason: "/skill:team" },
+				route: "octo",
+				escalationGate: { status: "required", reason: "/skill:octo" },
 				observerSignals: directIntent.consensusReport.observerSignals.map(signal => {
-					if (signal.observer === "intent-router") return { ...signal, conclusion: "team" };
+					if (signal.observer === "intent-router") return { ...signal, conclusion: "octo" };
 					if (signal.observer === "escalation-gate") return { ...signal, conclusion: "required" };
 					return signal;
 				}),
@@ -141,10 +141,10 @@ describe("workflow intent report consumer", () => {
 				total: 0,
 				byRoute: {
 					direct: 0,
-					"deep-interview": 0,
-					ralplan: 0,
-					ultragoal: 0,
-					team: 0,
+					sonar: 0,
+					blueprint: 0,
+					voyage: 0,
+					octo: 0,
 				},
 				escalationRequired: 0,
 				rootCauseActive: 0,

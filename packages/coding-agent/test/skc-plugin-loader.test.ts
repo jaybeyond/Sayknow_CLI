@@ -44,7 +44,7 @@ describe("SKC plugin loader", () => {
 		const skill = await loadSkcPlugin(path.join(fixturesRoot, "valid-skill-plugin"));
 		expect(skill.name).toBe("valid-skill-plugin");
 		expect(skill.bindings).toHaveLength(1);
-		expect(skill.bindings[0]).toMatchObject({ parent: "ralplan", phase: "planner", activationArg: "design" });
+		expect(skill.bindings[0]).toMatchObject({ parent: "blueprint", phase: "planner", activationArg: "design" });
 		expect(skill.bindings[0].toolPaths).toHaveLength(2);
 		expect(skill.toolBindings).toHaveLength(2);
 

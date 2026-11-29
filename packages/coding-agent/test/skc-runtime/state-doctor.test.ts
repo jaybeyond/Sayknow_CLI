@@ -99,11 +99,11 @@ async function writeStampedState(root: string, skill: string, value: Record<stri
 describe("skc state doctor", () => {
 	it("reports clean state with zero exit and deterministic JSON summary", async () => {
 		const root = await tempDir();
-		const statePath = await writeStampedState(root, "deep-interview", {
+		const statePath = await writeStampedState(root, "sonar", {
 			active: true,
 			current_phase: "interviewing",
 		});
-		expect(statePath).toContain("deep-interview-state.json");
+		expect(statePath).toContain("sonar-state.json");
 		await writeJson(auditPath(root, TEST_SESSION_ID), { seeded: true });
 
 		const result = await runDoctorUnchanged(root, ["doctor", "--json"]);
@@ -125,7 +125,7 @@ describe("skc state doctor", () => {
 			[
 				"write",
 				"--mode",
-				"deep-interview",
+				"sonar",
 				"--session-id",
 				sessionId,
 				"--input",
@@ -136,7 +136,7 @@ describe("skc state doctor", () => {
 		);
 		expect(write.status).toBe(0);
 		const handoff = await runNativeStateCommand(
-			["handoff", "--mode", "deep-interview", "--to", "ralplan", "--session-id", sessionId, "--json"],
+			["handoff", "--mode", "sonar", "--to", "blueprint", "--session-id", sessionId, "--json"],
 			root,
 		);
 		expect(handoff.status).toBe(0);
@@ -153,7 +153,7 @@ describe("skc state doctor", () => {
 			expect(parsed.problems).not.toEqual(
 				expect.arrayContaining([expect.objectContaining({ type: "stale_active_state" })]),
 			);
-			expect(result.stdout).not.toContain("skc state ralplan clear");
+			expect(result.stdout).not.toContain("skc state blueprint clear");
 		} finally {
 			if (prior === undefined) process.env.SKC_SESSION_ID = TEST_SESSION_ID;
 			else process.env.SKC_SESSION_ID = prior;
@@ -181,7 +181,7 @@ describe("skc state doctor", () => {
 
 	it("detects checksum mismatches and prints the migrate fix command", async () => {
 		const root = await tempDir();
-		const statePath = await writeStampedState(root, "ralplan", {
+		const statePath = await writeStampedState(root, "blueprint", {
 			active: true,
 			current_phase: "planner",
 		});
@@ -190,24 +190,24 @@ describe("skc state doctor", () => {
 		await writeJson(statePath, state);
 		await writeJson(auditPath(root, TEST_SESSION_ID), { seeded: true });
 
-		const result = await runDoctorUnchanged(root, ["doctor", "--skill", "ralplan", "--json"]);
+		const result = await runDoctorUnchanged(root, ["doctor", "--skill", "blueprint", "--json"]);
 		expect(result.status).toBe(1);
 		const parsed = JSON.parse(result.stdout ?? "{}");
 		expect(parsed.summary.skills_scanned).toBe(1);
 		expect(parsed.problems).toEqual([
 			expect.objectContaining({
 				type: "checksum_mismatch",
-				skill: "ralplan",
+				skill: "blueprint",
 				path: statePath,
-				fixCommand: "skc state ralplan migrate",
+				fixCommand: "skc state blueprint migrate",
 			}),
 		]);
 	});
 
 	it("detects schema violations and prints the migrate fix command", async () => {
 		const root = await tempDir();
-		const statePath = modeStatePath(root, TEST_SESSION_ID, "ultragoal");
-		await writeJson(statePath, { skill: "ultragoal", version: "one", active: "yes", current_phase: 7 });
+		const statePath = modeStatePath(root, TEST_SESSION_ID, "voyage");
+		await writeJson(statePath, { skill: "voyage", version: "one", active: "yes", current_phase: 7 });
 		await writeJson(auditPath(root, TEST_SESSION_ID), { seeded: true });
 
 		const result = await runDoctorUnchanged(root, ["doctor", "--json"]);
@@ -216,9 +216,9 @@ describe("skc state doctor", () => {
 		expect(parsed.problems).toEqual([
 			expect.objectContaining({
 				type: "schema_violation",
-				skill: "ultragoal",
+				skill: "voyage",
 				path: statePath,
-				fixCommand: "skc state ultragoal migrate",
+				fixCommand: "skc state voyage migrate",
 			}),
 		]);
 	});
@@ -226,36 +226,36 @@ describe("skc state doctor", () => {
 	it("detects stale active-state from raw snapshot and per-skill active entries", async () => {
 		const root = await tempDir();
 		const stateRoot = sessionStateDir(root, TEST_SESSION_ID);
-		const activeEntryPath = path.join(stateRoot, "active", "team.json");
-		await writeJson(activeEntryPath, { skill: "team", active: true, phase: "running" });
+		const activeEntryPath = path.join(stateRoot, "active", "octo.json");
+		await writeJson(activeEntryPath, { skill: "octo", active: true, phase: "running" });
 		await writeJson(path.join(stateRoot, "skill-active-state.json"), {
 			version: 1,
 			active: true,
-			skill: "ralplan",
-			active_skills: [{ skill: "ralplan", active: true, phase: "planner" }],
+			skill: "blueprint",
+			active_skills: [{ skill: "blueprint", active: true, phase: "planner" }],
 		});
 		await writeJson(path.join(stateRoot, "audit.jsonl"), { seeded: true });
 
 		const text = await runDoctorUnchanged(root, ["doctor"]);
 		expect(text.status).toBe(1);
 		expect(text.stdout).toContain("kind=stale_active_state");
-		expect(text.stdout).toContain("fix=skc state team clear");
-		expect(text.stdout).toContain("fix=skc state ralplan clear");
+		expect(text.stdout).toContain("fix=skc state octo clear");
+		expect(text.stdout).toContain("fix=skc state blueprint clear");
 
 		const json = await runDoctorUnchanged(root, ["doctor", "--json"]);
 		const parsed = JSON.parse(json.stdout ?? "{}");
 		expect(parsed.problems).toEqual([
 			expect.objectContaining({
 				type: "stale_active_state",
-				skill: "ralplan",
+				skill: "blueprint",
 				path: path.join(stateRoot, "skill-active-state.json"),
-				fixCommand: "skc state ralplan clear",
+				fixCommand: "skc state blueprint clear",
 			}),
 			expect.objectContaining({
 				type: "stale_active_state",
-				skill: "team",
+				skill: "octo",
 				path: activeEntryPath,
-				fixCommand: "skc state team clear",
+				fixCommand: "skc state octo clear",
 			}),
 		]);
 	});

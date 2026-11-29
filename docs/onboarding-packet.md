@@ -4,17 +4,17 @@ This packet is a docs-only, public-safe context seed for the `sayknow-cli` repos
 
 ## Purpose in one paragraph
 
-Sayknow-CLI is the `skc` coding-agent CLI and supporting monorepo. The product centers on a small public workflow loop: clarify with `deep-interview`, plan with `ralplan`, execute and verify through `ultragoal`, and use `team` only when parallel tmux workers are useful. The main product package is `packages/coding-agent/`; supporting packages provide LLM/provider access, agent runtime, TUI rendering, native helpers, stats, utilities, benchmarks, and SDK machine interfaces.
+Sayknow-CLI is the `skc` coding-agent CLI and supporting monorepo. The product centers on a small public workflow loop: clarify with `sonar`, plan with `blueprint`, execute and verify through `voyage`, and use `octo` only when parallel tmux workers are useful. The main product package is `packages/coding-agent/`; supporting packages provide LLM/provider access, agent runtime, TUI rendering, native helpers, stats, utilities, benchmarks, and SDK machine interfaces.
 
 ## Fixed public surface
 
 Keep this invariant front-and-center when onboarding to the repo:
 
-- Default workflow skills: `deep-interview`, `ralplan`, `team`, `ultragoal`.
+- Default workflow skills: `sonar`, `blueprint`, `octo`, `voyage`.
 - Public role agents: `executor`, `architect`, `planner`, `critic`.
 - Bundled default workflow skill sources live under `packages/coding-agent/src/defaults/skc/skills/`.
 - Bundled role-agent prompt sources live under `packages/coding-agent/src/prompts/agents/`.
-- Runtime state, specs, plans, goals, team state, and local overrides belong under `.skc/` for the product and `.omx/` only for this agent-run orchestration.
+- Runtime state, specs, plans, goals, Octo state, and local overrides belong under `.skc/` for the product and `.omx/` only for this agent-run orchestration.
 
 Do not add a fifth default skill, fifth public role agent, new command, new config surface, or feature-intake behavior unless that product decision has already been made and the default-surface gates are updated.
 
@@ -26,7 +26,7 @@ Do not add a fifth default skill, fifth public role agent, new command, new conf
 | Session launch   | `packages/coding-agent/src/main.ts`                  | Converts CLI/runtime settings into agent-session creation and mode dispatch.                      |
 | Agent assembly   | `packages/coding-agent/src/sdk/session.ts`           | Loads settings, default skills, rules, tools, auth/model state, system prompt, and agent runtime. |
 | Built-in tools   | `packages/coding-agent/src/tools/index.ts`           | Registers file, shell, edit, search, browser, task/subagent, and related public coding-harness tools. Memory backends are private integrations, not public tools. |
-| Default skills   | `packages/coding-agent/src/defaults/skc-defaults.ts` | Embeds and installs the four default workflow skills plus deep-interview fragments.               |
+| Default skills   | `packages/coding-agent/src/defaults/skc-defaults.ts` | Embeds and installs the four default workflow skills plus Sonar fragments.               |
 | Role agents      | `packages/coding-agent/src/task/agents.ts`           | Embeds bundled task-agent prompts; tests enforce public role-agent expectations.                  |
 | Product overview | `README.md`                                          | Explains installation, product story, fixed workflow surface, and development entry commands.     |
 | Architecture map | `docs/codebase-overview.md`                          | Public package map and runtime-flow reference.                                                    |

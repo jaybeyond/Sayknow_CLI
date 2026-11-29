@@ -110,8 +110,8 @@ export function sessionSpecsDir(cwd: string, skcSessionId: string): string {
 export function sessionPlansDir(cwd: string, skcSessionId: string): string {
 	return path.join(sessionRoot(cwd, skcSessionId), "plans");
 }
-export function sessionUltragoalDir(cwd: string, skcSessionId: string): string {
-	return path.join(sessionRoot(cwd, skcSessionId), "ultragoal");
+export function sessionVoyageDir(cwd: string, skcSessionId: string): string {
+	return path.join(sessionRoot(cwd, skcSessionId), "voyage");
 }
 export function sessionAuditDir(cwd: string, skcSessionId: string): string {
 	return path.join(sessionRoot(cwd, skcSessionId), "audit");
@@ -153,8 +153,8 @@ export function auditPath(cwd: string, skcSessionId: string): string {
 export function transactionJournalPath(cwd: string, skcSessionId: string, mutationId: string): string {
 	return path.join(sessionStateDir(cwd, skcSessionId), "transactions", `${encodeSessionSegment(mutationId)}.json`);
 }
-export function teamStateRoot(cwd: string, skcSessionId: string): string {
-	return path.join(sessionStateDir(cwd, skcSessionId), "team");
+export function octoStateRoot(cwd: string, skcSessionId: string): string {
+	return path.join(sessionStateDir(cwd, skcSessionId), "octo");
 }
 export function workflowGatePath(cwd: string, skcSessionId: string, gateId: string): string {
 	return path.join(sessionStateDir(cwd, skcSessionId), "workflow-gates", `${encodeSessionSegment(gateId)}.json`);

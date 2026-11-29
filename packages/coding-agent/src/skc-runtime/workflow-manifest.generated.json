@@ -1,409 +1,5 @@
 {
-  "deep-interview": {
-    "canonicalOverrides": [],
-    "graphLabel": "Deep Interview",
-    "hudFields": [
-      "current_phase",
-      "ambiguity_score",
-      "threshold",
-      "spec_slug",
-      "spec_path",
-      "topology"
-    ],
-    "initialState": "interviewing",
-    "phaseLock": [],
-    "retention": [
-      {
-        "category": "state",
-        "keep": 1
-      },
-      {
-        "category": "artifact"
-      },
-      {
-        "category": "prune/delete",
-        "maxAgeDays": 30
-      },
-      {
-        "category": "force",
-        "maxAgeDays": 90
-      }
-    ],
-    "skill": "deep-interview",
-    "states": [
-      {
-        "id": "interviewing",
-        "initial": true
-      },
-      {
-        "id": "handoff",
-        "terminal": true
-      },
-      {
-        "id": "complete",
-        "terminal": true
-      }
-    ],
-    "stopReleasingPhases": [
-      "complete",
-      "completed",
-      "failed",
-      "cancelled",
-      "canceled",
-      "inactive"
-    ],
-    "terminalStates": [
-      "handoff",
-      "complete"
-    ],
-    "transitions": [
-      {
-        "from": "interviewing",
-        "to": "handoff",
-        "verb": "write-spec"
-      },
-      {
-        "from": "handoff",
-        "to": "complete",
-        "verb": "clear"
-      },
-      {
-        "from": "interviewing",
-        "to": "complete",
-        "verb": "clear"
-      }
-    ],
-    "typedArgs": [
-      {
-        "appliesToVerbs": [
-          "write",
-          "api"
-        ],
-        "name": "input",
-        "type": "string"
-      },
-      {
-        "appliesToVerbs": [
-          "read",
-          "write",
-          "clear",
-          "contract",
-          "handoff",
-          "doctor"
-        ],
-        "enumValues": [
-          "deep-interview",
-          "ralplan",
-          "ultragoal",
-          "team"
-        ],
-        "name": "mode",
-        "type": "enum"
-      },
-      {
-        "appliesToVerbs": [
-          "read",
-          "write",
-          "clear",
-          "contract",
-          "handoff",
-          "doctor",
-          "kickoff",
-          "write-spec",
-          "write-artifact",
-          "stage",
-          "check",
-          "apply",
-          "discard",
-          "read",
-          "write"
-        ],
-        "name": "session-id",
-        "type": "string"
-      },
-      {
-        "appliesToVerbs": [
-          "write",
-          "clear",
-          "handoff"
-        ],
-        "name": "thread-id",
-        "type": "string"
-      },
-      {
-        "appliesToVerbs": [
-          "write",
-          "clear",
-          "handoff"
-        ],
-        "name": "turn-id",
-        "type": "string"
-      },
-      {
-        "appliesToVerbs": [
-          "handoff"
-        ],
-        "name": "to",
-        "required": true,
-        "type": "string"
-      },
-      {
-        "appliesToVerbs": [
-          "write"
-        ],
-        "name": "replace",
-        "type": "boolean"
-      },
-      {
-        "appliesToVerbs": [
-          "write",
-          "clear",
-          "handoff"
-        ],
-        "name": "force",
-        "type": "boolean"
-      },
-      {
-        "appliesToVerbs": [
-          "doctor"
-        ],
-        "enumValues": [
-          "deep-interview",
-          "ralplan",
-          "ultragoal",
-          "team"
-        ],
-        "name": "skill",
-        "type": "enum"
-      },
-      {
-        "appliesToVerbs": [
-          "doctor"
-        ],
-        "name": "json",
-        "type": "boolean"
-      },
-      {
-        "appliesToVerbs": [
-          "kickoff"
-        ],
-        "name": "quick",
-        "type": "boolean"
-      },
-      {
-        "appliesToVerbs": [
-          "kickoff"
-        ],
-        "name": "standard",
-        "type": "boolean"
-      },
-      {
-        "appliesToVerbs": [
-          "kickoff"
-        ],
-        "name": "deep",
-        "type": "boolean"
-      },
-      {
-        "appliesToVerbs": [
-          "kickoff"
-        ],
-        "name": "threshold",
-        "type": "number"
-      },
-      {
-        "appliesToVerbs": [
-          "kickoff"
-        ],
-        "name": "threshold-source",
-        "type": "string"
-      },
-      {
-        "appliesToVerbs": [
-          "write-spec"
-        ],
-        "enumValues": [
-          "final"
-        ],
-        "name": "stage",
-        "type": "enum"
-      },
-      {
-        "appliesToVerbs": [
-          "write-spec"
-        ],
-        "name": "slug",
-        "type": "string"
-      },
-      {
-        "appliesToVerbs": [
-          "write-spec"
-        ],
-        "name": "spec",
-        "required": true,
-        "type": "string"
-      },
-      {
-        "appliesToVerbs": [
-          "write-spec"
-        ],
-        "enumValues": [
-          "ralplan"
-        ],
-        "name": "handoff",
-        "type": "enum"
-      },
-      {
-        "appliesToVerbs": [
-          "write-spec"
-        ],
-        "name": "deliberate",
-        "type": "boolean"
-      },
-      {
-        "appliesToVerbs": [
-          "write-spec",
-          "stage",
-          "check",
-          "apply",
-          "discard",
-          "read",
-          "write",
-          "clear",
-          "handoff"
-        ],
-        "name": "json",
-        "type": "boolean"
-      },
-      {
-        "appliesToVerbs": [
-          "stage",
-          "write"
-        ],
-        "name": "input",
-        "required": true,
-        "type": "string"
-      },
-      {
-        "appliesToVerbs": [
-          "write"
-        ],
-        "name": "reset",
-        "type": "boolean"
-      },
-      {
-        "appliesToVerbs": [
-          "stage"
-        ],
-        "enumValues": [
-          "initialize-context",
-          "record-round",
-          "update-facts",
-          "merge-state"
-        ],
-        "name": "for",
-        "required": true,
-        "type": "enum"
-      },
-      {
-        "name": "args",
-        "planned": true,
-        "type": "string"
-      },
-      {
-        "name": "metadata-json",
-        "planned": true,
-        "type": "string"
-      }
-    ],
-    "verbs": [
-      {
-        "name": "read",
-        "surface": "state-action"
-      },
-      {
-        "name": "write",
-        "surface": "state-action"
-      },
-      {
-        "name": "clear",
-        "surface": "state-action"
-      },
-      {
-        "name": "contract",
-        "surface": "state-action"
-      },
-      {
-        "name": "handoff",
-        "surface": "state-action"
-      },
-      {
-        "name": "doctor",
-        "surface": "state-action"
-      },
-      {
-        "name": "kickoff",
-        "surface": "command-flag"
-      },
-      {
-        "name": "write-spec",
-        "surface": "command-flag"
-      },
-      {
-        "name": "stage",
-        "surface": "command-positional"
-      },
-      {
-        "name": "check",
-        "surface": "command-positional"
-      },
-      {
-        "name": "apply",
-        "surface": "command-positional"
-      },
-      {
-        "name": "discard",
-        "surface": "command-positional"
-      },
-      {
-        "name": "read",
-        "surface": "command-positional"
-      },
-      {
-        "name": "write",
-        "surface": "command-positional"
-      },
-      {
-        "name": "clear",
-        "surface": "command-positional"
-      },
-      {
-        "name": "handoff",
-        "surface": "command-positional"
-      },
-      {
-        "name": "graph",
-        "planned": true,
-        "surface": "state-action"
-      },
-      {
-        "name": "prune",
-        "planned": true,
-        "surface": "state-action"
-      },
-      {
-        "name": "migrate",
-        "planned": true,
-        "surface": "state-action"
-      },
-      {
-        "name": "force-overwrite",
-        "planned": true,
-        "surface": "state-action"
-      }
-    ]
-  },
-  "ralplan": {
+  "blueprint": {
     "canonicalOverrides": [
       "final",
       "handoff",
@@ -414,7 +10,7 @@
       "canceled",
       "inactive"
     ],
-    "graphLabel": "Ralplan",
+    "graphLabel": "Blueprint",
     "hudFields": [
       "current_phase",
       "mode",
@@ -454,7 +50,7 @@
         "maxAgeDays": 90
       }
     ],
-    "skill": "ralplan",
+    "skill": "blueprint",
     "states": [
       {
         "id": "planner",
@@ -592,10 +188,10 @@
           "doctor"
         ],
         "enumValues": [
-          "deep-interview",
-          "ralplan",
-          "ultragoal",
-          "team"
+          "sonar",
+          "blueprint",
+          "voyage",
+          "octo"
         ],
         "name": "mode",
         "type": "enum"
@@ -668,10 +264,10 @@
           "doctor"
         ],
         "enumValues": [
-          "deep-interview",
-          "ralplan",
-          "ultragoal",
-          "team"
+          "sonar",
+          "blueprint",
+          "voyage",
+          "octo"
         ],
         "name": "skill",
         "type": "enum"
@@ -823,12 +419,12 @@
       }
     ]
   },
-  "team": {
+  "octo": {
     "canonicalOverrides": [],
-    "graphLabel": "Team",
+    "graphLabel": "Octo",
     "hudFields": [
       "current_phase",
-      "team_name",
+      "octo_name",
       "workers",
       "task_counts",
       "phase",
@@ -867,7 +463,7 @@
         "maxAgeDays": 90
       }
     ],
-    "skill": "team",
+    "skill": "octo",
     "states": [
       {
         "id": "starting",
@@ -986,10 +582,10 @@
           "doctor"
         ],
         "enumValues": [
-          "deep-interview",
-          "ralplan",
-          "ultragoal",
-          "team"
+          "sonar",
+          "blueprint",
+          "voyage",
+          "octo"
         ],
         "name": "mode",
         "type": "enum"
@@ -1062,10 +658,10 @@
           "doctor"
         ],
         "enumValues": [
-          "deep-interview",
-          "ralplan",
-          "ultragoal",
-          "team"
+          "sonar",
+          "blueprint",
+          "voyage",
+          "octo"
         ],
         "name": "skill",
         "type": "enum"
@@ -1323,9 +919,413 @@
       }
     ]
   },
-  "ultragoal": {
+  "sonar": {
     "canonicalOverrides": [],
-    "graphLabel": "Ultragoal",
+    "graphLabel": "Sonar",
+    "hudFields": [
+      "current_phase",
+      "ambiguity_score",
+      "threshold",
+      "spec_slug",
+      "spec_path",
+      "topology"
+    ],
+    "initialState": "interviewing",
+    "phaseLock": [],
+    "retention": [
+      {
+        "category": "state",
+        "keep": 1
+      },
+      {
+        "category": "artifact"
+      },
+      {
+        "category": "prune/delete",
+        "maxAgeDays": 30
+      },
+      {
+        "category": "force",
+        "maxAgeDays": 90
+      }
+    ],
+    "skill": "sonar",
+    "states": [
+      {
+        "id": "interviewing",
+        "initial": true
+      },
+      {
+        "id": "handoff",
+        "terminal": true
+      },
+      {
+        "id": "complete",
+        "terminal": true
+      }
+    ],
+    "stopReleasingPhases": [
+      "complete",
+      "completed",
+      "failed",
+      "cancelled",
+      "canceled",
+      "inactive"
+    ],
+    "terminalStates": [
+      "handoff",
+      "complete"
+    ],
+    "transitions": [
+      {
+        "from": "interviewing",
+        "to": "handoff",
+        "verb": "write-spec"
+      },
+      {
+        "from": "handoff",
+        "to": "complete",
+        "verb": "clear"
+      },
+      {
+        "from": "interviewing",
+        "to": "complete",
+        "verb": "clear"
+      }
+    ],
+    "typedArgs": [
+      {
+        "appliesToVerbs": [
+          "write",
+          "api"
+        ],
+        "name": "input",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "read",
+          "write",
+          "clear",
+          "contract",
+          "handoff",
+          "doctor"
+        ],
+        "enumValues": [
+          "sonar",
+          "blueprint",
+          "voyage",
+          "octo"
+        ],
+        "name": "mode",
+        "type": "enum"
+      },
+      {
+        "appliesToVerbs": [
+          "read",
+          "write",
+          "clear",
+          "contract",
+          "handoff",
+          "doctor",
+          "kickoff",
+          "write-spec",
+          "write-artifact",
+          "stage",
+          "check",
+          "apply",
+          "discard",
+          "read",
+          "write"
+        ],
+        "name": "session-id",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "write",
+          "clear",
+          "handoff"
+        ],
+        "name": "thread-id",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "write",
+          "clear",
+          "handoff"
+        ],
+        "name": "turn-id",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "handoff"
+        ],
+        "name": "to",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "write"
+        ],
+        "name": "replace",
+        "type": "boolean"
+      },
+      {
+        "appliesToVerbs": [
+          "write",
+          "clear",
+          "handoff"
+        ],
+        "name": "force",
+        "type": "boolean"
+      },
+      {
+        "appliesToVerbs": [
+          "doctor"
+        ],
+        "enumValues": [
+          "sonar",
+          "blueprint",
+          "voyage",
+          "octo"
+        ],
+        "name": "skill",
+        "type": "enum"
+      },
+      {
+        "appliesToVerbs": [
+          "doctor"
+        ],
+        "name": "json",
+        "type": "boolean"
+      },
+      {
+        "appliesToVerbs": [
+          "kickoff"
+        ],
+        "name": "quick",
+        "type": "boolean"
+      },
+      {
+        "appliesToVerbs": [
+          "kickoff"
+        ],
+        "name": "standard",
+        "type": "boolean"
+      },
+      {
+        "appliesToVerbs": [
+          "kickoff"
+        ],
+        "name": "deep",
+        "type": "boolean"
+      },
+      {
+        "appliesToVerbs": [
+          "kickoff"
+        ],
+        "name": "threshold",
+        "type": "number"
+      },
+      {
+        "appliesToVerbs": [
+          "kickoff"
+        ],
+        "name": "threshold-source",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "write-spec"
+        ],
+        "enumValues": [
+          "final"
+        ],
+        "name": "stage",
+        "type": "enum"
+      },
+      {
+        "appliesToVerbs": [
+          "write-spec"
+        ],
+        "name": "slug",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "write-spec"
+        ],
+        "name": "spec",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "write-spec"
+        ],
+        "enumValues": [
+          "blueprint"
+        ],
+        "name": "handoff",
+        "type": "enum"
+      },
+      {
+        "appliesToVerbs": [
+          "write-spec"
+        ],
+        "name": "deliberate",
+        "type": "boolean"
+      },
+      {
+        "appliesToVerbs": [
+          "write-spec",
+          "stage",
+          "check",
+          "apply",
+          "discard",
+          "read",
+          "write",
+          "clear",
+          "handoff"
+        ],
+        "name": "json",
+        "type": "boolean"
+      },
+      {
+        "appliesToVerbs": [
+          "stage",
+          "write"
+        ],
+        "name": "input",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "write"
+        ],
+        "name": "reset",
+        "type": "boolean"
+      },
+      {
+        "appliesToVerbs": [
+          "stage"
+        ],
+        "enumValues": [
+          "initialize-context",
+          "record-round",
+          "update-facts",
+          "merge-state"
+        ],
+        "name": "for",
+        "required": true,
+        "type": "enum"
+      },
+      {
+        "name": "args",
+        "planned": true,
+        "type": "string"
+      },
+      {
+        "name": "metadata-json",
+        "planned": true,
+        "type": "string"
+      }
+    ],
+    "verbs": [
+      {
+        "name": "read",
+        "surface": "state-action"
+      },
+      {
+        "name": "write",
+        "surface": "state-action"
+      },
+      {
+        "name": "clear",
+        "surface": "state-action"
+      },
+      {
+        "name": "contract",
+        "surface": "state-action"
+      },
+      {
+        "name": "handoff",
+        "surface": "state-action"
+      },
+      {
+        "name": "doctor",
+        "surface": "state-action"
+      },
+      {
+        "name": "kickoff",
+        "surface": "command-flag"
+      },
+      {
+        "name": "write-spec",
+        "surface": "command-flag"
+      },
+      {
+        "name": "stage",
+        "surface": "command-positional"
+      },
+      {
+        "name": "check",
+        "surface": "command-positional"
+      },
+      {
+        "name": "apply",
+        "surface": "command-positional"
+      },
+      {
+        "name": "discard",
+        "surface": "command-positional"
+      },
+      {
+        "name": "read",
+        "surface": "command-positional"
+      },
+      {
+        "name": "write",
+        "surface": "command-positional"
+      },
+      {
+        "name": "clear",
+        "surface": "command-positional"
+      },
+      {
+        "name": "handoff",
+        "surface": "command-positional"
+      },
+      {
+        "name": "graph",
+        "planned": true,
+        "surface": "state-action"
+      },
+      {
+        "name": "prune",
+        "planned": true,
+        "surface": "state-action"
+      },
+      {
+        "name": "migrate",
+        "planned": true,
+        "surface": "state-action"
+      },
+      {
+        "name": "force-overwrite",
+        "planned": true,
+        "surface": "state-action"
+      }
+    ]
+  },
+  "voyage": {
+    "canonicalOverrides": [],
+    "graphLabel": "Voyage",
     "hudFields": [
       "current_phase",
       "active_goal_id",
@@ -1356,7 +1356,7 @@
         "maxAgeDays": 90
       }
     ],
-    "skill": "ultragoal",
+    "skill": "voyage",
     "states": [
       {
         "id": "missing",
@@ -1478,10 +1478,10 @@
           "doctor"
         ],
         "enumValues": [
-          "deep-interview",
-          "ralplan",
-          "ultragoal",
-          "team"
+          "sonar",
+          "blueprint",
+          "voyage",
+          "octo"
         ],
         "name": "mode",
         "type": "enum"
@@ -1554,10 +1554,10 @@
           "doctor"
         ],
         "enumValues": [
-          "deep-interview",
-          "ralplan",
-          "ultragoal",
-          "team"
+          "sonar",
+          "blueprint",
+          "voyage",
+          "octo"
         ],
         "name": "skill",
         "type": "enum"
@@ -1955,7 +1955,8 @@
           "record-critic-gate-override",
           "start-pipeline-overlap",
           "join-pipeline-overlap",
-          "rebaseline-pipeline-overlap"
+          "rebaseline-pipeline-overlap",
+          "succession"
         ],
         "name": "json",
         "type": "boolean"
@@ -2058,6 +2059,10 @@
       },
       {
         "name": "rebaseline-pipeline-overlap",
+        "surface": "command-positional"
+      },
+      {
+        "name": "succession",
         "surface": "command-positional"
       },
       {

@@ -43,7 +43,7 @@
         "cliReplay": {
           "artifact": "artifacts/context-usage-ssot-cli-replay.json",
           "verdict": "pass",
-          "observedStdout": "ultragoal-cli-ok\n"
+          "observedStdout": "voyage-cli-ok\n"
         }
       },
       "finalContracts": {

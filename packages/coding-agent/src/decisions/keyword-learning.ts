@@ -42,6 +42,7 @@ import { getAgentDir, logger } from "@sayknow-cli/utils";
 import type { SkillKeywordDefinition } from "../hooks/skill-keywords";
 import { SKC_SKILL_KEYWORD_DEFINITIONS } from "../hooks/skill-keywords";
 import type { CanonicalSkcWorkflowSkill } from "../skill-state/active-state";
+import { isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
 
 export const LEARNED_KEYWORD_STORE_VERSION = 1;
 
@@ -188,7 +189,7 @@ const SINGLE_HAN_PATTERN = /^\p{Script=Han}$/u;
  * Japanese writes grammar in hiragana and content in kanji or katakana, so a
  * token that is hiragana through and through is a particle, an ending or a
  * politeness marker — "して", "ください", "から". Measured live: without this,
- * two ralplan prompts promoted "って … 承認", and "って" is in every casual
+ * two blueprint prompts promoted "って … 承認", and "って" is in every casual
  * request. The script-level rule is the closest thing Japanese has to the
  * English stoplist, and it needs no vocabulary.
  */
@@ -423,6 +424,7 @@ function sanitize(raw: unknown): LearnedKeywordStore {
 						typeof (item as StoredPattern).stems === "string" &&
 						(item as StoredPattern).stems.includes(STEM_SEPARATOR) &&
 						typeof (item as StoredPattern).skill === "string" &&
+						isCanonicalSkcWorkflowSkill((item as StoredPattern).skill) &&
 						Array.isArray((item as StoredPattern).fingerprints),
 				)
 			: [];

@@ -980,8 +980,8 @@ function isSource(file: string): boolean {
 	return /\.(?:[cm]?[jt]sx?|json|py|toml)$/.test(file);
 }
 
-const teamRuntimeTmuxPath = "packages/coding-agent/src/skc-runtime/team-runtime.ts";
-const teamWorkersTmuxPath = "packages/coding-agent/src/skc-runtime/team-workers.ts";
+const octoRuntimeTmuxPath = "packages/coding-agent/src/skc-runtime/octo-runtime.ts";
+const octoWorkersTmuxPath = "packages/coding-agent/src/skc-runtime/octo-workers.ts";
 
 const coordinatorMcpRoot = "packages/coding-agent/src/coordinator-mcp/server.ts";
 function isPublishedSkcSessionShellHelper(file: string): boolean {
@@ -1438,7 +1438,7 @@ function findFunctionRange(contents: string, headerPattern: RegExp): ShellRange 
 /**
  * `relaunchWorkerPaneForMemoryGuard` intentionally re-runs the same sanctioned
  * tmux send-keys fallback shape as `startTmuxSession` (see
- * `exactTeamRuntimeSendKeysRanges` below) but through `input.config` /
+ * `exactOctoRuntimeSendKeysRanges` below) but through `input.config` /
  * `newPaneId` instead of `config` / `paneId`, since it dispatches a single
  * successor pane rather than looping over `config.workers`. Exact-match its
  * shape the same way so a second legitimate call site does not get treated as
@@ -1503,7 +1503,7 @@ function exactMemoryGuardSendKeysRanges(contents: string): ShellRange[] {
 		{ start: fnRange.start + enterStart, end: fnRange.start + enterStart + enterMatches[0][0].length },
 	];
 }
-function exactTeamRuntimeSendKeysRanges(contents: string): ShellRange[] {
+function exactOctoRuntimeSendKeysRanges(contents: string): ShellRange[] {
 	// Scope the loop-dispatch counts to `startTmuxSession` so the second
 	// sanctioned call site (`relaunchWorkerPaneForMemoryGuard`, matched by
 	// `exactMemoryGuardSendKeysRanges`) does not read as a duplicate. Fixtures
@@ -1511,7 +1511,7 @@ function exactTeamRuntimeSendKeysRanges(contents: string): ShellRange[] {
 	// original whole-file scope, so exact-match strictness is unchanged.
 	const mainFnRange = findFunctionRange(
 		contents,
-		/async\s+function\s+startTmuxSession\s*\([\s\S]{0,600}?\)\s*:\s*Promise<SkcTeamWorker\[\]>\s*\{/,
+		/async\s+function\s+startTmuxSession\s*\([\s\S]{0,600}?\)\s*:\s*Promise<SkcOctoWorker\[\]>\s*\{/,
 	) ?? { start: 0, end: contents.length };
 	const guardMatches = scopeMatches([...contents.matchAll(/if\s*\(\s*useSendKeysFallback\s*\)\s*\{/g)], mainFnRange);
 	const payloadMatches = scopeMatches(
@@ -1524,12 +1524,12 @@ function exactTeamRuntimeSendKeysRanges(contents: string): ShellRange[] {
 	);
 	const continuationPromptMatches = [
 		...contents.matchAll(
-			/(?:const\s+SKC_TEAM_CONTINUATION_PROMPT\s*=\s*["']Continue only your current claimed SKC team task\. Re-read current SKC team state; do not replay prior output; report status\.["']\s*;|import\s*\{[\s\S]{0,1000}?\bSKC_TEAM_CONTINUATION_PROMPT\b[\s\S]{0,1000}?\}\s*from\s*["']\.\/team-workers["']\s*;)/g,
+			/(?:const\s+SKC_OCTO_CONTINUATION_PROMPT\s*=\s*["']Continue only your current claimed SKC Octo task\. Re-read current SKC Octo state; do not replay prior output; report status\.["']\s*;|import\s*\{[\s\S]{0,1000}?\bSKC_OCTO_CONTINUATION_PROMPT\b[\s\S]{0,1000}?\}\s*from\s*["']\.\/octo-workers["']\s*;)/g,
 		),
 	];
 	const continuationMatches = [
 		...contents.matchAll(
-			/const\s+args\s*=\s*Object\.freeze\(\s*\[\s*["']send-keys["']\s*,\s*["']-l["']\s*,\s*["']-t["']\s*,\s*worker\.pane_id\s*,\s*SKC_TEAM_CONTINUATION_PROMPT\s*,\s*["'];["']\s*,\s*["']send-keys["']\s*,\s*["']-t["']\s*,\s*worker\.pane_id\s*,\s*["']Enter["']\s*,?\s*\]\s*\)\s*;\s*const\s+dispatch\s*=\s*skcTeamRuntimeTestSeams\?\.continuationTmuxDispatch\s*\?\s*skcTeamRuntimeTestSeams\.continuationTmuxDispatch\(config\.tmux_command\s*,\s*args\)\s*:\s*Bun\.spawnSync\(\[config\.tmux_command\s*,\s*\.\.\.args\]\s*,\s*\{\s*stdout\s*:\s*["']ignore["']\s*,\s*stderr\s*:\s*["']ignore["']\s*,\s*timeout\s*:\s*SKC_TEAM_CONTINUATION_DISPATCH_TIMEOUT_MS\s*,?\s*\}\s*\)\s*;/g,
+			/const\s+args\s*=\s*Object\.freeze\(\s*\[\s*["']send-keys["']\s*,\s*["']-l["']\s*,\s*["']-t["']\s*,\s*worker\.pane_id\s*,\s*SKC_OCTO_CONTINUATION_PROMPT\s*,\s*["'];["']\s*,\s*["']send-keys["']\s*,\s*["']-t["']\s*,\s*worker\.pane_id\s*,\s*["']Enter["']\s*,?\s*\]\s*\)\s*;\s*const\s+dispatch\s*=\s*skcOctoRuntimeTestSeams\?\.continuationTmuxDispatch\s*\?\s*skcOctoRuntimeTestSeams\.continuationTmuxDispatch\(config\.tmux_command\s*,\s*args\)\s*:\s*Bun\.spawnSync\(\[config\.tmux_command\s*,\s*\.\.\.args\]\s*,\s*\{\s*stdout\s*:\s*["']ignore["']\s*,\s*stderr\s*:\s*["']ignore["']\s*,\s*timeout\s*:\s*SKC_OCTO_CONTINUATION_DISPATCH_TIMEOUT_MS\s*,?\s*\}\s*\)\s*;/g,
 		),
 	];
 	const enterMatches = scopeMatches(
@@ -1583,8 +1583,8 @@ function exactTeamRuntimeSendKeysRanges(contents: string): ShellRange[] {
 	const openingBrace = (guard.index ?? 0) + guard[0].lastIndexOf("{");
 	const range = braceBlockRange(contents, openingBrace);
 	const continuationFunction =
-		/async\s+function\s+continueStalledSkcTeamWorkers\s*\([^)]*\)\s*:\s*Promise<void>\s*\{/.exec(contents);
-	const monitorFence = /await\s+withSkcTeamTaskMutation\([\s\S]{0,500}?async\s+capability\s*=>\s*\{/.exec(contents);
+		/async\s+function\s+continueStalledSkcOctoWorkers\s*\([^)]*\)\s*:\s*Promise<void>\s*\{/.exec(contents);
+	const monitorFence = /await\s+withSkcOctoTaskMutation\([\s\S]{0,500}?async\s+capability\s*=>\s*\{/.exec(contents);
 	if (!range || !continuationFunction || !monitorFence) return [];
 	const continuationOpeningBrace = (continuationFunction.index ?? 0) + continuationFunction[0].lastIndexOf("{");
 	const continuationRange = braceBlockRange(contents, continuationOpeningBrace);
@@ -1592,8 +1592,8 @@ function exactTeamRuntimeSendKeysRanges(contents: string): ShellRange[] {
 	const monitorRange = braceBlockRange(contents, monitorOpeningBrace);
 	if (!continuationRange || !monitorRange) return [];
 	const monitorBody = contents.slice(monitorRange.start, monitorRange.end);
-	const continuationCall = /await\s+continueStalledSkcTeamWorkers\s*\(/.exec(monitorBody);
-	const reconciliationCall = /await\s+reconcileSkcTeamStaleClaimsUnlocked\s*\(/.exec(monitorBody);
+	const continuationCall = /await\s+continueStalledSkcOctoWorkers\s*\(/.exec(monitorBody);
+	const reconciliationCall = /await\s+reconcileSkcOctoStaleClaimsUnlocked\s*\(/.exec(monitorBody);
 	const continuationStart = continuationMatches[0].index ?? 0;
 	const finalValidationStart = contents.lastIndexOf("const revalidationReason =", continuationStart);
 	const skippedBranch = finalValidationStart === -1 ? "" : contents.slice(finalValidationStart, continuationStart);
@@ -1644,17 +1644,17 @@ function isTypeOnlyTmuxPrimitiveOccurrence(contents: string, occurrence: TmuxPri
 
 function tmuxMachineBusViolations(file: string, contents: string): string[] {
 	if (isGeneratedDocumentationIndex(file)) return [];
-	const allowedTeamFallbackRanges =
-		file === teamRuntimeTmuxPath
-			? [...exactTeamRuntimeSendKeysRanges(contents), ...exactMemoryGuardSendKeysRanges(contents)]
+	const allowedOctoFallbackRanges =
+		file === octoRuntimeTmuxPath
+			? [...exactOctoRuntimeSendKeysRanges(contents), ...exactMemoryGuardSendKeysRanges(contents)]
 			: [];
 	const violations: string[] = [];
 	for (const occurrence of tmuxPrimitiveOccurrences(contents)) {
-		const isExactTeamFallback =
+		const isExactOctoFallback =
 			occurrence.primitive === "send-keys" &&
-			allowedTeamFallbackRanges.some(range => occurrence.start >= range.start && occurrence.end <= range.end);
+			allowedOctoFallbackRanges.some(range => occurrence.start >= range.start && occurrence.end <= range.end);
 		if (
-			isExactTeamFallback ||
+			isExactOctoFallback ||
 			isExactTmuxScrollCopyModeSendKeys(file, contents, occurrence) ||
 			isTypeOnlyTmuxPrimitiveOccurrence(contents, occurrence)
 		)
@@ -2034,8 +2034,8 @@ async function scan(): Promise<string[]> {
 				violations.push(...tmuxMachineBusViolations(file, contents));
 			}
 			if (
-				file === teamWorkersTmuxPath &&
-				!/^export const SKC_TEAM_CONTINUATION_PROMPT =\n\t"Continue only your current claimed SKC team task\. Re-read current SKC team state; do not replay prior output; report status\.";$/m.test(
+				file === octoWorkersTmuxPath &&
+				!/^export const SKC_OCTO_CONTINUATION_PROMPT =\n\t"Continue only your current claimed SKC Octo task\. Re-read current SKC Octo state; do not replay prior output; report status\.";$/m.test(
 					contents,
 				)
 			)
@@ -3212,14 +3212,14 @@ fi
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts":
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts":
 				'Bun.spawnSync([config.tmux_command, "send-keys", "-t", paneId, "prompt"]);\n',
 		},
 		1,
 		"tmux send-keys content injection is outside sanctioned process lifecycle",
 	);
-	const canonicalTeamRuntimeSendKeysFixture = `
-async function continueStalledSkcTeamWorkers(): Promise<void> {
+	const canonicalOctoRuntimeSendKeysFixture = `
+async function continueStalledSkcOctoWorkers(): Promise<void> {
 	const revalidationReason = null;
 	if (revalidationReason) return;
 function shouldDispatchWorkerWithSendKeys(tmuxCommand: string, platform: NodeJS.Platform = process.platform): boolean {
@@ -3238,14 +3238,14 @@ if (useSendKeysFallback) {
 	});
 	void sendKeys.exitCode;
 }
-const SKC_TEAM_CONTINUATION_PROMPT = "Continue only your current claimed SKC team task. Re-read current SKC team state; do not replay prior output; report status.";
-const SKC_TEAM_CONTINUATION_DISPATCH_TIMEOUT_MS = 5_000;
+const SKC_OCTO_CONTINUATION_PROMPT = "Continue only your current claimed SKC Octo task. Re-read current SKC Octo state; do not replay prior output; report status.";
+const SKC_OCTO_CONTINUATION_DISPATCH_TIMEOUT_MS = 5_000;
 const args = Object.freeze([
 	"send-keys",
 	"-l",
 	"-t",
 	worker.pane_id,
-	SKC_TEAM_CONTINUATION_PROMPT,
+	SKC_OCTO_CONTINUATION_PROMPT,
 	";",
 	"send-keys",
 	"-t",
@@ -3253,29 +3253,29 @@ const args = Object.freeze([
 	"Enter",
 ]);
 
-const dispatch = skcTeamRuntimeTestSeams?.continuationTmuxDispatch
-	? skcTeamRuntimeTestSeams.continuationTmuxDispatch(config.tmux_command, args)
+const dispatch = skcOctoRuntimeTestSeams?.continuationTmuxDispatch
+	? skcOctoRuntimeTestSeams.continuationTmuxDispatch(config.tmux_command, args)
 	: Bun.spawnSync([config.tmux_command, ...args], {
 		stdout: "ignore",
 		stderr: "ignore",
-		timeout: SKC_TEAM_CONTINUATION_DISPATCH_TIMEOUT_MS,
+		timeout: SKC_OCTO_CONTINUATION_DISPATCH_TIMEOUT_MS,
 	});
 }
-async function monitorSkcTeam(): Promise<void> {
-	await withSkcTeamTaskMutation(taskStore(dir), async capability => {
-		await continueStalledSkcTeamWorkers();
-		await reconcileSkcTeamStaleClaimsUnlocked(workerOrchestrationRuntime, teamName, dir, config, env, capability);
+async function monitorSkcOcto(): Promise<void> {
+	await withSkcOctoTaskMutation(taskStore(dir), async capability => {
+		await continueStalledSkcOctoWorkers();
+		await reconcileSkcOctoStaleClaimsUnlocked(workerOrchestrationRuntime, octoName, dir, config, env, capability);
 	});
 }
 `;
 	await runSelfTestFixture(
-		{ "packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture },
+		{ "packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture },
 		0,
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
-				"async function continueStalledSkcTeamWorkers(): Promise<void>",
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
+				"async function continueStalledSkcOctoWorkers(): Promise<void>",
 				"async function relocatedContinuation(): Promise<void>",
 			),
 		},
@@ -3284,7 +3284,7 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
 				"if (revalidationReason) return;",
 				"if (revalidationReason) {}",
 			),
@@ -3294,8 +3294,8 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
-				"await continueStalledSkcTeamWorkers();",
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
+				"await continueStalledSkcOctoWorkers();",
 				"",
 			),
 		},
@@ -3304,9 +3304,9 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
-				"await continueStalledSkcTeamWorkers();\n\t\tawait reconcileSkcTeamStaleClaimsUnlocked(workerOrchestrationRuntime, teamName, dir, config, env, capability);",
-				"await reconcileSkcTeamStaleClaimsUnlocked(workerOrchestrationRuntime, teamName, dir, config, env, capability);\n\t\tawait continueStalledSkcTeamWorkers();",
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
+				"await continueStalledSkcOctoWorkers();\n\t\tawait reconcileSkcOctoStaleClaimsUnlocked(workerOrchestrationRuntime, octoName, dir, config, env, capability);",
+				"await reconcileSkcOctoStaleClaimsUnlocked(workerOrchestrationRuntime, octoName, dir, config, env, capability);\n\t\tawait continueStalledSkcOctoWorkers();",
 			),
 		},
 		1,
@@ -3314,7 +3314,7 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
 				"const dispatch =",
 				'args.push("forged");\nconst dispatch =',
 			),
@@ -3324,7 +3324,7 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
 				"report status.",
 				"report injected status.",
 			),
@@ -3334,7 +3334,7 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
 				'return platform === "win32" || path.basename(tmuxCommand).toLowerCase() === "psmux";',
 				"return true;",
 			),
@@ -3344,7 +3344,7 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
 				'return platform === "win32" || path.basename(tmuxCommand).toLowerCase() === "psmux";',
 				'return platform === "win32" || path.basename(tmuxCommand).toLowerCase() === "psmux" || tmuxCommand === "tmux";',
 			),
@@ -3354,14 +3354,14 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": `${canonicalTeamRuntimeSendKeysFixture}\nBun.spawnSync([config.tmux_command, "send-keys", "-t", paneId, "prompt"]);\n`,
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": `${canonicalOctoRuntimeSendKeysFixture}\nBun.spawnSync([config.tmux_command, "send-keys", "-t", paneId, "prompt"]);\n`,
 		},
 		1,
 		"tmux send-keys content injection is outside sanctioned process lifecycle",
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replaceAll(
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replaceAll(
 				"worker.pane_id",
 				'"%99"',
 			),
@@ -3371,9 +3371,9 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
-				'SKC_TEAM_CONTINUATION_PROMPT,\n\t";",',
-				"`$" + "{SKC_TEAM_CONTINUATION_PROMPT}" + '`,\n\t";",',
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
+				'SKC_OCTO_CONTINUATION_PROMPT,\n\t";",',
+				"`$" + "{SKC_OCTO_CONTINUATION_PROMPT}" + '`,\n\t";",',
 			),
 		},
 		1,
@@ -3381,9 +3381,9 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
-				'"send-keys",\n\t"-l",\n\t"-t",\n\tworker.pane_id,\n\tSKC_TEAM_CONTINUATION_PROMPT,\n\t";",\n\t"send-keys",\n\t"-t",\n\tworker.pane_id,\n\t"Enter",',
-				'"send-keys", "-t", worker.pane_id, "Enter", ";", "send-keys", "-l", "-t", worker.pane_id, SKC_TEAM_CONTINUATION_PROMPT,',
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
+				'"send-keys",\n\t"-l",\n\t"-t",\n\tworker.pane_id,\n\tSKC_OCTO_CONTINUATION_PROMPT,\n\t";",\n\t"send-keys",\n\t"-t",\n\tworker.pane_id,\n\t"Enter",',
+				'"send-keys", "-t", worker.pane_id, "Enter", ";", "send-keys", "-l", "-t", worker.pane_id, SKC_OCTO_CONTINUATION_PROMPT,',
 			),
 		},
 		1,
@@ -3391,7 +3391,7 @@ async function monitorSkcTeam(): Promise<void> {
 	);
 	await runSelfTestFixture(
 		{
-			"packages/coding-agent/src/skc-runtime/team-runtime.ts": canonicalTeamRuntimeSendKeysFixture.replace(
+			"packages/coding-agent/src/skc-runtime/octo-runtime.ts": canonicalOctoRuntimeSendKeysFixture.replace(
 				"Bun.spawnSync([config.tmux_command, ...args]",
 				'Bun.spawnSync([config.tmux_command, "run-shell", ...args]',
 			),

@@ -2,8 +2,8 @@
  * Core types for the sayknow-cli-native coding-harness operations control plane (v1).
  *
  * See the approved consensus plan at
- * `.skc/plans/ralplan/2026-06-02-0853-3e33/stage-02-revision.md` and the spec at
- * `.skc/specs/deep-interview-harness-control-plane.md`.
+ * `.skc/plans/blueprint/2026-06-02-0853-3e33/stage-02-revision.md` and the spec at
+ * `.skc/specs/sonar-harness-control-plane.md`.
  *
  * v1 implements the sayknow-cli adapter only. omx/codex/remote/auth are deferred seams.
  */

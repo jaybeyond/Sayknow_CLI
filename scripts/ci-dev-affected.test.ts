@@ -417,23 +417,23 @@ describe("dev-ci canonical-plan workflow contract", () => {
 	});
 });
 
-	describe("deep-interview selector narrowing", () => {
-		test("deep-interview-only changes avoid full workspace validation but still provide native artifacts", () => {
+	describe("sonar selector narrowing", () => {
+		test("sonar-only changes avoid full workspace validation but still provide native artifacts", () => {
 			const tasks = planForPaths([
-				"packages/coding-agent/src/defaults/skc/skills/deep-interview/SKILL.md",
-				"packages/coding-agent/src/skc-runtime/deep-interview-runtime.ts",
+				"packages/coding-agent/src/defaults/skc/skills/sonar/SKILL.md",
+				"packages/coding-agent/src/skc-runtime/sonar-runtime.ts",
 				"packages/coding-agent/test/default-skc-definitions.test.ts",
-				"packages/coding-agent/test/skc-runtime/deep-interview-runtime.test.ts",
+				"packages/coding-agent/test/skc-runtime/sonar-runtime.test.ts",
 			]);
 			expect(tasks.map(task => task.key)).toEqual([
 				"native-linux-x64",
-				"deep-interview-definitions",
-				"deep-interview-runtime",
+				"sonar-definitions",
+				"sonar-runtime",
 			]);
 			const entries = describeTasks(tasks);
 			expect(entries.find(entry => entry.key === "native-linux-x64")?.nativeBuild).toBe(true);
-			expect(entries.find(entry => entry.key === "deep-interview-definitions")?.native).toBe(true);
-			expect(entries.find(entry => entry.key === "deep-interview-runtime")?.native).toBe(true);
+			expect(entries.find(entry => entry.key === "sonar-definitions")?.native).toBe(true);
+			expect(entries.find(entry => entry.key === "sonar-runtime")?.native).toBe(true);
 			expect(tasks.some(task => task.key === "root-test")).toBe(false);
 		});
 	});

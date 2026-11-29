@@ -172,7 +172,7 @@ describe("agent directory trust boundary", () => {
 	});
 
 	it("honors the PI_CODING_AGENT_DIR alias from the launching shell", async () => {
-		// The module header documents the legacy alias, and gc-runtime/deep-interview
+		// The module header documents the legacy alias, and gc-runtime/sonar
 		// already resolve it. Reading only the SKC_ spelling split the agent directory
 		// in two: `skc gc` followed the alias while getAgentDir() stayed on the default.
 		const agentDir = agentDirWith("from-operator-pi-alias");

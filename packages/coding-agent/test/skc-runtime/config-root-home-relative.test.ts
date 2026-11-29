@@ -43,25 +43,25 @@ async function resolveIn(home: string, repo: string, configDir: string | undefin
 }
 
 describe("config root is resolved under home", () => {
-	it("reads ralplan settings from <home>/<SKC_CONFIG_DIR>", async () => {
-		const { home, repo } = scenario({ "skc.ralplan.maxIterations": 9 });
-		const result = (await resolveIn(home, repo, ".myconfig")).ralplan as { maxIterations: number; source: string };
+	it("reads blueprint settings from <home>/<SKC_CONFIG_DIR>", async () => {
+		const { home, repo } = scenario({ "skc.blueprint.maxIterations": 9 });
+		const result = (await resolveIn(home, repo, ".myconfig")).blueprint as { maxIterations: number; source: string };
 
 		expect(result.maxIterations).toBe(9);
 		expect(result.source).toBe(path.join(home, ".myconfig", "settings.json"));
 	});
 
-	it("reads ultragoal settings from <home>/<SKC_CONFIG_DIR>", async () => {
-		const { home, repo } = scenario({ "skc.ultragoal.nudgeBudget": 7 });
-		const result = (await resolveIn(home, repo, ".myconfig")).ultragoal as { budget: number; source: string };
+	it("reads voyage settings from <home>/<SKC_CONFIG_DIR>", async () => {
+		const { home, repo } = scenario({ "skc.voyage.nudgeBudget": 7 });
+		const result = (await resolveIn(home, repo, ".myconfig")).voyage as { budget: number; source: string };
 
 		expect(result.budget).toBe(7);
 		expect(result.source).toBe(path.join(home, ".myconfig", "settings.json"));
 	});
 
 	it("keeps using the default config dir name when unset", async () => {
-		const { home, repo } = scenario({ "skc.ralplan.maxIterations": 4 }, ".skc");
-		const result = (await resolveIn(home, repo, undefined)).ralplan as { maxIterations: number; source: string };
+		const { home, repo } = scenario({ "skc.blueprint.maxIterations": 4 }, ".skc");
+		const result = (await resolveIn(home, repo, undefined)).blueprint as { maxIterations: number; source: string };
 
 		expect(result.maxIterations).toBe(4);
 		expect(result.source).toBe(path.join(home, ".skc", "settings.json"));

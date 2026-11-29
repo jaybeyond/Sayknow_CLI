@@ -6,9 +6,9 @@ import { dispatchSkcNativeSkillHook } from "../src/hooks/native-skill-hook";
 import { modeStatePath, sessionLogsDir } from "../src/skc-runtime/session-layout";
 
 const roots: string[] = [];
-const LEAK = "skc_skill_deep_interview_plaintext_ask_leak";
+const LEAK = "skc_skill_sonar_plaintext_ask_leak";
 const LEAK_TEXT =
-	"Deep Interview Restate gate: If someone read only this line, would they know the intended result?\n\nOptions:\n- Yes, crystallize\n- Adjust wording\n- Missing scope\n";
+	"Sonar Restate gate: If someone read only this line, would they know the intended result?\n\nOptions:\n- Yes, crystallize\n- Adjust wording\n- Missing scope\n";
 const cfg = {
 	skillsSettings: {
 		enabled: true,
@@ -36,7 +36,7 @@ async function seed(root: string, sessionId: string): Promise<void> {
 	await dispatchSkcNativeSkillHook(
 		{
 			hookEventName: "UserPromptSubmit",
-			userPrompt: "$deep-interview clarify this",
+			userPrompt: "$sonar clarify this",
 			cwd: root,
 			sessionId,
 			threadId: sessionId,
@@ -44,7 +44,7 @@ async function seed(root: string, sessionId: string): Promise<void> {
 		{ effectiveSkillConfig: cfg },
 	);
 	await Bun.write(
-		modeStatePath(root, sessionId, "deep-interview"),
+		modeStatePath(root, sessionId, "sonar"),
 		JSON.stringify({ active: true, current_phase: "interviewing", session_id: sessionId, thread_id: sessionId }),
 	);
 }

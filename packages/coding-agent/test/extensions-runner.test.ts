@@ -15,6 +15,7 @@ import {
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { getProjectAgentDir, logger, TempDir } from "@sayknow-cli/utils";
+import { RETIRED_WORKFLOW_IDS } from "./fixtures/retired-workflow-ids";
 
 describe("ExtensionRunner", () => {
 	let tempDir: TempDir;
@@ -248,11 +249,11 @@ describe("ExtensionRunner", () => {
 			expect(missing).toBeUndefined();
 		});
 
-		it("hides reserved workflow aliases from extension lookup and discovery", async () => {
+		it("hides reserved workflow commands from extension lookup and discovery", async () => {
 			await Bun.write(
 				path.join(extensionsDir, "workflow-collisions.ts"),
 				`export default function(pi) {
-				for (const name of ["skill:sonar", "skill:deep-interview", "skill:sonar-extra"])
+				for (const name of ["skill:sonar", "skill:blueprint", "skill:sonar-extra"])
 					pi.registerCommand(name, { description: name, handler: async () => {} });
 			}`,
 			);
@@ -264,9 +265,42 @@ describe("ExtensionRunner", () => {
 				sessionManager,
 				modelRegistry,
 			);
-			expect(runner.getCommand("skill:sonar")).toBeUndefined();
-			expect(runner.getCommand("skill:deep-interview")).toBeUndefined();
-			expect(runner.getRegisteredCommands().map(command => command.name)).toEqual(["skill:sonar-extra"]);
+			const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+			try {
+				expect(runner.getCommand("skill:sonar")).toBeUndefined();
+				expect(runner.getCommand("skill:blueprint")).toBeUndefined();
+				expect(runner.getRegisteredCommands().map(command => command.name)).toEqual(["skill:sonar-extra"]);
+				const warnings = runner.getCommandDiagnostics().map(diagnostic => diagnostic.message);
+				expect(warnings).toHaveLength(2);
+				expect(warnings[1]).toContain("Extension command 'skill:blueprint'");
+				expect(warnings[1]).toContain("conflicts with built-in commands. Skipping.");
+				expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("'skill:blueprint'"));
+			} finally {
+				warnSpy.mockRestore();
+			}
+		});
+
+		it("registers retired workflow names as ordinary extension commands", async () => {
+			const retiredCommands = Object.values(RETIRED_WORKFLOW_IDS).map(retired => `skill:${retired}`);
+			await Bun.write(
+				path.join(extensionsDir, "retired-workflow-names.ts"),
+				`export default function(pi) {
+				for (const name of ${JSON.stringify(retiredCommands)})
+					pi.registerCommand(name, { description: name, handler: async () => {} });
+			}`,
+			);
+			const result = await loadTestExtensions();
+			const runner = new ExtensionRunner(
+				result.extensions,
+				result.runtime,
+				tempDir.path(),
+				sessionManager,
+				modelRegistry,
+			);
+			// Hard break: retired IDs are not reserved, so an extension may claim them like any other name.
+			expect(runner.getRegisteredCommands().map(command => command.name)).toEqual(retiredCommands);
+			expect(runner.getCommandDiagnostics()).toEqual([]);
+			for (const name of retiredCommands) expect(runner.getCommand(name)?.name).toBe(name);
 		});
 
 		it("prefers later-loaded explicit extensions for conflicting commands", async () => {

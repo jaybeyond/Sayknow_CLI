@@ -12,14 +12,14 @@ describe("skill HUD bar renderer", () => {
 	});
 
 	it("renders active skill and phase compactly", () => {
-		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "deep-interview", phase: "intent-first" }], 80) ?? "");
+		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "sonar", phase: "intent-first" }], 80) ?? "");
 		expect(rendered).toContain("hud");
-		expect(rendered).toContain("deep-interview:intent-first");
+		expect(rendered).toContain("sonar:intent-first");
 	});
 
 	it("sanitizes dynamic text and truncates to width", () => {
 		const rendered = renderSkillHudBar(
-			[{ skill: "team\n\u001b[31mred", phase: "running\twith-a-very-long-phase-name" }],
+			[{ skill: "octo\n\u001b[31mred", phase: "running\twith-a-very-long-phase-name" }],
 			30,
 		);
 		expect(rendered).not.toBeNull();
@@ -30,19 +30,19 @@ describe("skill HUD bar renderer", () => {
 
 	it("is included as a native status-line rail without changing preset segments", () => {
 		expect(STATUS_LINE_PRESETS.default.leftSegments).toEqual(["model", "path", "mode", "git", "pr"]);
-		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "team", phase: "running" }], 100) ?? "");
-		expect(rendered).toContain("hud team:running");
+		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "octo", phase: "running" }], 100) ?? "");
+		expect(rendered).toContain("hud octo:running");
 	});
 
 	it("omits inactive entries so statusLine.showSkillHud can gate the rail", () => {
-		expect(renderSkillHudBar([{ skill: "team", phase: "running", active: false }], 100)).toBeNull();
+		expect(renderSkillHudBar([{ skill: "octo", phase: "running", active: false }], 100)).toBeNull();
 	});
 	it("renders normalized HUD chips in priority order with stale warning", () => {
 		const rendered = Bun.stripANSI(
 			renderSkillHudBar(
 				[
 					{
-						skill: "ralplan",
+						skill: "blueprint",
 						phase: "planning",
 						stale: true,
 						hud: {
@@ -58,14 +58,14 @@ describe("skill HUD bar renderer", () => {
 				120,
 			) ?? "",
 		);
-		expect(rendered).toContain("ralplan:planning consensus warn:stale stage=critic warn:verdict=ITERATE");
+		expect(rendered).toContain("blueprint:planning consensus warn:stale stage=critic warn:verdict=ITERATE");
 	});
 
 	it("sanitizes HUD chips and keeps constrained rendering within width", () => {
 		const rendered = renderSkillHudBar(
 			[
 				{
-					skill: "team",
+					skill: "octo",
 					phase: "running",
 					hud: {
 						version: 1,
@@ -86,7 +86,7 @@ describe("skill HUD bar renderer", () => {
 			renderSkillHudBar(
 				[
 					{
-						skill: "deep-interview",
+						skill: "sonar",
 						phase: "interviewing",
 						hud: {
 							version: 1,
@@ -98,11 +98,11 @@ describe("skill HUD bar renderer", () => {
 						},
 						receipt: {
 							version: 1,
-							skill: "deep-interview",
+							skill: "sonar",
 							owner: "skc-state-cli",
-							command: "skc state deep-interview write",
+							command: "skc state sonar write",
 							state_path: ".skc/state/skill-active-state.json",
-							storage_path: ".skc/state/deep-interview-state.json",
+							storage_path: ".skc/state/sonar-state.json",
 							mutated_at: new Date().toISOString(),
 							fresh_until: new Date(Date.now() + 60_000).toISOString(),
 							status: "fresh",
@@ -113,7 +113,7 @@ describe("skill HUD bar renderer", () => {
 				160,
 			) ?? "",
 		);
-		expect(rendered).toContain("deep-interview:interviewing");
+		expect(rendered).toContain("sonar:interviewing");
 		expect(rendered).toContain("warn:gate=approval-required");
 		expect(rendered).toContain("block:blocked=execution approval missing");
 		expect(rendered).toContain("next=ask user for approval");
@@ -121,83 +121,83 @@ describe("skill HUD bar renderer", () => {
 	});
 
 	it("shows only the callee after a D->R handoff (caller demoted to inactive entry, HUD filters it out)", () => {
-		// After `skc state deep-interview handoff --to ralplan`, the caller
+		// After `skc state sonar handoff --to blueprint`, the caller
 		// entry is preserved in active_skills with active:false and handoff_to
-		// lineage for audit; the HUD filters on active!==false so only ralplan
+		// lineage for audit; the HUD filters on active!==false so only blueprint
 		// appears in the rendered bar.
-		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "ralplan", phase: "planning" }], 80) ?? "");
-		expect(rendered).toContain("ralplan:planning");
-		expect(rendered).not.toContain("deep-interview");
+		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "blueprint", phase: "planning" }], 80) ?? "");
+		expect(rendered).toContain("blueprint:planning");
+		expect(rendered).not.toContain("sonar");
 	});
 
 	it("shows only the callee after an R->U handoff", () => {
-		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "ultragoal", phase: "goal-planning" }], 80) ?? "");
-		expect(rendered).toContain("ultragoal:goal-planning");
-		expect(rendered).not.toContain("ralplan");
+		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "voyage", phase: "goal-planning" }], 80) ?? "");
+		expect(rendered).toContain("voyage:goal-planning");
+		expect(rendered).not.toContain("blueprint");
 	});
 
 	it("shows only the callee after a backward U->R handoff", () => {
-		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "ralplan", phase: "planning" }], 80) ?? "");
-		expect(rendered).toContain("ralplan:planning");
-		expect(rendered).not.toContain("ultragoal");
+		const rendered = Bun.stripANSI(renderSkillHudBar([{ skill: "blueprint", phase: "planning" }], 80) ?? "");
+		expect(rendered).toContain("blueprint:planning");
+		expect(rendered).not.toContain("voyage");
 	});
 
 	it("collapses the planning pipeline to the most-recently-activated stage", () => {
-		// `skc ralplan` then `skc ultragoal` activate their own rows without
+		// `skc blueprint` then `skc voyage` activate their own rows without
 		// running the handoff verb, so both arrive at the HUD active. Only the
 		// current (newest) stage should render.
 		const rendered = Bun.stripANSI(
 			renderSkillHudBar(
 				[
-					{ skill: "ralplan", phase: "final", active: true, updated_at: "2026-01-01T00:00:00.000Z" },
-					{ skill: "ultragoal", phase: "executing", active: true, updated_at: "2026-01-01T00:05:00.000Z" },
+					{ skill: "blueprint", phase: "final", active: true, updated_at: "2026-01-01T00:00:00.000Z" },
+					{ skill: "voyage", phase: "executing", active: true, updated_at: "2026-01-01T00:05:00.000Z" },
 				],
 				80,
 			) ?? "",
 		);
-		expect(rendered).toContain("ultragoal:executing");
-		expect(rendered).not.toContain("ralplan");
+		expect(rendered).toContain("voyage:executing");
+		expect(rendered).not.toContain("blueprint");
 	});
 
-	it("keeps team alongside ultragoal since team is not part of the planning pipeline", () => {
+	it("keeps octo alongside voyage since octo is not part of the planning pipeline", () => {
 		const rendered = Bun.stripANSI(
 			renderSkillHudBar(
 				[
-					{ skill: "ultragoal", phase: "executing", active: true, updated_at: "2026-01-01T00:00:00.000Z" },
-					{ skill: "team", phase: "running", active: true, updated_at: "2026-01-01T00:05:00.000Z" },
+					{ skill: "voyage", phase: "executing", active: true, updated_at: "2026-01-01T00:00:00.000Z" },
+					{ skill: "octo", phase: "running", active: true, updated_at: "2026-01-01T00:05:00.000Z" },
 				],
 				80,
 			) ?? "",
 		);
-		expect(rendered).toContain("ultragoal:executing");
-		expect(rendered).toContain("team:running");
+		expect(rendered).toContain("voyage:executing");
+		expect(rendered).toContain("octo:running");
 	});
 
 	it("collapses the pipeline NaN-safely: a valid timestamp wins over a missing one regardless of order", () => {
 		const entries = [
-			{ skill: "ralplan", phase: "final", active: true },
-			{ skill: "ultragoal", phase: "executing", active: true, updated_at: "2026-01-01T00:05:00.000Z" },
+			{ skill: "blueprint", phase: "final", active: true },
+			{ skill: "voyage", phase: "executing", active: true, updated_at: "2026-01-01T00:05:00.000Z" },
 		];
 		const forward = Bun.stripANSI(renderSkillHudBar(entries, 80) ?? "");
 		const reversed = Bun.stripANSI(renderSkillHudBar([...entries].reverse(), 80) ?? "");
-		expect(forward).toContain("ultragoal:executing");
-		expect(forward).not.toContain("ralplan");
-		expect(reversed).toContain("ultragoal:executing");
-		expect(reversed).not.toContain("ralplan");
+		expect(forward).toContain("voyage:executing");
+		expect(forward).not.toContain("blueprint");
+		expect(reversed).toContain("voyage:executing");
+		expect(reversed).not.toContain("blueprint");
 	});
 
 	it("renders a single deterministic pipeline stage when no entry has a timestamp", () => {
 		const rendered = Bun.stripANSI(
 			renderSkillHudBar(
 				[
-					{ skill: "ralplan", phase: "final", active: true },
-					{ skill: "ultragoal", phase: "executing", active: true },
+					{ skill: "blueprint", phase: "final", active: true },
+					{ skill: "voyage", phase: "executing", active: true },
 				],
 				80,
 			) ?? "",
 		);
 		// Exactly one planning-pipeline chip survives the collapse.
-		const chips = (rendered.split("hud")[1] ?? "").split("+").filter(part => /ralplan|ultragoal/.test(part));
+		const chips = (rendered.split("hud")[1] ?? "").split("+").filter(part => /blueprint|voyage/.test(part));
 		expect(chips).toHaveLength(1);
 	});
 
@@ -205,9 +205,9 @@ describe("skill HUD bar renderer", () => {
 		// Pre-G003 the renderer relied on withDerivedStale to flag aged entries.
 		// Post-G003, only explicit `entry.stale === true` produces the chip.
 		const rendered = Bun.stripANSI(
-			renderSkillHudBar([{ skill: "team", phase: "running", updated_at: "2000-01-01T00:00:00.000Z" }], 80) ?? "",
+			renderSkillHudBar([{ skill: "octo", phase: "running", updated_at: "2000-01-01T00:00:00.000Z" }], 80) ?? "",
 		);
-		expect(rendered).toContain("team:running");
+		expect(rendered).toContain("octo:running");
 		expect(rendered).not.toContain("warn:stale");
 	});
 });

@@ -13,13 +13,13 @@ describe("state migrations", () => {
 			items: ["keep", "all"],
 		};
 
-		const result = migrateWorkflowState(legacy, "ralplan");
+		const result = migrateWorkflowState(legacy, "blueprint");
 
 		expect(result.fromVersion).toBe(1);
 		expect(result.toVersion).toBe(WORKFLOW_STATE_VERSION);
 		expect(result.changed).toBe(true);
 		expect(result.state.version).toBe(WORKFLOW_STATE_VERSION);
-		expect(result.state.skill).toBe("ralplan");
+		expect(result.state.skill).toBe("blueprint");
 		expect(result.state.current_phase).toBe("planner");
 		expect(result.state.phase).toBe("planner");
 		expect(result.state.extra).toEqual({ nested: true });
@@ -34,12 +34,12 @@ describe("state migrations", () => {
 				phase: "planning",
 				extra: "preserved",
 			},
-			"ralplan",
+			"blueprint",
 		);
 
 		expect(result.changed).toBe(true);
 		expect(result.state.version).toBe(WORKFLOW_STATE_VERSION);
-		expect(result.state.skill).toBe("ralplan");
+		expect(result.state.skill).toBe("blueprint");
 		expect(result.state.active).toBe(true);
 		expect(result.state.current_phase).toBe("planner");
 		expect(result.state.phase).toBe("planner");
@@ -49,12 +49,12 @@ describe("state migrations", () => {
 	it("is idempotent for v2 state", () => {
 		const current = {
 			version: WORKFLOW_STATE_VERSION,
-			skill: "ralplan",
+			skill: "blueprint",
 			current_phase: "planner",
 			extra: "keep",
 		};
 
-		const result = migrateWorkflowState(current, "ralplan");
+		const result = migrateWorkflowState(current, "blueprint");
 
 		expect(result).toEqual({
 			state: current,
@@ -71,7 +71,7 @@ describe("state migrations", () => {
 				current_phase: "unknown-phase",
 				receipt: { custom_receipt_key: "keep" },
 			},
-			"ralplan",
+			"blueprint",
 		);
 
 		const parsed = WorkflowStateEnvelopeSchema.safeParse(state);
@@ -83,7 +83,7 @@ describe("state migrations", () => {
 	});
 
 	it("does not throw on empty or unknown-shaped objects", () => {
-		expect(() => migrateWorkflowState({}, "ralplan")).not.toThrow();
+		expect(() => migrateWorkflowState({}, "blueprint")).not.toThrow();
 		expect(() =>
 			migrateWorkflowState(
 				{
@@ -93,7 +93,7 @@ describe("state migrations", () => {
 					receipt: "not an object",
 					extra: null,
 				},
-				"ralplan",
+				"blueprint",
 			),
 		).not.toThrow();
 	});

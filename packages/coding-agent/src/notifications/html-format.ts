@@ -414,7 +414,7 @@ export function finalizeTelegramHtml(message?: string): string | undefined {
  * One-based, plain-text button label (Telegram does not parse HTML in labels).
  *
  * Strips any leading `N.`/`N)` index already embedded in the label (e.g.
- * deep-interview options pre-numbered by the ask tool) and applies the canonical
+ * sonar options pre-numbered by the ask tool) and applies the canonical
  * one-based button index instead. This avoids duplicated numbering like
  * `1. 1. …` and keeps the displayed number aligned with the button's real index.
  */

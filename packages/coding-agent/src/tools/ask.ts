@@ -30,18 +30,14 @@ import {
 } from "@sayknow-cli/tui";
 import { logger, prompt, untilAborted } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
-import {
-	formatDeepInterviewSelectorPrompt,
-	isDeepInterviewAskQuestion,
-	renderDeepInterviewAskQuestion,
-} from "../deep-interview/render-middleware";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
-import { gateAnswerToResult, questionToGate } from "../modes/shared/agent-wire/deep-interview-gate";
+import { gateAnswerToResult, questionToGate } from "../modes/shared/agent-wire/sonar-gate";
 import { getMarkdownTheme, type Theme, theme } from "../modes/theme/theme";
 import askDescription from "../prompts/tools/ask.md" with { type: "text" };
-import { appendOrMergeDeepInterviewRound, syncDeepInterviewRecorderHud } from "../skc-runtime/deep-interview-recorder";
-import { deepInterviewStatePath } from "../skc-runtime/deep-interview-runtime";
-import { DEEP_INTERVIEW_INTENT_CATEGORIES, deepInterviewCharacterCount } from "../skc-runtime/deep-interview-state";
+import { appendOrMergeSonarRound, syncSonarRecorderHud } from "../skc-runtime/sonar-recorder";
+import { sonarStatePath } from "../skc-runtime/sonar-runtime";
+import { SONAR_INTENT_CATEGORIES, sonarCharacterCount } from "../skc-runtime/sonar-state";
+import { formatSonarSelectorPrompt, isSonarAskQuestion, renderSonarAskQuestion } from "../sonar/render-middleware";
 import { renderStatusLine } from "../tui";
 import type {
 	AskAnswerRequest,
@@ -53,7 +49,7 @@ import type {
 } from ".";
 import { formatErrorMessage, formatMeta, formatTitle } from "./render-utils";
 import { ToolAbortError } from "./tool-errors";
-import { assertUltragoalAskAllowed } from "./ultragoal-ask-guard";
+import { assertVoyageAskAllowed } from "./voyage-ask-guard";
 
 // =============================================================================
 // Types
@@ -68,7 +64,7 @@ const OptionItem = z.object({
  * ceiling the gate adapter and interview state enforce, or oversized metadata survives
  * the tool boundary and only fails deeper in the recorder.
  */
-const boundedText = (max: number) => z.string().refine(value => deepInterviewCharacterCount(value) <= max);
+const boundedText = (max: number) => z.string().refine(value => sonarCharacterCount(value) <= max);
 const ADAPTER_TEXT_MAX = 256;
 const CORE_TEXT_MAX = 128;
 const LONG_TEXT_MAX = 2048;
@@ -88,7 +84,7 @@ const AskGateReferenceItem = z
 const IntentItem = z
 	.object({
 		id: z.string().min(1),
-		category: z.enum(DEEP_INTERVIEW_INTENT_CATEGORIES),
+		category: z.enum(SONAR_INTENT_CATEGORIES),
 		statement: boundedText(1_000).min(1),
 	})
 	.strict()
@@ -116,7 +112,7 @@ const IntentReview = z
 	.strict()
 	.describe("post-Round-0 locked-intent reduction review");
 
-const deepInterviewMetaBase = {
+const sonarMetaBase = {
 	round_id: boundedText(CORE_TEXT_MAX).describe("stable optional round identity").optional(),
 	round: z.number().int().nonnegative().describe("round number"),
 	component: boundedText(CORE_TEXT_MAX).min(1).describe("targeted topology component"),
@@ -135,7 +131,7 @@ const deepInterviewMetaBase = {
 };
 
 /**
- * Optional structured deep-interview round metadata; when present the round is
+ * Optional structured sonar round metadata; when present the round is
  * recorded automatically. The three branches are mutually exclusive **on the
  * wire**, not just at parse time: the manifest is locked exactly once, by the
  * Round 0 topology confirmation (accepting a contract on any later round would
@@ -143,33 +139,33 @@ const deepInterviewMetaBase = {
  * only exists after Round 0 has locked a manifest. Providers that only see the
  * JSON schema must be unable to combine the two.
  */
-const DeepInterviewTopologyMeta = z
+const SonarTopologyMeta = z
 	.object({
-		...deepInterviewMetaBase,
+		...sonarMetaBase,
 		round: z.literal(0).describe("the manifest is locked exactly once, at Round 0"),
 		component: z.literal("review-topology"),
 		intent_contract: IntentContract,
 	})
 	.strict()
 	.describe("Round 0 topology confirmation carrying the locked-intent manifest proposal");
-const DeepInterviewReviewMeta = z
+const SonarReviewMeta = z
 	.object({
-		...deepInterviewMetaBase,
+		...sonarMetaBase,
 		round: z.number().int().min(1).describe("reviews only exist after Round 0 locked a manifest"),
 		intent_review: IntentReview,
 	})
 	.strict()
 	.describe("post-Round-0 locked-intent reduction review");
-const DeepInterviewRoundMeta = z.object(deepInterviewMetaBase).strict().describe("ordinary interview round metadata");
+const SonarRoundMeta = z.object(sonarMetaBase).strict().describe("ordinary interview round metadata");
 // Branch order is load-bearing: the intent-carrying branches must win when
 // their key is present, and every branch is strict so a contract or review
 // attached to the wrong round fails closed instead of being silently
 // stripped by a laxer branch.
-const DeepInterviewMeta = z.union([DeepInterviewTopologyMeta, DeepInterviewReviewMeta, DeepInterviewRoundMeta]);
-type DeepInterviewMeta = z.infer<typeof DeepInterviewMeta>;
+const SonarMeta = z.union([SonarTopologyMeta, SonarReviewMeta, SonarRoundMeta]);
+type SonarMeta = z.infer<typeof SonarMeta>;
 
 const WorkflowGateMeta = z.object({
-	stage: z.enum(["deep-interview", "ralplan", "ultragoal"]).describe("workflow gate stage"),
+	stage: z.enum(["sonar", "blueprint", "voyage"]).describe("workflow gate stage"),
 	kind: z.enum(["question", "approval", "execution"]).describe("workflow gate kind"),
 });
 
@@ -179,7 +175,7 @@ const QuestionText = z
 	.refine(value => value.trim().length > 0, "ask question body must contain non-whitespace text")
 	.describe("non-empty question text");
 
-function createQuestionItemSchema(deepInterviewSchema: z.ZodType<DeepInterviewMeta>) {
+function createQuestionItemSchema(sonarSchema: z.ZodType<SonarMeta>) {
 	return z.object({
 		id: z.string().describe("question id"),
 		question: QuestionText,
@@ -187,29 +183,25 @@ function createQuestionItemSchema(deepInterviewSchema: z.ZodType<DeepInterviewMe
 		multi: z.boolean().describe("allow multiple selections").optional(),
 		recommended: z.number().describe("recommended option index").optional(),
 		workflowGate: WorkflowGateMeta.describe("optional workflow gate stage/kind override").optional(),
-		deepInterview: deepInterviewSchema.describe("optional deep-interview round metadata").optional(),
+		sonar: sonarSchema.describe("optional Sonar round metadata").optional(),
 	});
 }
 
-const QuestionItem = createQuestionItemSchema(DeepInterviewMeta);
+const QuestionItem = createQuestionItemSchema(SonarMeta);
 /**
- * Round 0 of an active deep interview: only the topology confirmation may carry intent authority.
+ * Round 0 of an active Sonar interview: only the topology confirmation may carry intent authority.
  * The metadata is required: question prose and `workflowGate` cannot record an interview answer.
  */
-const TopologyQuestionItem = createQuestionItemSchema(DeepInterviewTopologyMeta).extend({
-	deepInterview: DeepInterviewTopologyMeta.describe("required Round 0 topology and locked-intent metadata"),
+const TopologyQuestionItem = createQuestionItemSchema(SonarTopologyMeta).extend({
+	sonar: SonarTopologyMeta.describe("required Round 0 topology and locked-intent metadata"),
 });
 /** After Round 0 locked a manifest: ordinary rounds and reduction reviews, never a new contract. */
-const PostTopologyQuestionItem = createQuestionItemSchema(
-	z.union([DeepInterviewRoundMeta, DeepInterviewReviewMeta]),
-).extend({
-	deepInterview: z
-		.union([DeepInterviewRoundMeta, DeepInterviewReviewMeta])
-		.describe("required positive-round interview metadata"),
+const PostTopologyQuestionItem = createQuestionItemSchema(z.union([SonarRoundMeta, SonarReviewMeta])).extend({
+	sonar: z.union([SonarRoundMeta, SonarReviewMeta]).describe("required positive-round interview metadata"),
 });
 
 /**
- * Outside an active deep interview no deep-interview authority exists, so the
+ * Outside an active Sonar interview no sonar authority exists, so the
  * provider-facing schema omits the metadata entirely and validation strips it.
  */
 const OrdinaryQuestionItem = z.object({
@@ -233,7 +225,7 @@ const postTopologyAskSchema = z.object({
 	questions: z.array(PostTopologyQuestionItem).length(1).describe("exactly one positive-round interview question"),
 });
 
-type DeepInterviewAskStage = "topology" | "post-topology" | undefined;
+type SonarAskStage = "topology" | "post-topology" | undefined;
 
 /** Tool-call arguments may carry containers as JSON text before coercion. */
 function decodeEncodedContainer(value: unknown): unknown {
@@ -255,11 +247,11 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * Integrity rejections with actionable corrections, checked on the raw
  * arguments before any coercion: blank question bodies (including empty extra
  * "metadata"/"ignore" questions), and active-interview asks that carry more
- * than one question or no structured `deepInterview` metadata.
+ * than one question or no structured `sonar` metadata.
  */
 function askIntegrityRejection(
 	arguments_: Record<string, unknown>,
-	stage: DeepInterviewAskStage,
+	stage: SonarAskStage,
 ): RawArgumentValidationResult | undefined {
 	const root = decodeEncodedContainer(arguments_);
 	if (!isPlainRecord(root)) return undefined;
@@ -271,10 +263,10 @@ function askIntegrityRejection(
 			return { outcome: "reject", code: "ask-question-body-required" };
 	}
 	if (stage === undefined) return undefined;
-	if (questions.length !== 1) return { outcome: "reject", code: "ask-deep-interview-single-question-required" };
+	if (questions.length !== 1) return { outcome: "reject", code: "ask-sonar-single-question-required" };
 	const question = decodeEncodedContainer(questions[0]);
-	if (isPlainRecord(question) && decodeEncodedContainer(question.deepInterview) == null)
-		return { outcome: "reject", code: "ask-deep-interview-metadata-required" };
+	if (isPlainRecord(question) && decodeEncodedContainer(question.sonar) == null)
+		return { outcome: "reject", code: "ask-sonar-metadata-required" };
 	return undefined;
 }
 
@@ -337,27 +329,27 @@ function legacyAskReceipt(value: string): {
 		},
 	};
 }
-const DEEP_INTERVIEW_SELECTOR_SCROLL_TITLE_ROWS = Number.MAX_SAFE_INTEGER;
-const DEEP_INTERVIEW_RECORDER_AWAIT_TIMEOUT_MS = 250;
+const SONAR_SELECTOR_SCROLL_TITLE_ROWS = Number.MAX_SAFE_INTEGER;
+const SONAR_RECORDER_AWAIT_TIMEOUT_MS = 250;
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-async function awaitDeepInterviewRecorderPersistence(persistence: Promise<void>): Promise<void> {
+async function awaitSonarRecorderPersistence(persistence: Promise<void>): Promise<void> {
 	let timeout: ReturnType<typeof setTimeout> | undefined;
 	try {
 		await Promise.race([
 			persistence,
 			new Promise<never>((_resolve, reject) => {
 				timeout = setTimeout(
-					() => reject(new Error(`timed out after ${DEEP_INTERVIEW_RECORDER_AWAIT_TIMEOUT_MS}ms`)),
-					DEEP_INTERVIEW_RECORDER_AWAIT_TIMEOUT_MS,
+					() => reject(new Error(`timed out after ${SONAR_RECORDER_AWAIT_TIMEOUT_MS}ms`)),
+					SONAR_RECORDER_AWAIT_TIMEOUT_MS,
 				);
 			}),
 		]);
 	} catch (error) {
-		logger.warn(`ask: deep-interview round recording failed: ${errorMessage(error)}`);
+		logger.warn(`ask: sonar round recording failed: ${errorMessage(error)}`);
 	} finally {
 		if (timeout) clearTimeout(timeout);
 	}
@@ -728,25 +720,25 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 	readonly summary = "Ask the user a clarifying question";
 	readonly description: string;
 	/**
-	 * Provider-facing metadata authority follows the durable deep-interview stage:
+	 * Provider-facing metadata authority follows the durable sonar stage:
 	 * Round 0 may lock an intent contract, later rounds may only review it, and a
 	 * session with no active interview exposes (and accepts) no metadata at all.
 	 * A host that does not track interview stages at all cannot fail closed on
 	 * one, so it keeps the complete (still mutually exclusive) metadata union.
 	 */
 	get parameters(): AskParametersSchema {
-		if (typeof this.session.getDeepInterviewAskStage !== "function") return askSchema;
-		const stage = this.session.getDeepInterviewAskStage();
+		if (typeof this.session.getSonarAskStage !== "function") return askSchema;
+		const stage = this.session.getSonarAskStage();
 		if (stage === "topology") return topologyAskSchema;
 		if (stage === "post-topology") return postTopologyAskSchema;
 		return ordinaryAskSchema;
 	}
 	readonly rawArgumentValidation = (arguments_: Record<string, unknown>): RawArgumentValidationResult =>
-		askIntegrityRejection(arguments_, this.session.getDeepInterviewAskStage?.()) ?? { outcome: "passthrough" };
+		askIntegrityRejection(arguments_, this.session.getSonarAskStage?.()) ?? { outcome: "passthrough" };
 	readonly strict = true;
 	/**
 	 * These fields are rendered to the user and carry no executable or durable
-	 * meaning. IDs and workflow/deep-interview metadata remain fail-closed.
+	 * meaning. IDs and workflow/sonar metadata remain fail-closed.
 	 */
 	readonly displaySafeEscapedArgFields = ["questions.question", "questions.options.label"] as const;
 	readonly loadMode = "discoverable";
@@ -767,25 +759,25 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 	}
 
 	/**
-	 * Record a resolved deep-interview round when the question carries structured
+	 * Record a resolved sonar round when the question carries structured
 	 * metadata. The runtime owns durable record/merge semantics; this tool is only the
 	 * caller. Best-effort: a state-write hiccup must not break the user's answer flow.
 	 */
-	async #recordDeepInterviewRound(
+	async #recordSonarRound(
 		q: AskParams["questions"][number],
 		selectedOptions: string[],
 		customInput: string | undefined,
 	): Promise<void> {
-		const meta = q.deepInterview;
+		const meta = q.sonar;
 		if (!meta) return;
-		// A stage/kind override addresses a non-deep-interview gate; recording it as
+		// A stage/kind override addresses a non-sonar gate; recording it as
 		// an interview round would corrupt the interview state.
-		if (q.workflowGate && (q.workflowGate.stage !== "deep-interview" || q.workflowGate.kind !== "question")) return;
+		if (q.workflowGate && (q.workflowGate.stage !== "sonar" || q.workflowGate.kind !== "question")) return;
 		const cwd = this.session.cwd;
 		const sessionId = this.session.getSessionId?.() ?? undefined;
-		const statePath = deepInterviewStatePath(cwd, sessionId);
-		await awaitDeepInterviewRecorderPersistence(
-			appendOrMergeDeepInterviewRound(
+		const statePath = sonarStatePath(cwd, sessionId);
+		await awaitSonarRecorderPersistence(
+			appendOrMergeSonarRound(
 				cwd,
 				statePath,
 				{
@@ -806,7 +798,7 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 				},
 				{ sessionId },
 			).then(async () => {
-				await syncDeepInterviewRecorderHud(cwd, statePath, sessionId);
+				await syncSonarRecorderHud(cwd, statePath, sessionId);
 			}),
 		);
 	}
@@ -818,7 +810,7 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 		_onUpdate?: AgentToolUpdateCallback<AskToolDetails>,
 		context?: AgentToolContext,
 	): Promise<AgentToolResult<AskToolDetails>> {
-		await assertUltragoalAskAllowed(this.session.cwd);
+		await assertVoyageAskAllowed(this.session.cwd);
 		// Recheck at execution time as well: direct SDK callers and a phase change
 		// after tool-call validation must not open an unrecordable interview ask.
 		params = askSchema.parse(
@@ -1100,7 +1092,7 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 					navigationLabel: options?.navigationLabel,
 					recommended: q.recommended,
 					workflowGate: q.workflowGate,
-					deepInterview: q.deepInterview,
+					sonar: q.sonar,
 				};
 				const answer = await gateEmitter.emitGate(questionToGate(gateQuestion));
 				const decoded = gateAnswerToResult(gateQuestion, answer);
@@ -1116,10 +1108,10 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 			}
 			for (;;)
 				try {
-					const deepInterviewPrompt = formatDeepInterviewSelectorPrompt(q.question);
-					const isDeepInterviewQuestion = deepInterviewPrompt !== null || q.deepInterview !== undefined;
-					const displayQuestion = deepInterviewPrompt ?? q.question;
-					const shouldNumberOptions = isDeepInterviewQuestion || isDeepInterviewAskQuestion(q.question);
+					const sonarPrompt = formatSonarSelectorPrompt(q.question);
+					const isSonarQuestion = sonarPrompt !== null || q.sonar !== undefined;
+					const displayQuestion = sonarPrompt ?? q.question;
+					const shouldNumberOptions = isSonarQuestion || isSonarAskQuestion(q.question);
 					const optionLabels = shouldNumberOptions ? numberOptionLabels(rawOptionLabels) : rawOptionLabels;
 					const initialSelection =
 						shouldNumberOptions && options?.previous
@@ -1143,7 +1135,7 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 						signal,
 						initialSelection,
 						navigation: options?.navigation,
-						scrollTitleRows: isDeepInterviewQuestion ? DEEP_INTERVIEW_SELECTOR_SCROLL_TITLE_ROWS : undefined,
+						scrollTitleRows: isSonarQuestion ? SONAR_SELECTOR_SCROLL_TITLE_ROWS : undefined,
 						otherOptionLabel: shouldNumberOptions
 							? formatNumberedOptionLabel(OTHER_OPTION, optionLabels.length)
 							: undefined,
@@ -1210,7 +1202,7 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 				context?.abort();
 				throw new ToolAbortError("Ask tool was cancelled by the user");
 			}
-			await this.#recordDeepInterviewRound(q, selectedOptions, customInput);
+			await this.#recordSonarRound(q, selectedOptions, customInput);
 			const details: AskToolDetails = {
 				question: q.question,
 				options: optionLabels,
@@ -1283,7 +1275,7 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 				customInput,
 			};
 
-			await this.#recordDeepInterviewRound(q, selectedOptions, customInput);
+			await this.#recordSonarRound(q, selectedOptions, customInput);
 
 			if (navAction === "back") {
 				questionIndex = Math.max(0, questionIndex - 1);
@@ -1423,15 +1415,15 @@ export const askToolRenderer = {
 				container.addChild(
 					new Text(` ${uiTheme.fg("dim", qBranch)} ${uiTheme.fg("dim", `[${q.id}]`)}${metaStr}`, 0, 0),
 				);
-				const deepInterviewQuestion = renderDeepInterviewAskQuestion(question, uiTheme);
-				container.addChild(deepInterviewQuestion ?? new Markdown(question, 3, 0, mdTheme, accentStyle));
+				const sonarQuestion = renderSonarAskQuestion(question, uiTheme);
+				container.addChild(sonarQuestion ?? new Markdown(question, 3, 0, mdTheme, accentStyle));
 
 				const qOptions = q.options;
 				if (qOptions?.length) {
 					const entries = qOptions.map((opt, j) => {
 						const isLastOpt = j === qOptions.length - 1;
 						const optBranch = isLastOpt ? uiTheme.tree.last : uiTheme.tree.branch;
-						const shouldNumberOption = deepInterviewQuestion !== null || isDeepInterviewAskQuestion(question);
+						const shouldNumberOption = sonarQuestion !== null || isSonarAskQuestion(question);
 						const displayLabel = shouldNumberOption ? formatNumberedOptionLabel(opt.label, j) : opt.label;
 						const optLabel = renderInlineMarkdown(displayLabel, mdTheme, t => uiTheme.fg("muted", t));
 						return {
@@ -1456,15 +1448,15 @@ export const askToolRenderer = {
 		if (args.multi) meta.push("multi");
 		if (args.options?.length) meta.push(`options:${args.options.length}`);
 		container.addChild(new Text(`${label}${formatMeta(meta, uiTheme)}`, 0, 0));
-		const deepInterviewQuestion = renderDeepInterviewAskQuestion(question, uiTheme);
-		container.addChild(deepInterviewQuestion ?? new Markdown(question, 1, 0, mdTheme, accentStyle));
+		const sonarQuestion = renderSonarAskQuestion(question, uiTheme);
+		container.addChild(sonarQuestion ?? new Markdown(question, 1, 0, mdTheme, accentStyle));
 
 		const options = args.options;
 		if (options?.length) {
 			const entries = options.map((opt, i) => {
 				const isLast = i === options.length - 1;
 				const branch = isLast ? uiTheme.tree.last : uiTheme.tree.branch;
-				const shouldNumberOption = deepInterviewQuestion !== null || isDeepInterviewAskQuestion(question);
+				const shouldNumberOption = sonarQuestion !== null || isSonarAskQuestion(question);
 				const displayLabel = shouldNumberOption ? formatNumberedOptionLabel(opt.label, i) : opt.label;
 				const optLabel = renderInlineMarkdown(displayLabel, mdTheme, t => uiTheme.fg("muted", t));
 				return {
@@ -1524,8 +1516,7 @@ export const askToolRenderer = {
 					new Text(` ${uiTheme.fg("dim", branch)} ${statusIcon} ${uiTheme.fg("dim", `[${r.id}]`)}`, 0, 0),
 				);
 				container.addChild(
-					renderDeepInterviewAskQuestion(r.question, uiTheme) ??
-						new Markdown(r.question, 3, 0, mdTheme, accentStyle),
+					renderSonarAskQuestion(r.question, uiTheme) ?? new Markdown(r.question, 3, 0, mdTheme, accentStyle),
 				);
 
 				const answerLines: string[] = [];
@@ -1570,7 +1561,7 @@ export const askToolRenderer = {
 		const container = new Container();
 		container.addChild(new Text(header, 0, 0));
 		container.addChild(
-			renderDeepInterviewAskQuestion(details.question, uiTheme) ??
+			renderSonarAskQuestion(details.question, uiTheme) ??
 				new Markdown(details.question, 1, 0, mdTheme, accentStyle),
 		);
 

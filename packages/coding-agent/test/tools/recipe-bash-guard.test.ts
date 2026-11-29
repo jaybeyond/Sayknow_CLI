@@ -7,21 +7,21 @@ import { assertRecipeCommandAllowed } from "../../src/tools/recipe/recipe-guard"
 
 const tempRoots: string[] = [];
 
-async function writeActiveDeepInterview(cwd: string, sessionId = "session-a"): Promise<void> {
+async function writeActiveSonar(cwd: string, sessionId = "session-a"): Promise<void> {
 	const now = new Date().toISOString();
 	const phase = "interviewing";
 	await fs.mkdir(sessionStateDir(cwd, sessionId), { recursive: true });
 	const activeState = {
 		version: 1,
 		active: true,
-		skill: "deep-interview",
+		skill: "sonar",
 		phase,
 		updated_at: now,
-		active_skills: [{ skill: "deep-interview", phase, active: true, updated_at: now, session_id: sessionId }],
+		active_skills: [{ skill: "sonar", phase, active: true, updated_at: now, session_id: sessionId }],
 	};
 	await Bun.write(activeSnapshotPath(cwd, sessionId), `${JSON.stringify(activeState, null, 2)}\n`);
 	await Bun.write(
-		modeStatePath(cwd, sessionId, "deep-interview"),
+		modeStatePath(cwd, sessionId, "sonar"),
 		`${JSON.stringify({ active: true, current_phase: phase, session_id: sessionId }, null, 2)}\n`,
 	);
 }
@@ -34,7 +34,7 @@ describe("assertRecipeCommandAllowed", () => {
 	it("blocks a planning-phase product write and allows an inspection command", async () => {
 		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "recipe-bash-guard-"));
 		tempRoots.push(cwd);
-		await writeActiveDeepInterview(cwd);
+		await writeActiveSonar(cwd);
 		await fs.mkdir(path.join(cwd, "src"), { recursive: true });
 		const productPath = path.join(cwd, "src", "product.ts");
 		await Bun.write(productPath, "export const sentinel = 1;\n");

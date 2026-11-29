@@ -97,19 +97,19 @@ async function wrappedDebug(sess: AgentSession): Promise<AgentTool> {
 }
 
 /** Same durable planning posture the mutation guard already honors. */
-async function writeActiveDeepInterview(cwd: string, sessionId: string): Promise<void> {
+async function writeActiveSonar(cwd: string, sessionId: string): Promise<void> {
 	const now = new Date().toISOString();
 	const sessionDir = sessionStateDir(cwd, sessionId);
 	await fs.mkdir(sessionDir, { recursive: true });
 	const activeState = {
 		version: 1,
 		active: true,
-		skill: "deep-interview",
+		skill: "sonar",
 		phase: "interviewing",
 		updated_at: now,
 		active_skills: [
 			{
-				skill: "deep-interview",
+				skill: "sonar",
 				phase: "interviewing",
 				active: true,
 				updated_at: now,
@@ -119,7 +119,7 @@ async function writeActiveDeepInterview(cwd: string, sessionId: string): Promise
 	};
 	await Bun.write(activeSnapshotPath(cwd, sessionId), `${JSON.stringify(activeState, null, 2)}\n`);
 	await Bun.write(
-		modeStatePath(cwd, sessionId, "deep-interview"),
+		modeStatePath(cwd, sessionId, "sonar"),
 		`${JSON.stringify({ active: true, current_phase: "interviewing", session_id: sessionId }, null, 2)}\n`,
 	);
 }
@@ -206,7 +206,7 @@ it("still allows debug launch when the session permission mode is allow", async 
 it("blocks debug launch while a planning workflow is active", async () => {
 	const debugTool = makeDebugTool();
 	session = await createSession(debugTool, undefined, "allow");
-	await writeActiveDeepInterview(tempDir.path(), session.sessionManager.getSessionId());
+	await writeActiveSonar(tempDir.path(), session.sessionManager.getSessionId());
 	const wrapped = await wrappedDebug(session);
 
 	await expect(
@@ -217,14 +217,14 @@ it("blocks debug launch while a planning workflow is active", async () => {
 			undefined as never,
 			undefined as never,
 		),
-	).rejects.toThrow(/Deep-interview phase boundary/);
+	).rejects.toThrow(/Sonar phase boundary/);
 	expect(debugTool.executeCalls).toBe(0);
 });
 
 it("still allows a debug sessions read while a planning workflow is active", async () => {
 	const debugTool = makeDebugTool();
 	session = await createSession(debugTool, undefined, "prompt");
-	await writeActiveDeepInterview(tempDir.path(), session.sessionManager.getSessionId());
+	await writeActiveSonar(tempDir.path(), session.sessionManager.getSessionId());
 	const wrapped = await wrappedDebug(session);
 
 	await wrapped.execute(

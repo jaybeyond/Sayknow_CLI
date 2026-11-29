@@ -240,7 +240,7 @@ describe("RpcClient UDS transport", () => {
 						`${JSON.stringify({ type: "extension_ui_request", id: "ui-1", method: "confirm", title: "Confirm", message: "ok?" })}\n`,
 					);
 					socket.write(
-						`${JSON.stringify({ type: "workflow_gate", gate_id: "wg_uds_ralplan_000001", stage: "ralplan", kind: "approval", schema: { type: "object" }, schema_hash: "hash", context: { title: "Approve?" }, created_at: "2026-06-16T00:00:00.000Z", required: true })}\n`,
+						`${JSON.stringify({ type: "workflow_gate", gate_id: "wg_uds_blueprint_000001", stage: "blueprint", kind: "approval", schema: { type: "object" }, schema_hash: "hash", context: { title: "Approve?" }, created_at: "2026-06-16T00:00:00.000Z", required: true })}\n`,
 					);
 					socket.write(
 						`${JSON.stringify({ type: "host_tool_call", id: "host-call-1", toolCallId: "tc-1", toolName: "host_echo", arguments: { message: "uds" } })}\n`,
@@ -302,7 +302,7 @@ describe("RpcClient UDS transport", () => {
 			expect(
 				await Promise.race([gate.promise, Bun.sleep(3000).then(() => ({ timeout: "gate", buffered }))]),
 			).toMatchObject({
-				gate_id: "wg_uds_ralplan_000001",
+				gate_id: "wg_uds_blueprint_000001",
 			});
 			expect(
 				await Promise.race([hostToolResult.promise, Bun.sleep(3000).then(() => ({ timeout: "tool", buffered }))]),

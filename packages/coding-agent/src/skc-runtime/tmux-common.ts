@@ -43,14 +43,14 @@ export function envDisabled(value: string | undefined): boolean {
  * Resolve the tmux (or tmux-compatible multiplexer) command SKC should invoke.
  *
  * This is the shared entry point used by every SKC code path that needs to talk
- * to a multiplexer: `skc --tmux` planning, `skc session ...`, `skc team ...`,
+ * to a multiplexer: `skc --tmux` planning, `skc session ...`, `skc octo ...`,
  * the lifecycle controller, and the harness resident owner. Routing all of
  * them through the same resolver means a single `SKC_TMUX_COMMAND` override or
  * a single Windows psmux / pmux detection wins for the whole process — the
  * failure mode where `skc --tmux` creates a psmux-backed session and then
  * `skc session status` fails because it queries literal `tmux` is closed off.
  *
- * Explicit `SKC_TMUX_COMMAND` / `SKC_TEAM_TMUX_COMMAND` overrides are honored on
+ * Explicit `SKC_TMUX_COMMAND` / `SKC_OCTO_TMUX_COMMAND` overrides are honored on
  * every platform. On native Windows without an override the resolver walks
  * `psmux`, then `pmux`, then `tmux` and uses the first binary present on PATH.
  * On POSIX the resolver returns `tmux` (the historical default) and only
@@ -111,11 +111,11 @@ export const SKC_TMUX_UNTAGGED_REASON = "skc_tmux_session_untagged";
 export function buildSkcTmuxUntaggedSessionHint(tmuxCommand: string): string {
 	return (
 		`the active multiplexer "${tmuxCommand}" lists this session but did not return SKC's ${SKC_TMUX_PROFILE_OPTION} ownership tag; ` +
-		"SKC-managed sessions and `skc team` require a tmux provider that round-trips tmux user options. " +
+		"SKC-managed sessions and `skc octo` require a tmux provider that round-trips tmux user options. " +
 		"For psmux on Windows, cwd/start-directory flags such as `-c` do not isolate the server namespace; psmux uses the tmux-compatible global `-L <namespace>` flag for that. " +
-		"SKC_TMUX_COMMAND and SKC_TEAM_TMUX_COMMAND are binary overrides, not shell command lines, so `psmux -L name` is not a supported value. " +
+		"SKC_TMUX_COMMAND and SKC_OCTO_TMUX_COMMAND are binary overrides, not shell command lines, so `psmux -L name` is not a supported value. " +
 		"Alternative multiplexers such as psmux on Windows do not reliably persist user options yet, so the Windows-native psmux path is not fully supported; " +
-		"use real tmux for SKC-managed session and team flows."
+		"use real tmux for SKC-managed session and octo flows."
 	);
 }
 
@@ -221,7 +221,7 @@ export function buildSkcTmuxRequiredProfileCommands(
  * 3.3.0. psmux does not support the tmux `set-window-option` command at all
  * (it reports "unknown command: set-window-option") and silently drops several
  * `set-option` keys. The list lives here so every code path that tags a tmux
- * session (skc --tmux planning, skc session create, skc team bootstrap)
+ * session (skc --tmux planning, skc session create, skc octo bootstrap)
  * applies the same filter.
  */
 const PSMUX_UNSUPPORTED_PROFILE_KEYS = new Set(["mouse", "set-clipboard", "mode-style"]);
@@ -276,11 +276,11 @@ export function buildSkcTmuxProfileCommands(
 	// psmux does not implement set-window-option and historically drops
 	// mouse / set-clipboard / mode-style. Filter the UX profile commands
 	// centrally so every code path that tags a session (skc --tmux planning,
-	// skc session create, skc team bootstrap) drops the same set. The
+	// skc session create, skc octo bootstrap) drops the same set. The
 	// SKC_PSMUX_PROFILE_FORCE override lets the operator opt back in when
 	// running on a psmux build that has caught up. The ownership-tag
 	// round-trip (set-option @skc-*) is never filtered, since skc session /
-	// skc team rely on it.
+	// skc octo rely on it.
 	// The filter is opt-in: callers that explicitly pass `opts.tmuxCommand`
 	// name a psmux-class multiplexer (psmux / pmux) when they want the UX
 	// profile filtered. Auto-detect on Windows hosts where psmux happens

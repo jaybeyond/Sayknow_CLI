@@ -13,9 +13,9 @@ import {
 } from "@sayknow-cli/tui";
 import { formatNumber } from "@sayknow-cli/utils";
 import { settings } from "../../config/settings";
-import { renderDeepInterviewAssistantText } from "../../deep-interview/render-middleware";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import { isSilentAbort } from "../../session/messages";
+import { renderSonarAssistantText } from "../../sonar/render-middleware";
 import { resolveImageOptions } from "../../tools/render-utils";
 
 const THINKING_REPETITION_ELIDE_MIN_RUN = 24;
@@ -308,17 +308,17 @@ export class AssistantMessageComponent extends Container {
 			return cached.component;
 		}
 		const trimmed = content.text.trim();
-		const deepInterview = renderDeepInterviewAssistantText(trimmed, theme);
+		const sonar = renderSonarAssistantText(trimmed, theme);
 		// Reuse the same Markdown instance across streaming chunks (update text in place)
 		// instead of constructing a new one each chunk; combined with the markdown
 		// per-code-block highlight cache, appends no longer re-highlight the whole prefix.
-		if (!deepInterview && cached && cached.component instanceof Markdown) {
+		if (!sonar && cached && cached.component instanceof Markdown) {
 			cached.component.setOnStaleThrottle(this.onImageUpdate);
 			cached.component.setText(trimmed, { streaming });
 			cached.source = content.text;
 			return cached.component;
 		}
-		const component = deepInterview ?? new Markdown(trimmed, 1, 0, getMarkdownTheme());
+		const component = sonar ?? new Markdown(trimmed, 1, 0, getMarkdownTheme());
 		if (component instanceof Markdown) {
 			component.setOnStaleThrottle(this.onImageUpdate);
 			component.setStreaming(streaming);

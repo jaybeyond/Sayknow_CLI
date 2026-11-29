@@ -198,11 +198,11 @@ describe("SkillTool", () => {
 	});
 
 	it("createIf returns null when session lacks sendCustomMessage", async () => {
-		const ultragoal = await makeSkill("ultragoal", "# Ultragoal\nBody");
+		const voyage = await makeSkill("voyage", "# Voyage\nBody");
 		const session: ToolSession = {
 			cwd: "/tmp",
 			hasUI: false,
-			skills: [ultragoal],
+			skills: [voyage],
 			getSessionFile: () => null,
 			getSessionSpawns: () => "*",
 			settings: Settings.isolated(),
@@ -429,18 +429,18 @@ describe("SkillTool", () => {
 
 	it("dispatches the chained skill same-turn without deliverAs nextTurn", async () => {
 		const cwd = await makeTempCwd();
-		const ultragoal = await makeSkill("ultragoal", "---\nname: ultragoal\n---\n# Ultragoal\nTrack execution.");
+		const voyage = await makeSkill("voyage", "---\nname: voyage\n---\n# Voyage\nTrack execution.");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [ultragoal], captured);
+		const session = createSession(cwd, [voyage], captured);
 		const tool = SkillTool.createIf(session);
 		expect(tool).not.toBeNull();
 
-		const result = await tool!.execute("call-1", { name: "ultragoal", args: "go" });
+		const result = await tool!.execute("call-1", { name: "voyage", args: "go" });
 		const firstBlock = result.content[0];
 		expect(firstBlock?.type).toBe("text");
-		expect(firstBlock?.type === "text" ? firstBlock.text : "").toContain('"callee":"ultragoal"');
+		expect(firstBlock?.type === "text" ? firstBlock.text : "").toContain('"callee":"voyage"');
 		expect(firstBlock?.type === "text" ? firstBlock.text : "").toContain('"args":"go"');
-		expect(result.details?.name).toBe("ultragoal");
+		expect(result.details?.name).toBe("voyage");
 		expect(result.details?.args).toBe("go");
 
 		expect(captured).toHaveLength(1);
@@ -451,28 +451,28 @@ describe("SkillTool", () => {
 		expect(sent.options?.deliverAs).toBeUndefined();
 
 		const content = sent.message.content as string;
-		expect(content).toContain("# Ultragoal");
+		expect(content).toContain("# Voyage");
 		expect(content).toContain("Track execution.");
 		expect(content).toContain("User: go");
 	});
 
 	it("omits the User: line when args are absent or whitespace", async () => {
 		const cwd = await makeTempCwd();
-		const di = await makeSkill("deep-interview", "---\nname: deep-interview\n---\nBody");
+		const di = await makeSkill("sonar", "---\nname: sonar\n---\nBody");
 		const captured: CapturedSend[] = [];
 		const session = createSession(cwd, [di], captured);
 		const tool = SkillTool.createIf(session)!;
-		await tool.execute("call-1", { name: "deep-interview", args: "   " });
+		await tool.execute("call-1", { name: "sonar", args: "   " });
 		const content = captured[0]!.message.content as string;
 		expect(content).not.toContain("User:");
 	});
 
 	it("rejects wildcard/glob skill names immediately without dispatching", async () => {
 		const cwd = await makeTempCwd();
-		const ultragoal = await makeSkill("ultragoal", "---\nname: ultragoal\n---\nBody");
+		const voyage = await makeSkill("voyage", "---\nname: voyage\n---\nBody");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [ultragoal], captured, {
-			getActiveSkillState: () => ({ skill: "deep-interview", session_id: "s1" }),
+		const session = createSession(cwd, [voyage], captured, {
+			getActiveSkillState: () => ({ skill: "sonar", session_id: "s1" }),
 			getActiveSkillPhase: () => "interviewing",
 		});
 		const tool = SkillTool.createIf(session)!;
@@ -486,17 +486,17 @@ describe("SkillTool", () => {
 
 	it("rejects chaining into the currently active skill (recursive-self guard)", async () => {
 		const cwd = await makeTempCwd();
-		const deepInterview = await makeSkill("deep-interview", "---\nname: deep-interview\n---\nBody");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nBody");
+		const sonar = await makeSkill("sonar", "---\nname: sonar\n---\nBody");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nBody");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [deepInterview, ralplan], captured, {
-			getActiveSkillState: () => ({ skill: "deep-interview", session_id: "session-1" }),
+		const session = createSession(cwd, [sonar, blueprint], captured, {
+			getActiveSkillState: () => ({ skill: "sonar", session_id: "session-1" }),
 		});
 		const tool = SkillTool.createIf(session)!;
 
-		await expect(tool.execute("call-1", { name: " deep-interview " })).rejects.toBeInstanceOf(ToolError);
-		await expect(tool.execute("call-1", { name: "deep-interview" })).rejects.toThrow(
-			/refusing to chain into currently active skill "deep-interview"/,
+		await expect(tool.execute("call-1", { name: " sonar " })).rejects.toBeInstanceOf(ToolError);
+		await expect(tool.execute("call-1", { name: "sonar" })).rejects.toThrow(
+			/refusing to chain into currently active skill "sonar"/,
 		);
 		expect(captured).toHaveLength(0);
 	});
@@ -524,124 +524,124 @@ describe("SkillTool", () => {
 	it("chains from an active runtime skill into a native workflow skill", async () => {
 		const cwd = await makeTempCwd();
 		const customSkill = await makeSkill("project-skill", "---\nname: project-skill\n---\nCustom");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nPlan");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nPlan");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [customSkill, ralplan], captured, {
+		const session = createSession(cwd, [customSkill, blueprint], captured, {
 			getActiveSkillState: () => ({ skill: "project-skill", session_id: "s1" }),
 		});
 		const tool = SkillTool.createIf(session)!;
 
-		const result = await tool.execute("call-1", { name: "ralplan" });
+		const result = await tool.execute("call-1", { name: "blueprint" });
 
-		expect(result.details?.name).toBe("ralplan");
+		expect(result.details?.name).toBe("blueprint");
 		expect(captured).toHaveLength(1);
-		expect(captured[0]!.message.details).toEqual(expect.objectContaining({ name: "ralplan" }));
+		expect(captured[0]!.message.details).toEqual(expect.objectContaining({ name: "blueprint" }));
 	});
 
 	it("rejects chaining when caller phase is not terminal (phase guard)", async () => {
 		const cwd = await makeTempCwd();
-		const deepInterview = await makeSkill("deep-interview", "---\nname: deep-interview\n---\nBody");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nBody");
+		const sonar = await makeSkill("sonar", "---\nname: sonar\n---\nBody");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nBody");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [deepInterview, ralplan], captured, {
-			getActiveSkillState: () => ({ skill: "deep-interview", session_id: "s1" }),
+		const session = createSession(cwd, [sonar, blueprint], captured, {
+			getActiveSkillState: () => ({ skill: "sonar", session_id: "s1" }),
 			getActiveSkillPhase: () => "interviewing",
 		});
 		const tool = SkillTool.createIf(session)!;
 
-		await expect(tool.execute("call-1", { name: "ralplan" })).rejects.toBeInstanceOf(ToolError);
-		await expect(tool.execute("call-1", { name: "ralplan" })).rejects.toThrow(
-			/refusing to chain from "deep-interview" \(phase=interviewing\) into "ralplan"/,
+		await expect(tool.execute("call-1", { name: "blueprint" })).rejects.toBeInstanceOf(ToolError);
+		await expect(tool.execute("call-1", { name: "blueprint" })).rejects.toThrow(
+			/refusing to chain from "sonar" \(phase=interviewing\) into "blueprint"/,
 		);
 		expect(captured).toHaveLength(0);
 	});
 
 	it("chains successfully when caller phase is 'handoff' and atomically updates state", async () => {
 		const cwd = await makeTempCwd();
-		await writeCallerModeState(cwd, "deep-interview", "handoff", "s1");
-		const deepInterview = await makeSkill("deep-interview", "---\nname: deep-interview\n---\nBody");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nPlan");
+		await writeCallerModeState(cwd, "sonar", "handoff", "s1");
+		const sonar = await makeSkill("sonar", "---\nname: sonar\n---\nBody");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nPlan");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [deepInterview, ralplan], captured, {
-			getActiveSkillState: () => ({ skill: "deep-interview", session_id: "s1" }),
+		const session = createSession(cwd, [sonar, blueprint], captured, {
+			getActiveSkillState: () => ({ skill: "sonar", session_id: "s1" }),
 			getActiveSkillPhase: () => "handoff",
 		});
 		const tool = SkillTool.createIf(session)!;
 
-		const result = await tool.execute("call-1", { name: "ralplan" });
-		expect(result.details?.name).toBe("ralplan");
+		const result = await tool.execute("call-1", { name: "blueprint" });
+		expect(result.details?.name).toBe("blueprint");
 		expect(captured).toHaveLength(1);
 
 		// Caller mode-state demoted; callee mode-state activated.
-		const di = await readModeState(cwd, "deep-interview", "s1");
+		const di = await readModeState(cwd, "sonar", "s1");
 		expect(di?.active).toBe(false);
 		expect(di?.current_phase).toBe("handoff");
-		expect(di?.handoff_to).toBe("ralplan");
-		const rp = await readModeState(cwd, "ralplan", "s1");
+		expect(di?.handoff_to).toBe("blueprint");
+		const rp = await readModeState(cwd, "blueprint", "s1");
 		expect(rp?.active).toBe(true);
-		expect(rp?.handoff_from).toBe("deep-interview");
+		expect(rp?.handoff_from).toBe("sonar");
 	});
 	it("chains from a native workflow skill into a runtime skill and demotes the caller", async () => {
 		const cwd = await makeTempCwd();
-		await writeCallerModeState(cwd, "ralplan", "handoff", "s1");
-		await writeActiveEntry(cwd, "ralplan", { active: true, phase: "handoff" }, "s1");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nPlan");
+		await writeCallerModeState(cwd, "blueprint", "handoff", "s1");
+		await writeActiveEntry(cwd, "blueprint", { active: true, phase: "handoff" }, "s1");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nPlan");
 		const runtimeSkill = await makeSkill("project-executor", "---\nname: project-executor\n---\nRun");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [ralplan, runtimeSkill], captured, {
-			getActiveSkillState: () => ({ skill: "ralplan", session_id: "s1" }),
+		const session = createSession(cwd, [blueprint, runtimeSkill], captured, {
+			getActiveSkillState: () => ({ skill: "blueprint", session_id: "s1" }),
 			getActiveSkillPhase: () => "handoff",
 		});
 		const tool = SkillTool.createIf(session)!;
 
 		await tool.execute("call-1", { name: "project-executor" });
 
-		const rp = await readModeState(cwd, "ralplan", "s1");
+		const rp = await readModeState(cwd, "blueprint", "s1");
 		expect(rp?.active).toBe(false);
 		expect(rp?.current_phase).toBe("handoff");
 		expect(rp?.handoff_to).toBe("project-executor");
-		expect(await readActiveEntry(cwd, "ralplan", "s1")).toBeNull();
+		expect(await readActiveEntry(cwd, "blueprint", "s1")).toBeNull();
 		expect(await readModeState(cwd, "project-executor", "s1")).toBeNull();
 		expect(await readActiveEntry(cwd, "project-executor", "s1")).toBeNull();
 		expect(captured).toHaveLength(1);
 	});
 
-	it("supports R->U handoff (ralplan in handoff phase chains to ultragoal)", async () => {
+	it("supports R->U handoff (blueprint in handoff phase chains to voyage)", async () => {
 		const cwd = await makeTempCwd();
-		await writeCallerModeState(cwd, "ralplan", "handoff", "s1");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nPlan");
-		const ultragoal = await makeSkill("ultragoal", "---\nname: ultragoal\n---\nGo");
+		await writeCallerModeState(cwd, "blueprint", "handoff", "s1");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nPlan");
+		const voyage = await makeSkill("voyage", "---\nname: voyage\n---\nGo");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [ralplan, ultragoal], captured, {
-			getActiveSkillState: () => ({ skill: "ralplan", session_id: "s1" }),
+		const session = createSession(cwd, [blueprint, voyage], captured, {
+			getActiveSkillState: () => ({ skill: "blueprint", session_id: "s1" }),
 			getActiveSkillPhase: () => "handoff",
 		});
 		const tool = SkillTool.createIf(session)!;
 
-		await tool.execute("call-1", { name: "ultragoal" });
-		const rp = await readModeState(cwd, "ralplan", "s1");
+		await tool.execute("call-1", { name: "voyage" });
+		const rp = await readModeState(cwd, "blueprint", "s1");
 		expect(rp?.active).toBe(false);
-		expect(rp?.handoff_to).toBe("ultragoal");
-		const ug = await readModeState(cwd, "ultragoal", "s1");
+		expect(rp?.handoff_to).toBe("voyage");
+		const ug = await readModeState(cwd, "voyage", "s1");
 		expect(ug?.active).toBe(true);
-		expect(ug?.handoff_from).toBe("ralplan");
+		expect(ug?.handoff_from).toBe("blueprint");
 	});
 
 	it("keeps explicit default model selection stable across workflow handoffs", async () => {
 		const cwd = await makeTempCwd();
-		await writeCallerModeState(cwd, "deep-interview", "handoff", "s1");
-		const deepInterview = await makeSkill("deep-interview", "---\nname: deep-interview\n---\nInterview");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nPlan");
-		const ultragoal = await makeSkill("ultragoal", "---\nname: ultragoal\n---\nGo");
+		await writeCallerModeState(cwd, "sonar", "handoff", "s1");
+		const sonar = await makeSkill("sonar", "---\nname: sonar\n---\nInterview");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nPlan");
+		const voyage = await makeSkill("voyage", "---\nname: voyage\n---\nGo");
 		const explicitModel = createTestModel("gpt-5.5");
 		const staleDefaultModel = createTestModel("gpt-5.4");
 		const settings = Settings.isolated();
 		settings.setModelRole("default", `${explicitModel.provider}/${explicitModel.id}`);
 		settings.setModelRole("plan", `${staleDefaultModel.provider}/${staleDefaultModel.id}`);
 
-		let activeSkill = "deep-interview";
+		let activeSkill = "sonar";
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [deepInterview, ralplan, ultragoal], captured, {
+		const session = createSession(cwd, [sonar, blueprint, voyage], captured, {
 			settings,
 			model: explicitModel,
 			getActiveModelString: () => `${explicitModel.provider}/${explicitModel.id}`,
@@ -650,10 +650,10 @@ describe("SkillTool", () => {
 		});
 		const tool = SkillTool.createIf(session)!;
 
-		await tool.execute("call-1", { name: "ralplan" });
-		activeSkill = "ralplan";
-		await writeCallerModeState(cwd, "ralplan", "handoff", "s1");
-		await tool.execute("call-2", { name: "ultragoal" });
+		await tool.execute("call-1", { name: "blueprint" });
+		activeSkill = "blueprint";
+		await writeCallerModeState(cwd, "blueprint", "handoff", "s1");
+		await tool.execute("call-2", { name: "voyage" });
 
 		expect(session.model).toBe(explicitModel);
 		expect(session.getActiveModelString?.()).toBe("openai-codex/gpt-5.5");
@@ -661,82 +661,82 @@ describe("SkillTool", () => {
 		expect(settings.getModelRole("plan")).toBe("openai-codex/gpt-5.4");
 		expect(captured).toHaveLength(2);
 		expect(captured.map(item => item.message.details)).toEqual([
-			expect.objectContaining({ name: "ralplan" }),
-			expect.objectContaining({ name: "ultragoal" }),
+			expect.objectContaining({ name: "blueprint" }),
+			expect.objectContaining({ name: "voyage" }),
 		]);
 	});
 
-	it("supports backward U->R chain (ultragoal in handoff phase chains to ralplan)", async () => {
+	it("supports backward U->R chain (voyage in handoff phase chains to blueprint)", async () => {
 		const cwd = await makeTempCwd();
-		await writeCallerModeState(cwd, "ultragoal", "handoff", "s1");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nPlan");
-		const ultragoal = await makeSkill("ultragoal", "---\nname: ultragoal\n---\nGo");
+		await writeCallerModeState(cwd, "voyage", "handoff", "s1");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nPlan");
+		const voyage = await makeSkill("voyage", "---\nname: voyage\n---\nGo");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [ralplan, ultragoal], captured, {
-			getActiveSkillState: () => ({ skill: "ultragoal", session_id: "s1" }),
+		const session = createSession(cwd, [blueprint, voyage], captured, {
+			getActiveSkillState: () => ({ skill: "voyage", session_id: "s1" }),
 			getActiveSkillPhase: () => "handoff",
 		});
 		const tool = SkillTool.createIf(session)!;
 
-		await tool.execute("call-1", { name: "ralplan" });
-		const ug = await readModeState(cwd, "ultragoal", "s1");
+		await tool.execute("call-1", { name: "blueprint" });
+		const ug = await readModeState(cwd, "voyage", "s1");
 		expect(ug?.active).toBe(false);
-		expect(ug?.handoff_to).toBe("ralplan");
-		const rp = await readModeState(cwd, "ralplan", "s1");
+		expect(ug?.handoff_to).toBe("blueprint");
+		const rp = await readModeState(cwd, "blueprint", "s1");
 		expect(rp?.active).toBe(true);
-		expect(rp?.handoff_from).toBe("ultragoal");
+		expect(rp?.handoff_from).toBe("voyage");
 	});
 
 	// Terminal-phase allow-list coverage (architect blocker, code lane).
 	// TERMINAL_PHASES = {complete, completed, handoff, failed, cancelled, canceled, inactive}.
-	// For each terminal phase, the caller (deep-interview) must be allowed to
-	// chain into ralplan; handoff in particular is the documented happy path
+	// For each terminal phase, the caller (sonar) must be allowed to
+	// chain into blueprint; handoff in particular is the documented happy path
 	// and the others must also pass the guard.
 	const TERMINAL_PHASES_TO_TEST = ["complete", "completed", "failed", "cancelled", "canceled", "inactive"] as const;
 	for (const phase of TERMINAL_PHASES_TO_TEST) {
 		it(`allows chaining when caller phase is terminal '${phase}'`, async () => {
 			const cwd = await makeTempCwd();
-			await writeCallerModeState(cwd, "deep-interview", phase, "s1");
-			const deepInterview = await makeSkill("deep-interview", "---\nname: deep-interview\n---\nBody");
-			const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nPlan");
+			await writeCallerModeState(cwd, "sonar", phase, "s1");
+			const sonar = await makeSkill("sonar", "---\nname: sonar\n---\nBody");
+			const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nPlan");
 			const captured: CapturedSend[] = [];
-			const session = createSession(cwd, [deepInterview, ralplan], captured, {
-				getActiveSkillState: () => ({ skill: "deep-interview", session_id: "s1" }),
+			const session = createSession(cwd, [sonar, blueprint], captured, {
+				getActiveSkillState: () => ({ skill: "sonar", session_id: "s1" }),
 				getActiveSkillPhase: () => phase,
 			});
 			const tool = SkillTool.createIf(session)!;
 
-			const result = await tool.execute("call-1", { name: "ralplan" });
-			expect(result.details?.name).toBe("ralplan");
+			const result = await tool.execute("call-1", { name: "blueprint" });
+			expect(result.details?.name).toBe("blueprint");
 			expect(captured).toHaveLength(1);
-			const rp = await readModeState(cwd, "ralplan", "s1");
+			const rp = await readModeState(cwd, "blueprint", "s1");
 			expect(rp?.active).toBe(true);
-			expect(rp?.handoff_from).toBe("deep-interview");
+			expect(rp?.handoff_from).toBe("sonar");
 		});
 	}
 
 	it("calls handoff CLI before dispatching the chained skill (ordering)", async () => {
 		const cwd = await makeTempCwd();
-		await writeCallerModeState(cwd, "deep-interview", "handoff", "s1");
-		const deepInterview = await makeSkill("deep-interview", "---\nname: deep-interview\n---\nBody");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nPlan");
+		await writeCallerModeState(cwd, "sonar", "handoff", "s1");
+		const sonar = await makeSkill("sonar", "---\nname: sonar\n---\nBody");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nPlan");
 
 		// Use sendCustomMessage to inspect mode-state at dispatch time.
-		// If handoff ran first, deep-interview-state.json already has active=false when
+		// If handoff ran first, sonar-state.json already has active=false when
 		// the message is captured.
 		let modeStateAtDispatch: Record<string, unknown> | null = null;
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [deepInterview, ralplan], captured, {
-			getActiveSkillState: () => ({ skill: "deep-interview", session_id: "s1" }),
+		const session = createSession(cwd, [sonar, blueprint], captured, {
+			getActiveSkillState: () => ({ skill: "sonar", session_id: "s1" }),
 			getActiveSkillPhase: () => "handoff",
 			sendCustomMessage: async (message, options) => {
-				modeStateAtDispatch = await readModeState(cwd, "deep-interview", "s1");
+				modeStateAtDispatch = await readModeState(cwd, "sonar", "s1");
 				captured.push({ message, options });
 			},
 		});
 		const tool = SkillTool.createIf(session)!;
 
-		await tool.execute("call-1", { name: "ralplan" });
+		await tool.execute("call-1", { name: "blueprint" });
 		expect(modeStateAtDispatch).not.toBeNull();
 		expect((modeStateAtDispatch as Record<string, unknown> | null)?.active).toBe(false);
 	});
@@ -744,33 +744,33 @@ describe("SkillTool", () => {
 	it("surfaces handoff CLI failure as a ToolError when caller mode-state is missing", async () => {
 		const cwd = await makeTempCwd();
 		// Do NOT pre-write caller mode-state; handoff will fail with "caller is not active".
-		const deepInterview = await makeSkill("deep-interview", "---\nname: deep-interview\n---\nBody");
-		const ralplan = await makeSkill("ralplan", "---\nname: ralplan\n---\nPlan");
+		const sonar = await makeSkill("sonar", "---\nname: sonar\n---\nBody");
+		const blueprint = await makeSkill("blueprint", "---\nname: blueprint\n---\nPlan");
 		const captured: CapturedSend[] = [];
-		const session = createSession(cwd, [deepInterview, ralplan], captured, {
-			getActiveSkillState: () => ({ skill: "deep-interview", session_id: "s1" }),
+		const session = createSession(cwd, [sonar, blueprint], captured, {
+			getActiveSkillState: () => ({ skill: "sonar", session_id: "s1" }),
 			getActiveSkillPhase: () => "handoff",
 		});
 		const tool = SkillTool.createIf(session)!;
-		await expect(tool.execute("call-1", { name: "ralplan" })).rejects.toThrow(/handoff failed/);
+		await expect(tool.execute("call-1", { name: "blueprint" })).rejects.toThrow(/handoff failed/);
 		expect(captured).toHaveLength(0);
 	});
 
 	it("throws a ToolError naming the available skills when the name is unknown", async () => {
 		const cwd = await makeTempCwd();
-		const a = await makeSkill("ralplan", "ralplan body");
-		const b = await makeSkill("team", "team body");
+		const a = await makeSkill("blueprint", "blueprint body");
+		const b = await makeSkill("octo", "octo body");
 		const captured: CapturedSend[] = [];
 		const session = createSession(cwd, [a, b], captured);
 		const tool = SkillTool.createIf(session)!;
 		await expect(tool.execute("call-1", { name: "does-not-exist" })).rejects.toBeInstanceOf(ToolError);
-		await expect(tool.execute("call-1", { name: "does-not-exist" })).rejects.toThrow(/Available: ralplan, team/);
+		await expect(tool.execute("call-1", { name: "does-not-exist" })).rejects.toThrow(/Available: blueprint, octo/);
 		expect(captured).toHaveLength(0);
 	});
 
 	it("rejects empty name", async () => {
 		const cwd = await makeTempCwd();
-		const a = await makeSkill("ralplan", "body");
+		const a = await makeSkill("blueprint", "body");
 		const captured: CapturedSend[] = [];
 		const session = createSession(cwd, [a], captured);
 		const tool = SkillTool.createIf(session)!;

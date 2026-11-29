@@ -58,8 +58,8 @@ describe("session-layout (pure)", () => {
 		const root = sessionRoot("/proj", "abc");
 		expect(root).toBe(path.join("/proj", ".skc", "_session-abc"));
 		expect(sessionStateDir("/proj", "abc")).toBe(path.join(root, "state"));
-		expect(modeStatePath("/proj", "abc", "ralplan")).toBe(path.join(root, "state", "ralplan-state.json"));
-		expect(activeEntryPath("/proj", "abc", "ultragoal")).toBe(path.join(root, "state", "active", "ultragoal.json"));
+		expect(modeStatePath("/proj", "abc", "blueprint")).toBe(path.join(root, "state", "blueprint-state.json"));
+		expect(activeEntryPath("/proj", "abc", "voyage")).toBe(path.join(root, "state", "active", "voyage.json"));
 		expect(sessionActivityPath("/proj", "abc")).toBe(path.join(root, ".session-activity.json"));
 		expect(transactionJournalPath("/proj", "abc", "m:1")).toBe(
 			path.join(root, "state", "transactions", `${encodeSessionSegment("m:1")}.json`),
@@ -75,8 +75,8 @@ describe("session-layout (pure)", () => {
 		expect(() => modeStatePath("/proj", "abc", "a/b")).toThrow();
 		expect(() => tmuxRuntimeSessionPath("/proj", "abc", "../../escape")).toThrow();
 		expect(() => tmuxRuntimeSessionPath("/proj", "abc", "a\\b")).toThrow();
-		expect(modeStatePath("/proj", "abc", "deep-interview")).toBe(
-			path.join("/proj", ".skc", "_session-abc", "state", "deep-interview-state.json"),
+		expect(modeStatePath("/proj", "abc", "sonar")).toBe(
+			path.join("/proj", ".skc", "_session-abc", "state", "sonar-state.json"),
 		);
 	});
 

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { JSON_SCHEMA_OUTPUTS, stableJson } from "./generate-json-schemas";
+import { RETIRED_WORKFLOW_IDS } from "./rebrand-inventory";
+import { Settings } from "../packages/coding-agent/src/config/settings";
 import { SETTINGS_SCHEMA } from "../packages/coding-agent/src/config/settings-schema";
 
 function acceptsJsonSchemaFixture(schema: unknown, value: unknown): boolean {
@@ -38,17 +42,56 @@ describe("generated JSON Schemas", () => {
 		}
 	});
 
-	it("registers the ralplan per-lane review budget without loosening the object", () => {
-		const setting = SETTINGS_SCHEMA["skc.ralplan.maxReviewPassesPerLane"];
+	it("registers the blueprint per-lane review budget without loosening the object", () => {
+		const setting = SETTINGS_SCHEMA["skc.blueprint.maxReviewPassesPerLane"];
 		expect(setting.default).toBe(1);
 		expect(setting.validate?.(0)).toBe(false);
 		expect(setting.validate?.(11)).toBe(false);
 		expect(setting.validate?.(1.5)).toBe(false);
 
 		const schema = configSchema() as any;
-		const ralplan = schema.properties.skc.properties.ralplan;
-		expect(ralplan.properties.maxReviewPassesPerLane).toMatchObject({ type: "number", default: 1 });
-		expect(ralplan.additionalProperties).toBe(false);
+		const blueprint = schema.properties.skc.properties.blueprint;
+		expect(blueprint.properties.maxReviewPassesPerLane).toMatchObject({ type: "number", default: 1 });
+		expect(blueprint.additionalProperties).toBe(false);
+	});
+
+	it("drops every retired workflow settings path from SETTINGS_SCHEMA and the config schema", () => {
+		const retiredPaths = Object.values(RETIRED_WORKFLOW_IDS).flatMap(retired =>
+			["maxIterations", "ambiguityThreshold", "maxReviewPassesPerLane"].map(leaf => `skc.${retired}.${leaf}`),
+		);
+		const settingsPaths = Object.keys(SETTINGS_SCHEMA);
+		for (const retiredPath of retiredPaths) expect(settingsPaths).not.toContain(retiredPath);
+		expect(settingsPaths.filter(key => key.startsWith("skc.")).sort()).toEqual([
+			"skc.blueprint.maxIterations",
+			"skc.blueprint.maxReviewPassesPerLane",
+			"skc.sonar.ambiguityThreshold",
+		]);
+
+		const schema = configSchema() as { properties: { skc: { properties: Record<string, unknown> } } };
+		const skcKeys = Object.keys(schema.properties.skc.properties);
+		for (const retired of Object.values(RETIRED_WORKFLOW_IDS)) expect(skcKeys).not.toContain(retired);
+		expect(acceptsJsonSchemaFixture(configSchema(), { skc: { blueprint: { maxIterations: 9 } } })).toBe(true);
+		expect(
+			acceptsJsonSchemaFixture(configSchema(), { skc: { [RETIRED_WORKFLOW_IDS.blueprint]: { maxIterations: 9 } } }),
+		).toBe(false);
+	});
+
+	it("ignores a retired blueprint settings key in config.yml instead of resolving it", async () => {
+		const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-retired-settings-"));
+		try {
+			const retiredKey = RETIRED_WORKFLOW_IDS.blueprint;
+			await Bun.write(
+				path.join(agentDir, "config.yml"),
+				`skc:\n  ${retiredKey}:\n    maxIterations: 9\n  blueprint:\n    maxReviewPassesPerLane: 2\n`,
+			);
+			const settings = await Settings.loadForScope({ cwd: agentDir, agentDir });
+			// Observed unknown-key behavior: the retired block is neither migrated nor merged; the
+			// canonical path keeps its default while sibling canonical keys still load.
+			expect(settings.get("skc.blueprint.maxIterations")).toBe(SETTINGS_SCHEMA["skc.blueprint.maxIterations"].default);
+			expect(settings.get("skc.blueprint.maxReviewPassesPerLane")).toBe(2);
+		} finally {
+			await fs.rm(agentDir, { recursive: true, force: true });
+		}
 	});
 
 	it("accepts documented Discord and Slack config while rejecting unknown chat properties", () => {

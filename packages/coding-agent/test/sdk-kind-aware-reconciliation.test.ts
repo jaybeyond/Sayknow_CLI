@@ -20,7 +20,7 @@ describe("kind-aware reconciliation", () => {
 		const store = createReconciliationStore({ sessionFile, sessionId: "s1", now: () => 1000 });
 		const rec = createKindAwareReconciliation({ store, now: () => 1000 });
 		rec.admit("skill", "ref-1");
-		await rec.noteAccepted("skill", { commandId: "c1", turnId: "t1" }, "ref-1", { skillName: "ralplan" });
+		await rec.noteAccepted("skill", { commandId: "c1", turnId: "t1" }, "ref-1", { skillName: "blueprint" });
 		expect(rec.lookup("skill", { clientRef: "ref-1" })).toMatchObject({ status: "accepted" });
 
 		const reopenedStore = createReconciliationStore({ sessionFile, sessionId: "s1", now: () => 2000 });

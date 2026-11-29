@@ -111,14 +111,14 @@ function emptyWorkspaceTree(): {
 	return { rootPath: os.tmpdir(), rendered: "", truncated: false, totalLines: 0, agentsMdFiles: [] };
 }
 
-test("executor red-team block renders only for ultragoal completion QA assignments", () => {
+test("executor red-team block renders only for voyage completion QA assignments", () => {
 	const executor = getBundledAgent("executor");
 	expect(executor).toBeDefined();
 
-	const ordinary = prompt.render(executor!.systemPrompt, { ultragoalRedTeam: false });
+	const ordinary = prompt.render(executor!.systemPrompt, { voyageRedTeam: false });
 	expect(ordinary).not.toContain("<attack_mode>");
 
-	const redTeam = prompt.render(executor!.systemPrompt, { ultragoalRedTeam: true });
+	const redTeam = prompt.render(executor!.systemPrompt, { voyageRedTeam: true });
 	expect(redTeam).toContain("<attack_mode>");
 	expect(redTeam).toContain("attackStatus");
 });

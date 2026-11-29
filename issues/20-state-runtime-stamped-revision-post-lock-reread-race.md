@@ -6,7 +6,7 @@ MEDIUM (non-blocking follow-up; surfaced during the 0.6.5 release completion gat
 ## Context
 The 0.6.5 release unblock fixed a sequential active-state/HUD stale-skip by reflecting the
 freshly written `state_revision` onto the in-memory payload before the derived active-state sync
-(`packages/coding-agent/src/skc-runtime/deep-interview-recorder.ts`,
+(`packages/coding-agent/src/skc-runtime/sonar-recorder.ts`,
 `packages/coding-agent/src/skc-runtime/state-runtime.ts`). The recorder path is concurrency-sound
 because it uses optimistic `expectedRevision + 1` knowledge from the locked source write.
 
@@ -30,7 +30,7 @@ Do not disable the equal-revision stale-skip (would reopen nondeterministic cach
 weaken the monotonic source-revision contract).
 
 ## References
-- Architect review: `.skc/_session-.../plans/ralplan/.../stage-04-architect.md` (finding #1)
+- Architect review: `.skc/_session-.../plans/blueprint/.../stage-04-architect.md` (finding #1)
 - Released in 0.6.5 (sequential case fixed); concurrency hardening tracked here for a later patch.
 
 ## Resolution

@@ -43,15 +43,15 @@ async function writeActiveSubskill(cwd: string, toolPaths: string[]): Promise<vo
 	await syncSkillActiveState({
 		cwd,
 		sessionId: TEST_SESSION_ID,
-		skill: "ralplan",
+		skill: "blueprint",
 		active: true,
 		phase: "planner",
 		active_subskills: [
 			{
 				plugin: "temp-plugin",
 				subskillName: "design",
-				parent: "ralplan",
-				bindsTo: "ralplan",
+				parent: "blueprint",
+				bindsTo: "blueprint",
 				phase: "planner",
 				activationArg: "design",
 				filePath: path.join(cwd, "subskills", "design", "SKILL.md"),
@@ -76,7 +76,7 @@ describe("SKC plugin sub-skill tools", () => {
 		const loaded = await loadActiveSubskillTools({
 			cwd,
 			sessionId: TEST_SESSION_ID,
-			parent: "ralplan",
+			parent: "blueprint",
 			phase: "planner",
 		});
 		expect(loaded.map(tool => tool.name)).toEqual(["domain_note"]);
@@ -84,7 +84,7 @@ describe("SKC plugin sub-skill tools", () => {
 		const reserved = await loadActiveSubskillTools({
 			cwd,
 			sessionId: TEST_SESSION_ID,
-			parent: "ralplan",
+			parent: "blueprint",
 			phase: "planner",
 			reservedToolNames: ["domain_note"],
 		});
@@ -99,7 +99,7 @@ describe("SKC plugin sub-skill tools", () => {
 		const loaded = await loadActiveSubskillTools({
 			cwd,
 			sessionId: TEST_SESSION_ID,
-			parent: "ralplan",
+			parent: "blueprint",
 			phase: "planner",
 			reservedToolNames: ["read"],
 		});
@@ -115,7 +115,7 @@ describe("SKC plugin sub-skill tools", () => {
 		const loaded = await loadActiveSubskillTools({
 			cwd,
 			sessionId: TEST_SESSION_ID,
-			parent: "team",
+			parent: "octo",
 			phase: "planner",
 		});
 

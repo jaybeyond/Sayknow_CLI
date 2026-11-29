@@ -8,14 +8,14 @@ import {
 } from "@sayknow-cli/coding-agent/session/session-manager";
 import {
 	consumePendingGoalModeRequest,
-	isUltragoalCreateGoalsInvocation,
-	readUltragoalSkcObjective,
+	isVoyageCreateGoalsInvocation,
+	readVoyageSkcObjective,
 	SKC_SESSION_FILE_ENV,
 	SKC_SESSION_ID_ENV,
 	writeCurrentSessionGoalModeState,
 	writePendingGoalModeRequest,
 } from "@sayknow-cli/coding-agent/skc-runtime/goal-mode-request";
-import { sessionStateDir, sessionUltragoalDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import { sessionStateDir, sessionVoyageDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 
 const TEST_SESSION_ID = "test-session";
 const tempRoots: string[] = [];
@@ -41,45 +41,45 @@ afterEach(async () => {
 	await Promise.all(tempRoots.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })));
 });
 
-describe("SKC ultragoal goal mode request", () => {
+describe("SKC voyage goal mode request", () => {
 	it("detects create-goals invocations without matching flags", () => {
-		expect(isUltragoalCreateGoalsInvocation(["create-goals", "--brief", "ship it"])).toBe(true);
-		expect(isUltragoalCreateGoalsInvocation(["create", "--brief", "ship it"])).toBe(true);
-		expect(isUltragoalCreateGoalsInvocation(["--json", "status"])).toBe(false);
-		expect(isUltragoalCreateGoalsInvocation(["--create-goals"])).toBe(false);
-		expect(isUltragoalCreateGoalsInvocation(["status", "--filter", "create-goals"])).toBe(false);
+		expect(isVoyageCreateGoalsInvocation(["create-goals", "--brief", "ship it"])).toBe(true);
+		expect(isVoyageCreateGoalsInvocation(["create", "--brief", "ship it"])).toBe(true);
+		expect(isVoyageCreateGoalsInvocation(["--json", "status"])).toBe(false);
+		expect(isVoyageCreateGoalsInvocation(["--create-goals"])).toBe(false);
+		expect(isVoyageCreateGoalsInvocation(["status", "--filter", "create-goals"])).toBe(false);
 	});
 
-	it("reads skcObjective from the generated ultragoal plan", async () => {
+	it("reads skcObjective from the generated voyage plan", async () => {
 		const root = await tempDir();
-		const goalsPath = path.join(sessionUltragoalDir(root, TEST_SESSION_ID), "goals.json");
+		const goalsPath = path.join(sessionVoyageDir(root, TEST_SESSION_ID), "goals.json");
 		await fs.mkdir(path.dirname(goalsPath), { recursive: true });
-		await Bun.write(goalsPath, JSON.stringify({ skcObjective: "Complete .skc/ultragoal/goals.json" }));
+		await Bun.write(goalsPath, JSON.stringify({ skcObjective: "Complete .skc/voyage/goals.json" }));
 
-		const result = await readUltragoalSkcObjective(root);
+		const result = await readVoyageSkcObjective(root);
 
-		expect(result.objective).toBe("Complete .skc/ultragoal/goals.json");
+		expect(result.objective).toBe("Complete .skc/voyage/goals.json");
 		expect(result.goalsPath).toBe(goalsPath);
 	});
 
 	it("writes and consumes a pending runtime goal mode request", async () => {
 		const root = await tempDir();
-		await writePendingGoalModeRequest({ cwd: root, objective: "Complete ultragoal", goalsPath: "goals.json" });
+		await writePendingGoalModeRequest({ cwd: root, objective: "Complete voyage", goalsPath: "goals.json" });
 
 		const request = await consumePendingGoalModeRequest(root, TEST_SESSION_ID);
 		const consumedAgain = await consumePendingGoalModeRequest(root, TEST_SESSION_ID);
 
-		expect(request?.objective).toBe("Complete ultragoal");
-		expect(request?.source).toBe("ultragoal");
+		expect(request?.objective).toBe("Complete voyage");
+		expect(request?.source).toBe("voyage");
 		expect(consumedAgain).toBeNull();
-		expect(request?.provenance).toEqual({ source: "ultragoal", runId: TEST_SESSION_ID, goalId: "aggregate" });
+		expect(request?.provenance).toEqual({ source: "voyage", runId: TEST_SESSION_ID, goalId: "aggregate" });
 	});
 
 	it("does not let a concurrent session consume another session's pending request", async () => {
 		const root = await tempDir();
 		await writePendingGoalModeRequest({
 			cwd: root,
-			objective: "Complete ultragoal",
+			objective: "Complete voyage",
 			goalsPath: "goals.json",
 			sessionId: "session-A",
 		});
@@ -90,7 +90,7 @@ describe("SKC ultragoal goal mode request", () => {
 
 		// The request is left intact for its rightful owner to consume.
 		const owned = await consumePendingGoalModeRequest(root, "session-A");
-		expect(owned?.objective).toBe("Complete ultragoal");
+		expect(owned?.objective).toBe("Complete voyage");
 		expect(owned?.sessionId).toBe("session-A");
 
 		// Once consumed by the owner it is gone for everyone.
@@ -101,7 +101,7 @@ describe("SKC ultragoal goal mode request", () => {
 		const root = await tempDir();
 		await writePendingGoalModeRequest({
 			cwd: root,
-			objective: "Complete ultragoal",
+			objective: "Complete voyage",
 			sessionId: "session-A",
 		});
 
@@ -111,16 +111,16 @@ describe("SKC ultragoal goal mode request", () => {
 
 	it("consumes pending requests from the owning session", async () => {
 		const root = await tempDir();
-		await writePendingGoalModeRequest({ cwd: root, objective: "Complete ultragoal", sessionId: "session-X" });
+		await writePendingGoalModeRequest({ cwd: root, objective: "Complete voyage", sessionId: "session-X" });
 
 		const request = await consumePendingGoalModeRequest(root, "session-X");
-		expect(request?.objective).toBe("Complete ultragoal");
+		expect(request?.objective).toBe("Complete voyage");
 		expect(request?.sessionId).toBe("session-X");
 	});
 
 	it("compares pending request ownership with the resolved session id", async () => {
 		const root = await tempDir();
-		await writePendingGoalModeRequest({ cwd: root, objective: "Complete ultragoal", sessionId: TEST_SESSION_ID });
+		await writePendingGoalModeRequest({ cwd: root, objective: "Complete voyage", sessionId: TEST_SESSION_ID });
 		expect((await consumePendingGoalModeRequest(root))?.sessionId).toBe(TEST_SESSION_ID);
 	});
 
@@ -137,7 +137,7 @@ describe("SKC ultragoal goal mode request", () => {
 					id: "user-1",
 					parentId: null,
 					timestamp,
-					message: { role: "user", content: [{ type: "text", text: "start ultragoal" }] },
+					message: { role: "user", content: [{ type: "text", text: "start voyage" }] },
 				}),
 				"",
 			].join("\n"),
@@ -145,7 +145,7 @@ describe("SKC ultragoal goal mode request", () => {
 
 		const result = await writeCurrentSessionGoalModeState({
 			sessionFile,
-			objective: "Complete generated ultragoal plan",
+			objective: "Complete generated voyage plan",
 		});
 		const entries = (await loadEntriesFromFile(sessionFile)).filter(
 			(entry): entry is SessionEntry => entry.type !== "session",
@@ -155,7 +155,7 @@ describe("SKC ultragoal goal mode request", () => {
 		expect(result.status).toBe("updated");
 		expect(context.mode).toBe("goal");
 		expect(context.modeData?.goal).toMatchObject({
-			objective: "Complete generated ultragoal plan",
+			objective: "Complete generated voyage plan",
 			status: "active",
 			tokensUsed: 0,
 		});
@@ -194,7 +194,7 @@ describe("SKC ultragoal goal mode request", () => {
 		const before = await Bun.file(sessionFile).text();
 		const result = await writeCurrentSessionGoalModeState({
 			sessionFile,
-			objective: "New ultragoal objective",
+			objective: "New voyage objective",
 		});
 		const after = await Bun.file(sessionFile).text();
 
@@ -234,7 +234,7 @@ describe("SKC ultragoal goal mode request", () => {
 
 		const result = await writeCurrentSessionGoalModeState({
 			sessionFile,
-			objective: "New ultragoal objective",
+			objective: "New voyage objective",
 		});
 
 		expect(result.status).toBe("existing_goal");
@@ -274,7 +274,7 @@ describe("SKC ultragoal goal mode request", () => {
 
 		const cliPath = path.resolve(import.meta.dir, "..", "..", "src", "cli.ts");
 
-		const result = Bun.spawnSync(["bun", cliPath, "ultragoal", "create-goals", "--brief", "Ship native goal"], {
+		const result = Bun.spawnSync(["bun", cliPath, "voyage", "create-goals", "--brief", "Ship native goal"], {
 			cwd: root,
 			env: { ...process.env, [SKC_SESSION_FILE_ENV]: sessionFile, [SKC_SESSION_ID_ENV]: "session-owner" },
 			stdout: "pipe",
@@ -286,7 +286,7 @@ describe("SKC ultragoal goal mode request", () => {
 		// leak into a concurrent independent session sharing the same cwd.
 		expect(await consumePendingGoalModeRequest(root, "other-session")).toBeNull();
 		const pending = await consumePendingGoalModeRequest(root, "session-owner");
-		expect(pending?.objective).toContain(".skc/ultragoal/goals.json");
+		expect(pending?.objective).toContain(".skc/voyage/goals.json");
 		expect(pending?.sessionId).toBe("session-owner");
 		const entries = (await loadEntriesFromFile(sessionFile)).filter(
 			(entry): entry is SessionEntry => entry.type !== "session",
@@ -304,12 +304,12 @@ describe("SKC ultragoal goal mode request", () => {
 		await expect(consumePendingGoalModeRequest(root)).rejects.toThrow(SyntaxError);
 	});
 
-	it("surfaces corrupt ultragoal goals json", async () => {
+	it("surfaces corrupt voyage goals json", async () => {
 		const root = await tempDir();
-		const goalsPath = path.join(sessionUltragoalDir(root, TEST_SESSION_ID), "goals.json");
+		const goalsPath = path.join(sessionVoyageDir(root, TEST_SESSION_ID), "goals.json");
 		await fs.mkdir(path.dirname(goalsPath), { recursive: true });
 		await Bun.write(goalsPath, "{");
 
-		await expect(readUltragoalSkcObjective(root)).rejects.toThrow(SyntaxError);
+		await expect(readVoyageSkcObjective(root)).rejects.toThrow(SyntaxError);
 	});
 });

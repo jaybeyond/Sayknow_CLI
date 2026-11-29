@@ -100,7 +100,7 @@ describe("pending workflow gates over UDS", () => {
 			expect(pending).toHaveLength(1);
 			expect(pending[0]).toMatchObject({
 				gate_id: gate.gate_id,
-				stage: "ralplan",
+				stage: "blueprint",
 				kind: "approval",
 				schema: gate.schema,
 				context: gate.context,

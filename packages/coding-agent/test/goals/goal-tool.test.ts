@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { GoalRuntime } from "@sayknow-cli/coding-agent/goals/runtime";
 import type { Goal, GoalModeState, GoalTokenUsage } from "@sayknow-cli/coding-agent/goals/state";
 import { GoalTool } from "@sayknow-cli/coding-agent/goals/tools/goal-tool";
-import { createUltragoalPlan, startNextUltragoalGoal } from "@sayknow-cli/coding-agent/skc-runtime/ultragoal-runtime";
+import { createVoyagePlan, startNextVoyageGoal } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 
 function createUsage(overrides: Partial<GoalTokenUsage> = {}): GoalTokenUsage {
@@ -252,19 +252,16 @@ describe("GoalTool", () => {
 		expect(harness.getState()?.goal.status).toBe("complete");
 	});
 
-	it("blocks direct unified goal completion for active ultragoal objectives without verification receipt", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-goal-ultragoal-"));
+	it("blocks direct unified goal completion for active voyage objectives without verification receipt", async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-goal-voyage-"));
 		try {
-			const sessionId = "goal-tool-ultragoal-test";
-			const plan = await createUltragoalPlan({ cwd: root, brief: "Ship verified ultragoal", sessionId });
+			const sessionId = "goal-tool-voyage-test";
+			const plan = await createVoyagePlan({ cwd: root, brief: "Ship verified voyage", sessionId });
 			// Isolate the receipt gate: disable the pre-gate try-harder nudge (covered
-			// separately in ultragoal-nudge-guard.test.ts).
+			// separately in voyage-nudge-guard.test.ts).
 			await fs.mkdir(path.join(root, ".skc"), { recursive: true });
-			await fs.writeFile(
-				path.join(root, ".skc", "settings.json"),
-				JSON.stringify({ "skc.ultragoal.nudgeBudget": 0 }),
-			);
-			await startNextUltragoalGoal({ cwd: root, sessionId });
+			await fs.writeFile(path.join(root, ".skc", "settings.json"), JSON.stringify({ "skc.voyage.nudgeBudget": 0 }));
+			await startNextVoyageGoal({ cwd: root, sessionId });
 			const harness = createRuntimeHarness({
 				enabled: true,
 				mode: "active",
@@ -280,7 +277,7 @@ describe("GoalTool", () => {
 			);
 
 			await expect(tool.execute("call-complete", { op: "complete" })).rejects.toThrow(
-				"skc ultragoal checkpoint --status complete --quality-gate-json <file>",
+				"skc voyage checkpoint --status complete --quality-gate-json <file>",
 			);
 			expect(harness.getState()?.goal.status).toBe("active");
 		} finally {

@@ -9,8 +9,8 @@ macOS desktop via the OpenAI computer-use action set. Built fresh (the
 open-source `openai/codex` repo has no GUI computer-use source to copy; only the
 public action *schema* is mirrored).
 
-This feature was scoped through SKC's deep-interview (requirements) and ralplan
-(Planner/Architect/Critic consensus) workflows. The full deep-interview spec and
+This feature was scoped through SKC's Sonar (requirements) and Blueprint
+(Planner/Architect/Critic consensus) workflows. The full Sonar spec and
 the consensus plan + ADR are the authoritative source of truth; this document is
 the committed summary and roadmap.
 

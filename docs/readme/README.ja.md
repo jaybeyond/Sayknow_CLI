@@ -49,8 +49,8 @@ Français (フランス語)、そして Deutsch (ドイツ語)。初回起動時
 Sayknow-CLI (`skc`) は外部コーディングエージェントのハーネスです。選択したリポジトリまたは worktree から実行され、エージェントに対して小さく明示的なワークフロー面を提供します:
 
 ```text
-deep-interview -> ralplan -> ultragoal
-                         └─ optional team execution when parallel tmux workers help
+sonar -> blueprint -> voyage
+                     └─ optional octo execution when parallel tmux workers help
 ```
 
 これは意図的に、Codex CLI、Claude Code、OpenCode、Claw Code 向けの隠しプラグインにはなっていません。構造化されたプランニング、永続的なエビデンス、tmux ベースのワーカー、または分離された worktree が欲しいときに、それらのツールと並べて `skc` を起動してください。
@@ -86,20 +86,20 @@ cd ../my-task-worktree && skc --tmux
 SKC セッション内では、公開されているワークフロー面を使用してください:
 
 ```text
-/skill:deep-interview clarify ambiguous requirements
-/skill:ralplan build and critique the implementation plan
-skc ultragoal create-goals --brief-file <approved-plan>
-skc ultragoal complete-goals
+/skill:sonar clarify ambiguous requirements
+/skill:blueprint build and critique the implementation plan
+skc voyage create-goals --brief-file <approved-plan>
+skc voyage complete-goals
 ```
 
-`skc team ...` は、協調する tmux ワーカーが実質的に役立つときにのみ追加してください。
+`skc octo ...` は、協調する tmux ワーカーが実質的に役立つときにのみ追加してください。
 
 ## Core capabilities
 
-- **推測する前にインタビューする**: `deep-interview` は曖昧なリクエストを具体的な要件に変えます。
-- **変更する前にプランニングする**: `ralplan` はコード変更の前にアプローチをレビューします。
-- **エビデンスとともに実行する**: `ultragoal` はゴール、リビジョン、チェック、完了エビデンスを追跡します。
-- **役立つときに並列化する**: `team` はより大きなタスクのために tmux ベースのワーカーを協調させます。
+- **推測する前にインタビューする**: `sonar` は曖昧なリクエストを具体的な要件に変えます。
+- **変更する前にプランニングする**: `blueprint` はコード変更の前にアプローチをレビューします。
+- **エビデンスとともに実行する**: `voyage` はゴール、リビジョン、チェック、完了エビデンスを追跡します。
+- **役立つときに並列化する**: `octo` はより大きなタスクのために tmux ベースのワーカーを協調させます。
 - **外部かつレビュー可能であり続ける**: 別のエージェントランタイムにパッチを当てることなく、選択したリポジトリまたは worktree から実行します。
 - **プロバイダーが失敗しても作業を続ける**: デフォルトモデルがブロックされたとき (認証情報なし、クォータ超過、認証エラーやサーバーエラー)、セッションは別プロバイダーのモデルで続行します。このチェーンは `/fallback` で確認・編集できます。再起動や一時的な障害で中断したステップは、同じモデルで一度だけ自動的に再開します。Z.AI `1113` のようなクォータ応答では、リトライバジェットを使い果たさずに 1 回のリクエストで次へ進みます。
 - **長いセッションでもコンテキストウィンドウに収める**: コンパクション後、Codex は `context_length_exceeded` に向かって膨らみ続けるのではなく、プロバイダーから見える新しいベースラインから再開します。また、コンパクションの要約はプロバイダーに拒否されない表現で書かれます。
@@ -115,10 +115,10 @@ Sayknow-CLI は 4 つのデフォルトワークフロースキルを同梱し�
 
 | Skill            | What it does                                                          |
 | ---------------- | --------------------------------------------------------------------- |
-| `deep-interview` | プランニングやコード変更の前に、曖昧な要件を明確化します。     |
-| `ralplan`        | 変更の前に実装プランを構築し批評します。          |
-| `ultragoal`      | 実行、リビジョン、検証、エビデンスを通じてゴールを追跡します。 |
-| `team`           | 並列実行に価値があるときに tmux ベースのワーカーを協調させます。  |
+| `sonar`          | プランニングやコード変更の前に、曖昧な要件を明確化します。     |
+| `blueprint`      | 変更の前に実装プランを構築し批評します。          |
+| `voyage`         | 実行、リビジョン、検証、エビデンスを通じてゴールを追跡します。 |
+| `octo`           | 並列実行に価値があるときに tmux ベースのワーカーを協調させます。  |
 
 そして 4 つの同梱ロールエージェント:
 

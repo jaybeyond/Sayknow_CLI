@@ -3,7 +3,7 @@ import { getSkillManifest } from "../../src/skc-runtime/workflow-manifest";
 
 describe("workflow manifest phase sets", () => {
 	it("preserves the resolved phase memberships for every workflow skill", () => {
-		for (const skill of ["deep-interview", "ralplan", "ultragoal", "team"] as const) {
+		for (const skill of ["sonar", "blueprint", "voyage", "octo"] as const) {
 			expect(getSkillManifest(skill).stopReleasingPhases).toEqual([
 				"complete",
 				"completed",
@@ -13,7 +13,7 @@ describe("workflow manifest phase sets", () => {
 				"inactive",
 			]);
 		}
-		expect(getSkillManifest("ralplan").phaseLock).toEqual([
+		expect(getSkillManifest("blueprint").phaseLock).toEqual([
 			"final",
 			"handoff",
 			"complete",
@@ -23,6 +23,6 @@ describe("workflow manifest phase sets", () => {
 			"canceled",
 			"inactive",
 		]);
-		expect(getSkillManifest("ralplan").canonicalOverrides).toEqual(getSkillManifest("ralplan").phaseLock);
+		expect(getSkillManifest("blueprint").canonicalOverrides).toEqual(getSkillManifest("blueprint").phaseLock);
 	});
 });

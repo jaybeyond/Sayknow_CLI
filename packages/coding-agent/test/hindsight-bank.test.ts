@@ -44,8 +44,8 @@ describe("computeBankScope", () => {
 		});
 
 		it("applies the configured prefix", () => {
-			expect(computeBankScope(baseConfig({ bankId: "team", bankIdPrefix: "prod" }), "/cwd")).toEqual({
-				bankId: "prod-team",
+			expect(computeBankScope(baseConfig({ bankId: "shared", bankIdPrefix: "prod" }), "/cwd")).toEqual({
+				bankId: "prod-shared",
 			});
 		});
 
@@ -72,10 +72,10 @@ describe("computeBankScope", () => {
 
 		it("composes prefix + bankId + project", () => {
 			const scope = computeBankScope(
-				baseConfig({ scoping: "per-project", bankId: "team", bankIdPrefix: "prod" }),
+				baseConfig({ scoping: "per-project", bankId: "shared", bankIdPrefix: "prod" }),
 				"/work/cool-app",
 			);
-			expect(scope.bankId).toBe("prod-team-cool-app");
+			expect(scope.bankId).toBe("prod-shared-cool-app");
 		});
 
 		it("does not surface tag fields (isolation is at the bank level)", () => {
@@ -111,7 +111,7 @@ describe("computeBankScope", () => {
 
 describe("deriveBankId (legacy wrapper)", () => {
 	it("returns the bankId field of the resolved scope", () => {
-		expect(deriveBankId(baseConfig({ bankId: "team", bankIdPrefix: "prod" }), "/cwd")).toBe("prod-team");
+		expect(deriveBankId(baseConfig({ bankId: "shared", bankIdPrefix: "prod" }), "/cwd")).toBe("prod-shared");
 		expect(deriveBankId(baseConfig({ scoping: "per-project" }), "/work/proj")).toBe("skc-proj");
 		expect(deriveBankId(baseConfig({ scoping: "per-project-tagged" }), "/work/proj")).toBe("skc");
 	});

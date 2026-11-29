@@ -25,20 +25,20 @@ import {
 	workflowModeStateFileName,
 } from "./workflow-state-contract";
 
-export const DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE =
-	"Deep-interview phase boundary: continue gathering context/questions/risks and emit a handoff/spec before code edits. Mutation tools and patch execution are blocked while deep-interview is active; finalize specs through `skc deep-interview --write --stage final` or hand off to an execution phase.";
+export const SONAR_MUTATION_BLOCK_MESSAGE =
+	"Sonar phase boundary: continue gathering context/questions/risks and emit a handoff/spec before code edits. Mutation tools and patch execution are blocked while Sonar is active; finalize specs through `skc sonar --write --stage final` or hand off to an execution phase.";
 export const WORKFLOW_STATE_MUTATION_BLOCK_MESSAGE =
 	".skc workflow state and artifacts are runtime-owned. Agent mutation tools cannot edit `.skc/**`; use the sanctioned `skc` CLI instead.";
-export const RALPLAN_MUTATION_BLOCK_MESSAGE =
-	"Ralplan planning phase boundary: keep refining the consensus plan and persist plan artifacts through `skc ralplan --write` (stage scratch files under a temp dir if needed). Product-code mutation tools and patch execution are blocked while ralplan is active; mutate only after the plan is approved and execution begins.";
-export const ULTRAGOAL_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE =
-	"Ultragoal goal-planning phase boundary: finish goal planning and record goals through `skc ultragoal` before editing code. Product-code mutation tools and patch execution are blocked until goal planning completes and execution begins.";
+export const BLUEPRINT_MUTATION_BLOCK_MESSAGE =
+	"Blueprint planning phase boundary: keep refining the consensus plan and persist plan artifacts through `skc blueprint --write` (stage scratch files under a temp dir if needed). Product-code mutation tools and patch execution are blocked while Blueprint is active; mutate only after the plan is approved and execution begins.";
+export const VOYAGE_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE =
+	"Voyage goal-planning phase boundary: finish goal planning and record goals through `skc voyage` before editing code. Product-code mutation tools and patch execution are blocked until goal planning completes and execution begins.";
 
 /** Resolve the phase-boundary block message for the active planning skill. */
 function planningPhaseBlockMessage(skill: CanonicalSkcWorkflowSkill): string {
-	if (skill === "ralplan") return RALPLAN_MUTATION_BLOCK_MESSAGE;
-	if (skill === "ultragoal") return ULTRAGOAL_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE;
-	return DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE;
+	if (skill === "blueprint") return BLUEPRINT_MUTATION_BLOCK_MESSAGE;
+	if (skill === "voyage") return VOYAGE_GOAL_PLANNING_MUTATION_BLOCK_MESSAGE;
+	return SONAR_MUTATION_BLOCK_MESSAGE;
 }
 
 /**
@@ -310,7 +310,7 @@ export async function readWorkflowGuardContext(
 /**
  * Phases that genuinely finish a workflow skill. Mirrors the Stop hook's
  * `STOP_RELEASING_PHASES` (`hooks/skill-state.ts`): `handoff` is intentionally
- * absent so a handoff-required planning skill (deep-interview/ralplan) keeps
+ * absent so a handoff-required planning skill (sonar/blueprint) keeps
  * blocking through its handoff/ask window until it is demoted or cleared.
  */
 
@@ -327,24 +327,24 @@ function modeStateMatchesContext(state: ModeState, sessionId?: string, threadId?
 }
 
 /** Canonical workflow skills whose active posture gates product-code mutation. */
-type MutationGatedSkill = "deep-interview" | "ralplan" | "ultragoal";
+type MutationGatedSkill = "sonar" | "blueprint" | "voyage";
 
 /** Workflow skills whose active posture this guard enforces against product-code mutation. */
 function isPlanningSkill(skill: string): skill is MutationGatedSkill {
-	return skill === "deep-interview" || skill === "ralplan" || skill === "ultragoal";
+	return skill === "sonar" || skill === "blueprint" || skill === "voyage";
 }
 
 /**
  * Whether `skill` in `phase` is a pre-approval planning posture that must block
- * product-code mutation. `deep-interview` and `ralplan` are wholly pre-approval
- * (every phase blocks except a genuinely-finished one — `handoff` and ralplan's
+ * product-code mutation. `sonar` and `blueprint` are wholly pre-approval
+ * (every phase blocks except a genuinely-finished one — `handoff` and blueprint's
  * `final` keep blocking until execution is approved and the skill is demoted).
- * `ultragoal` only blocks during `goal-planning`; once goals are created it is an
+ * `voyage` only blocks during `goal-planning`; once goals are created it is an
  * executor and mutates freely.
  */
 function isBlockingPlanningPhase(skill: MutationGatedSkill, phase: string): boolean {
 	const normalized = phase.trim().toLowerCase();
-	if (skill === "ultragoal") return normalized === "goal-planning";
+	if (skill === "voyage") return normalized === "goal-planning";
 	return !getSkillManifest(skill).stopReleasingPhases.includes(normalized);
 }
 
@@ -359,8 +359,8 @@ interface ActivePlanningSkill {
  * Steady state has exactly one active workflow skill (handoff demotes the prior
  * to `active:false`, which `listActiveSkills` already filters out). If several
  * are momentarily active, prefer the most-recently-updated entry so a stale
- * planning row (e.g. a still-active ralplan `final`) can never be selected over a
- * newer executor (ultragoal), and a planning *return* (newer `updated_at`)
+ * planning row (e.g. a still-active blueprint `final`) can never be selected over a
+ * newer executor (voyage), and a planning *return* (newer `updated_at`)
  * reliably wins. Ties fall back to the resolved top-level `skill`, then to the
  * first entry, matching how the HUD/chain guard pick `activeSkills[0]`.
  */
@@ -385,7 +385,7 @@ export function resolveCurrentWorkflowEntry(entries: SkillActiveEntry[], topLeve
  * skill (the resolved top-level `skill` that the HUD and the skill-tool chain
  * guard treat as active), not an independent scan of every skill. A handoff
  * atomically demotes the prior skill and promotes the callee, and a return
- * (e.g. re-entering ralplan/deep-interview after an ultragoal goal completes)
+ * (e.g. re-entering blueprint/sonar after a voyage goal completes)
  * re-activates the planning skill — in every case "whatever skill is current"
  * governs, so a stale planning entry can never block while an executor runs and
  * a resumed planning phase reliably re-blocks.
@@ -3542,10 +3542,10 @@ function blockedWorkflowStateSkill(cwd: string, rawPath: string): CanonicalSkcWo
 	if (generatedRoot === "specs" || generatedRoot === "plans") return null;
 	if (generatedRoot !== "state") return null;
 	const fileName = segments.at(-1) ?? "";
-	for (const skillName of ["deep-interview", "ralplan", "ultragoal"] as const) {
+	for (const skillName of ["sonar", "blueprint", "voyage"] as const) {
 		if (fileName === workflowModeStateFileName(skillName)) return skillName;
 	}
-	if (fileName === "skill-active-state.json") return "deep-interview";
+	if (fileName === "skill-active-state.json") return "sonar";
 	return null;
 }
 
@@ -3876,5 +3876,5 @@ export async function getWorkflowMutationDecision(
 
 export async function assertWorkflowMutationAllowed(input: WorkflowMutationGuardInput): Promise<void> {
 	const decision = await getWorkflowMutationDecision(input);
-	if (decision.blocked) throw new ToolError(decision.message ?? DEEP_INTERVIEW_MUTATION_BLOCK_MESSAGE);
+	if (decision.blocked) throw new ToolError(decision.message ?? SONAR_MUTATION_BLOCK_MESSAGE);
 }

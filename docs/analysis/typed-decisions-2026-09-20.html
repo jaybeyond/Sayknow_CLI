@@ -110,7 +110,7 @@ Claude 턴 시작 ─────── 코딩 · 추론 · 툴 호출 전부 �
 </div>
 
 <h3>코딩 정확도에 미치는 영향: 0</h3>
-<p>Claude에 가는 시스템 프롬프트, 메시지, 툴 목록 어디에도 판단 결과가 섞이지 않는다. 결과는 상태 파일 한 줄로만 남고, 그 파일은 <b>라우팅 이전에도 <code>/skill:ralplan</code>으로 만들어지던 것과 동일한 파일</b>이다. 즉 워크플로가 켜졌을 때의 동작은 새로울 게 없고, 켜는 방법만 늘어난 것이다.</p>
+<p>Claude에 가는 시스템 프롬프트, 메시지, 툴 목록 어디에도 판단 결과가 섞이지 않는다. 결과는 상태 파일 한 줄로만 남고, 그 파일은 <b>라우팅 이전에도 <code>/skill:blueprint</code>으로 만들어지던 것과 동일한 파일</b>이다. 즉 워크플로가 켜졌을 때의 동작은 새로울 게 없고, 켜는 방법만 늘어난 것이다.</p>
 
 <!-- ───────────────────────────────────────────── -->
 <h2>3. 배선 결함 — 지금 고쳐야 하는 것</h2>
@@ -179,15 +179,15 @@ const skill = await this.#semanticSkillRouter(text);   // 키워드 조기 retur
 <p>10문항에 대해 <code>confidence</code>를 직접 받아봤다:</p>
 <table>
 <tr><th>판정</th><th class="n">conf</th><th>기대</th><th>실제</th><th>프롬프트</th></tr>
-<tr><td><span class="tag bad">MISS</span></td><td class="n">0.71</td><td>deep-interview</td><td>none</td><td>추측하지 말고 모르는 건 다 물어봐</td></tr>
+<tr><td><span class="tag bad">MISS</span></td><td class="n">0.71</td><td>sonar</td><td>none</td><td>추측하지 말고 모르는 건 다 물어봐</td></tr>
 <tr><td><span class="tag ok">OK</span></td><td class="n">0.67</td><td>none</td><td>none</td><td>우리 서비스에 이 모델 붙이면 뭐가 좋아?</td></tr>
-<tr><td><span class="tag ok">OK</span></td><td class="n">0.90</td><td>ultragoal</td><td>ultragoal</td><td>이 목표 끝까지 추적해줘</td></tr>
-<tr><td><span class="tag ok">OK</span></td><td class="n">0.97</td><td>ralplan</td><td>ralplan</td><td>여러 안 비교해서 검토받을 계획서</td></tr>
+<tr><td><span class="tag ok">OK</span></td><td class="n">0.90</td><td>voyage</td><td>voyage</td><td>이 목표 끝까지 추적해줘</td></tr>
+<tr><td><span class="tag ok">OK</span></td><td class="n">0.97</td><td>blueprint</td><td>blueprint</td><td>여러 안 비교해서 검토받을 계획서</td></tr>
 <tr><td><span class="tag ok">OK</span></td><td class="n">1.00</td><td colspan="3">나머지 6건 (전부 정답)</td></tr>
 </table>
 <div class="kv card ok">
 <dt>정답 confidence</dt><dd>평균 <b>0.95</b>, 최소 0.67</dd>
-<dt>오답 confidence</dt><dd><b>0.71</b> (top2: none 0.77 / deep-interview 0.23)</dd>
+<dt>오답 confidence</dt><dd><b>0.71</b> (top2: none 0.77 / sonar 0.23)</dd>
 </div>
 <p><b>보정돼 있다.</b> 확신한 것(1.00)은 전부 맞았고, 유일한 오답은 스스로 "애매하다"고 표시했다. 다만 정답 최소(0.67)와 오답(0.71)이 <b>겹친다</b> — 임계값 하나로 완벽히 가를 수는 없다. 그런데 겹치는 정답 쪽은 <code>none</code>이라, 폴백으로 보내도 손해가 거의 없다(다시 none이 나오거나, 워크플로를 안 켜는 안전한 실패).</p>
 
@@ -262,7 +262,7 @@ const skill = await this.#semanticSkillRouter(text);   // 키워드 조기 retur
 <li><b>criteria 보강</b> <span class="tag ok">완료</span> — 원인은 설명문이 <i>요청의 상태</i>("무엇을 만들지 모호함")만 담고 <i>요청받은 행동</i>("묻고 나서 시작하라")을 담지 않은 것이었다. 그 문장은 모호하지 않고 진행 방식에 대한 지시라 <code>none</code>으로 갔다.<br>
 후보 4개를 실모델로 비교(쉬운 15문항 + 적대적 12문항)했고, 오탐 0을 유지한 셋 중 가장 짧은 것을 채택:<br>
 <code>"The user wants requirements drawn out of them by questioning before anything is built. Includes explicit instructions to ask rather than assume."</code><br>
-적용 후 해당 문항 <b>8/8 deep-interview</b>, confidence 0.76~0.83. 다만 게이트(0.75) 여유가 0.01뿐이라 소스에 기록해뒀다 — 임계값은 실사용 데이터로 재적합할 것.</li>
+적용 후 해당 문항 <b>8/8 sonar</b>, confidence 0.76~0.83. 다만 게이트(0.75) 여유가 0.01뿐이라 소스에 기록해뒀다 — 임계값은 실사용 데이터로 재적합할 것.</li>
 </ol>
 
 <h3>P2 · 확장 검토</h3>

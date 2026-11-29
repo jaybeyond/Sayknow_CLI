@@ -3,7 +3,7 @@
  *
  * Imports MCP servers, skills, and instruction files from other coding agents
  * (Claude Code, Codex, OpenCode) into native SKC config. See the consensus plan under
- * `.skc/plans/ralplan/` for the full taxonomy and force/collision semantics.
+ * `.skc/plans/blueprint/` for the full taxonomy and force/collision semantics.
  */
 import type { MCPServerConfig } from "../runtime-mcp/types";
 

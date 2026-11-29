@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDecisionService } from "../src/decisions";
 import {
+	LEARNED_KEYWORD_STORE_VERSION,
 	loadLearnedKeywordDefinitions,
 	mineShingles,
 	observeRouting,
@@ -15,6 +16,7 @@ import { buildUiSkillCriteria, createPromptTriage } from "../src/decisions/promp
 import type { DecisionBackend, DecisionResult } from "../src/decisions/types";
 import { MAX_OPTIONS } from "../src/decisions/types";
 import { detectPrimarySkillKeyword } from "../src/hooks/skill-state";
+import { RETIRED_WORKFLOW_IDS } from "./fixtures/retired-workflow-ids";
 
 let dir: string;
 
@@ -32,48 +34,48 @@ afterEach(() => {
 const calibrated = { confidence: 0.95, calibrated: true } as const;
 
 test("a pattern promotes only after two distinct prompts agree", async () => {
-	const first = await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "ralplan", ...calibrated });
+	const first = await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "blueprint", ...calibrated });
 	expect(first.promoted).toEqual([]);
 	expect(await loadLearnedKeywordDefinitions()).toEqual([]);
 
-	const second = await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "ralplan", ...calibrated });
+	const second = await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "blueprint", ...calibrated });
 	expect(second.promoted.length).toBeGreaterThan(0);
-	expect(second.promoted.every(entry => entry.skill === "ralplan")).toBe(true);
+	expect(second.promoted.every(entry => entry.skill === "blueprint")).toBe(true);
 	expect(second.promoted.every(entry => entry.learned === true)).toBe(true);
 });
 
 test("repeating one prompt never promotes it", async () => {
 	const text = "이번 작업은 계획서부터 만들어줘";
-	await observeRouting({ text, skill: "ralplan", ...calibrated });
-	const again = await observeRouting({ text, skill: "ralplan", ...calibrated });
+	await observeRouting({ text, skill: "blueprint", ...calibrated });
+	const again = await observeRouting({ text, skill: "blueprint", ...calibrated });
 	expect(again.promoted).toEqual([]);
 	expect((await summarizeLearnedKeywords()).entries).toEqual([]);
 });
 
 test("an ordinal answer needs a third prompt, because its confidence only ranks", async () => {
 	const ordinal = { confidence: 0.99, calibrated: false } as const;
-	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "ralplan", ...ordinal });
-	const second = await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "ralplan", ...ordinal });
+	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "blueprint", ...ordinal });
+	const second = await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "blueprint", ...ordinal });
 	expect(second.promoted).toEqual([]);
-	const third = await observeRouting({ text: "계획서 좀 빨리 만들어 봐", skill: "ralplan", ...ordinal });
+	const third = await observeRouting({ text: "계획서 좀 빨리 만들어 봐", skill: "blueprint", ...ordinal });
 	expect(third.promoted.length).toBeGreaterThan(0);
 });
 
 test("a learned pattern generalizes past the particle the literal table tripped on", async () => {
-	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "ralplan", ...calibrated });
-	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "ralplan", ...calibrated });
+	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "blueprint", ...calibrated });
+	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "blueprint", ...calibrated });
 
 	const learned = await loadLearnedKeywordDefinitions();
 	// The hand-written table has "계획서 만들" as a literal substring, so this
 	// phrasing — with a word wedged in the middle — misses it entirely.
 	const unseen = "계획서 좀 빨리 만들어 봐";
 	expect(detectPrimarySkillKeyword(unseen)).toBeNull();
-	expect(detectPrimarySkillKeyword(unseen, learned)?.skill).toBe("ralplan");
+	expect(detectPrimarySkillKeyword(unseen, learned)?.skill).toBe("blueprint");
 });
 
 test("one contradiction retracts a promoted pattern for good", async () => {
-	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "ralplan", ...calibrated });
-	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "ralplan", ...calibrated });
+	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "blueprint", ...calibrated });
+	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "blueprint", ...calibrated });
 	expect((await loadLearnedKeywordDefinitions()).length).toBeGreaterThan(0);
 
 	// Same phrasing, routed to nothing. A phrase on both sides is not a rule.
@@ -82,8 +84,8 @@ test("one contradiction retracts a promoted pattern for good", async () => {
 	expect(await loadLearnedKeywordDefinitions()).toEqual([]);
 
 	// And it stays gone: two fresh agreeing prompts cannot resurrect it.
-	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "ralplan", ...calibrated });
-	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "ralplan", ...calibrated });
+	await observeRouting({ text: "이번 작업은 계획서부터 만들어줘", skill: "blueprint", ...calibrated });
+	await observeRouting({ text: "먼저 계획서를 만들어서 보여줘", skill: "blueprint", ...calibrated });
 	const revived = await loadLearnedKeywordDefinitions();
 	expect(revived.some(entry => /계획/.test(entry.keyword) && /만들/.test(entry.keyword))).toBe(false);
 });
@@ -97,16 +99,16 @@ test("a none answer opens no candidates of its own", async () => {
 });
 
 test("a hand-written keyword outranks a learned one for the same prompt", async () => {
-	await observeRouting({ text: "장기 목표로 잡고 계획서 만들어", skill: "ralplan", ...calibrated });
-	await observeRouting({ text: "장기 목표로 두고 계획서를 만들어", skill: "ralplan", ...calibrated });
+	await observeRouting({ text: "장기 목표로 잡고 계획서 만들어", skill: "blueprint", ...calibrated });
+	await observeRouting({ text: "장기 목표로 두고 계획서를 만들어", skill: "blueprint", ...calibrated });
 	const learned = await loadLearnedKeywordDefinitions();
 	expect(learned.length).toBeGreaterThan(0);
-	// "장기 목표로" is an enumerated ultragoal keyword. The probe phrasing dodges the
-	// enumerated ralplan keyword ("계획서 만들") but still matches the learned ralplan
+	// "장기 목표로" is an enumerated voyage keyword. The probe phrasing dodges the
+	// enumerated blueprint keyword ("계획서 만들") but still matches the learned blueprint
 	// pattern, so the winner is decided purely by hand-written versus learned.
 	const probe = "장기 목표로 잡고 계획서 좀 만들어";
-	expect(detectPrimarySkillKeyword(probe)?.skill).toBe("ultragoal");
-	expect(detectPrimarySkillKeyword(probe, learned)?.skill).toBe("ultragoal");
+	expect(detectPrimarySkillKeyword(probe)?.skill).toBe("voyage");
+	expect(detectPrimarySkillKeyword(probe, learned)?.skill).toBe("voyage");
 });
 
 test("mining drops stopwords, bare numbers, and overlong tokens", () => {
@@ -140,19 +142,19 @@ test("mining keeps non-ASCII alphabets instead of dropping them", () => {
 });
 
 test("a learned pattern fires in the language it was mined from", async () => {
-	await observeRouting({ text: "架构风险很大，先给我一个需要审批的详细计划", skill: "ralplan", ...calibrated });
-	await observeRouting({ text: "先做一个需要审批的计划再动手", skill: "ralplan", ...calibrated });
+	await observeRouting({ text: "架构风险很大，先给我一个需要审批的详细计划", skill: "blueprint", ...calibrated });
+	await observeRouting({ text: "先做一个需要审批的计划再动手", skill: "blueprint", ...calibrated });
 	const learned = await loadLearnedKeywordDefinitions();
 	expect(learned.length).toBeGreaterThan(0);
-	expect(learned.every(entry => entry.skill === "ralplan")).toBe(true);
+	expect(learned.every(entry => entry.skill === "blueprint")).toBe(true);
 	const unseen = "改代码之前给我一个需要审批的计划";
 	expect(detectPrimarySkillKeyword(unseen)).toBeNull();
-	expect(detectPrimarySkillKeyword(unseen, learned)?.skill).toBe("ralplan");
+	expect(detectPrimarySkillKeyword(unseen, learned)?.skill).toBe("blueprint");
 });
 
 test("a Cyrillic stem gets a word boundary, a Han stem does not", async () => {
-	await observeRouting({ text: "Составь план миграции и жди одобрения", skill: "ralplan", ...calibrated });
-	await observeRouting({ text: "Нужен план миграции до кода", skill: "ralplan", ...calibrated });
+	await observeRouting({ text: "Составь план миграции и жди одобрения", skill: "blueprint", ...calibrated });
+	await observeRouting({ text: "Нужен план миграции до кода", skill: "blueprint", ...calibrated });
 	const learned = await loadLearnedKeywordDefinitions();
 	const rule = learned.find(entry => entry.keyword === "план … миграции");
 	expect(rule).toBeDefined();
@@ -160,8 +162,8 @@ test("a Cyrillic stem gets a word boundary, a Han stem does not", async () => {
 	expect(rule?.pattern?.test("Опиши план миграции")).toBe(true);
 	expect(rule?.pattern?.test("Опиши заплан миграции")).toBe(false);
 
-	await observeRouting({ text: "先做架构设计再写代码", skill: "ralplan", ...calibrated });
-	await observeRouting({ text: "需要一份架构设计文档", skill: "ralplan", ...calibrated });
+	await observeRouting({ text: "先做架构设计再写代码", skill: "blueprint", ...calibrated });
+	await observeRouting({ text: "需要一份架构设计文档", skill: "blueprint", ...calibrated });
 	const han = (await loadLearnedKeywordDefinitions()).find(entry => entry.keyword === "架构 … 设计");
 	expect(han).toBeDefined();
 	// No spaces to anchor on: a substring inside a longer run must still match.
@@ -174,6 +176,32 @@ test("a corrupt store degrades to empty instead of throwing", async () => {
 	await Bun.write(join(dir, "learned.json"), "{ not json");
 	resetLearnedKeywordCache();
 	expect(await loadLearnedKeywordDefinitions()).toEqual([]);
+});
+
+test("a stored pattern routed to a retired workflow id is dropped on load", async () => {
+	const pattern = (stems: string, skill: string) => ({
+		stems: stems.replace(" ", String.fromCharCode(1)),
+		skill,
+		positives: 2,
+		fingerprints: ["a", "b"],
+		firstSeen: 1,
+		lastSeen: 2,
+	});
+	await Bun.write(
+		join(dir, "learned.json"),
+		JSON.stringify({
+			version: LEARNED_KEYWORD_STORE_VERSION,
+			entries: [pattern("retired route", RETIRED_WORKFLOW_IDS.blueprint), pattern("계획서 만들", "blueprint")],
+			candidates: [pattern("retired candidate", RETIRED_WORKFLOW_IDS.voyage), pattern("요구 정리", "sonar")],
+			blocked: [],
+		}),
+	);
+	resetLearnedKeywordCache();
+
+	const summary = await summarizeLearnedKeywords();
+	expect(summary.entries.map(entry => entry.skill)).toEqual(["blueprint"]);
+	expect(summary.candidates).toBe(1);
+	expect((await loadLearnedKeywordDefinitions()).map(definition => definition.skill)).toEqual(["blueprint"]);
 });
 
 // ---------------------------------------------------------------------------
@@ -218,7 +246,7 @@ test("workflow and UI ride one call, not two", async () => {
 		service(
 			{
 				answers: {
-					workflow: { type: "choice", choice: "ralplan", confidence: 0.9 },
+					workflow: { type: "choice", choice: "blueprint", confidence: 0.9 },
 					uiSkill: { type: "choice", choice: "animate", confidence: 0.9 },
 				},
 				backend: "stub",
@@ -233,7 +261,7 @@ test("workflow and UI ride one call, not two", async () => {
 	);
 	const result = await triage({ text: "이 화면에 애니메이션 넣기 전에 계획부터 세워줘" });
 	expect(calls).toBe(1);
-	expect(result?.workflow).toBe("ralplan");
+	expect(result?.workflow).toBe("blueprint");
 	expect(result?.uiSkill).toBe("animate");
 });
 
@@ -274,7 +302,7 @@ test("a calibrated answer below the floor activates nothing", async () => {
 	const triage = createPromptTriage(
 		service({
 			answers: {
-				workflow: { type: "choice", choice: "ralplan", confidence: 0.5 },
+				workflow: { type: "choice", choice: "blueprint", confidence: 0.5 },
 				uiSkill: { type: "choice", choice: "animate", confidence: 0.5 },
 			},
 			backend: "stub",

@@ -52,7 +52,7 @@ describe("FileGateStore authority red-team contract", () => {
 		const file = path.join(dir, "gates.json");
 		const first = new WorkflowGateBroker("redteam-stale-authority", new FileGateStore(file), { advance: () => {} });
 		const gate = first.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string" } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string" } },
 			liveContinuation(),
 		);
 		const document = JSON.parse(readFileSync(file, "utf8")) as {
@@ -108,7 +108,7 @@ describe("FileGateStore authority red-team contract", () => {
 			const dir = mkdtempSync(path.join(tmpdir(), "workflow-gate-malformed-lifecycle-"));
 			const file = path.join(dir, "gates.json");
 			const broker = new WorkflowGateBroker("redteam-malformed-lifecycle", new FileGateStore(file));
-			const gate = broker.openGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
+			const gate = broker.openGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
 			const document = JSON.parse(readFileSync(file, "utf8")) as {
 				gates: Record<string, { lifecycle: Record<string, unknown>; [key: string]: unknown }>;
 			};
@@ -121,7 +121,7 @@ describe("FileGateStore authority red-team contract", () => {
 
 	it("keeps ownerless opened gates diagnostic-only and unanswerable", async () => {
 		const broker = new WorkflowGateBroker("redteam-no-continuation", new MemoryGateStore());
-		const gate = broker.openGate({ stage: "ultragoal", kind: "execution", schema: { type: "boolean" } });
+		const gate = broker.openGate({ stage: "voyage", kind: "execution", schema: { type: "boolean" } });
 		expect(broker.listPendingGates()).toEqual([]);
 		expect(broker.listWorkflowGateQueryRecords()).toMatchObject([
 			{ gate_id: gate.gate_id, tag: "quarantined", lifecycle: { reason: "opened_without_continuation" } },
@@ -137,8 +137,8 @@ describe("FileGateStore authority red-team contract", () => {
 		const createdAt = "2026-06-05T00:00:00.000Z";
 		const gate = {
 			type: "workflow_gate",
-			gate_id: "wg_legacy_ralplan_000001",
-			stage: "ralplan",
+			gate_id: "wg_legacy_blueprint_000001",
+			stage: "blueprint",
 			kind: "approval",
 			schema: { type: "string" },
 			schema_hash: schemaHash({ type: "string" }),
@@ -150,7 +150,7 @@ describe("FileGateStore authority red-team contract", () => {
 		writeFileSync(
 			file,
 			JSON.stringify({
-				counters: { ralplan: 1 },
+				counters: { blueprint: 1 },
 				gates: { [gate.gate_id]: { gate, status: "pending", advanced: false } },
 			}),
 		);
@@ -181,8 +181,8 @@ describe("FileGateStore authority red-team contract", () => {
 		};
 		const gate = {
 			type: "workflow_gate",
-			gate_id: "wg_legacy_ralplan_000001",
-			stage: "ralplan",
+			gate_id: "wg_legacy_blueprint_000001",
+			stage: "blueprint",
 			kind: "approval",
 			schema,
 			schema_hash: schemaHash(schema),
@@ -194,7 +194,7 @@ describe("FileGateStore authority red-team contract", () => {
 		writeFileSync(
 			file,
 			JSON.stringify({
-				counters: { ralplan: 1 },
+				counters: { blueprint: 1 },
 				gates: {
 					[gate.gate_id]: {
 						gate,
@@ -243,8 +243,8 @@ describe("FileGateStore authority red-team contract", () => {
 		const createdAt = "2026-06-05T00:00:00.000Z";
 		const gate = {
 			type: "workflow_gate",
-			gate_id: "wg_legacy_ralplan_000001",
-			stage: "ralplan",
+			gate_id: "wg_legacy_blueprint_000001",
+			stage: "blueprint",
 			kind: "approval",
 			schema: { type: "string" },
 			schema_hash: schemaHash({ type: "string" }),
@@ -255,7 +255,7 @@ describe("FileGateStore authority red-team contract", () => {
 		writeFileSync(
 			file,
 			JSON.stringify({
-				counters: { ralplan: 1 },
+				counters: { blueprint: 1 },
 				gates: {
 					[gate.gate_id]: {
 						gate,
@@ -285,7 +285,7 @@ describe("FileGateStore authority red-team contract", () => {
 			},
 		});
 		const gate = first.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["yes"] } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["yes"] } },
 			liveContinuation(),
 		);
 		await expect(first.resolve({ gate_id: gate.gate_id, answer: "yes" })).rejects.toThrow("advance interrupted");
@@ -308,13 +308,13 @@ describe("FileGateStore authority red-team contract", () => {
 		);
 		let failure: unknown;
 		try {
-			store.nextSeq("ralplan");
+			store.nextSeq("blueprint");
 		} catch (error) {
 			failure = error;
 		}
 		expect(failure).toBeInstanceOf(GateStoreWriteError);
 		expect(failure).toMatchObject({ certainty: "uncertain" });
-		expect(store.nextSeq("ralplan")).toBe(2);
+		expect(store.nextSeq("blueprint")).toBe(2);
 	});
 });
 function nestedObjectSchema(depth: number): JsonSchema {
@@ -331,7 +331,7 @@ describe("workflow gate red-team contract", () => {
 
 		expect(() => assertSupportedGateSchema(tooDeep)).toThrow(WorkflowGateSchemaError);
 		expect(() => compileGateSchema(tooDeep)).toThrow(/depth/);
-		expect(() => makeBroker().broker.openGate({ stage: "ralplan", kind: "question", schema: tooDeep })).toThrow(
+		expect(() => makeBroker().broker.openGate({ stage: "blueprint", kind: "question", schema: tooDeep })).toThrow(
 			WorkflowGateSchemaError,
 		);
 	});
@@ -339,7 +339,7 @@ describe("workflow gate red-team contract", () => {
 	it("rejects an oversized answer with a typed validation error and leaves the gate pending", async () => {
 		const { broker, advanced } = makeBroker();
 		const gate = broker.openGate(
-			{ stage: "ralplan", kind: "question", schema: { type: "string" } },
+			{ stage: "blueprint", kind: "question", schema: { type: "string" } },
 			liveContinuation(),
 		);
 		const oversized = "x".repeat(GATE_SCHEMA_LIMITS.maxAnswerBytes + 1);
@@ -391,7 +391,7 @@ describe("workflow gate red-team contract", () => {
 	it("replays the same idempotency key/body exactly once and rejects same-key different-body conflicts", async () => {
 		const { broker, advanced, audit } = makeBroker();
 		const gate = broker.openGate(
-			{ stage: "ultragoal", kind: "execution", schema: { type: "object" } },
+			{ stage: "voyage", kind: "execution", schema: { type: "object" } },
 			liveContinuation(),
 		);
 		const answer = { accepted: true };
@@ -416,7 +416,7 @@ describe("workflow gate red-team contract", () => {
 		const { broker, advanced, audit } = makeBroker();
 		const gate = broker.openGate(
 			{
-				stage: "deep-interview",
+				stage: "sonar",
 				kind: "question",
 				schema: { type: "object", required: ["decision"], properties: { decision: { const: "proceed" } } },
 			},
@@ -439,7 +439,7 @@ describe("workflow gate red-team contract", () => {
 		const file = path.join(dir, "gates.json");
 		const first = new WorkflowGateBroker("redteam-file-run", new FileGateStore(file));
 		const stale = first.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["yes"] } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["yes"] } },
 			liveContinuation(),
 		);
 
@@ -462,7 +462,7 @@ describe("workflow gate red-team contract", () => {
 
 		const reminted = restarted.openGate(
 			{
-				stage: "ralplan",
+				stage: "blueprint",
 				kind: "approval",
 				schema: { type: "string", enum: ["yes"] },
 				supersedesGateId: stale.gate_id,
@@ -528,7 +528,7 @@ describe("workflow gate red-team contract", () => {
 	it("throws a typed already_resolved error for same body without replay key after acceptance", async () => {
 		const { broker } = makeBroker();
 		const gate = broker.openGate(
-			{ stage: "ultragoal", kind: "execution", schema: { type: "boolean" } },
+			{ stage: "voyage", kind: "execution", schema: { type: "boolean" } },
 			liveContinuation(),
 		);
 		await broker.resolve({ gate_id: gate.gate_id, answer: true, idempotency_key: "final-key" });

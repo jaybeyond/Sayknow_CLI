@@ -42,7 +42,7 @@ async function readAuditEntries(cwd: string): Promise<Array<Record<string, unkno
 describe("G7 skc state migration gate", () => {
 	it("normalizes legacy state purely and persists migration only through the state command", async () => {
 		await withTempCwd(async cwd => {
-			const statePath = modeStatePath(cwd, TEST_SESSION_ID, "ralplan");
+			const statePath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
 			const legacy = {
 				current_phase: "planning",
 				extension_field: { nested: true },
@@ -50,14 +50,14 @@ describe("G7 skc state migration gate", () => {
 			};
 			await writeJson(statePath, legacy);
 
-			const normalized = normalizeLegacyState(legacy, "ralplan");
+			const normalized = normalizeLegacyState(legacy, "blueprint");
 			expect(normalized.changed).toBe(true);
 			expect(normalized.state.current_phase).toBe("planner");
 			expect(normalized.state.extension_field).toEqual({ nested: true });
 			expect(normalized.state.custom_list).toEqual(["keep", "me"]);
 			expect(await readJson(statePath)).toEqual(legacy);
 
-			const result = await runNativeStateCommand(["ralplan", "migrate", "--json"], cwd);
+			const result = await runNativeStateCommand(["blueprint", "migrate", "--json"], cwd);
 			expect(result.status).toBe(0);
 
 			const persisted = await readJson(statePath);
@@ -66,14 +66,14 @@ describe("G7 skc state migration gate", () => {
 			expect(persisted.custom_list).toEqual(["keep", "me"]);
 			expect(persisted.receipt).toMatchObject({
 				version: 1,
-				skill: "ralplan",
+				skill: "blueprint",
 				owner: "skc-state-cli",
 				status: "fresh",
 			});
 
 			const auditEntry = (await readAuditEntries(cwd)).at(-1);
 			expect(auditEntry).toMatchObject({
-				skill: "ralplan",
+				skill: "blueprint",
 				category: "state",
 				verb: "migrate",
 				owner: "skc-state-cli",
@@ -83,13 +83,13 @@ describe("G7 skc state migration gate", () => {
 
 	it("rejects tampered migrated state without --force and leaves the file untouched", async () => {
 		await withTempCwd(async cwd => {
-			const statePath = modeStatePath(cwd, TEST_SESSION_ID, "ralplan");
+			const statePath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
 			const legacy = {
 				current_phase: "planning",
 				extension_field: { nested: true },
 			};
 			const initial = await runNativeStateCommand(
-				["write", "--mode", "ralplan", "--input", JSON.stringify(legacy), "--force"],
+				["write", "--mode", "blueprint", "--input", JSON.stringify(legacy), "--force"],
 				cwd,
 			);
 			expect(initial.status).toBe(0);
@@ -101,7 +101,7 @@ describe("G7 skc state migration gate", () => {
 			await writeJson(statePath, stamped);
 			const before = await fs.readFile(statePath, "utf-8");
 
-			const rejected = await runNativeStateCommand(["ralplan", "migrate", "--json"], cwd);
+			const rejected = await runNativeStateCommand(["blueprint", "migrate", "--json"], cwd);
 
 			expect(rejected.status).toBe(2);
 			expect(rejected.stderr).toContain("out-of-band edit detected");
@@ -113,23 +113,23 @@ describe("G7 skc state migration gate", () => {
 
 	it("migrates tampered state with --force and audits the forced mismatch", async () => {
 		await withTempCwd(async cwd => {
-			const statePath = modeStatePath(cwd, TEST_SESSION_ID, "ralplan");
+			const statePath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
 			const legacy = {
 				current_phase: "planning",
 				extension_field: { nested: true },
 			};
 			await writeJson(statePath, {
 				version: 1,
-				skill: "ralplan",
+				skill: "blueprint",
 				active: true,
 				current_phase: "planning",
 				extension_field: legacy.extension_field,
 				receipt: {
 					version: 1,
-					skill: "ralplan",
+					skill: "blueprint",
 					owner: "skc-state-cli",
 					status: "fresh",
-					command: "skc state ralplan write",
+					command: "skc state blueprint write",
 					state_path: statePath,
 					storage_path: statePath,
 					mutated_at: "2026-06-05T00:00:00.000Z",
@@ -137,7 +137,7 @@ describe("G7 skc state migration gate", () => {
 					mutation_id: "seed",
 				},
 			});
-			const seeded = await runNativeStateCommand(["ralplan", "migrate", "--json", "--force"], cwd);
+			const seeded = await runNativeStateCommand(["blueprint", "migrate", "--json", "--force"], cwd);
 			expect(seeded.status).toBe(0);
 
 			const stamped = await readJson(statePath);
@@ -146,22 +146,22 @@ describe("G7 skc state migration gate", () => {
 			stamped.tampered = true;
 			await writeJson(statePath, stamped);
 
-			const forced = await runNativeStateCommand(["ralplan", "migrate", "--json", "--force"], cwd);
+			const forced = await runNativeStateCommand(["blueprint", "migrate", "--json", "--force"], cwd);
 
 			expect(forced.status).toBe(0);
 			expect(forced.stderr).toContain("out-of-band edit detected");
 			const receipt = JSON.parse(forced.stdout ?? "{}") as Record<string, unknown>;
-			expect(receipt).toMatchObject({ skill: "ralplan", migrated: true, integrity_mismatch: true });
+			expect(receipt).toMatchObject({ skill: "blueprint", migrated: true, integrity_mismatch: true });
 			const persisted = await readJson(statePath);
 			expect(persisted).toMatchObject({ current_phase: "planner", tampered: true });
 			expect(persisted.receipt).toMatchObject({ owner: "skc-state-cli", status: "fresh" });
 
 			const entries = await readAuditEntries(cwd);
 			const mismatch = entries.find(entry => entry.verb === "out_of_band_detected" && entry.forced === true);
-			expect(mismatch).toMatchObject({ skill: "ralplan", category: "state", owner: "skc-state-cli" });
+			expect(mismatch).toMatchObject({ skill: "blueprint", category: "state", owner: "skc-state-cli" });
 			expect(typeof mismatch?.expected_sha256).toBe("string");
 			expect(typeof mismatch?.actual_sha256).toBe("string");
-			expect(entries.at(-1)).toMatchObject({ skill: "ralplan", category: "state", verb: "migrate" });
+			expect(entries.at(-1)).toMatchObject({ skill: "blueprint", category: "state", verb: "migrate" });
 		});
 	});
 });

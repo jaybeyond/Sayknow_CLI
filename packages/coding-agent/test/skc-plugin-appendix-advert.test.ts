@@ -75,10 +75,10 @@ describe("plugin prompt appendices", () => {
 
 describe("Tier-1 subskill advertisement", () => {
 	const sub = (over: object) => ({
-		extensionId: `subskill:ralplan:planner:${(over as { activationArg?: string }).activationArg ?? "x"}`,
+		extensionId: `subskill:blueprint:planner:${(over as { activationArg?: string }).activationArg ?? "x"}`,
 		name: "design",
 		description: "Adds domain design guidance",
-		parent: "ralplan",
+		parent: "blueprint",
 		phase: "planner",
 		activationArg: "design",
 		relativePath: "s.md",
@@ -88,7 +88,7 @@ describe("Tier-1 subskill advertisement", () => {
 
 	test("renders bounded metadata-only block for the target parent", () => {
 		const e = entry("p", { surfaces: surfaces({ subskills: [sub({})] }) });
-		const block = buildSubskillAdvertisement([e], "ralplan", "planner");
+		const block = buildSubskillAdvertisement([e], "blueprint", "planner");
 		expect(block).toContain("<skc-plugin-subskill-advertisement");
 		expect(block).toContain('activation_arg="design"');
 		expect(block).not.toContain("<skc-subskill"); // no Tier-2 body
@@ -96,16 +96,16 @@ describe("Tier-1 subskill advertisement", () => {
 
 	test("returns empty for a parent with no bound subskills", () => {
 		const e = entry("p", { surfaces: surfaces({ subskills: [sub({})] }) });
-		expect(buildSubskillAdvertisement([e], "deep-interview")).toBe("");
+		expect(buildSubskillAdvertisement([e], "sonar")).toBe("");
 		expect(buildAgentSubskillAdvertisement([e], "executor")).toBe("");
 	});
 
 	test("caps the number of advertised items and notes the overflow", () => {
 		const subs = Array.from({ length: 20 }, (_, i) =>
-			sub({ activationArg: `a${i}`, extensionId: `subskill:ralplan:planner:a${i}` }),
+			sub({ activationArg: `a${i}`, extensionId: `subskill:blueprint:planner:a${i}` }),
 		);
 		const e = entry("p", { surfaces: surfaces({ subskills: subs }) });
-		const block = buildSubskillAdvertisement([e], "ralplan", "planner");
+		const block = buildSubskillAdvertisement([e], "blueprint", "planner");
 		expect(block).toContain("additional plugin sub-skill(s) omitted");
 	});
 });

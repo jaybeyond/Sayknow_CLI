@@ -1,7 +1,7 @@
 /**
  * Product-surface dogfood for #2901 repository binding.
  *
- * Creates two sibling git repos, runs real `skc ultragoal` / `skc ralplan`
+ * Creates two sibling git repos, runs real `skc voyage` / `skc blueprint`
  * CLI entrypoints from source, and prints fail-closed mismatch evidence.
  *
  * Usage (from monorepo root):
@@ -17,7 +17,7 @@ import {
 	parseRepositoryBinding,
 	resolveTaskRepositoryBinding,
 } from "../src/skc-runtime/repository-binding";
-import { readUltragoalPlan, startNextUltragoalGoal } from "../src/skc-runtime/ultragoal-runtime";
+import { readVoyagePlan, startNextVoyageGoal } from "../src/skc-runtime/voyage-runtime";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const cli = path.join(repoRoot, "packages/coding-agent/src/cli.ts");
@@ -78,7 +78,7 @@ async function main(): Promise<void> {
 	const create = await runCli(
 		left,
 		[
-			"ultragoal",
+			"voyage",
 			"create-goals",
 			"--brief",
 			"@goal dogfood binding\nProve repository binding stamps and fail-closed sibling mismatch.",
@@ -86,12 +86,12 @@ async function main(): Promise<void> {
 		],
 		env,
 	);
-	console.log("## 1) skc ultragoal create-goals (LEFT)");
+	console.log("## 1) skc voyage create-goals (LEFT)");
 	console.log(`exit=${create.code}`);
 	console.log(create.stdout.trim() || create.stderr.trim());
 	if (create.code !== 0) process.exit(1);
 
-	const plan = await readUltragoalPlan(left, sessionId);
+	const plan = await readVoyagePlan(left, sessionId);
 	if (!plan?.repositoryBinding) {
 		console.error("FAIL: plan missing repositoryBinding");
 		process.exit(1);
@@ -102,8 +102,8 @@ async function main(): Promise<void> {
 
 	// 2) Matching cwd starts goal
 	console.log();
-	console.log("## 3) startNextUltragoalGoal on LEFT (match)");
-	const started = await startNextUltragoalGoal({ cwd: left, sessionId });
+	console.log("## 3) startNextVoyageGoal on LEFT (match)");
+	const started = await startNextVoyageGoal({ cwd: left, sessionId });
 	console.log(`ok goal=${started.goal?.id} status=${started.goal?.status}`);
 
 	// 3) Sibling mismatch fails closed
@@ -144,34 +144,34 @@ async function main(): Promise<void> {
 		console.log(`task_binding_fail_closed on RIGHT: ${error instanceof Error ? error.message : String(error)}`);
 	}
 
-	// 6) Ralplan seed stamps binding via product CLI
+	// 6) Blueprint seed stamps binding via product CLI
 	console.log();
-	console.log("## 7) skc ralplan seed (LEFT)");
-	const ralplan = await runCli(left, ["ralplan", "--json", "dogfood multi-repo binding"], env);
-	console.log(`exit=${ralplan.code}`);
-	console.log(ralplan.stdout.trim() || ralplan.stderr.trim());
-	if (ralplan.code !== 0) process.exit(1);
-	const statePath = path.join(left, ".skc", `_session-${sessionId}`, "state", "ralplan-state.json");
+	console.log("## 7) skc blueprint seed (LEFT)");
+	const blueprint = await runCli(left, ["blueprint", "--json", "dogfood multi-repo binding"], env);
+	console.log(`exit=${blueprint.code}`);
+	console.log(blueprint.stdout.trim() || blueprint.stderr.trim());
+	if (blueprint.code !== 0) process.exit(1);
+	const statePath = path.join(left, ".skc", `_session-${sessionId}`, "state", "blueprint-state.json");
 	const state = JSON.parse(await fsp.readFile(statePath, "utf8")) as {
 		repository_binding?: unknown;
 		run_id?: string;
 	};
 	console.log();
-	console.log("## 8) ralplan-state.json repository_binding");
+	console.log("## 8) blueprint-state.json repository_binding");
 	console.log(JSON.stringify({ run_id: state.run_id, repository_binding: state.repository_binding }, null, 2));
 	if (!state.repository_binding) {
-		console.error("FAIL: ralplan state missing repository_binding");
+		console.error("FAIL: blueprint state missing repository_binding");
 		process.exit(1);
 	}
 
-	// 7) Ralplan stage write on LEFT succeeds and echoes repository_binding
+	// 7) Blueprint stage write on LEFT succeeds and echoes repository_binding
 	console.log();
-	console.log("## 9) skc ralplan --write planner on LEFT (match)");
+	console.log("## 9) skc blueprint --write planner on LEFT (match)");
 	const notePath = path.join(left, "dogfood-planner.md");
 	await fsp.writeFile(notePath, "# dogfood planner\n");
 	const writeLeft = await runCli(
 		left,
-		["ralplan", "--write", "--stage", "planner", "--stage_n", "1", "--artifact", notePath, "--json"],
+		["blueprint", "--write", "--stage", "planner", "--stage_n", "1", "--artifact", notePath, "--json"],
 		env,
 	);
 	console.log(`exit=${writeLeft.code}`);
@@ -185,13 +185,13 @@ async function main(): Promise<void> {
 
 	// 8) Copy seed authority into RIGHT session layout → stage write fails closed
 	console.log();
-	console.log("## 10) ralplan --write on RIGHT with LEFT binding (fail-closed)");
+	console.log("## 10) blueprint --write on RIGHT with LEFT binding (fail-closed)");
 	const rightStateDir = path.join(right, ".skc", `_session-${sessionId}`, "state");
 	await fsp.mkdir(rightStateDir, { recursive: true });
-	await fsp.copyFile(statePath, path.join(rightStateDir, "ralplan-state.json"));
+	await fsp.copyFile(statePath, path.join(rightStateDir, "blueprint-state.json"));
 	const writeRight = await runCli(
 		right,
-		["ralplan", "--write", "--stage", "architect", "--stage_n", "1", "--artifact", "# arch\n", "--json"],
+		["blueprint", "--write", "--stage", "architect", "--stage_n", "1", "--artifact", "# arch\n", "--json"],
 		env,
 	);
 	console.log(`exit=${writeRight.code}`);
@@ -200,7 +200,7 @@ async function main(): Promise<void> {
 		console.error("FAIL: expected sibling write to fail closed");
 		process.exit(1);
 	}
-	console.log("fail_closed: ralplan write on sibling rejected");
+	console.log("fail_closed: blueprint write on sibling rejected");
 
 	console.log();
 	console.log("DOGFOOD_OK");

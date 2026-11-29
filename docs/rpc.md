@@ -419,8 +419,8 @@ Interactive workflow stages emit a machine-addressable gate frame before the leg
 ```json
 {
   "type": "workflow_gate",
-  "gate_id": "wg_4845_ralplan_000001",
-  "stage": "ralplan",
+  "gate_id": "wg_4845_blueprint_000001",
+  "stage": "blueprint",
   "kind": "approval",
   "schema": { "type": "string", "enum": ["approve", "request-changes", "reject"] },
   "schema_hash": "<sha256 of canonical schema>",
@@ -434,7 +434,7 @@ Interactive workflow stages emit a machine-addressable gate frame before the leg
 Fields:
 
 - `gate_id`: run-scoped, monotonic, stable id of the form `wg_<run>_<stage>_NNNNNN`.
-- `stage`: one of `"deep-interview"`, `"ralplan"`, or `"ultragoal"` (`team` is reserved and rejected for v1).
+- `stage`: one of `"sonar"`, `"blueprint"`, or `"voyage"` (`octo` is reserved and rejected for v1).
 - `kind`: one of `"question"`, `"approval"`, or `"execution"`.
 - `schema`: documented JSON Schema 2020-12 subset for the expected answer; `schema_hash` is the canonical hash of `schema` and equals the server-side validation hash.
 - `options`: optional `RpcWorkflowGateOption[]` (`{ value, label, description? }`), emitted for select-style gates.
@@ -444,7 +444,7 @@ Fields:
 Hosts answer with:
 
 ```json
-{ "id": "resp_1", "type": "workflow_gate_response", "gate_id": "wg_4845_ralplan_000001", "answer": "approve" }
+{ "id": "resp_1", "type": "workflow_gate_response", "gate_id": "wg_4845_blueprint_000001", "answer": "approve" }
 ```
 
 A valid answer resolves the pending gate and returns:
@@ -764,7 +764,7 @@ Use raw protocol frames if you need complete surface coverage.
 ## Workflow gates (agent-driven lifecycle)
 
 The workflow-gate contract makes every human-gated lifecycle moment
-(deep-interview questions, ralplan approval, ultragoal execution sign-off)
+(Sonar questions, Blueprint approval, Voyage execution sign-off)
 machine-addressable so an external agent can answer it over RPC without
 screen-scraping.
 
@@ -773,8 +773,8 @@ screen-scraping.
 ```json
 {
   "type": "workflow_gate",
-  "gate_id": "wg_4845_ralplan_000001",
-  "stage": "ralplan",
+  "gate_id": "wg_4845_blueprint_000001",
+  "stage": "blueprint",
   "kind": "approval",
   "schema": { "type": "string", "enum": ["approve", "request-changes", "reject"] },
   "schema_hash": "<sha256 of canonical schema>",
@@ -786,7 +786,7 @@ screen-scraping.
 ```
 
 - `gate_id` is **run-scoped and monotonic**: `wg_<run>_<stage>_<NNNNNN>`.
-- `stage` is one of `deep-interview` | `ralplan` | `ultragoal`. `team` is
+- `stage` is one of `sonar` | `blueprint` | `voyage`. `octo` is
   reserved and rejected for v1 (single-agent only).
 - `kind` is `question` | `approval` | `execution`.
 - `schema` is a **documented subset of JSON Schema 2020-12**. Supported keywords:
@@ -800,7 +800,7 @@ screen-scraping.
 ### Inbound command: `workflow_gate_response`
 
 ```json
-{ "type": "workflow_gate_response", "gate_id": "wg_4845_ralplan_000001", "answer": "approve", "idempotency_key": "k1" }
+{ "type": "workflow_gate_response", "gate_id": "wg_4845_blueprint_000001", "answer": "approve", "idempotency_key": "k1" }
 ```
 
 The answer is validated against the advertised schema **before acceptance**:

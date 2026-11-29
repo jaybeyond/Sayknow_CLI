@@ -74,48 +74,48 @@ describe("G5 skc state receipts", () => {
 	it("persists receipts and audit entries for write, clear, and handoff", async () => {
 		await withTempCwd(async cwd => {
 			const write = await runNativeStateCommand(
-				["write", "--mode", "ralplan", "--input", JSON.stringify({ current_phase: "planner" })],
+				["write", "--mode", "blueprint", "--input", JSON.stringify({ current_phase: "planner" })],
 				cwd,
 			);
 			expect(write.status).toBe(0);
 			const writePayload = JSON.parse(write.stdout ?? "{}") as Record<string, unknown>;
-			expect(writePayload).toMatchObject({ ok: true, skill: "ralplan", current_phase: "planner", active: true });
+			expect(writePayload).toMatchObject({ ok: true, skill: "blueprint", current_phase: "planner", active: true });
 			expect(writePayload.state).toBeUndefined();
 			expectCliChecksum(writePayload);
-			const statePath = modeStatePath(cwd, TEST_SESSION_ID, "ralplan");
-			expectValidReceipt(await readJson(statePath), "ralplan");
+			const statePath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
+			expectValidReceipt(await readJson(statePath), "blueprint");
 			const receipt = (await readJson(statePath)).receipt as Record<string, unknown>;
 			expect(await fs.stat(String(receipt.storage_path))).toBeDefined();
 			expect(await fs.stat(String(receipt.state_path))).toBeDefined();
 			expectAuditEntry(findAuditEntry(await readAuditEntries(cwd), "write"), "write");
 
-			const clear = await runNativeStateCommand(["clear", "--mode", "ralplan"], cwd);
+			const clear = await runNativeStateCommand(["clear", "--mode", "blueprint"], cwd);
 			expect(clear.status).toBe(0);
 			const clearPayload = JSON.parse(clear.stdout ?? "{}") as Record<string, unknown>;
-			expect(clearPayload).toMatchObject({ ok: true, skill: "ralplan", current_phase: "complete", active: false });
+			expect(clearPayload).toMatchObject({ ok: true, skill: "blueprint", current_phase: "complete", active: false });
 			expect(clearPayload.state).toBeUndefined();
 			expectCliChecksum(clearPayload);
-			expectValidReceipt(await readJson(statePath), "ralplan");
+			expectValidReceipt(await readJson(statePath), "blueprint");
 			expectAuditEntry(findAuditEntry(await readAuditEntries(cwd), "clear"), "clear");
 
 			await runNativeStateCommand(
-				["write", "--mode", "deep-interview", "--input", JSON.stringify({ current_phase: "interviewing" })],
+				["write", "--mode", "sonar", "--input", JSON.stringify({ current_phase: "interviewing" })],
 				cwd,
 			);
 			const handoff = await runNativeStateCommand(
-				["handoff", "--mode", "deep-interview", "--to", "ralplan", "--json"],
+				["handoff", "--mode", "sonar", "--to", "blueprint", "--json"],
 				cwd,
 			);
 			expect(handoff.status).toBe(0);
 			const handoffPayload = JSON.parse(handoff.stdout ?? "{}") as Record<string, unknown>;
-			expect(handoffPayload).toMatchObject({ ok: true, from: "deep-interview", to: "ralplan" });
+			expect(handoffPayload).toMatchObject({ ok: true, from: "sonar", to: "blueprint" });
 			expect(handoffPayload.state).toBeUndefined();
 			const handoffReceipts = handoffPayload.receipts as Record<string, Record<string, unknown>>;
 			expectCliChecksum(handoffReceipts.from);
 			expectCliChecksum(handoffReceipts.to);
 			expect(handoffReceipts.from.version).toBeUndefined();
-			expectValidReceipt(await readJson(modeStatePath(cwd, TEST_SESSION_ID, "deep-interview")), "deep-interview");
-			expectValidReceipt(await readJson(statePath), "ralplan");
+			expectValidReceipt(await readJson(modeStatePath(cwd, TEST_SESSION_ID, "sonar")), "sonar");
+			expectValidReceipt(await readJson(statePath), "blueprint");
 
 			const entries = await readAuditEntries(cwd);
 			const handoffEntries = entries.filter(
@@ -131,7 +131,7 @@ describe("workflow receipt path contract", () => {
 	it("uses session-layout receipt paths for every workflow mode", async () => {
 		await withTempCwd(async cwd => {
 			const sessionId = "receipt-session.id";
-			for (const skill of ["deep-interview", "ralplan", "ultragoal", "team"] as const) {
+			for (const skill of ["sonar", "blueprint", "voyage", "octo"] as const) {
 				const result = await runNativeStateCommand(
 					[
 						"write",
@@ -169,9 +169,9 @@ describe("workflow receipt path contract", () => {
 		expect(() =>
 			buildWorkflowStateReceipt({
 				cwd: process.cwd(),
-				skill: "ralplan",
+				skill: "blueprint",
 				owner: "skc-state-cli",
-				command: "skc state ralplan write",
+				command: "skc state blueprint write",
 				sessionId: " ",
 			}),
 		).toThrow("non-empty SKC session id");
@@ -181,7 +181,7 @@ describe("workflow receipt path contract", () => {
 			delete process.env.SKC_SESSION_ID;
 			try {
 				const result = await runNativeStateCommand(
-					["write", "--mode", "ralplan", "--input", JSON.stringify({ current_phase: "planner" })],
+					["write", "--mode", "blueprint", "--input", JSON.stringify({ current_phase: "planner" })],
 					cwd,
 				);
 				expect(result.status).toBe(2);

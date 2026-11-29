@@ -22,28 +22,22 @@ export type SkcWorkflowSkill = CanonicalSkcWorkflowSkill;
 
 export const SKC_SKILL_KEYWORD_DEFINITIONS: readonly SkillKeywordDefinition[] = [
 	{
-		keyword: "$deep-interview",
-		skill: "deep-interview",
+		keyword: "$sonar",
+		skill: "sonar",
 		priority: 8,
-		guidance: "Activate SKC deep-interview requirements workflow",
-	},
-	{
-		keyword: "deep interview",
-		skill: "deep-interview",
-		priority: 8,
-		guidance: "Activate SKC deep-interview requirements workflow",
+		guidance: "Activate SKC Sonar requirements workflow",
 	},
 	{
 		keyword: "interview me",
-		skill: "deep-interview",
+		skill: "sonar",
 		priority: 8,
-		guidance: "Activate SKC deep-interview requirements workflow",
+		guidance: "Activate SKC Sonar requirements workflow",
 	},
 	{
 		keyword: "don't assume",
-		skill: "deep-interview",
+		skill: "sonar",
 		priority: 8,
-		guidance: "Activate SKC deep-interview requirements workflow",
+		guidance: "Activate SKC Sonar requirements workflow",
 	},
 	// Korean counterparts. The table was English-only, which is why the deterministic
 	// stage recalled 0/9 on Korean prompts while scoring 4/8 on English ones — the gap
@@ -55,93 +49,83 @@ export const SKC_SKILL_KEYWORD_DEFINITIONS: readonly SkillKeywordDefinition[] = 
 	// paraphrases behind it.
 	{
 		keyword: "추측하지 말",
-		skill: "deep-interview",
+		skill: "sonar",
 		priority: 8,
-		guidance: "Activate SKC deep-interview requirements workflow",
+		guidance: "Activate SKC Sonar requirements workflow",
 	},
 	{
 		keyword: "인터뷰하듯",
-		skill: "deep-interview",
+		skill: "sonar",
 		priority: 8,
-		guidance: "Activate SKC deep-interview requirements workflow",
+		guidance: "Activate SKC Sonar requirements workflow",
 	},
 	{
-		keyword: "$ralplan",
-		skill: "ralplan",
+		keyword: "$blueprint",
+		skill: "blueprint",
 		priority: 9,
-		guidance: "Activate SKC ralplan planning workflow",
+		guidance: "Activate SKC Blueprint planning workflow",
 	},
 	{
 		keyword: "consensus plan",
-		skill: "ralplan",
+		skill: "blueprint",
 		priority: 9,
-		guidance: "Activate SKC ralplan planning workflow",
+		guidance: "Activate SKC Blueprint planning workflow",
 	},
 	{
 		keyword: "합의된 계획",
-		skill: "ralplan",
+		skill: "blueprint",
 		priority: 9,
-		guidance: "Activate SKC ralplan planning workflow",
+		guidance: "Activate SKC Blueprint planning workflow",
 	},
 	{
 		keyword: "계획서 만들",
-		skill: "ralplan",
+		skill: "blueprint",
 		priority: 9,
-		guidance: "Activate SKC ralplan planning workflow",
+		guidance: "Activate SKC Blueprint planning workflow",
 	},
 	{
-		keyword: "$ultragoal",
-		skill: "ultragoal",
+		keyword: "$voyage",
+		skill: "voyage",
 		priority: 8,
-		guidance: "Activate SKC ultragoal durable goal workflow",
-	},
-	{
-		keyword: "ultragoal",
-		skill: "ultragoal",
-		priority: 8,
-		guidance: "Activate SKC ultragoal durable goal workflow",
+		guidance: "Activate SKC Voyage durable goal workflow",
 	},
 	{
 		keyword: "끝까지 추적",
-		skill: "ultragoal",
+		skill: "voyage",
 		priority: 8,
-		guidance: "Activate SKC ultragoal durable goal workflow",
+		guidance: "Activate SKC Voyage durable goal workflow",
 	},
 	{
 		keyword: "장기 목표로",
-		skill: "ultragoal",
+		skill: "voyage",
 		priority: 8,
-		guidance: "Activate SKC ultragoal durable goal workflow",
+		guidance: "Activate SKC Voyage durable goal workflow",
 	},
 	{
-		keyword: "$team",
-		skill: "team",
+		keyword: "$octo",
+		skill: "octo",
 		priority: 8,
-		guidance: "Activate SKC team workflow",
+		guidance: "Activate SKC Octo workflow",
 	},
 	{
 		keyword: "coordinated team",
-		skill: "team",
+		skill: "octo",
 		priority: 8,
-		guidance: "Activate SKC team workflow",
+		guidance: "Activate SKC Octo workflow",
 	},
 	{
 		keyword: "병렬로 돌려",
-		skill: "team",
+		skill: "octo",
 		priority: 8,
-		guidance: "Activate SKC team workflow",
+		guidance: "Activate SKC Octo workflow",
 	},
 	{
 		keyword: "팀 구성해서",
-		skill: "team",
+		skill: "octo",
 		priority: 8,
-		guidance: "Activate SKC team workflow",
+		guidance: "Activate SKC Octo workflow",
 	},
 ] as const;
-
-export function isSkcWorkflowSkill(value: string): value is SkcWorkflowSkill {
-	return (SKC_WORKFLOW_SKILLS as readonly string[]).includes(value);
-}
 
 export function compareSkillKeywordMatches(
 	a: { priority: number; keyword: string },

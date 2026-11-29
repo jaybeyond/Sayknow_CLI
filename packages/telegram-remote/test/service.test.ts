@@ -150,7 +150,7 @@ test("RPC mode restores persisted attachment and replays pending gate on startup
 		{
 			type: "workflow_gate",
 			gate_id: "gate-1",
-			stage: "ralplan",
+			stage: "blueprint",
 			kind: "approval",
 			schema: { type: "string" },
 			schema_hash: "hash",

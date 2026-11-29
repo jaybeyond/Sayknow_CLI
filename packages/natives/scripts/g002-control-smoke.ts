@@ -1,7 +1,7 @@
 // G002 native-binding smoke test: exercises the real NotificationControlServer
 // N-API class end-to-end (construct -> start -> connect -> forward -> respond ->
 // stop) against a live loopback socket. Not part of the unit suite; produces
-// durable evidence for the ultragoal completion gate.
+// durable evidence for the voyage completion gate.
 import assert from "node:assert";
 import WebSocket from "ws";
 

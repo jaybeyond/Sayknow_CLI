@@ -14,7 +14,7 @@ import { SKILL_PROMPT_MESSAGE_TYPE } from "@sayknow-cli/coding-agent/session/mes
 import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
 
-const STEP_MARKER = "ULTRAGOAL_STEP_FIVE_MARKER";
+const STEP_MARKER = "VOYAGE_STEP_FIVE_MARKER";
 const RESTORE_TYPE = "workflow-skill-context";
 
 beforeAll(async () => {
@@ -33,12 +33,12 @@ describe("AgentSession workflow skill restore after compaction", () => {
 		authStorage.setRuntimeApiKey("anthropic", "anthropic-test-key");
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("Expected built-in anthropic model to exist");
-		const skillDir = path.join(tempDir.path(), "skills", "ultragoal");
+		const skillDir = path.join(tempDir.path(), "skills", "voyage");
 		fs.mkdirSync(skillDir, { recursive: true });
 		const skillFile = path.join(skillDir, "SKILL.md");
-		fs.writeFileSync(skillFile, `---\nname: ultragoal\n---\nStep 5: ${STEP_MARKER}\n`);
+		fs.writeFileSync(skillFile, `---\nname: voyage\n---\nStep 5: ${STEP_MARKER}\n`);
 		const skill: Skill = {
-			name: "ultragoal",
+			name: "voyage",
 			description: "test workflow",
 			filePath: skillFile,
 			baseDir: skillDir,
@@ -64,17 +64,17 @@ describe("AgentSession workflow skill restore after compaction", () => {
 		tempDir.removeSync();
 	});
 
-	async function activateUltragoal(): Promise<void> {
+	async function activateVoyage(): Promise<void> {
 		await ensureWorkflowSkillActivationState({
 			cwd: tempDir.path(),
-			skill: "ultragoal",
+			skill: "voyage",
 			sessionId: sessionManager.getSessionId(),
 		});
 	}
 
 	/** Record the skill invocation on the branch; `live` keeps it in the model's context too. */
 	function invokeSkill(live: boolean): void {
-		const details = { name: "ultragoal", args: "track plan.md" };
+		const details = { name: "voyage", args: "track plan.md" };
 		sessionManager.appendCustomMessageEntry(SKILL_PROMPT_MESSAGE_TYPE, "skill body", true, details, "user");
 		if (live) {
 			session.agent.appendMessage({
@@ -102,7 +102,7 @@ describe("AgentSession workflow skill restore after compaction", () => {
 	}
 
 	it("re-attaches the active workflow's instructions once compaction removed them", async () => {
-		await activateUltragoal();
+		await activateVoyage();
 		invokeSkill(false);
 
 		const messages = await promptedMessages();
@@ -117,18 +117,18 @@ describe("AgentSession workflow skill restore after compaction", () => {
 	});
 
 	it("adds nothing while the original skill prompt is still in context", async () => {
-		await activateUltragoal();
+		await activateVoyage();
 		invokeSkill(true);
 		expect(restored(await promptedMessages())).toHaveLength(0);
 	});
 
 	it("ignores an active workflow row this branch never invoked", async () => {
-		await activateUltragoal();
+		await activateVoyage();
 		expect(restored(await promptedMessages())).toHaveLength(0);
 	});
 
 	it("queues the instructions before resuming a run compacted mid-loop", async () => {
-		await activateUltragoal();
+		await activateVoyage();
 		invokeSkill(false);
 		const steerSpy = vi.spyOn(session.agent, "steer");
 		const continueSpy = vi.spyOn(session.agent, "continue").mockResolvedValue();
@@ -147,7 +147,7 @@ describe("AgentSession workflow skill restore after compaction", () => {
 	});
 
 	it("resumes the compacted run before prompt() returns, so print mode does not exit early", async () => {
-		await activateUltragoal();
+		await activateVoyage();
 		invokeSkill(false);
 		const { promise: continued, resolve: finishContinue } = Promise.withResolvers<void>();
 		const continueSpy = vi.spyOn(session.agent, "continue").mockImplementation(() => continued);

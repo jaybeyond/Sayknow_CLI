@@ -35,26 +35,26 @@ describe("skc state read markdown", () => {
 			[
 				"write",
 				"--mode",
-				"deep-interview",
+				"sonar",
 				"--input",
 				JSON.stringify({ active: true, current_phase: "interviewing", artifact_path: ".skc/specs/draft.md" }),
 			],
 			root,
 		);
 
-		const markdown = await runNativeStateCommand(["read", "--mode", "deep-interview"], root);
+		const markdown = await runNativeStateCommand(["read", "--mode", "sonar"], root);
 		expect(markdown.status).toBe(0);
-		expect(markdown.stdout).toStartWith("# deep-interview state\n");
+		expect(markdown.stdout).toStartWith("# sonar state\n");
 		expect(markdown.stdout).toContain("- Current phase: interviewing");
 		expect(markdown.stdout).toContain("- Valid next transitions:");
 		expect(markdown.stdout).toContain("- Receipt: fresh");
 		expect(markdown.stdout).toContain(".skc/specs/draft.md");
 		expect(() => JSON.parse(markdown.stdout ?? "")).toThrow();
 
-		const json = await runNativeStateCommand(["read", "--mode", "deep-interview", "--json"], root);
+		const json = await runNativeStateCommand(["read", "--mode", "sonar", "--json"], root);
 		expect(json.status).toBe(0);
 		const parsed = JSON.parse(json.stdout ?? "{}");
-		expect(parsed.skill).toBe("deep-interview");
+		expect(parsed.skill).toBe("sonar");
 		expect(parsed.state.current_phase).toBe("interviewing");
 	});
 
@@ -64,7 +64,7 @@ describe("skc state read markdown", () => {
 			[
 				"write",
 				"--mode",
-				"ralplan",
+				"blueprint",
 				"--force",
 				"--input",
 				JSON.stringify({ active: true, current_phase: "approval" }),
@@ -72,14 +72,14 @@ describe("skc state read markdown", () => {
 			root,
 		);
 
-		const state = await readWorkflowStateJson(root, "ralplan");
-		expect(state.skill).toBe("ralplan");
+		const state = await readWorkflowStateJson(root, "blueprint");
+		expect(state.skill).toBe("blueprint");
 		expect(state.current_phase).toBe("approval");
 	});
 
 	it("rejects unknown skc state flags", async () => {
 		const root = await tempDir();
-		const result = await runNativeStateCommand(["read", "--mode", "deep-interview", "--bogus"], root);
+		const result = await runNativeStateCommand(["read", "--mode", "sonar", "--bogus"], root);
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("unknown skc state flag: --bogus");
 	});

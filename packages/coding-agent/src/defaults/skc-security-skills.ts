@@ -4,8 +4,8 @@ import securityReviewSkill from "./skc/security-skills/security-review/SKILL.md"
 
 /**
  * Bundled security review skill. Like the UI craft skills it is NOT a public
- * SKC workflow skill: the four public workflows remain deep-interview, ralplan,
- * ultragoal, and team.
+ * SKC workflow skill: the four public workflows remain sonar, blueprint,
+ * voyage, and octo.
  *
  * The source and deliberate exclusions are documented in
  * `skc/security-skills/NOTICE.md`; regenerate with `scripts/build-ui-skill-bundle.ts`.

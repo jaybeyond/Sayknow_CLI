@@ -14,7 +14,7 @@ import {
 
 // The native hook seeds real workflow state for canonical keywords, so every
 // dispatch runs against a throwaway cwd. Pointing it at the repository would
-// activate a live ralplan state in the running session.
+// activate a live blueprint state in the running session.
 const hookRoots: string[] = [];
 
 async function makeHookRoot(): Promise<string> {
@@ -405,7 +405,7 @@ describe("automatic frontend UI skill routing", () => {
 	it("fires even when a workflow keyword already matched", async () => {
 		const result = await dispatchIsolatedHook("consensus plan for the new dropdown animation");
 		const context = hookContext(result);
-		expect(context).toContain("ralplan");
+		expect(context).toContain("blueprint");
 		expect(context).toContain("`animate`");
 	});
 

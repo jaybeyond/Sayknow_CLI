@@ -14,7 +14,7 @@ import {
 	gcPidProbe,
 	runSkcGcCommand,
 } from "@sayknow-cli/coding-agent/skc-runtime/gc-runtime";
-import { teamWorkersGcAdapter } from "@sayknow-cli/coding-agent/skc-runtime/team-gc";
+import { octoWorkersGcAdapter } from "@sayknow-cli/coding-agent/skc-runtime/octo-gc";
 import { setAgentDir } from "@sayknow-cli/utils/dirs";
 import { captureAgentDirEnv, restoreAgentDirEnv } from "./helpers/agent-dir-override";
 
@@ -108,7 +108,7 @@ async function seedFileLock(base: string, id: string, pid: number): Promise<stri
 	return lockDir;
 }
 
-async function seedTeamWorker(
+async function seedOctoWorker(
 	base: string,
 	registryDir: string,
 	workerId: string,
@@ -116,12 +116,12 @@ async function seedTeamWorker(
 	lifecycleState: "running" | "failed" | "stopped" = "running",
 ): Promise<string> {
 	const harnessRoot = path.join(base, "state", "harness");
-	const teamRoot = path.join(base, "state", "team");
-	await writeJson(path.join(registryDir, `team-${workerId}.json`), {
-		sessionId: `team-${workerId}`,
+	const octoRoot = path.join(base, "state", "octo");
+	await writeJson(path.join(registryDir, `octo-${workerId}.json`), {
+		sessionId: `octo-${workerId}`,
 		roots: [{ root: harnessRoot, updatedAt: new Date().toISOString() }],
 	});
-	const workerDir = path.join(teamRoot, "red", "workers", workerId);
+	const workerDir = path.join(octoRoot, "red", "workers", workerId);
 	await writeJson(path.join(workerDir, "heartbeat.json"), {
 		pid,
 		last_turn_at: new Date().toISOString(),
@@ -189,26 +189,26 @@ function stubKill(impl: (pid: number, sig?: string | number) => void): void {
 }
 
 describe("gc red-team invariants", () => {
-	test("EPERM-probed records are never removable across real harness/file-lock/team adapters and prune never prunes them", async () => {
+	test("EPERM-probed records are never removable across real harness/file-lock/octo adapters and prune never prunes them", async () => {
 		const base = await makeTemp();
 		const registryDir = path.join(base, "reg");
 		const harnessLease = await seedHarnessLease(base, registryDir, "h-eperm", EPERM_PID);
 		const lockDir = await seedFileLock(base, "eperm", EPERM_PID);
-		const workerDir = await seedTeamWorker(base, registryDir, "w-eperm", EPERM_PID);
+		const workerDir = await seedOctoWorker(base, registryDir, "w-eperm", EPERM_PID);
 		const ctx = ctxFor(base, registryDir, adversarialProbe);
 
 		const harnessRec = await collectRecord(harnessLeasesGcAdapter, ctx, harnessLease);
 		const fileLockRec = await collectRecord(fileLocksGcAdapter, ctx, lockDir);
-		const teamRec = await collectRecord(teamWorkersGcAdapter, ctx, workerDir);
+		const octoRec = await collectRecord(octoWorkersGcAdapter, ctx, workerDir);
 
-		for (const rec of [harnessRec, fileLockRec, teamRec]) {
+		for (const rec of [harnessRec, fileLockRec, octoRec]) {
 			expect(rec.pid_status).toBe("eperm");
 			expect(rec.removable).toBe(false);
 			expect(rec.action).toBe("none");
 		}
 
 		const report = await collectGcReport(
-			[harnessLeasesGcAdapter, fileLocksGcAdapter, teamWorkersGcAdapter],
+			[harnessLeasesGcAdapter, fileLocksGcAdapter, octoWorkersGcAdapter],
 			ctx,
 			true,
 		);
@@ -217,7 +217,7 @@ describe("gc red-team invariants", () => {
 		expect(report.counts.would_remove).toBe(0);
 		expect(report.stores.harness_leases[0]?.action).toBe("none");
 		expect(report.stores.file_locks[0]?.action).toBe("none");
-		expect(report.stores.team_workers[0]?.action).toBe("none");
+		expect(report.stores.octo_workers[0]?.action).toBe("none");
 		expect(await fs.exists(harnessLease)).toBe(true);
 		expect(await fs.exists(lockDir)).toBe(true);
 		expect(await fs.exists(workerDir)).toBe(true);
@@ -228,18 +228,18 @@ describe("gc red-team invariants", () => {
 		const registryDir = path.join(base, "reg");
 		const leaseFile = await seedHarnessLease(base, registryDir, "h-unknown", UNKNOWN_PID);
 		const lockDir = await seedFileLock(base, "unknown", UNKNOWN_PID);
-		const workerDir = await seedTeamWorker(base, registryDir, "w-unknown", UNKNOWN_PID);
+		const workerDir = await seedOctoWorker(base, registryDir, "w-unknown", UNKNOWN_PID);
 		const ctx = ctxFor(base, registryDir, adversarialProbe);
 
 		const report = await collectGcReport(
-			[harnessLeasesGcAdapter, fileLocksGcAdapter, teamWorkersGcAdapter],
+			[harnessLeasesGcAdapter, fileLocksGcAdapter, octoWorkersGcAdapter],
 			ctx,
 			true,
 		);
 		const records = [
 			report.stores.harness_leases.find(record => record.path === leaseFile),
 			report.stores.file_locks.find(record => record.path === lockDir),
-			report.stores.team_workers.find(record => record.path === workerDir),
+			report.stores.octo_workers.find(record => record.path === workerDir),
 		];
 		for (const rec of records) {
 			expect(rec).toBeDefined();
@@ -296,12 +296,12 @@ describe("gc red-team invariants", () => {
 		expect(computeExitCode(report)).toBe(1);
 	});
 
-	test("team workers in failed/stopped lifecycle remain non-removable when their pid is alive", async () => {
+	test("octo workers in failed/stopped lifecycle remain non-removable when their pid is alive", async () => {
 		const base = await makeTemp();
 		const registryDir = path.join(base, "reg");
-		await seedTeamWorker(base, registryDir, "w-failed-live", ALIVE_PID, "failed");
-		await seedTeamWorker(base, registryDir, "w-stopped-live", ALIVE_PID, "stopped");
-		const result = await teamWorkersGcAdapter.collect(ctxFor(base, registryDir, adversarialProbe));
+		await seedOctoWorker(base, registryDir, "w-failed-live", ALIVE_PID, "failed");
+		await seedOctoWorker(base, registryDir, "w-stopped-live", ALIVE_PID, "stopped");
+		const result = await octoWorkersGcAdapter.collect(ctxFor(base, registryDir, adversarialProbe));
 		expect(result.errors).toEqual([]);
 		const byId = Object.fromEntries(result.records.map(r => [r.id, r]));
 

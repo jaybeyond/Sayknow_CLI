@@ -2,7 +2,7 @@
  * `skc gc` runtime — a global, liveness-only, dry-run-by-default garbage
  * collector for stale SKC session/PID records.
  *
- * Design (see .skc/plans/ralplan/2026-06-13-1347-954f/pending-approval.md):
+ * Design (see .skc/plans/blueprint/2026-06-13-1347-954f/pending-approval.md):
  * - This module is an ORCHESTRATOR only. It owns the shared PID probe, the
  *   report/exit-code policy, and text/JSON rendering. It must NOT parse private
  *   store layouts directly; every store is reached through an injectable
@@ -23,7 +23,7 @@ import { trustedCoordinatorEnv } from "./sidecar-bootstrap-env";
 
 export type GcStore =
 	| "harness_leases"
-	| "team_workers"
+	| "octo_workers"
 	| "file_locks"
 	| "tmux_sessions"
 	| "registry_entries"
@@ -31,7 +31,7 @@ export type GcStore =
 
 export const GC_STORES: readonly GcStore[] = [
 	"harness_leases",
-	"team_workers",
+	"octo_workers",
 	"file_locks",
 	"tmux_sessions",
 	"registry_entries",
@@ -479,19 +479,19 @@ export async function defaultGcAdapters(): Promise<GcStoreAdapter[]> {
 	const [
 		{ harnessLeasesGcAdapter, registryEntriesGcAdapter },
 		{ fileLocksGcAdapter },
-		{ teamWorkersGcAdapter },
+		{ octoWorkersGcAdapter },
 		{ tmuxSessionsGcAdapter },
 		{ localRootsGcAdapter },
 	] = await Promise.all([
 		import("../harness-control-plane/gc-adapter"),
 		import("../config/file-lock-gc"),
-		import("./team-gc"),
+		import("./octo-gc"),
 		import("./tmux-gc"),
 		import("../internal-urls/local-root-gc"),
 	]);
 	return [
 		harnessLeasesGcAdapter,
-		teamWorkersGcAdapter,
+		octoWorkersGcAdapter,
 		fileLocksGcAdapter,
 		tmuxSessionsGcAdapter,
 		registryEntriesGcAdapter,

@@ -12,8 +12,8 @@ from skc_rpc.protocol import parse_workflow_gate
 
 BASE_GATE = {
     "type": "workflow_gate",
-    "gate_id": "wg_redteam_ralplan_000001",
-    "stage": "ralplan",
+    "gate_id": "wg_redteam_blueprint_000001",
+    "stage": "blueprint",
     "kind": "approval",
     "schema": {"type": "object"},
     "schema_hash": "hash-redteam",
@@ -67,7 +67,7 @@ MULTI_GATE_SERVER = textwrap.dedent(
         {
             "type": "workflow_gate",
             "gate_id": "wg_multi_1",
-            "stage": "ralplan",
+            "stage": "blueprint",
             "kind": "approval",
             "schema": {"type": "object"},
             "schema_hash": "hash-1",
@@ -77,7 +77,7 @@ MULTI_GATE_SERVER = textwrap.dedent(
         {
             "type": "workflow_gate",
             "gate_id": "wg_multi_2",
-            "stage": "ultragoal",
+            "stage": "voyage",
             "kind": "execution",
             "schema": {"type": "object"},
             "schema_hash": "hash-2",

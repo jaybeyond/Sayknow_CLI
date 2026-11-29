@@ -56,7 +56,7 @@ export default factory;
 async function activateSubskill(toolPaths: string[], phase = "planner"): Promise<void> {
 	await syncSkillActiveState({
 		cwd: tempDir.path(),
-		skill: "ralplan",
+		skill: "blueprint",
 		active: true,
 		phase,
 		sessionId: sessionManager.getSessionId(),
@@ -64,8 +64,8 @@ async function activateSubskill(toolPaths: string[], phase = "planner"): Promise
 			{
 				plugin: "refresh-plugin",
 				subskillName: "design",
-				parent: "ralplan",
-				bindsTo: "ralplan",
+				parent: "blueprint",
+				bindsTo: "blueprint",
 				phase,
 				activationArg: "design",
 				filePath: path.join(tempDir.path(), "subskills", "design", "SKILL.md"),
@@ -126,7 +126,7 @@ describe("AgentSession SKC plugin sub-skill tool refresh", () => {
 
 		await syncSkillActiveState({
 			cwd: tempDir.path(),
-			skill: "ralplan",
+			skill: "blueprint",
 			active: true,
 			phase: "critic",
 			sessionId: sessionManager.getSessionId(),

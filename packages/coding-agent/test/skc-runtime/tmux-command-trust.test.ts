@@ -12,7 +12,7 @@ import * as path from "node:path";
 const PROBE = path.join(import.meta.dir, "../fixtures/tmux-command-trust-probe.ts");
 const CLEARED_ENV = [
 	"SKC_TMUX_COMMAND",
-	"SKC_TEAM_TMUX_COMMAND",
+	"SKC_OCTO_TMUX_COMMAND",
 	"SKC_PSMUX_COMMAND",
 	"SKC_PSMUX_DETECTION",
 	"SKC_PSMUX_FORCE_DETECT",

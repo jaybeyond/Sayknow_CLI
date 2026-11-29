@@ -1,15 +1,15 @@
 Invoke another available skill in the current turn.
 
 <conditions>
-- A SKILL document instructs you to chain into another skill on completion (e.g. ralplan → ultragoal)
+- A SKILL document instructs you to chain into another skill on completion (e.g. Blueprint → Voyage)
 - You finished one skill's workflow and the next step requires another skill's full prompt context
 </conditions>
 
 <instruction>
-- `name` is the skill name as it appears in `/skill:<name>` (e.g. `ralplan`, `ultragoal`, `team`, `deep-interview`, a bundled UI skill such as `emil-design-eng`, or `security-review`)
+- `name` is the skill name as it appears in `/skill:<name>` (e.g. `blueprint`, `voyage`, `octo`, `sonar`, a bundled UI skill such as `emil-design-eng`, or `security-review`)
 - `args` is the free-form argument string the skill would receive after `/skill:<name>` on the command line
 - The tool loads the callee's SKILL.md into the current turn and handles native workflow caller→callee state handoff when the caller is one of the built-in SKC workflows.
-- The chain is refused while a native workflow caller is still active. If your current skill is one of `deep-interview`, `ralplan`, `ultragoal`, or `team` and has not yet reached a terminal phase, prepare it first with `skc state <skill> write --input '{"current_phase":"handoff"}' --json`; no other handoff command is needed. Bundled UI skills and runtime project/user skills do not use `skc state <skill>`.
+- The chain is refused while a native workflow caller is still active. If your current skill is one of `sonar`, `blueprint`, `voyage`, or `octo` and has not yet reached a terminal phase, prepare it first with `skc state <skill> write --input '{"current_phase":"handoff"}' --json`; no other handoff command is needed. Bundled UI skills and runtime project/user skills do not use `skc state <skill>`.
 - Call once per chain step. To chain `A → B → C`, A calls `skill(B)`; B's next agent turn calls `skill(C)`.
 </instruction>
 
@@ -21,9 +21,9 @@ Invoke another available skill in the current turn.
 </critical>
 
 <examples>
-# Hand off from ralplan to ultragoal after an approved plan
-{"name": "ultragoal", "args": "track execution of .skc/plans/ralplan/<run-id>/pending-approval.md"}
+# Hand off from Blueprint to Voyage after an approved plan
+{"name": "voyage", "args": "track execution of .skc/plans/blueprint/<run-id>/pending-approval.md"}
 
-# Trigger deep-interview with no arguments
-{"name": "deep-interview"}
+# Trigger Sonar with no arguments
+{"name": "sonar"}
 </examples>

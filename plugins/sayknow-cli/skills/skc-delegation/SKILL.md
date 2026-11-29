@@ -1,6 +1,6 @@
 ---
 name: skc-delegation
-description: Delegate planning, execution, and team workflows to sayknow-cli via the coordinator MCP server.
+description: Delegate planning, execution, and octo workflows to sayknow-cli via the coordinator MCP server.
 ---
 
 # SKC delegation
@@ -12,9 +12,9 @@ delegate whole workflows to SKC and receive durable turn status plus artifacts.
 
 | Tool | Workflow | SKC skill | Purpose |
 | --- | --- | --- | --- |
-| `skc_delegate_plan` | plan | /skill:ralplan | Delegate consensus planning to SKC (runs /skill:ralplan to a pending-approval plan). |
-| `skc_delegate_execute` | execute | /skill:ultragoal | Delegate execution to SKC (runs /skill:ultragoal to completion with verification). |
-| `skc_delegate_team` | team | /skill:team | Delegate parallel team execution to SKC (runs /skill:team with internal tmux workers). |
+| `skc_delegate_plan` | plan | /skill:blueprint | Delegate consensus planning to SKC (runs /skill:blueprint to a pending-approval plan). |
+| `skc_delegate_execute` | execute | /skill:voyage | Delegate execution to SKC (runs /skill:voyage to completion with verification). |
+| `skc_delegate_octo` | octo | /skill:octo | Delegate parallel octo execution to SKC (runs /skill:octo with internal tmux workers). |
 
 ## Fail-closed safety
 

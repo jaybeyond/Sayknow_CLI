@@ -48,8 +48,8 @@ Français（法语）以及 Deutsch（德语）。首次运行时它会自动检
 Sayknow-CLI（`skc`）是一个外部编码智能体框架（harness）。它从你选择的仓库或工作树（worktree）中运行，然后为智能体提供一个精简、明确的工作流界面：
 
 ```text
-deep-interview -> ralplan -> ultragoal
-                         └─ optional team execution when parallel tmux workers help
+sonar -> blueprint -> voyage
+                     └─ optional octo execution when parallel tmux workers help
 ```
 
 它有意不做成 Codex CLI、Claude Code、OpenCode 或 Claw Code 的隐藏插件。当你需要结构化的规划、持久化的证据、tmux 支持的工作进程或一个隔离的工作树时，就在这些工具旁边启动 `skc`。
@@ -85,20 +85,20 @@ cd ../my-task-worktree && skc --tmux
 在 SKC 会话内部，使用公共工作流界面：
 
 ```text
-/skill:deep-interview clarify ambiguous requirements
-/skill:ralplan build and critique the implementation plan
-skc ultragoal create-goals --brief-file <approved-plan>
-skc ultragoal complete-goals
+/skill:sonar clarify ambiguous requirements
+/skill:blueprint build and critique the implementation plan
+skc voyage create-goals --brief-file <approved-plan>
+skc voyage complete-goals
 ```
 
-仅当协同的 tmux 工作进程能带来实质性帮助时，才加上 `skc team ...`。
+仅当协同的 tmux 工作进程能带来实质性帮助时，才加上 `skc octo ...`。
 
 ## Core capabilities
 
-- **先访谈，不靠猜**：`deep-interview` 把模糊的请求转化为具体的需求。
-- **先规划，再变更**：`ralplan` 在代码改动之前评审方案。
-- **带证据地执行**：`ultragoal` 跟踪目标、修订、检查以及完成证据。
-- **在有用时并行化**：`team` 为较大的任务协调 tmux 支持的工作进程。
+- **先访谈，不靠猜**：`sonar` 把模糊的请求转化为具体的需求。
+- **先规划，再变更**：`blueprint` 在代码改动之前评审方案。
+- **带证据地执行**：`voyage` 跟踪目标、修订、检查以及完成证据。
+- **在有用时并行化**：`octo` 为较大的任务协调 tmux 支持的工作进程。
 - **保持外部化且可评审**：从所选的仓库或工作树中运行，无需给另一个智能体运行时打补丁。
 - **提供商出故障也能继续**：默认模型受阻（缺少凭据、配额耗尽、认证或服务器错误）时，会话会换用另一个提供商的模型继续进行；`/fallback` 用于查看和编辑这条回退链。因重启或瞬时故障而中断的步骤会在同一模型上自动恢复一次。Z.AI `1113` 这类配额响应只请求一次就会切换，不会白白耗尽重试预算。
 - **长会话始终留在上下文窗口内**：压缩（compaction）之后，Codex 会从一个全新的、提供商可见的基线开始，而不是一路增长到 `context_length_exceeded`；压缩摘要的措辞也经过调整，避免被提供商拒绝。
@@ -114,10 +114,10 @@ Sayknow-CLI 内置四项默认工作流技能：
 
 | Skill            | What it does                                                          |
 | ---------------- | --------------------------------------------------------------------- |
-| `deep-interview` | 在规划或代码改动之前澄清模糊的需求。     |
-| `ralplan`        | 在变更之前构建并评审实现计划。          |
-| `ultragoal`      | 在执行、修订、验证与证据收集的全过程中跟踪目标。 |
-| `team`           | 当并行执行值得时，协调 tmux 支持的工作进程。  |
+| `sonar`          | 在规划或代码改动之前澄清模糊的需求。     |
+| `blueprint`      | 在变更之前构建并评审实现计划。          |
+| `voyage`         | 在执行、修订、验证与证据收集的全过程中跟踪目标。 |
+| `octo`           | 当并行执行值得时，协调 tmux 支持的工作进程。  |
 
 以及四个捆绑的角色智能体：
 

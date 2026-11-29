@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { logger } from "@sayknow-cli/utils";
 import type { SkillDiscoverySettings } from "../config/skill-settings-defaults";
-import { detectDeepInterviewPlaintextAskLeak } from "../deep-interview/plaintext-gate-guard";
 import { buildSessionContext, loadEntriesFromFile, type SessionEntry } from "../session/session-manager";
 import { activeSnapshotPath, modeStatePath as sessionModeStatePath } from "../skc-runtime/session-layout";
 import { resolveSkcSessionForRead } from "../skc-runtime/session-resolution";
@@ -12,7 +11,7 @@ import {
 	writeGuardedJsonAtomic,
 	writeGuardedWorkflowEnvelopeAtomic,
 } from "../skc-runtime/state-writer";
-import { isUltragoalBypassPrompt, verifyUltragoalDurableCompletionState } from "../skc-runtime/ultragoal-guard";
+import { isVoyageBypassPrompt, verifyVoyageDurableCompletionState } from "../skc-runtime/voyage-guard";
 import { getSkillManifest } from "../skc-runtime/workflow-manifest";
 import {
 	readVisibleSkillActiveState as readCanonicalVisibleSkillActiveState,
@@ -20,8 +19,10 @@ import {
 	type SkillActiveState,
 	syncSkillActiveState,
 } from "../skill-state/active-state";
+import { isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
 import { initialPhaseForSkill } from "../skill-state/initial-phase";
 import { readWorkflowGuardContext } from "../skill-state/workflow-mutation-guard";
+import { detectSonarPlaintextAskLeak } from "../sonar/plaintext-gate-guard";
 
 // Re-export for existing callers and tests that imported it from this module.
 export { initialPhaseForSkill };
@@ -29,7 +30,6 @@ export { initialPhaseForSkill };
 import { WORKFLOW_STATE_VERSION } from "../skill-state/workflow-state-contract";
 import {
 	compareSkillKeywordMatches,
-	isSkcWorkflowSkill,
 	SKC_SKILL_KEYWORD_DEFINITIONS,
 	type SkcWorkflowSkill,
 	type SkillKeywordDefinition,
@@ -45,7 +45,7 @@ export interface EffectiveSkillConfigInput {
 }
 
 const SANITIZED_CONFIG_VALUE_LIMIT = 80;
-const DEFAULT_DEEP_INTERVIEW_AMBIGUITY_THRESHOLD = 0.05;
+const DEFAULT_SONAR_AMBIGUITY_THRESHOLD = 0.05;
 
 function sanitizeConfigValue(value: string): string {
 	const compact = value.replace(/[\r\n\t]+/g, " ").trim();
@@ -65,7 +65,7 @@ function formatBoolean(name: string, value: boolean | undefined): string {
 export function buildSanitizedEffectiveSkillConfigContext(input: EffectiveSkillConfigInput | undefined): string {
 	if (!input || input.unavailableReason) {
 		const reason = input?.unavailableReason ? sanitizeConfigValue(input.unavailableReason) : "not available";
-		return `Sanitized effective skill config unavailable (${reason}); bundled SKC workflow activation remains available for deep-interview, ralplan, ultragoal, team.`;
+		return `Sanitized effective skill config unavailable (${reason}); bundled SKC workflow activation remains available for Sonar, Blueprint, Voyage, Octo.`;
 	}
 
 	const settings = input.skillsSettings ?? {};
@@ -77,7 +77,7 @@ export function buildSanitizedEffectiveSkillConfigContext(input: EffectiveSkillC
 	const customDirectoryCount = countNonEmptyStrings(settings.customDirectories);
 
 	return [
-		"Sanitized effective skill config for filesystem/custom skill discovery; bundled SKC workflow activation remains available for exactly deep-interview, ralplan, ultragoal, team.",
+		"Sanitized effective skill config for filesystem/custom skill discovery; bundled SKC workflow activation remains available for exactly Sonar, Blueprint, Voyage, Octo.",
 		`Skill discovery booleans: ${[
 			formatBoolean("enabled", settings.enabled),
 			formatBoolean("enableSkillCommands", settings.enableSkillCommands),
@@ -189,7 +189,7 @@ function parseExplicitSkillInvocations(text: string): {
 		sawExplicitLikeInvocation = true;
 		const token = match[1] ?? "";
 		const normalized = token.startsWith("skc:") ? token.slice(4) : token;
-		if (isSkcWorkflowSkill(normalized) && !seenSkills.has(normalized)) {
+		if (isCanonicalSkcWorkflowSkill(normalized) && !seenSkills.has(normalized)) {
 			seenSkills.add(normalized);
 			matches.push({
 				keyword: match[0],
@@ -324,10 +324,10 @@ export async function collectUserPromptStateRecoveryDiagnostics(
 		const activeDiagnostic = await inspectJsonStateRecovery(activePath, "skill-active-state");
 		if (activeDiagnostic) diagnostics.push(activeDiagnostic);
 	}
-	const ultragoalPath = modeStatePath(input.cwd, "ultragoal", resolvedSessionId);
-	if (existsSync(ultragoalPath)) {
-		const ultragoalDiagnostic = await inspectJsonStateRecovery(ultragoalPath, "mode-state", "ultragoal");
-		if (ultragoalDiagnostic) diagnostics.push(ultragoalDiagnostic);
+	const voyagePath = modeStatePath(input.cwd, "voyage", resolvedSessionId);
+	if (existsSync(voyagePath)) {
+		const voyageDiagnostic = await inspectJsonStateRecovery(voyagePath, "mode-state", "voyage");
+		if (voyageDiagnostic) diagnostics.push(voyageDiagnostic);
 	}
 	return diagnostics;
 }
@@ -379,7 +379,7 @@ function listActiveSkills(state: SkillActiveState | null): SkillActiveEntry[] {
 }
 
 function isWorkflowActiveEntry(entry: SkillActiveEntry): entry is SkillActiveEntry & { skill: SkcWorkflowSkill } {
-	return isSkcWorkflowSkill(entry.skill);
+	return isCanonicalSkcWorkflowSkill(entry.skill);
 }
 
 export async function readVisibleSkillActiveState(
@@ -446,8 +446,8 @@ async function seedSkillActivationState(
 		...(input.threadId ? { thread_id: input.threadId } : {}),
 		...(input.turnId ? { turn_id: input.turnId } : {}),
 	};
-	if (skill === "deep-interview") {
-		modeState.threshold = DEFAULT_DEEP_INTERVIEW_AMBIGUITY_THRESHOLD;
+	if (skill === "sonar") {
+		modeState.threshold = DEFAULT_SONAR_AMBIGUITY_THRESHOLD;
 		modeState.threshold_source = "default";
 	}
 
@@ -547,7 +547,7 @@ export async function ensureWorkflowSkillActivationState(
 	input: EnsureWorkflowSkillActivationInput,
 ): Promise<SkillActiveState | null> {
 	const skill = input.skill.trim();
-	if (!isSkcWorkflowSkill(skill)) return null;
+	if (!isCanonicalSkcWorkflowSkill(skill)) return null;
 	const resolvedSessionId = await resolveBoundarySessionId(input.cwd, input.sessionId);
 	const existing = await readVisibleSkillActiveState(input.cwd, resolvedSessionId, input.stateDir);
 	const alreadyActive = listActiveSkills(existing).some(
@@ -588,7 +588,7 @@ function isTerminalModeState(state: ModeState | null): boolean {
  * (active:false) or cleared.
  */
 function isHandoffRequiredSkill(skill: SkcWorkflowSkill): boolean {
-	return skill === "deep-interview" || skill === "ralplan";
+	return skill === "sonar" || skill === "blueprint";
 }
 
 /**
@@ -612,7 +612,7 @@ function modeStateReleasesStop(state: ModeState | null, handoffRequired: boolean
 	return false;
 }
 
-function ultragoalDurableCompletionReleasesStop(state: string): boolean {
+function voyageDurableCompletionReleasesStop(state: string): boolean {
 	return state === "inactive" || state === "active_verified_complete";
 }
 
@@ -625,7 +625,7 @@ function ultragoalDurableCompletionReleasesStop(state: string): boolean {
  *
  * This consults the authoritative durable state the Stop hook can already read
  * and returns a block reason when that state contradicts the release. It stays
- * cheap and read-only — ultragoal reads the durable plan; skills without an
+ * cheap and read-only — voyage reads the durable plan; skills without an
  * independent durable source release as before.
  */
 async function detectStaleModeStateRelease(
@@ -633,27 +633,27 @@ async function detectStaleModeStateRelease(
 	cwd: string,
 	sessionId?: string | null,
 ): Promise<string | null> {
-	if (skill !== "ultragoal") return null;
-	const diagnostic = await verifyUltragoalDurableCompletionState({ cwd, sessionId });
-	if (ultragoalDurableCompletionReleasesStop(diagnostic.state)) return null;
-	return `${diagnostic.message} Run \`skc ultragoal complete-goals\` to continue, or checkpoint a finished story with \`skc ultragoal checkpoint --status complete --quality-gate-json <file>\`, before stopping`;
+	if (skill !== "voyage") return null;
+	const diagnostic = await verifyVoyageDurableCompletionState({ cwd, sessionId });
+	if (voyageDurableCompletionReleasesStop(diagnostic.state)) return null;
+	return `${diagnostic.message} Run \`skc voyage complete-goals\` to continue, or checkpoint a finished story with \`skc voyage checkpoint --status complete --quality-gate-json <file>\`, before stopping`;
 }
 
 /**
- * Deep-interview terminal phases that represent an explicit abort/cancel rather
+ * Sonar terminal phases that represent an explicit abort/cancel rather
  * than an ordinary stop. These are legitimate terminals even without a
  * crystallized spec, so they must NOT be forced through crystallization.
  */
-const DEEP_INTERVIEW_ABORT_PHASES = new Set(["failed", "cancelled", "canceled"]);
+const SONAR_ABORT_PHASES = new Set(["failed", "cancelled", "canceled"]);
 
 /**
- * A deep-interview run is "crystallized" once it has persisted a final spec.
- * `persistDeepInterviewSpec` records the spec path in the mode-state and writes
+ * A sonar run is "crystallized" once it has persisted a final spec.
+ * `persistSonarSpec` records the spec path in the mode-state and writes
  * the artifact under `.skc/specs/`, so a crystallized state carries a
  * `spec_path` that still resolves to a real file. A bare `spec_path` with no
  * backing file (deleted/stale/fabricated) does not count as crystallized.
  */
-async function deepInterviewSpecCrystallized(state: ModeState, cwd: string): Promise<boolean> {
+async function sonarSpecCrystallized(state: ModeState, cwd: string): Promise<boolean> {
 	const raw = state.spec_path;
 	const specPath = typeof raw === "string" ? raw.trim() : "";
 	if (!specPath) return false;
@@ -666,30 +666,30 @@ async function deepInterviewSpecCrystallized(state: ModeState, cwd: string): Pro
 }
 
 /**
- * Deep-interview-scoped terminalization guard (#674). An ordinary stop must not
- * let a deep-interview run disappear as a generic stopped task while the user
+ * Sonar-scoped terminalization guard (#674). An ordinary stop must not
+ * let a sonar run disappear as a generic stopped task while the user
  * still needs the distilled interview state: when its mode-state would release
  * the Stop block it must have actually crystallized the interview into a
  * persisted spec/handoff. Explicit abort/cancel phases and the `active:false`
  * demotion/clear outcome (the handoff/chain result) remain legitimate terminals.
  * Returns a public-safe diagnostic that forces crystallization, or null to
- * release. Scoped to deep-interview only — other workflows are untouched.
+ * release. Scoped to sonar only — other workflows are untouched.
  */
-async function detectUncrystallizedDeepInterviewStop(
+async function detectUncrystallizedSonarStop(
 	skill: SkcWorkflowSkill,
 	state: ModeState | null,
 	cwd: string,
 ): Promise<string | null> {
-	if (skill !== "deep-interview") return null;
+	if (skill !== "sonar") return null;
 	// active:false is the demotion/clear outcome (chain handoff or explicit
 	// clear already terminalized the run); a missing state blocks upstream.
 	if (state?.active !== true) return null;
 	const phase = String(state.current_phase ?? "")
 		.trim()
 		.toLowerCase();
-	if (DEEP_INTERVIEW_ABORT_PHASES.has(phase)) return null;
-	if (await deepInterviewSpecCrystallized(state, cwd)) return null;
-	return `the deep-interview run reached a terminal phase ("${phase || "unknown"}") without crystallizing a usable spec/handoff. Run \`skc deep-interview --write --stage final\` (optionally \`--handoff ralplan\`) to persist the distilled interview spec, hand off through the deep-interview policy, or explicitly cancel/clear the interview before stopping`;
+	if (SONAR_ABORT_PHASES.has(phase)) return null;
+	if (await sonarSpecCrystallized(state, cwd)) return null;
+	return `the Sonar run reached a terminal phase ("${phase || "unknown"}") without crystallizing a usable spec/handoff. Run \`skc sonar --write --stage final\` (optionally \`--handoff blueprint\`) to persist the distilled interview spec, hand off through the Sonar policy, or explicitly cancel/clear the interview before stopping`;
 }
 
 async function readVisibleModeState(
@@ -735,31 +735,31 @@ async function readLatestAssistantTextFromSessionFile(sessionFile: string | unde
 	return null;
 }
 
-async function shouldRescueDeepInterviewPlaintextAskLeak(
+async function shouldRescueSonarPlaintextAskLeak(
 	skill: SkcWorkflowSkill,
 	state: ModeState | null,
 	cwd: string,
 	sessionFile: string | undefined,
 ): Promise<boolean> {
-	if (skill !== "deep-interview") return false;
+	if (skill !== "sonar") return false;
 	if (state?.active !== true) return false;
 	const phase = String(state.current_phase ?? "")
 		.trim()
 		.toLowerCase();
-	if (DEEP_INTERVIEW_ABORT_PHASES.has(phase)) return false;
-	if (await deepInterviewSpecCrystallized(state, cwd)) return false;
+	if (SONAR_ABORT_PHASES.has(phase)) return false;
+	if (await sonarSpecCrystallized(state, cwd)) return false;
 	const latestAssistantText = await readLatestAssistantTextFromSessionFile(sessionFile);
 	if (!latestAssistantText) return false;
-	return detectDeepInterviewPlaintextAskLeak(latestAssistantText) !== null;
+	return detectSonarPlaintextAskLeak(latestAssistantText) !== null;
 }
 
-function buildDeepInterviewPlaintextAskLeakMessage(statePath: string): string {
-	return `SKC deep-interview emitted a Deep Interview question/options block as plain text (${statePath}). It must not wait for a prose answer. Continue immediately by calling the ask tool with the Restate gate question and options: Yes, crystallize; Adjust wording; Missing scope; plus free text/custom input.`;
+function buildSonarPlaintextAskLeakMessage(statePath: string): string {
+	return `SKC Sonar emitted a question/options block as plain text (${statePath}). It must not wait for a prose answer. Continue immediately by calling the ask tool with the Restate gate question and options: Yes, crystallize; Adjust wording; Missing scope; plus free text/custom input.`;
 }
 
-export async function buildActiveUltragoalPromptContext(input: UserPromptSubmitStateInput): Promise<string | null> {
+export async function buildActiveVoyagePromptContext(input: UserPromptSubmitStateInput): Promise<string | null> {
 	const resolvedSessionId = await resolveBoundarySessionId(input.cwd, input.sessionId);
-	const visibleModeState = await readVisibleModeState(input.cwd, "ultragoal", resolvedSessionId, input.stateDir);
+	const visibleModeState = await readVisibleModeState(input.cwd, "voyage", resolvedSessionId, input.stateDir);
 	if (!visibleModeState) return null;
 	if (isTerminalModeState(visibleModeState.state)) return null;
 	if (!stateMatchesContext(visibleModeState.state, resolvedSessionId, input.threadId)) return null;
@@ -767,23 +767,23 @@ export async function buildActiveUltragoalPromptContext(input: UserPromptSubmitS
 	const phase = String(visibleModeState.state.current_phase ?? "active");
 	const normalizedPrompt = input.prompt?.replace(/\\?"/g, '"');
 	const isBypassPrompt = Boolean(
-		(normalizedPrompt && isUltragoalBypassPrompt(normalizedPrompt)) ||
+		(normalizedPrompt && isVoyageBypassPrompt(normalizedPrompt)) ||
 			(input.prompt && /goal[\s\S]{0,80}complete/i.test(input.prompt)),
 	);
 	if (isBypassPrompt) {
-		const diagnostic = await verifyUltragoalDurableCompletionState({
+		const diagnostic = await verifyVoyageDurableCompletionState({
 			cwd: input.cwd,
 			sessionId: resolvedSessionId,
 		});
-		if (!ultragoalDurableCompletionReleasesStop(diagnostic.state)) {
-			return `BLOCK_ULTRAGOAL_COMPLETION: ${diagnostic.message} Use durable blocker work or run strict \`skc ultragoal checkpoint --status complete --quality-gate-json <file>\` before completion.`;
+		if (!voyageDurableCompletionReleasesStop(diagnostic.state)) {
+			return `BLOCK_VOYAGE_COMPLETION: ${diagnostic.message} Use durable blocker work or run strict \`skc voyage checkpoint --status complete --quality-gate-json <file>\` before completion.`;
 		}
 	}
-	return `Ultragoal is active (phase: ${phase}; state: ${visibleModeState.statePath}). If the user prompt is a steering request, use \`skc ultragoal steer\` to add or steer subgoals. Normal prose should not mutate Ultragoal state.`;
+	return `Voyage is active (phase: ${phase}; state: ${visibleModeState.statePath}). If the user prompt is a steering request, use \`skc voyage steer\` to add or steer subgoals. Normal prose should not mutate Voyage state.`;
 }
 
 function buildHandoffStopReleaseGuidance(skill: SkcWorkflowSkill): string {
-	return `Use the ask tool to present the next handoff step, then persist one concrete release action: hand off to the next workflow, run \`skc state clear ${skill}\`, demote the skill with active:false, crystallize the spec when finishing deep-interview, or deliberately cancel the workflow.`;
+	return `Use the ask tool to present the next handoff step, then persist one concrete release action: hand off to the next workflow, run \`skc state clear ${skill}\`, demote the skill with active:false, crystallize the spec when finishing Sonar, or deliberately cancel the workflow.`;
 }
 
 function buildHandoffModeStateRecoveryMessage(skill: SkcWorkflowSkill, phase: string, statePath: string): string {
@@ -791,8 +791,8 @@ function buildHandoffModeStateRecoveryMessage(skill: SkcWorkflowSkill, phase: st
 }
 
 function buildHandoffForceAskMessage(skill: SkcWorkflowSkill, phase: string, statePath: string): string {
-	if (skill === "deep-interview" && phase.trim().toLowerCase() === "interviewing") {
-		return `SKC deep-interview is still interviewing and must not stop (${statePath}). Continue the active round immediately: score and persist an answered round, then report progress. Use the ask tool for the next question. Only stop after crystallizing, recording a handoff, or explicitly cancelling the workflow. ${buildHandoffStopReleaseGuidance(skill)}`;
+	if (skill === "sonar" && phase.trim().toLowerCase() === "interviewing") {
+		return `SKC Sonar is still interviewing and must not stop (${statePath}). Continue the active round immediately: score and persist an answered round, then report progress. Use the ask tool for the next question. Only stop after crystallizing, recording a handoff, or explicitly cancelling the workflow. ${buildHandoffStopReleaseGuidance(skill)}`;
 	}
 	return `SKC handoff skill "${skill}" must not stop without offering a next step (phase: ${phase}; state: ${statePath}). ${buildHandoffStopReleaseGuidance(skill)}`;
 }
@@ -827,13 +827,13 @@ export async function buildSkillStopOutput(input: StopHookInput): Promise<Record
 				systemMessage: recoveryMessage,
 			};
 		}
-		if (await shouldRescueDeepInterviewPlaintextAskLeak(entry.skill, modeState, input.cwd, input.sessionFile)) {
+		if (await shouldRescueSonarPlaintextAskLeak(entry.skill, modeState, input.cwd, input.sessionFile)) {
 			const statePath = modeStatePath(input.cwd, entry.skill, resolvedSessionId);
-			const rescueMessage = buildDeepInterviewPlaintextAskLeakMessage(statePath);
+			const rescueMessage = buildSonarPlaintextAskLeakMessage(statePath);
 			return {
 				decision: "block",
 				reason: rescueMessage,
-				stopReason: "skc_skill_deep_interview_plaintext_ask_leak",
+				stopReason: "skc_skill_sonar_plaintext_ask_leak",
 				systemMessage: rescueMessage,
 			};
 		}
@@ -852,17 +852,17 @@ export async function buildSkillStopOutput(input: StopHookInput): Promise<Record
 					systemMessage: coherenceMessage,
 				};
 			}
-			// Deep-interview must not terminalize through an ordinary stop without
+			// Sonar must not terminalize through an ordinary stop without
 			// crystallizing its distilled interview state into a spec/handoff
 			// (explicit abort/cancel and the active:false demotion are preserved
 			// as legitimate terminals). See #674.
-			const uncrystallized = await detectUncrystallizedDeepInterviewStop(entry.skill, modeState, input.cwd);
+			const uncrystallized = await detectUncrystallizedSonarStop(entry.skill, modeState, input.cwd);
 			if (uncrystallized) {
-				const crystallizeMessage = `SKC deep-interview must crystallize before stopping (${modeStatePath(input.cwd, entry.skill, resolvedSessionId)}): ${uncrystallized}.`;
+				const crystallizeMessage = `SKC Sonar must crystallize before stopping (${modeStatePath(input.cwd, entry.skill, resolvedSessionId)}): ${uncrystallized}.`;
 				return {
 					decision: "block",
 					reason: crystallizeMessage,
-					stopReason: "skc_skill_deep_interview_uncrystallized",
+					stopReason: "skc_skill_sonar_uncrystallized",
 					systemMessage: crystallizeMessage,
 				};
 			}
@@ -870,18 +870,18 @@ export async function buildSkillStopOutput(input: StopHookInput): Promise<Record
 		}
 		const phase = String(modeState?.current_phase ?? entry.phase ?? skillState.phase ?? "active");
 		const statePath = modeStatePath(input.cwd, entry.skill, resolvedSessionId);
-		if (entry.skill === "ultragoal") {
-			const diagnostic = await verifyUltragoalDurableCompletionState({
+		if (entry.skill === "voyage") {
+			const diagnostic = await verifyVoyageDurableCompletionState({
 				cwd: input.cwd,
 				sessionId: resolvedSessionId,
 			});
-			if (ultragoalDurableCompletionReleasesStop(diagnostic.state)) continue;
-			const ultragoalMessage = `SKC ultragoal verification is blocking stop: ${diagnostic.message} Run \`skc ultragoal checkpoint --status complete --quality-gate-json <file>\` or record review blockers before stopping.`;
+			if (voyageDurableCompletionReleasesStop(diagnostic.state)) continue;
+			const voyageMessage = `SKC Voyage verification is blocking stop: ${diagnostic.message} Run \`skc voyage checkpoint --status complete --quality-gate-json <file>\` or record review blockers before stopping.`;
 			return {
 				decision: "block",
-				reason: ultragoalMessage,
-				stopReason: `skc_ultragoal_verification_${diagnostic.state}`,
-				systemMessage: ultragoalMessage,
+				reason: voyageMessage,
+				stopReason: `skc_voyage_verification_${diagnostic.state}`,
+				systemMessage: voyageMessage,
 			};
 		}
 		const systemMessage = handoffRequired
@@ -907,8 +907,8 @@ export function buildSkillActivationAdditionalContext(
 		state.initialized_mode && state.initialized_state_path
 			? `skill: ${state.initialized_mode} activated and initial state initialized at ${state.initialized_state_path}; use \`skc state write/read/clear --input '<json>' --json\` for runtime state updates.`
 			: null,
-		state.skill === "ultragoal"
-			? "Ultragoal is active. If the user prompt is a steering request, use `skc ultragoal steer` to add or steer subgoals."
+		state.skill === "voyage"
+			? "Voyage is active. If the user prompt is a steering request, use `skc voyage steer` to add or steer subgoals."
 			: null,
 		buildSanitizedEffectiveSkillConfigContext(effectiveSkillConfig),
 		"Follow AGENTS.md routing and preserve SKC workflow transition and planning-safety rules.",

@@ -28,8 +28,8 @@ const NAMESPACE_LABEL = "sayknow-cli-plugin";
 
 interface DelegateMeta {
 	tool: string;
-	workflow: "plan" | "execute" | "team";
-	skill: "ralplan" | "ultragoal" | "team";
+	workflow: "plan" | "execute" | "octo";
+	skill: "blueprint" | "voyage" | "octo";
 	summary: string;
 }
 
@@ -37,20 +37,20 @@ const DELEGATE_META: DelegateMeta[] = [
 	{
 		tool: "skc_delegate_plan",
 		workflow: "plan",
-		skill: "ralplan",
-		summary: "Delegate consensus planning to SKC (runs /skill:ralplan to a pending-approval plan).",
+		skill: "blueprint",
+		summary: "Delegate consensus planning to SKC (runs /skill:blueprint to a pending-approval plan).",
 	},
 	{
 		tool: "skc_delegate_execute",
 		workflow: "execute",
-		skill: "ultragoal",
-		summary: "Delegate execution to SKC (runs /skill:ultragoal to completion with verification).",
+		skill: "voyage",
+		summary: "Delegate execution to SKC (runs /skill:voyage to completion with verification).",
 	},
 	{
-		tool: "skc_delegate_team",
-		workflow: "team",
-		skill: "team",
-		summary: "Delegate parallel team execution to SKC (runs /skill:team with internal tmux workers).",
+		tool: "skc_delegate_octo",
+		workflow: "octo",
+		skill: "octo",
+		summary: "Delegate parallel octo execution to SKC (runs /skill:octo with internal tmux workers).",
 	},
 ];
 
@@ -118,7 +118,7 @@ function skillDoc(): string {
 	).join("\n");
 	return `---
 name: skc-delegation
-description: Delegate planning, execution, and team workflows to sayknow-cli via the coordinator MCP server.
+description: Delegate planning, execution, and octo workflows to sayknow-cli via the coordinator MCP server.
 ---
 
 # SKC delegation
@@ -201,7 +201,7 @@ export function renderPluginFiles(): Map<string, string> {
 				{
 					name: PLUGIN_NAME,
 					source: `./${dir}`,
-					description: "Delegate SKC planning/execution/team workflows via coordinator MCP.",
+					description: "Delegate SKC planning/execution/octo workflows via coordinator MCP.",
 					version,
 					author: { name: "Sayknow-CLI" },
 					keywords: ["skc", "delegation", "mcp", "planning", "agents"],
@@ -215,7 +215,7 @@ export function renderPluginFiles(): Map<string, string> {
 		path.join(dir, ".claude-plugin", "plugin.json"),
 		json({
 			name: PLUGIN_NAME,
-			description: "Delegate planning, execution, and team workflows to SKC through the coordinator MCP server.",
+			description: "Delegate planning, execution, and octo workflows to SKC through the coordinator MCP server.",
 			version,
 			commands: "./commands",
 			skills: "./skills",

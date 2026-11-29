@@ -162,10 +162,10 @@ describe("SKC plugin Milestone 3 red-team: install-time collisions", () => {
 
 	test("duplicate subskill activation_arg for same parent across plugins is denied", () => {
 		const oldSubskill = {
-			extensionId: "subskill:ralplan:planner:design-old",
+			extensionId: "subskill:blueprint:planner:design-old",
 			name: "design-old",
 			description: "old",
-			parent: "ralplan",
+			parent: "blueprint",
 			phase: "critic",
 			activationArg: "design",
 			relativePath: "subskills/old/SKILL.md",
@@ -173,7 +173,7 @@ describe("SKC plugin Milestone 3 red-team: install-time collisions", () => {
 		};
 		const newSubskill = {
 			...oldSubskill,
-			extensionId: "subskill:ralplan:planner:design-new",
+			extensionId: "subskill:blueprint:planner:design-new",
 			phase: "planner",
 			relativePath: "subskills/new/SKILL.md",
 		};

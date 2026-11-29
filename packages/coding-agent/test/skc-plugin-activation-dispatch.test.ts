@@ -47,7 +47,7 @@ describe("SKC sub-skill activation dispatch", () => {
 
 		const result = await resolveSubskillActivationForSkillInvocation({
 			cwd,
-			skillName: "ralplan",
+			skillName: "blueprint",
 			args: "--interactive --design requirements.md --json",
 		});
 
@@ -56,7 +56,7 @@ describe("SKC sub-skill activation dispatch", () => {
 		expect(result.activation).toMatchObject({
 			plugin: "valid-skill-plugin",
 			subskillName: "design",
-			parent: "ralplan",
+			parent: "blueprint",
 			phase: "planner",
 			activationArg: "design",
 		});
@@ -68,21 +68,25 @@ describe("SKC sub-skill activation dispatch", () => {
 	test("resolves a workflow flag to the whole same-plugin activation pack", async () => {
 		const cwd = await tempProjectWithFixture("combined-pack");
 
-		const result = await resolveSubskillActivationForSkillInvocation({ cwd, skillName: "ralplan", args: "--design" });
+		const result = await resolveSubskillActivationForSkillInvocation({
+			cwd,
+			skillName: "blueprint",
+			args: "--design",
+		});
 
 		expect(result.cleanedArgs).toBe("");
 		expect(result.activation).toMatchObject({
 			plugin: "combined-pack",
-			subskillName: "ralplan-design",
-			parent: "ralplan",
-			bindsTo: "ralplan",
+			subskillName: "blueprint-design",
+			parent: "blueprint",
+			bindsTo: "blueprint",
 			phase: "planner",
 			activationArg: "design",
 		});
 		expect(result.activeSubskillsToPersist).toHaveLength(2);
 		expect(result.activeSubskillsToPersist).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ parent: "ralplan", bindsTo: "ralplan", phase: "planner" }),
+				expect.objectContaining({ parent: "blueprint", bindsTo: "blueprint", phase: "planner" }),
 				expect.objectContaining({ parent: "executor", bindsTo: "executor", phase: "prompt" }),
 			]),
 		);
@@ -90,14 +94,18 @@ describe("SKC sub-skill activation dispatch", () => {
 
 	test("persists a workflow activation pack so spawned agents can read agent-bound entries", async () => {
 		const cwd = await tempProjectWithFixture("combined-pack");
-		const result = await resolveSubskillActivationForSkillInvocation({ cwd, skillName: "ralplan", args: "--design" });
+		const result = await resolveSubskillActivationForSkillInvocation({
+			cwd,
+			skillName: "blueprint",
+			args: "--design",
+		});
 		expect(result.activation).toBeDefined();
 
 		const sessionId = "activation-pack-session";
 		await syncSkillActiveState({
 			cwd,
 			sessionId,
-			skill: "ralplan",
+			skill: "blueprint",
 			active: true,
 			phase: result.activation!.phase,
 			active_subskills: result.activeSubskillsToPersist.map(toActiveSubskillEntry),
@@ -123,14 +131,18 @@ describe("SKC sub-skill activation dispatch", () => {
 	test("keeps agent-bound active sub-skills visible after workflow handoff", async () => {
 		const cwd = await tempProjectWithFixture("combined-pack");
 		const sessionId = "handoff-session";
-		const result = await resolveSubskillActivationForSkillInvocation({ cwd, skillName: "ralplan", args: "--design" });
+		const result = await resolveSubskillActivationForSkillInvocation({
+			cwd,
+			skillName: "blueprint",
+			args: "--design",
+		});
 		expect(result.activation).toBeDefined();
 		const activeSubskills = result.activeSubskillsToPersist.map(toActiveSubskillEntry);
 
 		await syncSkillActiveState({
 			cwd,
 			sessionId,
-			skill: "ralplan",
+			skill: "blueprint",
 			active: true,
 			phase: result.activation!.phase,
 			active_subskills: activeSubskills,
@@ -141,16 +153,16 @@ describe("SKC sub-skill activation dispatch", () => {
 			caller: {
 				cwd,
 				sessionId,
-				skill: "ralplan",
+				skill: "blueprint",
 				active: false,
-				handoff_to: "team",
+				handoff_to: "octo",
 			},
 			callee: {
 				cwd,
 				sessionId,
-				skill: "team",
+				skill: "octo",
 				active: true,
-				handoff_from: "ralplan",
+				handoff_from: "blueprint",
 			},
 		});
 
@@ -175,7 +187,7 @@ describe("SKC sub-skill activation dispatch", () => {
 		const cwd = await tempProjectWithFixtures(["valid-skill-plugin", "duplicate-arg"]);
 
 		await expect(
-			resolveSubskillActivationForSkillInvocation({ cwd, skillName: "ralplan", args: "--design" }),
+			resolveSubskillActivationForSkillInvocation({ cwd, skillName: "blueprint", args: "--design" }),
 		).rejects.toMatchObject({
 			constructor: SkcPluginLoadError,
 			code: "duplicate_arg",
@@ -184,20 +196,24 @@ describe("SKC sub-skill activation dispatch", () => {
 
 	test("persists resolved active sub-skill through real active state writer helper", async () => {
 		const cwd = await tempProjectWithFixture("valid-skill-plugin");
-		const result = await resolveSubskillActivationForSkillInvocation({ cwd, skillName: "ralplan", args: "--design" });
+		const result = await resolveSubskillActivationForSkillInvocation({
+			cwd,
+			skillName: "blueprint",
+			args: "--design",
+		});
 		expect(result.activation).toBeDefined();
 
 		const sessionId = "active-subskill-writer-session";
 		await syncSkillActiveState({
 			cwd,
 			sessionId,
-			skill: "ralplan",
+			skill: "blueprint",
 			active: true,
 			phase: "planner",
 			active_subskills: result.activeSubskillsToPersist.map(toActiveSubskillEntry),
 		});
 
-		const persisted = await readActiveSubskillsForParent({ cwd, sessionId, parent: "ralplan", phase: "planner" });
+		const persisted = await readActiveSubskillsForParent({ cwd, sessionId, parent: "blueprint", phase: "planner" });
 		expect(persisted).toHaveLength(1);
 		expect(persisted[0]).toMatchObject({
 			plugin: "valid-skill-plugin",
@@ -208,12 +224,12 @@ describe("SKC sub-skill activation dispatch", () => {
 		await syncSkillActiveState({
 			cwd,
 			sessionId,
-			skill: "ralplan",
+			skill: "blueprint",
 			active: true,
 			phase: "planner",
 		});
 
-		const preserved = await readActiveSubskillsForParent({ cwd, sessionId, parent: "ralplan", phase: "planner" });
+		const preserved = await readActiveSubskillsForParent({ cwd, sessionId, parent: "blueprint", phase: "planner" });
 		expect(preserved).toHaveLength(1);
 		expect(preserved[0]).toMatchObject({
 			plugin: "valid-skill-plugin",
@@ -224,13 +240,13 @@ describe("SKC sub-skill activation dispatch", () => {
 		await syncSkillActiveState({
 			cwd,
 			sessionId,
-			skill: "ralplan",
+			skill: "blueprint",
 			active: true,
 			phase: "planner",
 			active_subskills: [],
 		});
 
-		const cleared = await readActiveSubskillsForParent({ cwd, sessionId, parent: "ralplan", phase: "planner" });
+		const cleared = await readActiveSubskillsForParent({ cwd, sessionId, parent: "blueprint", phase: "planner" });
 		expect(cleared).toHaveLength(0);
 	});
 });

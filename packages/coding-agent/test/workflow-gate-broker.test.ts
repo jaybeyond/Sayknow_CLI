@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { questionToGate } from "../src/modes/shared/agent-wire/deep-interview-gate";
+import { questionToGate } from "../src/modes/shared/agent-wire/sonar-gate";
 import type { GateContinuation } from "../src/modes/shared/agent-wire/workflow-gate-broker";
 import {
 	FileGateStore,
@@ -13,6 +13,7 @@ import {
 	WorkflowGateBrokerError,
 } from "../src/modes/shared/agent-wire/workflow-gate-broker";
 import type { WorkflowGate } from "../src/modes/shared/agent-wire/workflow-gate-types";
+import { RETIRED_WORKFLOW_IDS } from "./fixtures/retired-workflow-ids";
 
 function liveContinuation(): GateContinuation {
 	let live = true;
@@ -50,15 +51,15 @@ describe("WorkflowGateBroker", () => {
 	it("emits run-scoped monotonic gate ids per stage", () => {
 		const { broker, emitted } = makeBroker();
 		const g1 = broker.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["a", "b"] } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["a", "b"] } },
 			liveContinuation(),
 		);
 		const g2 = broker.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["a", "b"] } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["a", "b"] } },
 			liveContinuation(),
 		);
-		expect(g1.gate_id).toBe("wg_04494845_ralplan_000001");
-		expect(g2.gate_id).toBe("wg_04494845_ralplan_000002");
+		expect(g1.gate_id).toBe("wg_04494845_blueprint_000001");
+		expect(g2.gate_id).toBe("wg_04494845_blueprint_000002");
 		expect(emitted).toHaveLength(2);
 		expect(g1.schema_hash).toBeTruthy();
 		expect(g1.required).toBe(true);
@@ -66,7 +67,7 @@ describe("WorkflowGateBroker", () => {
 
 	it("rejects reserved/unknown stages", () => {
 		const { broker } = makeBroker();
-		expect(() => broker.openGate({ stage: "team" as never, kind: "question", schema: { type: "string" } })).toThrow(
+		expect(() => broker.openGate({ stage: "octo" as never, kind: "question", schema: { type: "string" } })).toThrow(
 			WorkflowGateBrokerError,
 		);
 	});
@@ -75,7 +76,7 @@ describe("WorkflowGateBroker", () => {
 		const { broker, advanced, audit } = makeBroker();
 		const gate = broker.openGate(
 			{
-				stage: "ralplan",
+				stage: "blueprint",
 				kind: "approval",
 				schema: { type: "string", enum: ["approve"] },
 			},
@@ -87,15 +88,15 @@ describe("WorkflowGateBroker", () => {
 		expect(audit.some(e => e.event === "gate_response_accepted")).toBe(true);
 	});
 
-	it("counts Unicode code points for deep-interview Other-answer schema limits without advancing rejected gates", async () => {
+	it("counts Unicode code points for sonar Other-answer schema limits without advancing rejected gates", async () => {
 		const { broker, advanced } = makeBroker();
 		const schema = { type: "string" as const, minLength: 1, maxLength: 10_000, title: "Other answer" };
-		const acceptedGate = broker.openGate({ stage: "deep-interview", kind: "question", schema }, liveContinuation());
+		const acceptedGate = broker.openGate({ stage: "sonar", kind: "question", schema }, liveContinuation());
 		const accepted = await broker.resolve({ gate_id: acceptedGate.gate_id, answer: "😀".repeat(10_000) });
 		expect(accepted.status).toBe("accepted");
 		expect(advanced).toHaveLength(1);
 
-		const rejectedGate = broker.openGate({ stage: "deep-interview", kind: "question", schema }, liveContinuation());
+		const rejectedGate = broker.openGate({ stage: "sonar", kind: "question", schema }, liveContinuation());
 		const rejected = await broker.resolve({ gate_id: rejectedGate.gate_id, answer: "😀".repeat(10_001) });
 		expect(rejected).toMatchObject({
 			status: "rejected",
@@ -105,10 +106,10 @@ describe("WorkflowGateBroker", () => {
 		expect(broker.listPendingGates()).toMatchObject([{ gate_id: rejectedGate.gate_id }]);
 	});
 
-	it("keeps legacy formatted deep-interview Other answers over 10k pending before continuation advance", async () => {
+	it("keeps legacy formatted sonar Other answers over 10k pending before continuation advance", async () => {
 		const { broker, advanced } = makeBroker();
 		const question = {
-			id: "legacy-deep-interview",
+			id: "legacy-sonar",
 			question:
 				"Round 1 | Component: Scope | Targeting: Constraints | Why now: unresolved boundary | Ambiguity: 42%\n\nWhat is the boundary?",
 			options: [{ label: "Known" }],
@@ -144,7 +145,7 @@ describe("WorkflowGateBroker", () => {
 			},
 		});
 		const gate = broker.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["approve"] } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["approve"] } },
 			liveContinuation(),
 		);
 		await expect(broker.resolve({ gate_id: gate.gate_id, answer: "approve" })).rejects.toThrow(
@@ -172,7 +173,7 @@ describe("WorkflowGateBroker", () => {
 			},
 		});
 		const gate = broker.openGate(
-			{ stage: "deep-interview", kind: "question", schema: { type: "string" } },
+			{ stage: "sonar", kind: "question", schema: { type: "string" } },
 			liveContinuation(),
 		);
 		await broker.resolve(
@@ -219,7 +220,7 @@ describe("WorkflowGateBroker", () => {
 		const { broker, advanced } = makeBroker();
 		const gate = broker.openGate(
 			{
-				stage: "ralplan",
+				stage: "blueprint",
 				kind: "approval",
 				schema: { type: "string", enum: ["approve"] },
 			},
@@ -237,7 +238,7 @@ describe("WorkflowGateBroker", () => {
 	it("is idempotent on replay and detects conflicts", async () => {
 		const { broker, advanced } = makeBroker();
 		const gate = broker.openGate(
-			{ stage: "ultragoal", kind: "execution", schema: { type: "boolean" } },
+			{ stage: "voyage", kind: "execution", schema: { type: "boolean" } },
 			liveContinuation(),
 		);
 		const first = await broker.resolve({ gate_id: gate.gate_id, answer: true, idempotency_key: "k1" });
@@ -255,7 +256,7 @@ describe("WorkflowGateBroker", () => {
 	it("C07 replays only the completed identical resolution and rejects conflicting or double answers", async () => {
 		const { broker, advanced } = makeBroker();
 		const gate = broker.openGate(
-			{ stage: "ultragoal", kind: "execution", schema: { type: "boolean" } },
+			{ stage: "voyage", kind: "execution", schema: { type: "boolean" } },
 			liveContinuation(),
 		);
 		const first = await broker.resolve({ gate_id: gate.gate_id, answer: true, idempotency_key: "c07" });
@@ -273,7 +274,7 @@ describe("WorkflowGateBroker", () => {
 
 	it("throws on unknown gate ids", async () => {
 		const { broker } = makeBroker();
-		await expect(broker.resolve({ gate_id: "wg_x_ralplan_000099", answer: 1 })).rejects.toThrow(
+		await expect(broker.resolve({ gate_id: "wg_x_blueprint_000099", answer: 1 })).rejects.toThrow(
 			WorkflowGateBrokerError,
 		);
 	});
@@ -282,10 +283,7 @@ describe("WorkflowGateBroker", () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "gate-store-"));
 		const file = path.join(dir, "gates.json");
 		const b1 = new WorkflowGateBroker("run-xyz", new FileGateStore(file));
-		const gate = b1.openGate(
-			{ stage: "deep-interview", kind: "question", schema: { type: "string" } },
-			liveContinuation(),
-		);
+		const gate = b1.openGate({ stage: "sonar", kind: "question", schema: { type: "string" } }, liveContinuation());
 		const b2 = new WorkflowGateBroker("run-xyz", new FileGateStore(file));
 		expect(b2.listPendingGates()).toEqual([]);
 		expect(b2.listGateDiagnostics()).toMatchObject([
@@ -304,13 +302,13 @@ describe("WorkflowGateBroker", () => {
 		const file = path.join(dir, "gates.json");
 		const first = new WorkflowGateBroker("run-query", new FileGateStore(file), { advance: () => {} });
 		const stale = first.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string" } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string" } },
 			liveContinuation(),
 		);
 		const restarted = new WorkflowGateBroker("run-query", new FileGateStore(file), { advance: () => {} });
 		const reminted = restarted.openGate(
 			{
-				stage: "ralplan",
+				stage: "blueprint",
 				kind: "approval",
 				schema: { type: "string" },
 				supersedesGateId: stale.gate_id,
@@ -348,7 +346,7 @@ describe("WorkflowGateBroker", () => {
 			},
 		});
 		const gate = broker.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string" } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string" } },
 			liveContinuation(),
 		);
 		const resolving = broker.resolve({ gate_id: gate.gate_id, answer: "approve" });
@@ -372,7 +370,7 @@ describe("WorkflowGateBroker", () => {
 			},
 		});
 		const gate = b1.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["go"] } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["go"] } },
 			liveContinuation(),
 		);
 		await expect(b1.resolve({ gate_id: gate.gate_id, answer: "go" })).rejects.toThrow(/crash/);
@@ -402,7 +400,7 @@ describe("WorkflowGateBroker", () => {
 			},
 		});
 		const gate = broker.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["go"] } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["go"] } },
 			liveContinuation(),
 		);
 		await expect(broker.resolve({ gate_id: gate.gate_id, answer: "go", idempotency_key: "retry" })).rejects.toThrow(
@@ -423,7 +421,7 @@ describe("WorkflowGateBroker", () => {
 		const file = path.join(dir, "gates.json");
 		const first = new WorkflowGateBroker("run-invalid-document", new FileGateStore(file), { advance: () => {} });
 		const gate = first.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string" } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string" } },
 			liveContinuation(),
 		);
 		const document = JSON.parse(readFileSync(file, "utf8")) as { gates: Record<string, { advanced: boolean }> };
@@ -432,9 +430,38 @@ describe("WorkflowGateBroker", () => {
 		expect(() => new FileGateStore(file)).toThrow(/corrupt gate store/);
 	});
 
+	it("fails closed on a persisted gate document that uses a retired workflow stage", () => {
+		const dir = mkdtempSync(path.join(tmpdir(), "gate-retired-stage-"));
+		const file = path.join(dir, "gates.json");
+		const first = new WorkflowGateBroker("run-retired-stage", new FileGateStore(file), { advance: () => {} });
+		first.openGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } }, liveContinuation());
+		const canonicalText = readFileSync(file, "utf8");
+		const retired = RETIRED_WORKFLOW_IDS.blueprint;
+
+		const canonicalCopy = path.join(dir, "canonical.json");
+		writeFileSync(canonicalCopy, canonicalText);
+		expect(() => new FileGateStore(canonicalCopy)).not.toThrow();
+
+		// The whole gate (counter key, gate key, gate_id and stage) moved to the retired stage.
+		const renamedGate = path.join(dir, "renamed-gate.json");
+		const renamedText = canonicalText
+			.replaceAll("_blueprint_", `_${retired}_`)
+			.replaceAll('"blueprint"', `"${retired}"`);
+		expect(renamedText).not.toContain("blueprint");
+		writeFileSync(renamedGate, renamedText);
+		expect(() => new FileGateStore(renamedGate)).toThrow(/corrupt gate store/);
+
+		// A canonical gate stays intact; only a retired-stage counter is added alongside it.
+		const retiredCounter = path.join(dir, "retired-counter.json");
+		const document = JSON.parse(canonicalText) as { counters: Record<string, number> };
+		document.counters[retired] = 1;
+		writeFileSync(retiredCounter, JSON.stringify(document));
+		expect(() => new FileGateStore(retiredCounter)).toThrow(/corrupt gate store/);
+	});
+
 	it("keeps ownerless gates diagnostic-only rather than fabricating hook ownership", async () => {
 		const noHook = new WorkflowGateBroker("run-no-hook", new MemoryGateStore());
-		const noHookGate = noHook.openGate({ stage: "ralplan", kind: "approval", schema: { type: "string" } });
+		const noHookGate = noHook.openGate({ stage: "blueprint", kind: "approval", schema: { type: "string" } });
 		expect(noHook.listPendingGates()).toEqual([]);
 		await expect(noHook.resolve({ gate_id: noHookGate.gate_id, answer: "approve" })).rejects.toThrow(
 			/no live pending gate/,
@@ -445,7 +472,7 @@ describe("WorkflowGateBroker", () => {
 
 		const { broker } = makeBroker();
 		const gate = broker.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string" } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string" } },
 			liveContinuation(),
 		);
 		broker.loseContinuation(gate.gate_id);
@@ -473,7 +500,7 @@ describe("WorkflowGateBroker", () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "gate-fsync-"));
 		const file = path.join(dir, "gates.json");
 		const first = new WorkflowGateBroker("run-fsync", new FileGateStore(file));
-		first.openGate({ stage: "deep-interview", kind: "question", schema: { type: "string" } }, liveContinuation());
+		first.openGate({ stage: "sonar", kind: "question", schema: { type: "string" } }, liveContinuation());
 		let syncs = 0;
 		expect(
 			() =>
@@ -495,7 +522,7 @@ describe("WorkflowGateBroker", () => {
 		});
 		const broker = new WorkflowGateBroker("run-uncertain-accepted", store, { advance: () => {} });
 		const gate = broker.openGate(
-			{ stage: "ralplan", kind: "approval", schema: { type: "string", enum: ["approve"] } },
+			{ stage: "blueprint", kind: "approval", schema: { type: "string", enum: ["approve"] } },
 			liveContinuation(),
 		);
 		await expect(broker.resolve({ gate_id: gate.gate_id, answer: "approve" })).rejects.toMatchObject({

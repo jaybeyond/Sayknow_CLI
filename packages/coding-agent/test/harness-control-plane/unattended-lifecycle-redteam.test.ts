@@ -15,7 +15,7 @@ import {
 	type AskGateQuestion,
 	gateAnswerToResult,
 	questionToGate,
-} from "@sayknow-cli/coding-agent/modes/shared/agent-wire/deep-interview-gate";
+} from "@sayknow-cli/coding-agent/modes/shared/agent-wire/sonar-gate";
 import { UnattendedAuditLog } from "@sayknow-cli/coding-agent/modes/shared/agent-wire/unattended-audit";
 import {
 	ActionDeniedError,
@@ -45,8 +45,8 @@ const DECLARATION: RpcUnattendedDeclaration = {
 const DI_QUESTIONS: AskGateQuestion[] = [
 	{
 		id: "topology",
-		question: "Round 0: solo or team?",
-		options: [{ label: "solo" }, { label: "team" }],
+		question: "Round 0: solo or octo?",
+		options: [{ label: "solo" }, { label: "octo" }],
 		recommended: 0,
 	},
 	{ id: "auth", question: "Which auth method?", options: [{ label: "JWT" }, { label: "OAuth2" }], recommended: 1 },
@@ -54,7 +54,7 @@ const DI_QUESTIONS: AskGateQuestion[] = [
 
 class ScriptedMemoryAgent {
 	answer(gate: RpcWorkflowGate): unknown {
-		if (gate.stage === "deep-interview") {
+		if (gate.stage === "sonar") {
 			const first = gate.options?.[0]?.value;
 			return first !== undefined
 				? { selected: [first], other: false }

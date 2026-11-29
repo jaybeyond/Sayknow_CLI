@@ -23,8 +23,8 @@ export function isWorkflowPlaceholderText(value: unknown): boolean {
 	return normalized.length === 0 || WORKFLOW_PLACEHOLDER_TOKENS.has(normalized);
 }
 
-/** Detect a legacy formatted deep-interview ask whose visible body is a placeholder. */
-export function isLegacyDeepInterviewPlaceholder(value: unknown): boolean {
+/** Detect a legacy formatted sonar ask whose visible body is a placeholder. */
+export function isLegacySonarPlaceholder(value: unknown): boolean {
 	if (typeof value !== "string") return false;
 	const lines = value.trim().split(/\r?\n/);
 	const headerIndex = lines.findIndex(line => /^Round\s+\d+\s+\|.*\bAmbiguity\b/i.test(line.trim()));

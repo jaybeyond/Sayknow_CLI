@@ -20,7 +20,7 @@ export const COORDINATOR_MCP_TOOL_NAMES = [
 	"skc_coordinator_report_status",
 	"skc_delegate_plan",
 	"skc_delegate_execute",
-	"skc_delegate_team",
+	"skc_delegate_octo",
 ] as const;
 
 export type CoordinatorToolName = (typeof COORDINATOR_MCP_TOOL_NAMES)[number];

@@ -27,7 +27,7 @@ describe("SKC state writer revision policy", () => {
 	function receipt(root: string, sessionId = "sess") {
 		return {
 			cwd: root,
-			skill: "deep-interview" as const,
+			skill: "sonar" as const,
 			owner: "skc-runtime" as const,
 			command: "test",
 			sessionId,
@@ -37,7 +37,7 @@ describe("SKC state writer revision policy", () => {
 
 	function modeEnvelope(phase: string) {
 		return {
-			skill: "deep-interview",
+			skill: "sonar",
 			current_phase: phase,
 			active: true,
 			version: 2,
@@ -130,7 +130,7 @@ describe("SKC state writer revision policy", () => {
 
 	it("authoritative mode-state write conflict fails visibly and preserves newer state", async () => {
 		const root = await cwd();
-		const target = ".skc/_session-sess/state/mode-state/deep-interview.json";
+		const target = ".skc/_session-sess/state/mode-state/sonar.json";
 		const base = modeEnvelope("interviewing");
 		await writeGuardedWorkflowEnvelopeAtomic(target, base, { cwd: root, policy: "source", receipt: receipt(root) });
 		await writeGuardedWorkflowEnvelopeAtomic(
@@ -152,7 +152,7 @@ describe("SKC state writer revision policy", () => {
 
 	it("guarded workflow envelope checksum covers final receipt and state_revision", async () => {
 		const root = await cwd();
-		const target = ".skc/_session-sess/state/mode-state/deep-interview.json";
+		const target = ".skc/_session-sess/state/mode-state/sonar.json";
 
 		await writeGuardedWorkflowEnvelopeAtomic(target, modeEnvelope("interviewing"), {
 			cwd: root,
@@ -167,9 +167,9 @@ describe("SKC state writer revision policy", () => {
 		});
 	});
 
-	it("deep-interview recorder conflict fails visibly for direct recorder writes", async () => {
+	it("sonar recorder conflict fails visibly for direct recorder writes", async () => {
 		const root = await cwd();
-		const target = ".skc/_session-sess/state/mode-state/deep-interview.json";
+		const target = ".skc/_session-sess/state/mode-state/sonar.json";
 		const base = {
 			...modeEnvelope("interviewing"),
 			state: { rounds: [{ round_key: "r1", round: 1 }] },
@@ -195,9 +195,9 @@ describe("SKC state writer revision policy", () => {
 		});
 	});
 
-	it("ultragoal authoritative ledger conflict fails visibly and does not drop event", async () => {
+	it("voyage authoritative ledger conflict fails visibly and does not drop event", async () => {
 		const root = await cwd();
-		const target = ".skc/_session-sess/ultragoal/goals.json";
+		const target = ".skc/_session-sess/voyage/goals.json";
 		const base = { version: 1, goals: [{ id: "G001", status: "pending" }], updatedAt: "t0" };
 		await writeGuardedJsonAtomic(target, base, { cwd: root, policy: "source" });
 		await writeGuardedJsonAtomic(
@@ -227,19 +227,19 @@ describe("SKC state writer revision policy", () => {
 			await writeActiveEntry(
 				root,
 				{ sessionId: "sess" },
-				"deep-interview",
-				{ skill: "deep-interview", active: true, phase: "interviewing", source_state_revision: 5 },
+				"sonar",
+				{ skill: "sonar", active: true, phase: "interviewing", source_state_revision: 5 },
 				{ cwd: root },
 			);
 
-			const result = await removeActiveEntry(root, { sessionId: "sess" }, "deep-interview", {
+			const result = await removeActiveEntry(root, { sessionId: "sess" }, "sonar", {
 				cwd: root,
 				sourceRevision: 4,
 			});
 
 			expect(result.deleted).toBe(false);
-			await expect(readJson(root, ".skc/_session-sess/state/active/deep-interview.json")).resolves.toMatchObject({
-				skill: "deep-interview",
+			await expect(readJson(root, ".skc/_session-sess/state/active/sonar.json")).resolves.toMatchObject({
+				skill: "sonar",
 				source_state_revision: 5,
 			});
 		});
@@ -249,20 +249,18 @@ describe("SKC state writer revision policy", () => {
 			await writeActiveEntry(
 				root,
 				{ sessionId: "sess" },
-				"deep-interview",
-				{ skill: "deep-interview", active: true, phase: "interviewing", source_state_revision: 5 },
+				"sonar",
+				{ skill: "sonar", active: true, phase: "interviewing", source_state_revision: 5 },
 				{ cwd: root },
 			);
 
-			const result = await removeActiveEntry(root, { sessionId: "sess" }, "deep-interview", {
+			const result = await removeActiveEntry(root, { sessionId: "sess" }, "sonar", {
 				cwd: root,
 				sourceRevision: 5,
 			});
 
 			expect(result.deleted).toBe(true);
-			await expect(
-				fs.stat(path.join(root, ".skc/_session-sess/state/active/deep-interview.json")),
-			).rejects.toThrow();
+			await expect(fs.stat(path.join(root, ".skc/_session-sess/state/active/sonar.json"))).rejects.toThrow();
 		});
 	});
 });

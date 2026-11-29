@@ -3,7 +3,7 @@
 - **Severity:** Low (functionally correct; presentation + probe-hardening gaps)
 - **Scope:** `packages/coding-agent/src/modes/rpc/rpc-mode.ts:715-721` (thrown refusal), `packages/coding-agent/src/main.ts:980-981` (no clean boundary), `packages/coding-agent/src/modes/rpc/rpc-mode.ts:177-186` (`isUnixSocketAlive` catch-all)
 - **Surface:** RPC `--listen` UDS startup guard (PR #613 / commit 679ab5ba)
-- **Found by:** post-0.5.1 dogfood (G004), architect `3-ArchG004-RpcDeepInterview`
+- **Found by:** post-0.5.1 dogfood (G004), architect `3-ArchG004-RpcSonar`
 
 ## Summary
 

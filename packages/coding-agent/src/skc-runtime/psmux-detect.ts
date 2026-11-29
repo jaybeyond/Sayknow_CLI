@@ -297,7 +297,7 @@ function trustedTmuxCommand(env: NodeJS.ProcessEnv, name: string): string | unde
 
 /**
  * Resolve the tmux command SKC should invoke. Honors an operator
- * SKC_TMUX_COMMAND / SKC_TEAM_TMUX_COMMAND override; a project dotenv value is
+ * SKC_TMUX_COMMAND / SKC_OCTO_TMUX_COMMAND override; a project dotenv value is
  * ignored. On Windows when no override is set, psmux (installed as psmux,
  * pmux, or tmux) is picked automatically so the default skc --tmux flow lands
  * on a real multiplexer.
@@ -306,7 +306,7 @@ export function resolveSkcTmuxBinary(options: ResolveSkcTmuxBinaryOptions = {}):
 	const env = options.env ?? process.env;
 	const platform = options.platform ?? process.platform;
 	const runner = options.runner ?? readSpawnRunner();
-	const explicit = trustedTmuxCommand(env, "SKC_TMUX_COMMAND") ?? trustedTmuxCommand(env, "SKC_TEAM_TMUX_COMMAND");
+	const explicit = trustedTmuxCommand(env, "SKC_TMUX_COMMAND") ?? trustedTmuxCommand(env, "SKC_OCTO_TMUX_COMMAND");
 	if (explicit) {
 		const isPsmux =
 			platform === "win32"

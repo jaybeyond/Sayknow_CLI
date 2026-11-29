@@ -171,7 +171,7 @@ async def _exercise(client: SdkClient, fixture: asyncio.subprocess.Process, *, g
     if gate:
         command = {
             "cmd": "trigger_gate",
-            "stage": "deep-interview",
+            "stage": "sonar",
             "kind": "question",
             "schema": {"type": "string", "enum": ["continue"]},
         }

@@ -35,8 +35,8 @@ function render(message: CustomMessage<SkillPromptDetails>, expanded: boolean, w
 }
 
 const DETAILS: SkillPromptDetails = {
-	name: "deep-interview",
-	path: "embedded:skc/skills/deep-interview/SKILL.md",
+	name: "sonar",
+	path: "embedded:skc/skills/sonar/SKILL.md",
 	lineCount: 858,
 };
 
@@ -44,23 +44,23 @@ describe("SkillMessageComponent rendering", () => {
 	it("collapsed view shows `[skill] <name>` with readable args and no debug metadata", () => {
 		const out = render(makeMessage({ ...DETAILS, args: "fix the login bug" }, "PROMPT BODY TEXT"), false);
 
-		expect(out).toContain("[skill] deep-interview");
+		expect(out).toContain("[skill] sonar");
 		expect(out).toContain("fix the login bug");
 
 		// Debug-only detail must be hidden when collapsed.
 		expect(out).not.toContain("Skill:");
 		expect(out).not.toContain("Args:");
 		expect(out).not.toContain("Path:");
-		expect(out).not.toContain("embedded:skc/skills/deep-interview/SKILL.md");
+		expect(out).not.toContain("embedded:skc/skills/sonar/SKILL.md");
 		expect(out).not.toContain("858 lines");
 		expect(out).not.toContain("PROMPT BODY TEXT");
 	});
 
 	it("renders just `[skill] <name>` when there are no args", () => {
 		const out = render(makeMessage(DETAILS, "BODY"), false);
-		expect(out).toContain("[skill] deep-interview");
+		expect(out).toContain("[skill] sonar");
 		// No colon summary when the user typed nothing.
-		expect(out).not.toContain("deep-interview:");
+		expect(out).not.toContain("sonar:");
 	});
 
 	it("collapsed view preserves multi-line args in a bounded preview", () => {
@@ -71,7 +71,7 @@ describe("SkillMessageComponent rendering", () => {
 		].join("\n");
 		const out = render(makeMessage({ ...DETAILS, args }, "BODY"), false);
 
-		expect(out).toContain("[skill] deep-interview");
+		expect(out).toContain("[skill] sonar");
 		expect(out).toContain("to re-architect our problem banks");
 		expect(out).toContain("make sure gaebal-sayknow skill-invocation modal");
 		expect(out).toContain("even though we need few lines to use.");
@@ -106,14 +106,22 @@ describe("SkillMessageComponent rendering", () => {
 	it("expanded view reveals path, line count, args, and full prompt body", () => {
 		const out = render(makeMessage({ ...DETAILS, args: "fix the login bug" }, "PROMPT BODY TEXT"), true);
 
-		expect(out).toContain("[skill] deep-interview");
+		expect(out).toContain("[skill] sonar");
 		expect(out).toContain("Arguments");
 		expect(out).toContain("fix the login bug");
 		expect(out).toContain("Path:");
-		expect(out).toContain("embedded:skc/skills/deep-interview/SKILL.md");
+		expect(out).toContain("embedded:skc/skills/sonar/SKILL.md");
 		expect(out).toContain("858 lines");
 		expect(out).toContain("Prompt");
 		expect(out).toContain("PROMPT BODY TEXT");
+	});
+
+	it("shows the public workflow name for every bundled workflow ID and leaves other skills unchanged", () => {
+		const header = (name: string) => render(makeMessage({ name, path: "", lineCount: 0 }, ""), false);
+		expect(header("blueprint")).toContain("[skill] blueprint");
+		expect(header("voyage")).toContain("[skill] voyage");
+		expect(header("octo")).toContain("[skill] octo");
+		expect(header("rust-testing")).toContain("[skill] rust-testing");
 	});
 
 	it("falls back to 'unknown' when name is missing", () => {

@@ -9,7 +9,7 @@ Repro harness: `/tmp/skcdf/harness.py` (Python `skc_rpc` → real bun CLI) plus 
 raw JSONL Bun probe. All findings below were verified both empirically against a
 live RPC process and against the source.
 
-## Resolution status (ralplan → ultragoal pass, on origin/dev)
+## Resolution status (blueprint → voyage pass, on origin/dev)
 
 Landed + verified (consensus: Architect REQUEST CHANGES → revision → Critic OKAY; `bun run check:ts` green; targeted `bun test` green; re-dogfooded on the real binary):
 
@@ -29,7 +29,7 @@ Deferred (designed; tracked as follow-ups, NOT claimed fixed):
 
 - **09** persistent/detached session, **10** session registry — architectural (own follow-up PR).
 
-Plan + consensus artifacts: `.skc/plans/ralplan/2026-06-13-1236-71f5/` (`pending-approval.md`).
+Plan + consensus artifacts: `.skc/plans/blueprint/2026-06-13-1236-71f5/` (`pending-approval.md`).
 
 
 | # | Severity | Scope (primary file) | Summary |

@@ -18,12 +18,16 @@ import {
 	writeActiveEntry,
 } from "../skc-runtime/state-writer";
 import { getSkillManifest } from "../skc-runtime/workflow-manifest";
-import { CANONICAL_SKC_WORKFLOW_SKILLS, type CanonicalSkcWorkflowSkill } from "./canonical-skills";
+import {
+	CANONICAL_SKC_WORKFLOW_SKILLS,
+	type CanonicalSkcWorkflowSkill,
+	isCanonicalSkcWorkflowSkill,
+} from "./canonical-skills";
 import type { WorkflowStateReceipt } from "./workflow-state-contract";
 
 export const SKILL_ACTIVE_STATE_FILE = "skill-active-state.json";
 
-export { CANONICAL_SKC_WORKFLOW_SKILLS, type CanonicalSkcWorkflowSkill };
+export { CANONICAL_SKC_WORKFLOW_SKILLS, type CanonicalSkcWorkflowSkill, isCanonicalSkcWorkflowSkill };
 export type WorkflowHudSeverity = "info" | "warning" | "blocked" | "error" | "success";
 
 export interface WorkflowHudChip {
@@ -299,10 +303,6 @@ function normalizeEntry(raw: unknown): SkillActiveEntry | null {
 	};
 }
 
-export function isCanonicalSkcWorkflowSkill(skill: string): skill is CanonicalSkcWorkflowSkill {
-	return (CANONICAL_SKC_WORKFLOW_SKILLS as readonly string[]).includes(skill);
-}
-
 export function listActiveSkills(raw: unknown): SkillActiveEntry[] {
 	if (!raw || typeof raw !== "object") return [];
 	const state = raw as SkillActiveState;
@@ -447,7 +447,8 @@ async function readModeStatePhase(
 		const record = parsed as Record<string, unknown>;
 		const phase = safeString(record.current_phase).trim();
 		if (!phase) return undefined;
-		if (record.active === false && !getSkillManifest("ralplan").canonicalOverrides.includes(phase)) return undefined;
+		if (record.active === false && !getSkillManifest("blueprint").canonicalOverrides.includes(phase))
+			return undefined;
 		const claimedSession = safeString(record.session_id).trim();
 		if (claimedSession && claimedSession !== sessionId) return undefined;
 		// A mode-state phase may replace the active entry only when the writer
@@ -466,11 +467,11 @@ async function readModeStatePhase(
 	}
 }
 
-function withCanonicalRalplanPhase(entry: SkillActiveEntry, canonicalPhase: string | undefined): SkillActiveEntry {
+function withCanonicalBlueprintPhase(entry: SkillActiveEntry, canonicalPhase: string | undefined): SkillActiveEntry {
 	if (
-		entry.skill !== "ralplan" ||
+		entry.skill !== "blueprint" ||
 		!canonicalPhase ||
-		!getSkillManifest("ralplan").canonicalOverrides.includes(canonicalPhase) ||
+		!getSkillManifest("blueprint").canonicalOverrides.includes(canonicalPhase) ||
 		entry.phase === canonicalPhase
 	) {
 		return entry;
@@ -564,17 +565,17 @@ function dedupeVisibleBySkill(entries: SkillActiveEntry[], sessionId?: string): 
 }
 
 /**
- * The planning pipeline advances one stage at a time: `deep-interview →
- * ralplan → ultragoal`. Activating a downstream stage supersedes upstream
+ * The planning pipeline advances one stage at a time: `sonar →
+ * blueprint → voyage`. Activating a downstream stage supersedes upstream
  * stages so stale rows cannot keep owning the HUD, gate, or primary active
- * snapshot. `team` is intentionally excluded — it runs alongside ultragoal —
+ * snapshot. `octo` is intentionally excluded — it runs alongside voyage —
  * and every non-pipeline skill is left untouched.
  */
-const PLANNING_PIPELINE_SKILLS = new Set<string>(["deep-interview", "ralplan", "ultragoal"]);
+const PLANNING_PIPELINE_SKILLS = new Set<string>(["sonar", "blueprint", "voyage"]);
 const PLANNING_PIPELINE_RANK = new Map<string, number>([
-	["deep-interview", 0],
-	["ralplan", 1],
-	["ultragoal", 2],
+	["sonar", 0],
+	["blueprint", 1],
+	["voyage", 2],
 ]);
 
 function planningPipelineRank(skill: string): number | undefined {
@@ -618,10 +619,10 @@ async function mergeVisibleEntries(
 	// cannot override the latest entry file.
 	const entries = [...rawActiveEntries(sessionState), ...(await readActiveEntries(cwd, { sessionId }))];
 	const merged = new Map(entries.map(entry => [entryKey(entry), entry]));
-	const canonicalRalplanPhase = await readModeStatePhase(cwd, sessionId, "ralplan");
+	const canonicalBlueprintPhase = await readModeStatePhase(cwd, sessionId, "blueprint");
 	const visibleEntries = dedupeVisibleBySkill([...merged.values()], sessionId)
 		.filter(entry => entry.active !== false)
-		.map(entry => withCanonicalRalplanPhase(entry, canonicalRalplanPhase));
+		.map(entry => withCanonicalBlueprintPhase(entry, canonicalBlueprintPhase));
 	return collapsePlanningPipeline(visibleEntries).toSorted(comparePipelineEntry);
 }
 
@@ -640,7 +641,7 @@ interface ActiveStateSignature {
 	sessionPath: ActiveStateStatSignature | null;
 	activeDir: ActiveStateStatSignature | null;
 	activeEntries: ActiveStateStatSignature[];
-	ralplanModeState: ActiveStateStatSignature | null;
+	blueprintModeState: ActiveStateStatSignature | null;
 }
 
 interface VisibleSkillActiveStateCacheEntry {
@@ -673,7 +674,7 @@ function signaturesEqual(a: ActiveStateSignature, b: ActiveStateSignature): bool
 			left?.size === right?.size);
 	if (!statEqual(a.sessionPath, b.sessionPath)) return false;
 	if (!statEqual(a.activeDir, b.activeDir)) return false;
-	if (!statEqual(a.ralplanModeState, b.ralplanModeState)) return false;
+	if (!statEqual(a.blueprintModeState, b.blueprintModeState)) return false;
 	if (a.activeEntries.length !== b.activeEntries.length) return false;
 	return a.activeEntries.every((entry, index) => statEqual(entry, b.activeEntries[index] ?? null));
 }
@@ -701,7 +702,7 @@ export async function computeActiveStateSignature(cwd: string, sessionId: string
 		sessionPath: await statSignature(sessionPath),
 		activeDir,
 		activeEntries,
-		ralplanModeState: await statSignature(modeStatePath(resolvedCwd, sessionId, "ralplan")),
+		blueprintModeState: await statSignature(modeStatePath(resolvedCwd, sessionId, "blueprint")),
 	};
 }
 

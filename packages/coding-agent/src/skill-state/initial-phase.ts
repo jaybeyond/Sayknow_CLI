@@ -8,12 +8,12 @@ import type { CanonicalSkcWorkflowSkill } from "./active-state";
  *
  * Keeping this mapping in a neutral skill-state module avoids cycles between
  * `skc-runtime/state-runtime.ts` and `hooks/skill-state.ts` (which pulls in
- * session-manager and ultragoal verification code).
+ * session-manager and voyage verification code).
  */
 export function initialPhaseForSkill(skill: CanonicalSkcWorkflowSkill | string): string {
-	if (skill === "deep-interview") return "interviewing";
-	if (skill === "ultragoal") return "goal-planning";
-	if (skill === "ralplan") return "planner";
-	if (skill === "team") return "starting";
+	if (skill === "sonar") return "interviewing";
+	if (skill === "voyage") return "goal-planning";
+	if (skill === "blueprint") return "planner";
+	if (skill === "octo") return "starting";
 	return "planning";
 }

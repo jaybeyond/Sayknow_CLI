@@ -153,13 +153,13 @@ describe("resolveSkcTmuxBinary", () => {
 		expect(resolved.isPsmux).toBe(false);
 	});
 
-	it("falls back to SKC_TEAM_TMUX_COMMAND when SKC_TMUX_COMMAND is unset", () => {
+	it("falls back to SKC_OCTO_TMUX_COMMAND when SKC_TMUX_COMMAND is unset", () => {
 		const resolved = resolveSkcTmuxBinary({
 			platform: "linux",
-			env: { SKC_TEAM_TMUX_COMMAND: "team-tmux" },
+			env: { SKC_OCTO_TMUX_COMMAND: "octo-tmux" },
 			runner: failingRunner(),
 		});
-		expect(resolved.command).toBe("team-tmux");
+		expect(resolved.command).toBe("octo-tmux");
 		expect(resolved.viaExplicitOverride).toBe(true);
 	});
 
@@ -302,7 +302,7 @@ describe("resolveSkcTmuxBinary", () => {
 	it("treats an explicit Windows psmux path as psmux without relying on the version banner", () => {
 		const resolved = resolveSkcTmuxBinary({
 			platform: "win32",
-			env: { SKC_TEAM_TMUX_COMMAND: "C:\\tools\\psmux.exe" },
+			env: { SKC_OCTO_TMUX_COMMAND: "C:\\tools\\psmux.exe" },
 			runner: buildRunner(tmuxVersionOutput()),
 		});
 		expect(resolved.command).toBe("C:\\tools\\psmux.exe");
@@ -333,11 +333,11 @@ describe("probePsmux", () => {
 	});
 });
 
-describe("resolveSkcTmuxCommand (shared session/team resolver)", () => {
+describe("resolveSkcTmuxCommand (shared session/octo resolver)", () => {
 	it("returns psmux on native Windows when psmux resolves and tmux.exe alias does not", () => {
 		// Reproduces the case the review flagged: a Windows host with psmux
 		// installed but no tmux.exe alias on PATH. The shared resolver must
-		// pick psmux so skc session ... and skc team ... talk to the same
+		// pick psmux so skc session ... and skc octo ... talk to the same
 		// multiplexer that skc --tmux just created.
 		__setBinaryResolverForTests(candidate =>
 			candidate === "psmux" || candidate === "pmux"

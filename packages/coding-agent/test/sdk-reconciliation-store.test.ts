@@ -117,7 +117,7 @@ describe("reconciliation-store", () => {
 		const store = createReconciliationStore({ sessionFile: null, sessionId: "x" });
 		expect(store.path).toBeNull();
 		await store.transact(() => [
-			{ kind: "skill", commandId: "c", turnId: "t", status: "accepted", acceptedAt: 1, skillName: "ralplan" },
+			{ kind: "skill", commandId: "c", turnId: "t", status: "accepted", acceptedAt: 1, skillName: "blueprint" },
 		]);
 		expect(store.snapshot()).toHaveLength(1);
 		await store.delete();

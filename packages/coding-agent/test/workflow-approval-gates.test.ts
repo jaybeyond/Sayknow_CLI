@@ -23,10 +23,10 @@ function activeContinuation(): GateContinuation {
 		},
 	};
 }
-describe("approvalGate (ralplan #317)", () => {
-	it("emits a ralplan approval gate with stable schema", () => {
+describe("approvalGate (blueprint #317)", () => {
+	it("emits a blueprint approval gate with stable schema", () => {
 		const gate = approvalGate({ summary: "plan v2" });
-		expect(gate.stage).toBe("ralplan");
+		expect(gate.stage).toBe("blueprint");
 		expect(gate.kind).toBe("approval");
 		expect(gate.schema.properties?.decision?.enum).toEqual(["approve", "request-changes", "reject"]);
 		expect(gate.context?.summary).toBe("plan v2");
@@ -53,10 +53,10 @@ describe("approvalGate (ralplan #317)", () => {
 	});
 });
 
-describe("executionGate (ultragoal #317)", () => {
-	it("emits an ultragoal execution gate", () => {
+describe("executionGate (voyage #317)", () => {
+	it("emits a voyage execution gate", () => {
 		const gate = executionGate();
-		expect(gate.stage).toBe("ultragoal");
+		expect(gate.stage).toBe("voyage");
 		expect(gate.kind).toBe("execution");
 		expect(gate.schema.properties?.decision?.enum).toEqual(["approve", "decline"]);
 	});

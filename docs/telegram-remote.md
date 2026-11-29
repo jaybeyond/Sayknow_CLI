@@ -68,7 +68,7 @@ template with a single length-capped `{{task}}` slot:
     "id": "proj",
     "workdir": "/home/you/src/project",
     "sessionCommand": "skc --worktree",
-    "taskTemplate": "Use /skill:ralplan to plan: {{task}}",
+    "taskTemplate": "Use /skill:blueprint to plan: {{task}}",
     "taskMaxLen": 2000
   }
 ]

@@ -59,32 +59,32 @@ async function writeRawState(root: string, mode: string, state: unknown) {
 describe("skc state write hardening", () => {
 	it("allows a valid manifest transition", async () => {
 		const root = await tempDir();
-		await writeState(root, "ralplan", { current_phase: "planner" });
-		const result = await writeState(root, "ralplan", { current_phase: "architect" });
+		await writeState(root, "blueprint", { current_phase: "planner" });
+		const result = await writeState(root, "blueprint", { current_phase: "architect" });
 		expect(result.status).toBe(0);
 		expect(receiptFrom(result.stdout).current_phase).toBe("architect");
 	});
 
 	it("rejects a known-bad jump", async () => {
 		const root = await tempDir();
-		await writeState(root, "ralplan", { current_phase: "planner" });
-		const result = await writeState(root, "ralplan", { current_phase: "final" });
+		await writeState(root, "blueprint", { current_phase: "planner" });
+		const result = await writeState(root, "blueprint", { current_phase: "final" });
 		expect(result.status).not.toBe(0);
-		expect(result.stderr).toContain("invalid ralplan phase transition from planner to final");
+		expect(result.stderr).toContain("invalid blueprint phase transition from planner to final");
 	});
 
 	it("allows --force to bypass a known-bad jump", async () => {
 		const root = await tempDir();
-		await writeState(root, "ralplan", { current_phase: "planner" });
-		const result = await writeState(root, "ralplan", { current_phase: "final" }, ["--force"]);
+		await writeState(root, "blueprint", { current_phase: "planner" });
+		const result = await writeState(root, "blueprint", { current_phase: "final" }, ["--force"]);
 		expect(result.status).toBe(0);
 		expect(receiptFrom(result.stdout).current_phase).toBe("final");
 	});
 
 	it.each([
-		["ralplan", "planner"],
-		["ultragoal", "active"],
-		["team", "running"],
+		["blueprint", "planner"],
+		["voyage", "active"],
+		["octo", "running"],
 	])("allows %s handoff writes without --force", async (mode, fromPhase) => {
 		const root = await tempDir();
 		await writeState(root, mode, { current_phase: fromPhase });
@@ -95,64 +95,64 @@ describe("skc state write hardening", () => {
 
 	it("rejects unknown legacy target phases unless forced", async () => {
 		const root = await tempDir();
-		await writeState(root, "ralplan", { current_phase: "planner" });
-		const rejected = await writeState(root, "ralplan", { current_phase: "legacy-custom" });
+		await writeState(root, "blueprint", { current_phase: "planner" });
+		const rejected = await writeState(root, "blueprint", { current_phase: "legacy-custom" });
 		expect(rejected.status).not.toBe(0);
-		expect(rejected.stderr).toContain('unknown ralplan phase "legacy-custom"');
+		expect(rejected.stderr).toContain('unknown blueprint phase "legacy-custom"');
 
-		const forced = await writeState(root, "ralplan", { current_phase: "legacy-custom" }, ["--force"]);
+		const forced = await writeState(root, "blueprint", { current_phase: "legacy-custom" }, ["--force"]);
 		expect(forced.status).toBe(0);
 		expect(receiptFrom(forced.stdout).current_phase).toBe("legacy-custom");
 	});
 
 	it("fresh write without current_phase persists the manifest initial phase", async () => {
 		const root = await tempDir();
-		const result = await writeState(root, "ralplan", { active: true });
+		const result = await writeState(root, "blueprint", { active: true });
 		expect(result.status).toBe(0);
 		expect(receiptFrom(result.stdout).current_phase).toBe("planner");
-		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "ralplan"), "utf-8"));
+		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "blueprint"), "utf-8"));
 		expect(onDisk.current_phase).toBe("planner");
 	});
 
 	it("defaults blank incoming current_phase to the manifest initial phase", async () => {
 		const root = await tempDir();
-		const result = await writeState(root, "ralplan", { current_phase: "" });
+		const result = await writeState(root, "blueprint", { current_phase: "" });
 		expect(result.status).toBe(0);
 		expect(receiptFrom(result.stdout).current_phase).toBe("planner");
-		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "ralplan"), "utf-8"));
+		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "blueprint"), "utf-8"));
 		expect(onDisk.current_phase).toBe("planner");
 	});
 
 	it("defaults retained blank legacy current_phase to the manifest initial phase", async () => {
 		const root = await tempDir();
-		await writeRawState(root, "ralplan", {
-			skill: "ralplan",
+		await writeRawState(root, "blueprint", {
+			skill: "blueprint",
 			version: 2,
 			active: true,
 			current_phase: "  ",
 		});
 
-		const result = await writeState(root, "ralplan", { active: true });
+		const result = await writeState(root, "blueprint", { active: true });
 		expect(result.status).toBe(0);
 		expect(receiptFrom(result.stdout).current_phase).toBe("planner");
-		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "ralplan"), "utf-8"));
+		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "blueprint"), "utf-8"));
 		expect(onDisk.current_phase).toBe("planner");
 	});
 
 	it("rejects retained unknown existing phases unless forced", async () => {
 		const root = await tempDir();
-		await writeRawState(root, "ralplan", {
-			skill: "ralplan",
+		await writeRawState(root, "blueprint", {
+			skill: "blueprint",
 			version: 2,
 			active: true,
 			current_phase: "legacy-custom",
 		});
 
-		const rejected = await writeState(root, "ralplan", { active: true });
+		const rejected = await writeState(root, "blueprint", { active: true });
 		expect(rejected.status).not.toBe(0);
-		expect(rejected.stderr).toContain('unknown ralplan phase "legacy-custom"');
+		expect(rejected.stderr).toContain('unknown blueprint phase "legacy-custom"');
 
-		const forced = await writeState(root, "ralplan", { active: true }, ["--force"]);
+		const forced = await writeState(root, "blueprint", { active: true }, ["--force"]);
 		expect(forced.status).toBe(0);
 		expect(receiptFrom(forced.stdout).current_phase).toBe("legacy-custom");
 	});
@@ -162,10 +162,10 @@ describe("skc state write hardening", () => {
 		const stateDir = sessionStateDir(root, TEST_SESSION_ID);
 		await fs.mkdir(stateDir, { recursive: true });
 		await fs.writeFile(
-			path.join(stateDir, "ralplan-state.json"),
-			JSON.stringify({ skill: "ralplan", version: 1, active: true, current_phase: "legacy-custom" }),
+			path.join(stateDir, "blueprint-state.json"),
+			JSON.stringify({ skill: "blueprint", version: 1, active: true, current_phase: "legacy-custom" }),
 		);
-		const result = await runNativeStateCommand(["read", "--mode", "ralplan", "--json"], root);
+		const result = await runNativeStateCommand(["read", "--mode", "blueprint", "--json"], root);
 		expect(result.status).toBe(0);
 		expect((JSON.parse(result.stdout ?? "{}") as Record<string, unknown>).state).toMatchObject({
 			current_phase: "legacy-custom",
@@ -174,13 +174,13 @@ describe("skc state write hardening", () => {
 
 	it("corrupt existing state fails open for read and status but write and clear require force", async () => {
 		const root = await tempDir();
-		await writeRawState(root, "ralplan", "{broken json");
+		await writeRawState(root, "blueprint", "{broken json");
 		const stderr = captureStderrWrites();
 		const warn = spyOn(logger, "warn").mockImplementation(() => {});
 		try {
-			const read = await runNativeStateCommand(["read", "--mode", "ralplan", "--json"], root);
+			const read = await runNativeStateCommand(["read", "--mode", "blueprint", "--json"], root);
 			expect(read.status).toBe(0);
-			const status = await runNativeStateCommand(["status", "--mode", "ralplan", "--json"], root);
+			const status = await runNativeStateCommand(["status", "--mode", "blueprint", "--json"], root);
 			expect(status.status).toBe(0);
 			// #3002: never paint raw warning bytes onto the (TUI alternate-screen) stderr stream,
 			// but still surface the corrupt-state signal to CLI/automation via the structured
@@ -197,33 +197,33 @@ describe("skc state write hardening", () => {
 			stderr.restore();
 		}
 
-		const rejectedWrite = await writeState(root, "ralplan", { current_phase: "planner" });
+		const rejectedWrite = await writeState(root, "blueprint", { current_phase: "planner" });
 		expect(rejectedWrite.status).not.toBe(0);
 		expect(rejectedWrite.stderr).toContain("use --force to overwrite");
 
-		const forcedWrite = await writeState(root, "ralplan", { current_phase: "planner" }, ["--force"]);
+		const forcedWrite = await writeState(root, "blueprint", { current_phase: "planner" }, ["--force"]);
 		expect(forcedWrite.status).toBe(0);
 
-		await writeRawState(root, "ralplan", "{broken json");
-		const rejectedClear = await runNativeStateCommand(["clear", "--mode", "ralplan", "--json"], root);
+		await writeRawState(root, "blueprint", "{broken json");
+		const rejectedClear = await runNativeStateCommand(["clear", "--mode", "blueprint", "--json"], root);
 		expect(rejectedClear.status).not.toBe(0);
 		expect(rejectedClear.stderr).toContain("use --force to overwrite");
 
-		const forcedClear = await runNativeStateCommand(["clear", "--mode", "ralplan", "--json", "--force"], root);
+		const forcedClear = await runNativeStateCommand(["clear", "--mode", "blueprint", "--json", "--force"], root);
 		expect(forcedClear.status).toBe(0);
 		expect(receiptFrom(forcedClear.stdout).current_phase).toBe("complete");
 	});
 
 	it("in-process readWorkflowStateJson never writes corrupt-state warnings to process.stderr (#3002)", async () => {
-		// The interactive (in-process, no command-result) read path — e.g. ultragoal reading
+		// The interactive (in-process, no command-result) read path — e.g. voyage reading
 		// its own state while the TUI composer is live — must route the warning through the
 		// file logger only, never onto the terminal stream, and must fail open as {}.
 		const root = await tempDir();
-		await writeRawState(root, "ralplan", "{broken json");
+		await writeRawState(root, "blueprint", "{broken json");
 		const stderr = captureStderrWrites();
 		const warn = spyOn(logger, "warn").mockImplementation(() => {});
 		try {
-			const state = await readWorkflowStateJson(root, "ralplan", TEST_SESSION_ID);
+			const state = await readWorkflowStateJson(root, "blueprint", TEST_SESSION_ID);
 			expect(state).toEqual({});
 			expect(stderr.writes.join("")).not.toContain("ignoring corrupt state");
 			expect(
@@ -237,26 +237,26 @@ describe("skc state write hardening", () => {
 
 	it("allows seeds with no prior phase", async () => {
 		const root = await tempDir();
-		const result = await writeState(root, "ralplan", { current_phase: "final" });
+		const result = await writeState(root, "blueprint", { current_phase: "final" });
 		expect(result.status).toBe(0);
 		expect(receiptFrom(result.stdout).current_phase).toBe("final");
 	});
 
 	it("rejects non-object existing state before write", async () => {
 		const root = await tempDir();
-		await writeRawState(root, "ralplan", []);
-		const result = await writeState(root, "ralplan", { current_phase: "planner" });
+		await writeRawState(root, "blueprint", []);
+		const result = await writeState(root, "blueprint", { current_phase: "planner" });
 		expect(result.status).not.toBe(0);
 		expect(result.stderr).toContain("use --force to overwrite");
 	});
 
 	it("rejects wrong-typed active and current_phase", async () => {
 		const root = await tempDir();
-		const badActive = await writeState(root, "ralplan", { active: "yes" });
+		const badActive = await writeState(root, "blueprint", { active: "yes" });
 		expect(badActive.status).not.toBe(0);
 		expect(badActive.stderr).toContain("state.active must be a boolean");
 
-		const badPhase = await writeState(root, "ralplan", { current_phase: 12 });
+		const badPhase = await writeState(root, "blueprint", { current_phase: 12 });
 		expect(badPhase.status).not.toBe(0);
 		expect(badPhase.stderr).toContain("state.current_phase must be a string");
 	});
@@ -274,11 +274,11 @@ describe("skc state write hardening", () => {
 			research_findings: [{ source: "x" }],
 			extension_field: { nested: true },
 		};
-		const result = await writeState(root, "deep-interview", extension);
+		const result = await writeState(root, "sonar", extension);
 		expect(result.status).toBe(0);
 		const written = receiptFrom(result.stdout);
-		expect(written).toMatchObject({ ok: true, skill: "deep-interview", current_phase: "interviewing" });
-		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "deep-interview"), "utf-8"));
+		expect(written).toMatchObject({ ok: true, skill: "sonar", current_phase: "interviewing" });
+		const onDisk = JSON.parse(await fs.readFile(modeStatePath(root, TEST_SESSION_ID, "sonar"), "utf-8"));
 		expect(onDisk.state.rounds).toEqual(extension.rounds);
 		expect(onDisk.state.topology).toEqual(extension.topology);
 		expect(onDisk.state.ontology_snapshots).toEqual(extension.ontology_snapshots);

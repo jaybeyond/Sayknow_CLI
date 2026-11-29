@@ -360,9 +360,9 @@ function flattenActiveSubskills(entries: SkillActiveEntry[]): ActiveSubskillEntr
 }
 
 const CANONICAL_PIPELINE_RANK = new Map<string, number>([
-	["deep-interview", 0],
-	["ralplan", 1],
-	["ultragoal", 2],
+	["sonar", 0],
+	["blueprint", 1],
+	["voyage", 2],
 ]);
 
 function canonicalPipelineRank(skill: string): number | undefined {
@@ -708,7 +708,7 @@ export async function writeWorkflowEnvelopeAtomic(
 					.join("; ")}`,
 			);
 		}
-		// #658: internal runtime writers (ralplan/ultragoal/deep-interview/team) persist
+		// #658: internal runtime writers (blueprint/voyage/sonar/octo) persist
 		// envelopes directly, bypassing the `skc state` CLI transition gate (`isValidTransition`,
 		// historically the sole call site in state-runtime.ts). Re-assert that gate on every
 		// sanctioned envelope write so internal writes cannot persist invalid state-machine phase
@@ -738,7 +738,7 @@ export async function writeWorkflowEnvelopeAtomic(
 				// (caller-supplied `audit.fromPhase`, else the active persisted envelope on disk) and
 				// flag edges the manifest does not define. Intentionally NON-blocking and audit-only
 				// — the CLI path already hard-fails invalid edges before reaching here, and legitimate
-				// internal repairs / ralplan short-mode stage skips move between valid states without a
+				// internal repairs / blueprint short-mode stage skips move between valid states without a
 				// direct manifest edge. It records an `invalid_transition_detected` audit entry (no
 				// stderr) so such transitions are non-silent without breaking those flows.
 				const fromPhase = (options?.audit?.fromPhase ?? (await readPersistedPhase(filePath)))?.trim();
@@ -775,7 +775,7 @@ export async function writeTextAtomic(targetPath: string, text: string, options?
  * Serialize a read-modify-write (or any multi-step mutation) against concurrent
  * writers of the same `.skc/**` target. Uses the cross-process directory lock
  * from `withFileLock`, keyed on the resolved file path, so separate CLI/agent
- * processes (e.g. team-mode workers) cannot interleave one writer's read with
+ * processes (e.g. octo-mode workers) cannot interleave one writer's read with
  * another writer's write and silently drop the first mutation (issue #646).
  *
  * The lock is advisory: it only protects callers that route through it, so every

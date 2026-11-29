@@ -5,7 +5,7 @@
  */
 import { parseFrontmatter, prompt } from "@sayknow-cli/utils";
 import { parseAgentFields } from "../discovery/helpers";
-import ralplanPersistenceTemplate from "../prompts/agent-fragments/ralplan-persistence.md" with { type: "text" };
+import blueprintPersistenceTemplate from "../prompts/agent-fragments/blueprint-persistence.md" with { type: "text" };
 import restrictedBashTemplate from "../prompts/agent-fragments/restricted-bash.md" with { type: "text" };
 // Embed agent markdown files at build time
 import architectMd from "../prompts/agents/architect.md" with { type: "text" };
@@ -35,24 +35,22 @@ interface EmbeddedAgentDef {
 	template: string;
 }
 
-const ULTRAGOAL_RED_TEAM_OPEN = "__SKC_ULTRAGOAL_RED_TEAM_OPEN__";
-const ULTRAGOAL_RED_TEAM_CLOSE = "__SKC_ULTRAGOAL_RED_TEAM_CLOSE__";
+const VOYAGE_RED_TEAM_OPEN = "__SKC_VOYAGE_RED_TEAM_OPEN__";
+const VOYAGE_RED_TEAM_CLOSE = "__SKC_VOYAGE_RED_TEAM_CLOSE__";
 
 function buildAgentContent(def: EmbeddedAgentDef): string {
 	const restrictedBash = prompt.render(restrictedBashTemplate);
-	const ralplanPersistence = prompt.render(ralplanPersistenceTemplate, {
+	const blueprintPersistence = prompt.render(blueprintPersistenceTemplate, {
 		stage: def.frontmatter?.name ?? def.fileName.replace(/\.md$/, ""),
 	});
 	const template =
 		def.fileName === "executor.md"
-			? def.template
-					.replace("{{#if ultragoalRedTeam}}", ULTRAGOAL_RED_TEAM_OPEN)
-					.replace("{{/if}}", ULTRAGOAL_RED_TEAM_CLOSE)
+			? def.template.replace("{{#if voyageRedTeam}}", VOYAGE_RED_TEAM_OPEN).replace("{{/if}}", VOYAGE_RED_TEAM_CLOSE)
 			: def.template;
 	const body = prompt
-		.render(template, { restrictedBash, ralplanPersistence })
-		.replace(ULTRAGOAL_RED_TEAM_OPEN, "{{#if ultragoalRedTeam}}")
-		.replace(ULTRAGOAL_RED_TEAM_CLOSE, "{{/if}}");
+		.render(template, { restrictedBash, blueprintPersistence })
+		.replace(VOYAGE_RED_TEAM_OPEN, "{{#if voyageRedTeam}}")
+		.replace(VOYAGE_RED_TEAM_CLOSE, "{{/if}}");
 	if (!def.frontmatter) return body;
 	return prompt.render(agentFrontmatterTemplate, { ...def.frontmatter, body });
 }

@@ -92,7 +92,7 @@ function assistantWithProxyAsk(): AssistantMessage {
 								{ label: "A) \\uad8c\\uc7a5 \\uac00\\ub4dc \\ud328\\ud0a4\\uc9c0 \\uadf8\\ub300\\ub85c" },
 							],
 							recommended: 0,
-							deepInterview: {
+							sonar: {
 								round: 6,
 								component: "scoring-model",
 								dimension: "constraints",
@@ -119,7 +119,7 @@ describe("formatSessionDumpText tool calls", () => {
 		expect(dumped).toContain("게이밍 가드 + 측정 경계 패키지를 골라줘.");
 		expect(dumped).toContain("A) 권장 가드 패키지 그대로");
 		expect(dumped).not.toContain("\\uac8c");
-		expect(dumped).toContain('"deepInterview": {\n');
+		expect(dumped).toContain('"sonar": {\n');
 	});
 
 	it("keeps escaped control and surrogate codes structural instead of injecting raw control text", () => {

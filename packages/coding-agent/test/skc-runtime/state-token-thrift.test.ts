@@ -43,27 +43,24 @@ describe("SKC state token thrift", () => {
 			ci_gates: [{ name: "gate" }],
 			research_findings: [{ source: "paper" }],
 		};
-		await runNativeStateCommand(["write", "--mode", "deep-interview", "--input", JSON.stringify(payload)], root);
+		await runNativeStateCommand(["write", "--mode", "sonar", "--input", JSON.stringify(payload)], root);
 
-		const compactMarkdown = await runNativeStateCommand(["read", "--mode", "deep-interview", "--compact"], root);
+		const compactMarkdown = await runNativeStateCommand(["read", "--mode", "sonar", "--compact"], root);
 		expect(compactMarkdown.status).toBe(0);
 		expect(compactMarkdown.stdout).toContain("rounds: 2 entries (elided)");
 		expect(compactMarkdown.stdout).toContain("ontology_snapshots: 1 entries (elided)");
 		expect(compactMarkdown.stdout).not.toContain("transcript");
 
-		const compactJson = await runNativeStateCommand(
-			["read", "--mode", "deep-interview", "--compact", "--json"],
-			root,
-		);
+		const compactJson = await runNativeStateCommand(["read", "--mode", "sonar", "--compact", "--json"], root);
 		expect(compactJson.status).toBe(0);
 		const parsedCompact = JSON.parse(compactJson.stdout ?? "{}");
 		expect(parsedCompact.rounds).toBeUndefined();
 		expect(parsedCompact.elided.rounds).toEqual({ type: "array", count: 2, pointer: "/state/rounds" });
 
-		const json = await runNativeStateCommand(["read", "--mode", "deep-interview", "--json"], root);
+		const json = await runNativeStateCommand(["read", "--mode", "sonar", "--json"], root);
 		expect(json.status).toBe(0);
 		const parsed = JSON.parse(json.stdout ?? "{}");
-		const raw = await readWorkflowStateJson(root, "deep-interview");
+		const raw = await readWorkflowStateJson(root, "sonar");
 		expect(parsed.state).toEqual(raw);
 		expect(parsed.state.state.rounds).toEqual(payload.rounds);
 	});
@@ -74,7 +71,7 @@ describe("SKC state token thrift", () => {
 			[
 				"write",
 				"--mode",
-				"ralplan",
+				"blueprint",
 				"--force",
 				"--input",
 				JSON.stringify({ current_phase: "approval", run_id: "r1" }),
@@ -83,7 +80,7 @@ describe("SKC state token thrift", () => {
 		);
 
 		const result = await runNativeStateCommand(
-			["read", "--mode", "ralplan", "--fields", "phase,next,run_id", "--json"],
+			["read", "--mode", "blueprint", "--fields", "phase,next,run_id", "--json"],
 			root,
 		);
 		expect(result.status).toBe(0);
@@ -96,42 +93,42 @@ describe("SKC state token thrift", () => {
 	it("prints state status as one line", async () => {
 		const root = await tempDir();
 		await runNativeStateCommand(
-			["write", "--mode", "deep-interview", "--input", JSON.stringify({ current_phase: "interviewing" })],
+			["write", "--mode", "sonar", "--input", JSON.stringify({ current_phase: "interviewing" })],
 			root,
 		);
 
-		const result = await runNativeStateCommand(["status", "deep-interview"], root);
+		const result = await runNativeStateCommand(["status", "sonar"], root);
 		expect(result.status).toBe(0);
 		expect(result.stdout?.trim().split("\n")).toHaveLength(1);
-		expect(result.stdout).toContain("deep-interview: phase=interviewing");
+		expect(result.stdout).toContain("sonar: phase=interviewing");
 		expect(result.stdout).toContain("next=");
 	});
 
 	it("resolves explicit skill for both status positional forms", async () => {
 		const root = await tempDir();
 		await runNativeStateCommand(
-			["write", "--mode", "ralplan", "--input", JSON.stringify({ current_phase: "planner" })],
+			["write", "--mode", "blueprint", "--input", JSON.stringify({ current_phase: "planner" })],
 			root,
 		);
-		const actionFirst = await runNativeStateCommand(["status", "ralplan"], root);
-		const skillFirst = await runNativeStateCommand(["ralplan", "status"], root);
+		const actionFirst = await runNativeStateCommand(["status", "blueprint"], root);
+		const skillFirst = await runNativeStateCommand(["blueprint", "status"], root);
 		expect(actionFirst.status).toBe(0);
 		expect(skillFirst.status).toBe(0);
-		expect(actionFirst.stdout).toContain("ralplan: phase=planner");
-		expect(skillFirst.stdout).toContain("ralplan: phase=planner");
+		expect(actionFirst.stdout).toContain("blueprint: phase=planner");
+		expect(skillFirst.stdout).toContain("blueprint: phase=planner");
 	});
 
 	it("rejects wrong typed consumed scalars while preserving extension fields", async () => {
 		const root = await tempDir();
 		const wrongVersion = await runNativeStateCommand(
-			["write", "--mode", "ralplan", "--input", JSON.stringify({ version: "1", current_phase: "planner" })],
+			["write", "--mode", "blueprint", "--input", JSON.stringify({ version: "1", current_phase: "planner" })],
 			root,
 		);
 		expect(wrongVersion.status).not.toBe(0);
 		expect(wrongVersion.stderr).toContain("state.version must be a number");
 
 		const wrongUpdatedAt = await runNativeStateCommand(
-			["write", "--mode", "ralplan", "--input", JSON.stringify({ updated_at: 123, current_phase: "planner" })],
+			["write", "--mode", "blueprint", "--input", JSON.stringify({ updated_at: 123, current_phase: "planner" })],
 			root,
 		);
 		expect(wrongUpdatedAt.status).not.toBe(0);
@@ -141,14 +138,14 @@ describe("SKC state token thrift", () => {
 			[
 				"write",
 				"--mode",
-				"ralplan",
+				"blueprint",
 				"--input",
 				JSON.stringify({ current_phase: "planner", rounds: [{ n: 1 }], topology: { free: ["form"] } }),
 			],
 			root,
 		);
 		expect(extension.status).toBe(0);
-		const readBack = await runNativeStateCommand(["read", "--mode", "ralplan", "--json"], root);
+		const readBack = await runNativeStateCommand(["read", "--mode", "blueprint", "--json"], root);
 		const parsed = JSON.parse(readBack.stdout ?? "{}");
 		expect(parsed.state.rounds).toEqual([{ n: 1 }]);
 		expect(parsed.state.topology).toEqual({ free: ["form"] });
@@ -158,7 +155,7 @@ describe("SKC state token thrift", () => {
 		const root = await tempDir();
 		for (let index = 0; index < 5; index += 1) {
 			await runNativeStateCommand(
-				["write", "--mode", "ralplan", "--force", "--input", JSON.stringify({ current_phase: `phase-${index}` })],
+				["write", "--mode", "blueprint", "--force", "--input", JSON.stringify({ current_phase: `phase-${index}` })],
 				root,
 			);
 		}

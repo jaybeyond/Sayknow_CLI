@@ -2429,7 +2429,7 @@
 		}
 	},
 	{
-		"sourceId": "agent_session:getDeepInterviewAskStage",
+		"sourceId": "agent_session:getSonarAskStage",
 		"sourceFile": "packages/coding-agent/src/session/agent-session.ts",
 		"sourceKind": "agent_session",
 		"decision": "exclude",

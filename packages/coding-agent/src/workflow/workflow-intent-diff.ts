@@ -5,8 +5,8 @@ import {
 } from "./workflow-intent-report";
 
 export const WORKFLOW_INTENT_DIFF_CUSTOM_TYPE = "workflow-intent-diff";
-export const WORKFLOW_INTENT_ROUTES = ["direct", "deep-interview", "ralplan", "ultragoal", "team"] as const;
-export const WORKFLOW_ESCALATION_ROUTES = ["deep-interview", "ralplan", "ultragoal", "team"] as const;
+export const WORKFLOW_INTENT_ROUTES = ["direct", "sonar", "blueprint", "voyage", "octo"] as const;
+export const WORKFLOW_ESCALATION_ROUTES = ["sonar", "blueprint", "voyage", "octo"] as const;
 
 export type WorkflowIntentRoute = (typeof WORKFLOW_INTENT_ROUTES)[number];
 export type WorkflowEscalationRoute = (typeof WORKFLOW_ESCALATION_ROUTES)[number];
@@ -40,10 +40,10 @@ interface RouteMatch {
 const PROMPT_PREVIEW_LIMIT = 240;
 
 const DURABLE_TRACKING_PATTERNS = [
-	/^\s*\/skill:(?:ultragoal|voyage)(?:\s|$)/i,
-	/\b(?:use|run|start|create|activate|invoke|execute)\s+(?:the\s+)?ultragoal\b/i,
-	/\bultragoal(?:로|으로)[^.!?\n]{0,40}(?:해|진행|실행|관리|처리)/i,
-	/\bultragoal(?:을|를)\s+(?:(?:사용|실행|시작|활성화|호출|진행|관리|처리)(?:해줘|해주세요|하세요)|(?:써|쓰)(?:줘|주세요|세요)|해줘|해주세요|하세요)/i,
+	/^\s*\/skill:voyage(?:\s|$)/i,
+	/\b(?:use|run|start|create|activate|invoke|execute)\s+(?:the\s+)?voyage\b(?![-\s]*(?:ai|embeddings?|models?|api)\b)/i,
+	/\bvoyage(?:로|으로)[^.!?\n]{0,40}(?:해|진행|실행|관리|처리)/i,
+	/\bvoyage(?:을|를)\s+(?:(?:사용|실행|시작|활성화|호출|진행|관리|처리)(?:해줘|해주세요|하세요)|(?:써|쓰)(?:줘|주세요|세요)|해줘|해주세요|하세요)/i,
 	/\bdurable (?:goal|tracking|ledger|plan)\b/i,
 	/\b(?:goal|tracking|plan) ledger\b/i,
 	/\bcheckpoint(?:ed|ing)? (?:goal|plan|workflow|release|work)\b/i,
@@ -52,7 +52,7 @@ const DURABLE_TRACKING_PATTERNS = [
 
 const AMBIGUOUS_REQUIREMENT_PATTERNS = [
 	/\bambiguous (?:requirement|requirements|request|requests|scope)\b/i,
-	/\bdeep[- ]interview\b/i,
+	/\b(?:use|run|start|activate|invoke)\s+(?:the\s+)?sonar\b(?![-\s]*(?:scan|scanner|qube|cloud|lint)\b)/i,
 	/\binterview me\b/i,
 	/\bdon't assume\b/i,
 	/\bnot sure\b/i,
@@ -77,7 +77,7 @@ const ARCHITECTURE_SEQUENCE_PATTERNS = [
 	/\bdestructive\b/i,
 ] as const;
 
-const TEAM_PATTERNS = [
+const OCTO_PATTERNS = [
 	/\buse (?:a )?team\b/i,
 	/\bcoordinated (?:persistent )?workers\b/i,
 	/\bpersistent workers\b/i,
@@ -147,7 +147,7 @@ function buildPromptPreview(text: string): string {
 function classifyRoute(text: string): RouteMatch {
 	if (matchesAny(text, AMBIGUOUS_REQUIREMENT_PATTERNS)) {
 		return {
-			route: "deep-interview",
+			route: "sonar",
 			reason: "ambiguous requirements need clarification",
 			recommendedInvocation: "/skill:sonar",
 			triggers: ["ambiguous requirements"],
@@ -156,7 +156,7 @@ function classifyRoute(text: string): RouteMatch {
 
 	if (matchesAny(text, DURABLE_TRACKING_PATTERNS)) {
 		return {
-			route: "ultragoal",
+			route: "voyage",
 			reason: "durable tracking requested",
 			recommendedInvocation: "/skill:voyage",
 			triggers: ["durable tracking"],
@@ -165,16 +165,16 @@ function classifyRoute(text: string): RouteMatch {
 
 	if (matchesAnyNonNegated(text, ARCHITECTURE_SEQUENCE_PATTERNS)) {
 		return {
-			route: "ralplan",
+			route: "blueprint",
 			reason: "architecture or sequence risk requires deliberate planning",
 			recommendedInvocation: "/skill:blueprint --deliberate",
 			triggers: ["architecture/sequence risk"],
 		};
 	}
 
-	if (matchesAny(text, TEAM_PATTERNS)) {
+	if (matchesAny(text, OCTO_PATTERNS)) {
 		return {
-			route: "team",
+			route: "octo",
 			reason: "coordinated persistent workers requested",
 			recommendedInvocation: "/skill:octo",
 			triggers: ["coordinated workers"],

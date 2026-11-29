@@ -8,9 +8,9 @@ import type { Theme, ThemeColor } from "../../modes/theme/theme";
 import goalDescription from "../../prompts/tools/goal.md" with { type: "text" };
 import {
 	assertCanCompleteCurrentGoal,
-	assertUltragoalDropAllowed,
-	assertUltragoalPauseAllowed,
-} from "../../skc-runtime/ultragoal-guard";
+	assertVoyageDropAllowed,
+	assertVoyagePauseAllowed,
+} from "../../skc-runtime/voyage-guard";
 import { formatDuration } from "../../slash-commands/helpers/format";
 import type { ToolSession } from "../../tools";
 import { formatErrorMessage, TRUNCATE_LENGTHS } from "../../tools/render-utils";
@@ -99,7 +99,7 @@ async function executeGoalOperation(session: ToolSession, params: GoalToolInput)
 	}
 	if (params.op === "pause") {
 		try {
-			await assertUltragoalPauseAllowed(session.cwd);
+			await assertVoyagePauseAllowed(session.cwd);
 		} catch (error) {
 			throw new ToolError(error instanceof Error ? error.message : String(error));
 		}
@@ -108,7 +108,7 @@ async function executeGoalOperation(session: ToolSession, params: GoalToolInput)
 	}
 	if (params.op === "drop") {
 		try {
-			await assertUltragoalDropAllowed({
+			await assertVoyageDropAllowed({
 				cwd: session.cwd,
 				currentGoal: session.getGoalModeState?.()?.goal ?? null,
 				sessionId: session.getSessionId?.(),

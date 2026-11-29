@@ -5,8 +5,7 @@ import * as path from "node:path";
 import { lifecyclePaths } from "@sayknow-cli/coding-agent/skc-runtime/tmux-owner-isolation";
 import { interactiveBootstrapText, routeRootArgv } from "../src/cli";
 import { parseArgs } from "../src/cli/args";
-
-import { SKC_WORKFLOW_PUBLIC_NAMES } from "../src/skill-state/canonical-skills";
+import { RETIRED_WORKFLOW_IDS } from "./fixtures/retired-workflow-ids";
 
 const repoRoot = path.resolve(import.meta.dir, "..", "..", "..");
 const cliEntry = path.join(repoRoot, "packages", "coding-agent", "src", "cli.ts");
@@ -18,30 +17,21 @@ async function readStream(stream: ReadableStream<Uint8Array>): Promise<string> {
 function extractRegisteredCommands(source: string): string[] {
 	const commandsBlock = source.match(/const commands: CommandEntry\[\] = \[([\s\S]*?)\];/);
 	if (!commandsBlock) return [];
-	return [
-		...commandsBlock[1].matchAll(/\bname:\s*(?:"([^"]+)"|SKC_WORKFLOW_PUBLIC_NAMES(?:\.(\w+)|\["([^"]+)"\]))/g),
-	].map(
-		([, literal, property, index]) =>
-			literal ?? SKC_WORKFLOW_PUBLIC_NAMES[(property ?? index) as keyof typeof SKC_WORKFLOW_PUBLIC_NAMES],
-	);
+	return [...commandsBlock[1].matchAll(/\bname:\s*"([^"]+)"/g)].map(([, name]) => name);
 }
 
 describe("SKC public CLI command surface", () => {
-	it("routes legacy coordinator MCP and team launch invocations to native commands", () => {
+	it("routes the coordinator MCP alias and no longer routes the retired root workflow flag", () => {
+		const retiredFlag = `--${RETIRED_WORKFLOW_IDS.octo}`;
 		expect(routeRootArgv(["coordinator-mcp"])).toEqual(["mcp-serve", "coordinator"]);
-		expect(routeRootArgv(["--team", "--team-size", "2", "team smoke"])).toEqual(["team", "2", "team smoke"]);
-		expect(routeRootArgv(["--team", "--team-size=2", "team smoke"])).toEqual(["team", "2", "team smoke"]);
-		expect(routeRootArgv(["team discussion", "--team"])).toEqual(["launch", "team discussion", "--team"]);
-		expect(routeRootArgv(["--team", "--team-size", "shutdown", "victim"])).toEqual([
-			"team",
-			"0",
-			"invalid legacy --team-size",
+		expect(routeRootArgv([retiredFlag, `${retiredFlag}-size`, "2", "smoke"])).toEqual([
+			"launch",
+			retiredFlag,
+			`${retiredFlag}-size`,
+			"2",
+			"smoke",
 		]);
-		expect(routeRootArgv(["--team", "--team-size", "2", "--team-size=3", "team smoke"])).toEqual([
-			"team",
-			"0",
-			"invalid legacy --team-size",
-		]);
+		expect(routeRootArgv([`${retiredFlag}-size=2`, "smoke"])).toEqual(["launch", `${retiredFlag}-size=2`, "smoke"]);
 	});
 
 	it("renders an immediate keyboard-ready bootstrap only for interactive launch routes", () => {
@@ -220,7 +210,7 @@ process.exitCode = await child.exited;`;
 	}, 30_000);
 
 	it("documents the native CLI surface in command help", async () => {
-		for (const command of ["ralplan", "deep-interview", "state"]) {
+		for (const command of ["blueprint", "sonar", "state"]) {
 			const result = Bun.spawnSync(["bun", cliEntry, command, "--help"], {
 				cwd: repoRoot,
 				stderr: "pipe",
@@ -234,8 +224,8 @@ process.exitCode = await child.exited;`;
 		}
 	}, 30_000);
 
-	it("documents team dry-run state behavior in command help", async () => {
-		const result = Bun.spawnSync(["bun", cliEntry, "team", "--help"], {
+	it("documents octo dry-run state behavior in command help", async () => {
+		const result = Bun.spawnSync(["bun", cliEntry, "octo", "--help"], {
 			cwd: repoRoot,
 			stderr: "pipe",
 			stdout: "pipe",
@@ -244,26 +234,13 @@ process.exitCode = await child.exited;`;
 
 		expect(result.exitCode, output).toBe(0);
 		expect(output).toContain("--dry-run");
-		expect(output).toContain(".skc/_session-{sessionid}/state/team");
+		expect(output).toContain(".skc/_session-{sessionid}/state/octo");
 		expect(output).toContain("do not commit");
 		expect(output).toContain("existing tmux/SKC --tmux session");
 		expect(output).toContain("skc --tmux");
 	}, 30_000);
 
-	it("routes legacy team help before root help fast paths", () => {
-		const result = Bun.spawnSync(["bun", cliEntry, "--team", "--team-size", "2", "--help"], {
-			cwd: repoRoot,
-			stderr: "pipe",
-			stdout: "pipe",
-		});
-		const output = `${result.stdout.toString()}\n${result.stderr.toString()}`;
-
-		expect(result.exitCode, output).toBe(0);
-		expect(output).toContain("--dry-run");
-		expect(output).toContain(".skc/_session-{sessionid}/state/team");
-	}, 30_000);
-
-	it("preserves root fast-path and legacy team-help precedence", () => {
+	it("preserves root fast-path precedence", () => {
 		const cases = [
 			{ args: ["--tmux", "--version"], output: /^skc\/\d+\.\d+\.\d+\n$/ },
 			{ args: ["--tmux", "-v"], output: /^skc\/\d+\.\d+\.\d+\n$/ },
@@ -272,9 +249,6 @@ process.exitCode = await child.exited;`;
 			{ args: ["--help"], output: "USAGE" },
 			{ args: ["--tmux", "--help"], output: "USAGE" },
 			{ args: ["--resume", "--help"], output: "USAGE" },
-			{ args: ["--team", "--team-size", "2", "--help"], output: "--dry-run" },
-			{ args: ["--team", "--team-size=2", "--help"], output: "--dry-run" },
-			{ args: ["--team", "--team-size", "2", "-h"], output: "--dry-run" },
 		];
 
 		for (const { args, output } of cases) {

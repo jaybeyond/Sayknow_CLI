@@ -18,10 +18,10 @@ import { assertSafePathComponent } from "./session-layout";
 import { trustedCoordinatorEnv } from "./sidecar-bootstrap-env";
 import { lifecyclePaths } from "./tmux-owner-isolation";
 import {
-	persistUltragoalRecoveryDecision,
-	planUltragoalOwnerLossRecovery,
-	type UltragoalRecoveryDecision,
-} from "./ultragoal-owner-loss-recovery";
+	persistVoyageRecoveryDecision,
+	planVoyageOwnerLossRecovery,
+	type VoyageRecoveryDecision,
+} from "./voyage-owner-loss-recovery";
 
 export const MANAGED_OWNER_PREDECESSOR_TOKEN_ENV = "SKC_MANAGED_OWNER_PREDECESSOR_TOKEN";
 export const MANAGED_OWNER_PREDECESSOR_GENERATION_ENV = "SKC_MANAGED_OWNER_PREDECESSOR_GENERATION";
@@ -76,7 +76,7 @@ export interface ManagedOwnerRecoveryContext {
 	binding: ManagedOwnerBinding;
 	receipt: ManagedOwnerSigabrtReceipt;
 	admission: { session_id: string; endpoint_incarnation: string; owner_generation: string; admitted: true };
-	decision: UltragoalRecoveryDecision;
+	decision: VoyageRecoveryDecision;
 }
 export type ManagedOwnerAdmission =
 	| { kind: "fresh" | "supervised" }
@@ -308,7 +308,7 @@ export async function admitManagedOwnerBeforeCli(): Promise<ManagedOwnerAdmissio
 		owner_generation: predecessorGeneration,
 		admitted: true,
 	} as const;
-	const decision = await planUltragoalOwnerLossRecovery({
+	const decision = await planVoyageOwnerLossRecovery({
 		binding: {
 			sessionId: owner.sessionId,
 			endpointIncarnation: predecessorIncarnation,
@@ -319,7 +319,7 @@ export async function admitManagedOwnerBeforeCli(): Promise<ManagedOwnerAdmissio
 		admission,
 		transcriptPath: trustedManagedOwnerTranscriptPath(),
 	});
-	await persistUltragoalRecoveryDecision({
+	await persistVoyageRecoveryDecision({
 		cwd: process.cwd(),
 		sessionId: owner.sessionId,
 		binding: {
@@ -352,7 +352,7 @@ export async function completeManagedOwnerRecovery(
 		ownerGeneration: context.binding.generation,
 		cwd: process.cwd(),
 	};
-	const revalidated = await planUltragoalOwnerLossRecovery({
+	const revalidated = await planVoyageOwnerLossRecovery({
 		binding: recoveryBinding,
 		receipt: context.receipt,
 		admission: context.admission,
@@ -378,8 +378,8 @@ export async function completeManagedOwnerRecovery(
 				: !transcriptUnchanged
 					? "recovery_transcript_changed"
 					: "safe_session_resume_seam_unavailable";
-	const decision: UltragoalRecoveryDecision = { disposition: "handoff", reason };
-	await persistUltragoalRecoveryDecision({
+	const decision: VoyageRecoveryDecision = { disposition: "handoff", reason };
+	await persistVoyageRecoveryDecision({
 		cwd: recoveryBinding.cwd,
 		sessionId: recoveryBinding.sessionId,
 		binding: recoveryBinding,

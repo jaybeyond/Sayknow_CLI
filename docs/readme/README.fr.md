@@ -48,8 +48,8 @@ les noms de marque/techniques (Claude, OpenAI, MCP, …) restent verbatim dans t
 Sayknow-CLI (`skc`) est un harnais d'agent de codage externe. Il s'exécute depuis le dépôt ou le worktree que vous choisissez, puis donne à l'agent une surface de workflow réduite et explicite :
 
 ```text
-deep-interview -> ralplan -> ultragoal
-                         └─ optional team execution when parallel tmux workers help
+sonar -> blueprint -> voyage
+                     └─ optional octo execution when parallel tmux workers help
 ```
 
 Ce n'est volontairement pas un plugin caché pour Codex CLI, Claude Code, OpenCode ou Claw Code. Lancez `skc` à côté de ces outils lorsque vous voulez une planification structurée, des preuves persistantes, des workers adossés à tmux, ou un worktree isolé.
@@ -85,20 +85,20 @@ cd ../my-task-worktree && skc --tmux
 À l'intérieur d'une session SKC, utilisez la surface de workflow publique :
 
 ```text
-/skill:deep-interview clarify ambiguous requirements
-/skill:ralplan build and critique the implementation plan
-skc ultragoal create-goals --brief-file <approved-plan>
-skc ultragoal complete-goals
+/skill:sonar clarify ambiguous requirements
+/skill:blueprint build and critique the implementation plan
+skc voyage create-goals --brief-file <approved-plan>
+skc voyage complete-goals
 ```
 
-Ajoutez `skc team ...` uniquement lorsque des workers tmux coordonnés aident concrètement.
+Ajoutez `skc octo ...` uniquement lorsque des workers tmux coordonnés aident concrètement.
 
 ## Core capabilities
 
-- **Interviewer avant de deviner** : `deep-interview` transforme des demandes vagues en exigences concrètes.
-- **Planifier avant de muter** : `ralplan` révise l'approche avant les changements de code.
-- **Exécuter avec des preuves** : `ultragoal` suit les objectifs, les révisions, les vérifications et les preuves de complétion.
-- **Paralléliser quand c'est utile** : `team` coordonne des workers adossés à tmux pour les tâches plus importantes.
+- **Interviewer avant de deviner** : `sonar` transforme des demandes vagues en exigences concrètes.
+- **Planifier avant de muter** : `blueprint` révise l'approche avant les changements de code.
+- **Exécuter avec des preuves** : `voyage` suit les objectifs, les révisions, les vérifications et les preuves de complétion.
+- **Paralléliser quand c'est utile** : `octo` coordonne des workers adossés à tmux pour les tâches plus importantes.
 - **Rester externe et révisable** : exécutez depuis un dépôt ou un worktree choisi sans patcher un autre runtime d'agent.
 - **Continuer quand un provider tombe** : quand le modèle par défaut est bloqué (identifiants absents, quota, erreurs d'authentification ou serveur), la session continue sur un modèle d'un autre provider ; `/fallback` affiche et modifie cette chaîne. Une étape interrompue par un redémarrage ou un échec transitoire reprend d'elle-même une fois, sur le même modèle. Les réponses de quota comme le `1113` de Z.AI passent à la suite après une seule requête au lieu d'épuiser le budget de retry.
 - **Les longues sessions restent dans la fenêtre de contexte** : après une compaction, Codex repart d'une base neuve visible par le provider au lieu de grossir jusqu'à `context_length_exceeded`, et les résumés de compaction sont formulés pour que les providers ne les refusent pas.
@@ -114,10 +114,10 @@ Sayknow-CLI fournit quatre skills de workflow par défaut :
 
 | Skill            | What it does                                                          |
 | ---------------- | --------------------------------------------------------------------- |
-| `deep-interview` | Clarifie les exigences ambiguës avant la planification ou les changements de code.     |
-| `ralplan`        | Construit et critique un plan d'implémentation avant la mutation.          |
-| `ultragoal`      | Suit les objectifs à travers l'exécution, la révision, la vérification et les preuves. |
-| `team`           | Coordonne des workers adossés à tmux lorsque l'exécution parallèle en vaut la peine.  |
+| `sonar`          | Clarifie les exigences ambiguës avant la planification ou les changements de code.     |
+| `blueprint`      | Construit et critique un plan d'implémentation avant la mutation.          |
+| `voyage`         | Suit les objectifs à travers l'exécution, la révision, la vérification et les preuves. |
+| `octo`           | Coordonne des workers adossés à tmux lorsque l'exécution parallèle en vaut la peine.  |
 
 Et quatre agents de rôle inclus :
 

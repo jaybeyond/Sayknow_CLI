@@ -7,6 +7,6 @@ describe("AskTool escaped non-ASCII durability", () => {
 		expect(tool.displaySafeEscapedArgFields).toEqual(["questions.question", "questions.options.label"]);
 		expect(tool.displaySafeEscapedArgFields).not.toContain("questions.id");
 		expect(tool.displaySafeEscapedArgFields).not.toContain("questions.workflowGate");
-		expect(tool.displaySafeEscapedArgFields).not.toContain("questions.deepInterview");
+		expect(tool.displaySafeEscapedArgFields).not.toContain("questions.sonar");
 	});
 });

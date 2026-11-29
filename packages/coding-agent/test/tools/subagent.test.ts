@@ -450,7 +450,7 @@ describe("SubagentTool", () => {
 		// Terminal, resumable record with a session file but NO resume runner:
 		// resumeSubagent() returns { ok: false, reason: "no_runner" }. The resume
 		// action must surface that reason, not silently return the stale record
-		// (which made ralplan believe the Planner had resumed when it had not).
+		// (which made blueprint believe the Planner had resumed when it had not).
 		manager.registerSubagentRecord({
 			subagentId: "0-NoRunner",
 			ownerId: "0-Main",

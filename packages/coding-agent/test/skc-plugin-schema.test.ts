@@ -2,9 +2,12 @@ import { describe, expect, test } from "bun:test";
 import {
 	parseManifest,
 	parseSubskillFrontmatter,
+	SKC_SUBSKILL_PARENT_SKILLS,
 	SkcPluginLoadError,
 	type SkcPluginLoadErrorCode,
+	validateBinding,
 } from "../src/extensibility/skc-plugins";
+import { RETIRED_WORKFLOW_IDS } from "./fixtures/retired-workflow-ids";
 
 function expectLoadError(fn: () => unknown, code: SkcPluginLoadErrorCode): void {
 	try {
@@ -129,7 +132,7 @@ describe("SKC plugin schema", () => {
 	test("parseSubskillFrontmatter rejects missing required fields", () => {
 		const valid = {
 			name: "design",
-			binds_to: "ralplan",
+			binds_to: "blueprint",
 			phase: "planner",
 			activation_arg: "design",
 			description: "Design guidance",
@@ -142,6 +145,27 @@ describe("SKC plugin schema", () => {
 				() => parseSubskillFrontmatter(fm, `/plugin/subskills/${field}/SKILL.md`),
 				"invalid_frontmatter",
 			);
+		}
+	});
+
+	test("validateBinding rejects a sub-skill bound to a retired workflow ID", () => {
+		const subskill = (bindsTo: string) =>
+			parseSubskillFrontmatter(
+				{
+					name: "design",
+					binds_to: bindsTo,
+					phase: "planner",
+					activation_arg: "design",
+					description: "Design guidance",
+				},
+				`/plugin/subskills/${bindsTo}/SKILL.md`,
+			);
+
+		expect(() => validateBinding(subskill("blueprint"))).not.toThrow();
+		for (const current of SKC_SUBSKILL_PARENT_SKILLS) {
+			const retired = RETIRED_WORKFLOW_IDS[current];
+			expect(SKC_SUBSKILL_PARENT_SKILLS as readonly string[]).not.toContain(retired);
+			expectLoadError(() => validateBinding(subskill(retired)), "invalid_parent");
 		}
 	});
 });

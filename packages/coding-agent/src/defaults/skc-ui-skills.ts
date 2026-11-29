@@ -27,7 +27,7 @@ import unslopSkill from "./skc/ui-skills/unslop/SKILL.md" with { type: "text" };
 
 /**
  * Bundled frontend UI/UX craft skills. These are NOT public SKC workflow skills.
- * The four public workflows remain deep-interview, ralplan, ultragoal, and team.
+ * The four public workflows remain sonar, blueprint, voyage, and octo.
  *
  * Sources and deliberate exclusions are documented in
  * `skc/ui-skills/NOTICE.md`; regenerate with `scripts/build-ui-skill-bundle.ts`.

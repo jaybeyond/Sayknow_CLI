@@ -6,7 +6,7 @@ interface WorkflowGateHudState {
 	nextAction?: string;
 }
 
-interface DeepInterviewHudState extends WorkflowGateHudState {
+interface SonarHudState extends WorkflowGateHudState {
 	phase?: string;
 	ambiguity?: number;
 	threshold?: number;
@@ -17,7 +17,7 @@ interface DeepInterviewHudState extends WorkflowGateHudState {
 	updatedAt?: string;
 }
 
-interface RalplanHudState extends WorkflowGateHudState {
+interface BlueprintHudState extends WorkflowGateHudState {
 	stage?: string;
 	waiting?: string;
 	iteration?: number;
@@ -32,31 +32,31 @@ interface RalplanHudState extends WorkflowGateHudState {
 	updatedAt?: string;
 }
 
-interface UltragoalLikeGoal {
+interface VoyageLikeGoal {
 	id: string;
 	title: string;
 	status: string;
 }
 
-interface UltragoalHudState extends WorkflowGateHudState {
+interface VoyageHudState extends WorkflowGateHudState {
 	status: string;
-	currentGoal?: UltragoalLikeGoal;
+	currentGoal?: VoyageLikeGoal;
 	counts: Record<string, number>;
-	goals: UltragoalLikeGoal[];
+	goals: VoyageLikeGoal[];
 	latestLedgerEvent?: { event?: string; goalId?: string; timestamp?: string; kind?: string; evidence?: string };
 	updatedAt?: string;
 }
 
-interface TeamHudWorker {
+interface OctoHudWorker {
 	id: string;
 	status?: string;
 }
 
-interface TeamHudState extends WorkflowGateHudState {
+interface OctoHudState extends WorkflowGateHudState {
 	phase: string;
 	task_total: number;
 	task_counts: Record<string, number>;
-	workers: TeamHudWorker[];
+	workers: OctoHudWorker[];
 	updated_at?: string;
 	latestEvent?: { type?: string; worker?: string; message?: string };
 	latestMessage?: { from_worker?: string; body?: string };
@@ -89,7 +89,7 @@ function compactChips(chips: Array<WorkflowHudChip | null>): WorkflowHudChip[] {
 	return chips.filter((item): item is WorkflowHudChip => item !== null);
 }
 
-export function buildDeepInterviewHudSummary(state: DeepInterviewHudState): WorkflowHudSummary {
+export function buildSonarHudSummary(state: SonarHudState): WorkflowHudSummary {
 	return {
 		version: 1,
 		chips: compactChips([
@@ -105,7 +105,7 @@ export function buildDeepInterviewHudSummary(state: DeepInterviewHudState): Work
 	};
 }
 
-export interface DeepInterviewHudDeriveOptions {
+export interface SonarHudDeriveOptions {
 	phase?: string;
 	specStatus?: string;
 	updatedAt?: string;
@@ -147,14 +147,14 @@ function weakestDimensionFromTopology(
 }
 
 /**
- * Single source of deep-interview HUD derivation. Reads a complete (normalized)
+ * Single source of sonar HUD derivation. Reads a complete (normalized)
  * mode-state envelope so recorder, `skc state write`, reconcile, seed, and handoff
  * all produce identical chips. Topology-aware `target`/`weakest` come from
  * `state.topology`; `legacy_missing` topology omits those chips (no synthetic values).
  */
-export function deriveDeepInterviewHud(
+export function deriveSonarHud(
 	payload: Record<string, unknown>,
-	options: DeepInterviewHudDeriveOptions = {},
+	options: SonarHudDeriveOptions = {},
 ): WorkflowHudSummary {
 	const stateField = diIsPlainObject(payload.state) ? payload.state : {};
 	const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -182,7 +182,7 @@ export function deriveDeepInterviewHud(
 	const weakestDimension = topology ? weakestDimensionFromTopology(topology, targetComponent) : undefined;
 	const specStatus = options.specStatus ?? (typeof payload.spec_status === "string" ? payload.spec_status : undefined);
 
-	return buildDeepInterviewHudSummary({
+	return buildSonarHudSummary({
 		phase,
 		ambiguity,
 		threshold,
@@ -194,7 +194,7 @@ export function deriveDeepInterviewHud(
 	});
 }
 
-export function buildRalplanHudSummary(state: RalplanHudState): WorkflowHudSummary {
+export function buildBlueprintHudSummary(state: BlueprintHudState): WorkflowHudSummary {
 	const verdict = state.verdict?.toUpperCase();
 	const verdictSeverity =
 		verdict === "BLOCK" || verdict === "REJECT"
@@ -246,7 +246,7 @@ export function buildRalplanHudSummary(state: RalplanHudState): WorkflowHudSumma
 	};
 }
 
-export function buildUltragoalHudSummary(state: UltragoalHudState): WorkflowHudSummary {
+export function buildVoyageHudSummary(state: VoyageHudState): WorkflowHudSummary {
 	const total = state.goals.length;
 	const complete = state.counts.complete ?? 0;
 	const blockers = (state.counts.blocked ?? 0) + (state.counts.review_blocked ?? 0) + (state.counts.failed ?? 0);
@@ -272,7 +272,7 @@ export function buildUltragoalHudSummary(state: UltragoalHudState): WorkflowHudS
 	};
 }
 
-export function buildTeamHudSummary(state: TeamHudState): WorkflowHudSummary {
+export function buildOctoHudSummary(state: OctoHudState): WorkflowHudSummary {
 	const failedWorkers = state.workers.filter(
 		worker => worker.status === "failed" || worker.status === "blocked",
 	).length;

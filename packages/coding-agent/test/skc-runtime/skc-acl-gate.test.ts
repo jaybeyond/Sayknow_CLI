@@ -53,7 +53,7 @@ describe("G2 skc ACL gate", () => {
 			const skcCommand = await getWorkflowMutationDecision({
 				cwd,
 				tool: tool("bash"),
-				args: { command: "skc state ralplan write --input '{}'" },
+				args: { command: "skc state blueprint write --input '{}'" },
 			});
 			expect(skcCommand.blocked).toBe(false);
 
