@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "SKC delegation plugin",
-    "version": "0.7.28"
+    "version": "0.8.0"
   },
   "plugins": [
     {
       "name": "sayknow-cli",
       "source": "./sayknow-cli",
       "description": "Delegate SKC planning/execution/octo workflows via coordinator MCP.",
-      "version": "0.7.28",
+      "version": "0.8.0",
       "author": {
         "name": "Sayknow-CLI"
       },

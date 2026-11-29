@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-29
+
 ### Breaking Changes
 
 - Preset examples use `/skill:blueprint` instead of `/skill:ralplan`, and workflow gate stages render as `sonar`, `blueprint`, and `voyage`. Presets whose `taskTemplate` still uses `/skill:ralplan` must be edited; the old name no longer activates the workflow.
-
-## [0.7.28] - 2026-11-27
 
 ## [0.5.3] - 2026-08-28
 

@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-29
+
 ### Breaking Changes
 
 - `WorkflowGateStage` is now `sonar | blueprint | voyage` (was `deep-interview | ralplan | ultragoal`), and `isWorkflowGate` rejects gates with the old stages.
-
-## [0.7.28] - 2026-11-27
 
 ## [0.5.3] - 2026-08-28
 

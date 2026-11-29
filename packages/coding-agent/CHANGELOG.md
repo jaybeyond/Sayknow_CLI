@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-29
+
 ### Breaking Changes
 
 - The workflows are now `sonar`, `blueprint`, `voyage`, and `octo` everywhere, and the old names `deep-interview`, `ralplan`, `ultragoal`, and `team` are gone. There are no aliases and no migration; old names are treated as ordinary unknown names.
