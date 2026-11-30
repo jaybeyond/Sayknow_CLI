@@ -331,13 +331,18 @@ Coordinator MCP currently exposes durable polling/await tools, not push subscrip
 | `SKC_COORDINATOR_MCP_SETUP_SCHEMA_VERSION` | Managed setup schema version written by `skc setup hermes`. |
 | `SKC_COORDINATOR_MCP_SETUP_SIGNATURE` | Deterministic managed setup signature used to detect safe updates versus unmanaged conflicts. |
 
+### Google account OAuth
+
+Set `GOOGLE_CLOUD_PROJECT` (or `GOOGLE_CLOUD_PROJECT_ID` if the first is unset) to the project ID associated with your Google account's Code Assist access. Set it in the shell before starting SKC, then run `/login google-gemini-cli` in SKC. For a broker-managed login, run `skc auth-broker login google-gemini-cli` where the variable is set.
+
+Antigravity OAuth also passes the configured project to Google, but still requires Antigravity access for that account. Neither OAuth route requires `GEMINI_API_KEY`; the key is a separate option for the `google` provider.
+
 ### Google Vertex AI
 
 | Variable                         | Required?                      | Notes                                                                                                                     |
 | -------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | `GOOGLE_CLOUD_PROJECT`           | Yes (unless passed in options) | Fallback: `GCLOUD_PROJECT`                                                                                                |
 | `GCLOUD_PROJECT`                 | Fallback                       | Used as alternate project ID source                                                                                       |
-| `GOOGLE_CLOUD_PROJECT_ID`        | OAuth login helper only        | Used by Gemini CLI OAuth project discovery                                                                                |
 | `GOOGLE_CLOUD_LOCATION`          | Yes (unless passed in options) | No default in provider                                                                                                    |
 | `GOOGLE_CLOUD_API_KEY`           | Conditional                    | Direct Vertex API-key auth; otherwise ADC fallback can authenticate when project and location are set                     |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Conditional                    | If set, file must exist; otherwise ADC fallback path is checked (`~/.config/gcloud/application_default_credentials.json`) |

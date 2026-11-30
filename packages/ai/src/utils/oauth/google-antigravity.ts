@@ -3,7 +3,7 @@
  * Uses different OAuth credentials than google-gemini-cli for access to additional models.
  */
 import { getAntigravityUserAgent } from "../../providers/google-gemini-headers";
-import { runGoogleOAuthLogin } from "./google-oauth-shared";
+import { resolveGoogleCloudProjectId, runGoogleOAuthLogin } from "./google-oauth-shared";
 import type { OAuthController, OAuthCredentials, OAuthRefreshOptions } from "./types";
 
 const decode = (s: string) => atob(s);
@@ -42,6 +42,11 @@ interface LongRunningOperationResponse {
 	};
 }
 
+interface AntigravityOnboardBody {
+	tierId: string;
+	metadata: typeof ANTIGRAVITY_LOAD_CODE_ASSIST_METADATA;
+	cloudaicompanionProject?: string;
+}
 export const ANTIGRAVITY_LOAD_CODE_ASSIST_METADATA = Object.freeze({
 	ideType: "ANTIGRAVITY",
 	platform: "PLATFORM_UNSPECIFIED",
@@ -72,7 +77,7 @@ function getDefaultTierId(allowedTiers?: Array<{ id?: string; isDefault?: boolea
 async function onboardProjectWithRetries(
 	endpoint: string,
 	headers: Record<string, string>,
-	onboardBody: { tierId: string; metadata: typeof ANTIGRAVITY_LOAD_CODE_ASSIST_METADATA },
+	onboardBody: AntigravityOnboardBody,
 	onProgress?: (message: string) => void,
 ): Promise<string> {
 	for (let attempt = 1; attempt <= PROJECT_ONBOARD_MAX_ATTEMPTS; attempt += 1) {
@@ -109,6 +114,8 @@ async function onboardProjectWithRetries(
 }
 
 async function discoverProject(accessToken: string, onProgress?: (message: string) => void): Promise<string> {
+	const envProjectId = resolveGoogleCloudProjectId();
+
 	const headers = {
 		Authorization: `Bearer ${accessToken}`,
 		"Content-Type": "application/json",
@@ -122,6 +129,7 @@ async function discoverProject(accessToken: string, onProgress?: (message: strin
 			method: "POST",
 			headers,
 			body: JSON.stringify({
+				cloudaicompanionProject: envProjectId,
 				metadata: ANTIGRAVITY_LOAD_CODE_ASSIST_METADATA,
 			}),
 		});
@@ -137,14 +145,18 @@ async function discoverProject(accessToken: string, onProgress?: (message: strin
 			return existingProject;
 		}
 
+		if (envProjectId && loadPayload.currentTier) {
+			return envProjectId;
+		}
+
 		const tierId = getDefaultTierId(loadPayload.allowedTiers);
 		onProgress?.("Provisioning project...");
-		const onboardBody = {
+		const onboardBody: AntigravityOnboardBody = {
 			tierId,
 			metadata: ANTIGRAVITY_LOAD_CODE_ASSIST_METADATA,
+			...(envProjectId ? { cloudaicompanionProject: envProjectId } : {}),
 		};
-		const provisionedProject = await onboardProjectWithRetries(endpoint, headers, onboardBody, onProgress);
-		return provisionedProject;
+		return await onboardProjectWithRetries(endpoint, headers, onboardBody, onProgress);
 	} catch (error) {
 		throw new Error(
 			`Could not discover or provision an Antigravity project. ${error instanceof Error ? error.message : String(error)}`,

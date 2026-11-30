@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Google Gemini CLI and Antigravity OAuth now honor `GOOGLE_CLOUD_PROJECT` or `GOOGLE_CLOUD_PROJECT_ID`, allowing Google accounts that require an explicit Cloud Code Assist project to authenticate without an API key.
+
 ## [0.8.0] - 2026-11-29
 
 ### Breaking Changes

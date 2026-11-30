@@ -4,6 +4,7 @@
  * Both providers use the same authorization-code flow shape; only the client
  * credentials, scopes, endpoint constants, and project-discovery logic differ.
  */
+import { $env } from "@sayknow-cli/utils";
 import type { FetchImpl } from "../../types";
 import { OAuthCallbackFlow } from "./callback-server";
 import type { OAuthController, OAuthCredentials } from "./types";
@@ -17,6 +18,14 @@ export interface GoogleOAuthFlowConfig {
 	callbackPort: number;
 	callbackPath: string;
 	discoverProject: (accessToken: string, onProgress?: (message: string) => void) => Promise<string>;
+}
+
+/** Resolve the explicit Google Cloud project used by OAuth-based Google providers. */
+export function resolveGoogleCloudProjectId(
+	env: Readonly<Record<string, string | undefined>> = $env,
+): string | undefined {
+	const projectId = env.GOOGLE_CLOUD_PROJECT?.trim() || env.GOOGLE_CLOUD_PROJECT_ID?.trim();
+	return projectId || undefined;
 }
 
 async function getUserEmail(

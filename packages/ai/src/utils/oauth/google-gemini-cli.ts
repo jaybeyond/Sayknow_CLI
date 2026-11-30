@@ -3,9 +3,9 @@
  * Standard Gemini models only (gemini-2.0-flash, gemini-2.5-*)
  */
 
-import { $env } from "@sayknow-cli/utils";
 import { getGeminiCliHeaders } from "../../providers/google-gemini-headers";
-import { runGoogleOAuthLogin } from "./google-oauth-shared";
+import { resolveGoogleCloudProjectId, runGoogleOAuthLogin } from "./google-oauth-shared";
+
 import type { OAuthController, OAuthCredentials, OAuthRefreshOptions } from "./types";
 
 const decode = (s: string) => atob(s);
@@ -93,7 +93,7 @@ async function pollOperation(
 }
 
 async function discoverProject(accessToken: string, onProgress?: (message: string) => void): Promise<string> {
-	const envProjectId = $env.GOOGLE_CLOUD_PROJECT || $env.GOOGLE_CLOUD_PROJECT_ID;
+	const envProjectId = resolveGoogleCloudProjectId();
 
 	const headers = {
 		Authorization: `Bearer ${accessToken}`,
