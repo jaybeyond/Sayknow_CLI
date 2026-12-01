@@ -98,6 +98,7 @@ describe("model profile fallback chain e2e", () => {
 		});
 		const settings = Settings.isolated({
 			"compaction.enabled": false,
+			"fallback.auto": false,
 			"fallback.maxAttempts": 1,
 			"retry.baseDelayMs": 1,
 		});

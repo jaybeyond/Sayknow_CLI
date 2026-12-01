@@ -111,7 +111,7 @@ describe("AgentSession automatic model fallback", () => {
 		return { calls, switches };
 	}
 
-	it("moves to another logged-in provider before the turn when the default has no credentials", async () => {
+	it("does not move to another logged-in provider when the protected default has no credentials", async () => {
 		authStorage.setRuntimeApiKey("openai", "test-key");
 		const { calls, switches } = createSession({}, successfulStream);
 
@@ -120,14 +120,10 @@ describe("AgentSession automatic model fallback", () => {
 		expect(chain.entries).toContain(OPENAI_DEFAULT);
 		expect(chain.appendedFrom).toBe(1);
 
-		await session!.prompt("hello");
-		await session!.waitForIdle();
-
-		expect(calls).toEqual([OPENAI_DEFAULT]);
-		expect(selector(session!.model!)).toBe(OPENAI_DEFAULT);
-		expect(switches).toEqual([
-			expect.objectContaining({ from: selector(primary), to: OPENAI_DEFAULT, reason: "resolution" }),
-		]);
+		await expect(session!.prompt("hello")).rejects.toThrow("automatic model fallback was not attempted");
+		expect(calls).toEqual([]);
+		expect(selector(session!.model!)).toBe(selector(primary));
+		expect(switches).toEqual([]);
 		// The configured intent is not rewritten by an automatic pick.
 		expect(session!.settings.getModelRole("default")).toBe(selector(primary));
 	});
@@ -191,7 +187,10 @@ describe("AgentSession automatic model fallback", () => {
 
 	it("tries the user's added fallbacks before automatic picks", async () => {
 		authStorage.setRuntimeApiKey("openai", "test-key");
-		const { calls } = createSession({ "fallback.models": ["openai/gpt-4o-mini"] }, successfulStream);
+		authStorage.setRuntimeApiKey("anthropic", "test-key");
+		const { calls } = createSession({ "fallback.models": ["openai/gpt-4o-mini"] }, model =>
+			selector(model) === selector(primary) ? quotaStream(model) : successfulStream(model),
+		);
 
 		const chain = session!.getDefaultFallbackChain();
 		expect(chain.entries.slice(0, 2)).toEqual([selector(primary), "openai/gpt-4o-mini"]);
@@ -200,7 +199,7 @@ describe("AgentSession automatic model fallback", () => {
 
 		await session!.prompt("hello");
 		await session!.waitForIdle();
-		expect(calls).toEqual(["openai/gpt-4o-mini"]);
+		expect(calls).toEqual([selector(primary), "openai/gpt-4o-mini"]);
 	});
 
 	it("reports the missing login for the default provider when automatic fallback is off", async () => {

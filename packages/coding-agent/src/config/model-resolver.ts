@@ -814,10 +814,16 @@ export function resolveModelOverride(
  * provider-side tool mode) fail closed during resolution before any request
  * is attempted. Single-entry chains remain non-managed selections.
  */
+export function isQuotaOnlyFallbackProvider(provider: string | undefined): boolean {
+	return provider === "anthropic" || provider === "openai-codex";
+}
+
 export interface ModelChainResolutionOptions {
 	managedFallback?: boolean;
 	/** An inconclusive auth lookup must not select an automatic cross-provider fallback. */
 	retryPrimaryAuth?: (model: Model<Api>) => boolean;
+	/** A protected primary can only yield to another model after a live quota failure. */
+	quotaOnlyPrimary?: boolean;
 	signal?: AbortSignal;
 }
 
@@ -846,8 +852,14 @@ export async function resolveModelChainWithAuth(
 			modelRegistry,
 			sessionId,
 		});
+		const protectedPrimary =
+			activeIndex === 0 &&
+			options?.quotaOnlyPrimary &&
+			isQuotaOnlyFallbackProvider(candidate.model?.provider ?? selector.trim().split("/", 1)[0]);
 		if (!candidate.model) {
 			skips.push({ selector, reason: "unknown_model" });
+			if (protectedPrimary)
+				throw new Error(`Could not resolve ${selector}; automatic model fallback was not attempted.`);
 			continue;
 		}
 		if (options?.managedFallback && modelPatterns.length > 1) {
@@ -873,6 +885,9 @@ export async function resolveModelChainWithAuth(
 			return { ...candidate, activeIndex, skips };
 		}
 		skips.push({ selector, reason: "unauthenticated" });
+		if (protectedPrimary) {
+			throw new Error(`Could not obtain credentials for ${selector}; automatic model fallback was not attempted.`);
+		}
 	}
 	return { explicitThinkingLevel: false, activeIndex: modelPatterns.length, skips };
 }

@@ -5,6 +5,7 @@ import { Agent } from "@sayknow-cli/agent-core";
 import { type AssistantMessage, getBundledModel } from "@sayknow-cli/ai";
 import { createMockModel } from "@sayknow-cli/ai/providers/mock";
 import { AssistantMessageEventStream } from "@sayknow-cli/ai/utils/event-stream";
+import type { TransportFailureFacts } from "@sayknow-cli/ai/utils/fallback-transport";
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import {
@@ -37,7 +38,10 @@ function trackRetryEvents(session: AgentSession): {
 }
 
 /** Typed exhausted-quota failure: the trigger that legitimately switches models. */
-function quotaFailureStream(model: { api: string; provider: string; id: string }): AssistantMessageEventStream {
+function quotaFailureStream(
+	model: { api: string; provider: string; id: string },
+	facts: TransportFailureFacts = { kind: "transport", status: 429, providerCode: "usage_limit_reached" },
+): AssistantMessageEventStream {
 	const stream = new AssistantMessageEventStream();
 	queueMicrotask(() => {
 		const failure = {
@@ -56,9 +60,9 @@ function quotaFailureStream(model: { api: string; provider: string; id: string }
 			},
 			stopReason: "error",
 			errorMessage: "usage limit reached",
-			errorStatus: 429,
+			errorStatus: facts.status,
 			timestamp: Date.now(),
-			transportFailure: { kind: "transport", status: 429, providerCode: "usage_limit_reached" },
+			transportFailure: facts,
 		} as AssistantMessage;
 		stream.push({ type: "start", partial: failure });
 		stream.push({ type: "error", reason: "error", error: failure });
@@ -907,6 +911,51 @@ describe("AgentSession retry fallback", () => {
 		expect(calls).toBe(2);
 		expect(invalidation).toHaveBeenCalledTimes(1);
 	});
+
+	for (const [provider, id] of [
+		["anthropic", "claude-sonnet-4-5"],
+		["openai-codex", "gpt-5.5"],
+	] as const) {
+		for (const [label, facts, switches] of [
+			["exhausted usage", { status: 429, providerCode: "usage_limit_reached" }, true],
+			["long throttle", { status: 429, headers: { "retry-after": "3600" } }, false],
+			["auth denial", { status: 403 }, false],
+			["server outage", { status: 503 }, false],
+		] as const) {
+			it(`${provider}: switches only after verified quota exhaustion (${label})`, async () => {
+				const primary = getBundledModel(provider, id);
+				const fallback = getBundledModel("openai", "gpt-4o-mini");
+				if (!primary || !fallback) throw new Error("Expected protected and fallback test models");
+				authStorage.setRuntimeApiKey(provider, `${provider}-test-key`);
+				const requested: string[] = [];
+				const fallbackStream = createMockModel({ responses: [{ content: ["Fallback answer"] }] });
+				const agent = new Agent({
+					getApiKey: key => `${key}-test-key`,
+					initialState: { model: primary, systemPrompt: ["Test"], tools: [], messages: [] },
+					streamFn: (model, context, options) => {
+						requested.push(model.provider);
+						return model.provider === provider
+							? quotaFailureStream(model, { kind: "transport", ...facts })
+							: fallbackStream.stream(model, context, options);
+					},
+				});
+				const settings = Settings.isolated({ "compaction.enabled": false, "fallback.maxAttempts": 1 });
+				session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+				session.setConfiguredModelChain(
+					"default",
+					[`${provider}/${id}`, `${fallback.provider}/${fallback.id}`],
+					"test",
+				);
+				const events: AgentSessionEvent[] = [];
+				session.subscribe(event => events.push(event));
+				await session.prompt("Test quota-only switch");
+				await session.waitForIdle();
+				expect(requested).toEqual(switches ? [provider, fallback.provider] : [provider]);
+				expect(events.filter(event => event.type === "model_fallback_switched")).toHaveLength(switches ? 1 : 0);
+				expect(getLastAssistantMessage(session).stopReason).toBe(switches ? "stop" : "error");
+			});
+		}
+	}
 
 	it("uses managed fallback accounting for an idle yield under a configured chain", async () => {
 		const primary = getBundledModel("anthropic", "claude-sonnet-4-5");

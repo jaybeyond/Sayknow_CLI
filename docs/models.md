@@ -669,8 +669,8 @@ When the default model is blocked, the session walks an ordered chain of models 
 
 How the chain is walked:
 
-- At the start of a prompt, entries whose provider has no usable credentials are skipped immediately (no request is sent), so a missing login moves straight to the next model. With nothing left to try, the error names the provider that lacks credentials and how to log in to it.
-- During a turn, an auth, quota, rate-limit, or server failure retries the current entry up to `fallback.maxAttempts` times (default 3), then advances. Every real switch emits `model_fallback_switched` and shows `Fallback model: from → to` in the status line.
+- In regular Codex (`openai-codex`) and Claude (`anthropic`) sessions, SKC switches away automatically only on a structured provider error confirming that usage or credits are exhausted. A bare 429, even with a long `Retry-After`, is not confirmation. Missing credentials, authentication failures, timeouts, and server errors do not switch models; eligible same-model recovery still runs. You can always change models manually.
+- For other providers, startup resolution can skip entries without usable credentials. During a turn, transient errors stay on the same model, while quota and unrecoverable authentication failures can advance the chain. Every real fallback switch emits `model_fallback_switched` and shows `Fallback model: from → to` in the status line.
 - Before moving to another model, a provider with several logged-in accounts hands the request to its next account. Settings → Providers → **Multi-Account Order** (`auth.credentialRankingMode`) picks the order: `balanced` (least-used first) or `earliest-reset` (the account whose usage window resets soonest). `SKC_CREDENTIAL_RANKING_MODE` overrides it per machine.
 - `retry.fallbackRevertPolicy` decides when to go back to the head: `cooldown-expiry` (default) retries it on a new turn once its suppression window ends; `never` stays on the fallback until you pick a model.
 

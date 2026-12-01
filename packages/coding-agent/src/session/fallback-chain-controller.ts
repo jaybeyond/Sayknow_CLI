@@ -130,7 +130,7 @@ export class FallbackChainController {
 	onAttemptFailure(
 		triggerClass: FallbackTriggerClass,
 		reason: string,
-		options?: { credentialRotated?: boolean },
+		options?: { credentialRotated?: boolean; preventAdvance?: boolean },
 	): FallbackFailureResult {
 		const selector = this.currentSelector();
 		if (!selector || this.exhaustedForTurn) return "exhausted";
@@ -147,6 +147,11 @@ export class FallbackChainController {
 			this.attemptsUsed = Math.max(0, this.attemptsUsed - 1);
 			this.#totalAttemptsUsed = Math.max(0, this.#totalAttemptsUsed - 1);
 			return "retry";
+		}
+		if (options?.preventAdvance) {
+			if (this.attemptsUsed < this.maxAttempts && this.#totalAttemptsUsed < this.#maxTotalAttempts()) return "retry";
+			this.resetAttemptBudget();
+			return "stop";
 		}
 		if (this.#totalAttemptsUsed >= this.#maxTotalAttempts()) {
 			this.activeIndex = this.chain.entries.length;

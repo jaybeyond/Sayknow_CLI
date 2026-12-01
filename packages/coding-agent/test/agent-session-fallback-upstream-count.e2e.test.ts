@@ -61,11 +61,17 @@ function typedRateLimitStream(
 	model: Model,
 	retryAfterMs: number,
 	errorMessage = "rate limit exceeded",
+	providerCode?: string,
 ): AssistantMessageEventStream {
 	const stream = new AssistantMessageEventStream();
 	queueMicrotask(() => {
 		const message: AssistantMessage & {
-			transportFailure: { kind: "transport"; status: number; headers: Record<string, string> };
+			transportFailure: {
+				kind: "transport";
+				status: number;
+				headers: Record<string, string>;
+				providerCode?: string;
+			};
 		} = {
 			role: "assistant",
 			content: [],
@@ -84,7 +90,12 @@ function typedRateLimitStream(
 			errorMessage,
 			errorStatus: 429,
 			timestamp: Date.now(),
-			transportFailure: { kind: "transport", status: 429, headers: { "retry-after-ms": String(retryAfterMs) } },
+			transportFailure: {
+				kind: "transport",
+				status: 429,
+				headers: { "retry-after-ms": String(retryAfterMs) },
+				providerCode,
+			},
 		};
 		stream.push({ type: "start", partial: message });
 		stream.push({ type: "error", reason: "error", error: message });
@@ -201,6 +212,7 @@ describe("AgentSession managed fallback upstream request counts", () => {
 		});
 		const settings = Settings.isolated({
 			"compaction.enabled": false,
+			"fallback.auto": false,
 			...(maxAttempts === undefined ? {} : { "fallback.maxAttempts": maxAttempts }),
 			"retry.baseDelayMs": 10,
 			...extraSettings,
@@ -353,7 +365,7 @@ describe("AgentSession managed fallback upstream request counts", () => {
 		});
 	}
 
-	it("keeps an opaque typed overflow budget-neutral before a spent rate-limit window advances N=1", async () => {
+	it("keeps an opaque typed overflow budget-neutral before confirmed quota advances N=1", async () => {
 		const calls: StreamCall[] = [];
 		const fallbackSwitches: Array<Extract<AgentSessionEvent, { type: "model_fallback_switched" }>> = [];
 		const events: AgentSessionEvent[] = [];
@@ -368,7 +380,7 @@ describe("AgentSession managed fallback upstream request counts", () => {
 				primaryCalls += 1;
 				return primaryCalls === 1
 					? typedOpaqueOverflowStream(model)
-					: typedRateLimitStream(model, SPENT_WINDOW_RETRY_AFTER_MS);
+					: typedRateLimitStream(model, SPENT_WINDOW_RETRY_AFTER_MS, "usage limit", "usage_limit_reached");
 			}
 			return createMockModel({ responses: [{ content: ["Recovered after rate limit"] }] }).stream(
 				model,
@@ -414,7 +426,7 @@ describe("AgentSession managed fallback upstream request counts", () => {
 		expect(session!.messages.filter(message => message.role === "assistant")).toHaveLength(1);
 	});
 
-	it("advances a spent rate-limit window with hostile overflow prose without running maintenance", async () => {
+	it("advances on confirmed quota with hostile overflow prose without running maintenance", async () => {
 		const calls: string[] = [];
 		const events: AgentSessionEvent[] = [];
 		const { primary, fallback } = createSession(1, (model, context, options) => {
@@ -424,6 +436,7 @@ describe("AgentSession managed fallback upstream request counts", () => {
 						model,
 						SPENT_WINDOW_RETRY_AFTER_MS,
 						"context_length_exceeded: context window exceeded",
+						"usage_limit_reached",
 					)
 				: createMockModel({ responses: [{ content: ["Recovered after typed rate limit"] }] }).stream(
 						model,
@@ -691,10 +704,10 @@ describe("AgentSession managed fallback upstream request counts", () => {
 		expect(session!.model).toMatchObject({ provider: primary.provider, id: primary.id });
 	});
 
-	it("treats a rate limit that resets beyond the longest retry wait as spent quota", async () => {
+	it("does not treat a long Retry-After as confirmed quota for Claude", async () => {
 		const calls: string[] = [];
 		const switches: Array<Extract<AgentSessionEvent, { type: "model_fallback_switched" }>> = [];
-		const { primary, fallback } = createSession(3, model => {
+		const { primary } = createSession(3, model => {
 			calls.push(selector(model));
 			return selector(model) === selector(primary)
 				? typedRateLimitStream(model, SPENT_WINDOW_RETRY_AFTER_MS)
@@ -708,13 +721,10 @@ describe("AgentSession managed fallback upstream request counts", () => {
 		await session!.prompt("Weekly limit reached");
 		await session!.waitForIdle();
 
-		// No same-model retries on a spent window, even with a budget of 3.
-		expect(calls).toEqual([selector(primary), selector(fallback)]);
-		expect(switches).toEqual([
-			expect.objectContaining({ from: selector(primary), to: selector(fallback), reason: "quota" }),
-		]);
-		expect(suppressSpy).toHaveBeenCalledWith(selector(primary), expect.any(Number));
-		expect(session!.model).toMatchObject({ provider: fallback.provider, id: fallback.id });
+		expect(calls).toEqual([selector(primary)]);
+		expect(switches).toEqual([]);
+		expect(suppressSpy).not.toHaveBeenCalled();
+		expect(session!.model).toMatchObject({ provider: primary.provider, id: primary.id });
 	});
 
 	it("retries a rate limit that resets within the retry wait on the same model", async () => {
@@ -737,11 +747,11 @@ describe("AgentSession managed fallback upstream request counts", () => {
 		expect(session!.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "stop" });
 	});
 
-	it("emits one switch when an exhausted chain restarts with an unavailable head", async () => {
+	it("does not switch when an exhausted chain restarts with an unavailable protected head", async () => {
 		const events: Array<Extract<AgentSessionEvent, { type: "model_fallback_switched" }>> = [];
 		let headUnavailable = false;
 		let streamAttempts = 0;
-		const { primary, fallback } = createSession(1, (_model, _context, _options) => {
+		const { primary } = createSession(1, (_model, _context, _options) => {
 			streamAttempts += 1;
 			return streamAttempts <= 2 ? quotaStream(_model) : successfulStream(_model, "Recovered next turn");
 		});
@@ -758,16 +768,9 @@ describe("AgentSession managed fallback upstream request counts", () => {
 		events.length = 0;
 		headUnavailable = true;
 
-		await session!.prompt("Start a new turn");
-		await session!.waitForIdle();
-
-		expect(events).toEqual([
-			expect.objectContaining({
-				from: selector(primary),
-				to: selector(fallback),
-				reason: "new_turn",
-			}),
-		]);
+		await expect(session!.prompt("Start a new turn")).rejects.toThrow("automatic model fallback was not attempted");
+		expect(events).toEqual([]);
+		expect(streamAttempts).toBe(2);
 	});
 
 	it("uses one managed, tokenized upstream request for a scheduled continuation", async () => {

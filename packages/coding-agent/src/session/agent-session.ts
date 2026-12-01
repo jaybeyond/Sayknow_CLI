@@ -204,6 +204,7 @@ import {
 	extractExplicitThinkingSelector,
 	formatModelSelectorValue,
 	formatModelString,
+	isQuotaOnlyFallbackProvider,
 	managedCursorFallbackUnavailableReason,
 	parseModelString,
 	type ResolvedModelRoleValue,
@@ -14576,7 +14577,9 @@ export class AgentSession {
 		if (this.#defaultFallbackExhaustedLastTurn) {
 			this.#defaultFallbackExhaustedLastTurn = false;
 			controller.resetForNewTurn();
-			if (controller.chain.entries.length > 1) await this.#advanceDefaultFallback(controller, "new_turn", 0);
+			if (controller.chain.entries.length > 1 && !this.#usesQuotaOnlyFallback(controller)) {
+				await this.#advanceDefaultFallback(controller, "new_turn", 0);
+			}
 			return;
 		}
 		const primarySelector = controller.chain.entries[0];
@@ -14592,6 +14595,14 @@ export class AgentSession {
 		}
 	}
 
+	#usesQuotaOnlyFallback(controller: FallbackChainController): boolean {
+		return (
+			!EXACT_FALLBACK_CHAIN_ORIGINS.has(controller.chain.origin) &&
+			(isQuotaOnlyFallbackProvider(this.model?.provider) ||
+				isQuotaOnlyFallbackProvider(selectorProvider(controller.chain.entries[0] ?? "")))
+		);
+	}
+
 	async #ensureDefaultFallbackResolution(signal: AbortSignal): Promise<void> {
 		const controller = this.#defaultFallbackChain();
 		if (controller.chain.entries.length < 2) return;
@@ -14603,13 +14614,16 @@ export class AgentSession {
 			controller.chain.appendedFrom === 1 &&
 			!this.settings.get("fallback.models").some(selector => controller.chain.entries.indexOf(selector.trim()) > 0);
 		const resolution = await resolveModelChainWithAuth(
-			controller.chain.entries.slice(resolutionStart),
+			this.#usesQuotaOnlyFallback(controller)
+				? controller.chain.entries.slice(resolutionStart, resolutionStart + 1)
+				: controller.chain.entries.slice(resolutionStart),
 			this.#modelRegistry,
 			this.settings,
 			this.sessionId,
 			{
 				managedFallback: true,
 				signal,
+				quotaOnlyPrimary: !EXACT_FALLBACK_CHAIN_ORIGINS.has(controller.chain.origin),
 				retryPrimaryAuth: automaticOnlyTail ? model => this.#modelRegistry.hasConfiguredAuth(model) : undefined,
 			},
 		);
@@ -14829,9 +14843,17 @@ export class AgentSession {
 		message: AssistantMessage,
 		allowLegacyUsageLimit: boolean,
 		transportFailure?: TransportFailureFacts,
+		quotaOnly = false,
 	): { class: FallbackTriggerClass; retryAfterMs?: number } | undefined {
 		if (classifyContextOverflow(message, transportFailure, this.model?.contextWindow ?? 0)) return undefined;
 		const transport = classifyFallbackTrigger(transportFailure ?? { status: message.errorStatus });
+		if (quotaOnly) {
+			const status = transportFailure?.status ?? message.errorStatus;
+			if (transport.class === "quota" && (status === 401 || status === 403)) return { class: "auth" };
+			if (transport.class === "quota" && status !== undefined && status >= 500) return { class: "server" };
+			if (transport.class !== "other") return transport;
+			return transportFailure ? { class: "unknown" } : undefined;
+		}
 		if (transport.class === "rate_limit" && transport.retryAfterMs !== undefined) {
 			// A rate limit whose reset is further away than any retry would wait is a
 			// spent usage window (e.g. a weekly/credit limit), not a burst: treat it as
@@ -15096,7 +15118,8 @@ export class AgentSession {
 				return false;
 			}
 		}
-		const trigger = this.#fallbackTriggerFor(message, !managedFallback, transportFailure);
+		const quotaOnly = managedFallback && this.#usesQuotaOnlyFallback(controller);
+		const trigger = this.#fallbackTriggerFor(message, !managedFallback, transportFailure, quotaOnly);
 		if (!trigger) {
 			return managedOutcome
 				? this.#managedFallbackExhaustionDecision(message, message.errorMessage || "Model fallback attempt failed")
@@ -15149,7 +15172,10 @@ export class AgentSession {
 		let outcome = leavesResumedModel
 			? "stop"
 			: managedFallback
-				? controller.onAttemptFailure(trigger.class, message.errorMessage || "Unknown error", { credentialRotated })
+				? controller.onAttemptFailure(trigger.class, message.errorMessage || "Unknown error", {
+						credentialRotated,
+						preventAdvance: quotaOnly && trigger.class !== "quota",
+					})
 				: sharedBudgetOwnsTransient || attemptsUsed <= retrySettings.maxRetries
 					? "retry"
 					: "exhausted";
@@ -17236,7 +17262,12 @@ export class AgentSession {
 						this.#modelRegistry,
 						this.settings,
 						this.sessionId,
-						{ managedFallback: true },
+						{
+							managedFallback: true,
+							quotaOnlyPrimary: !EXACT_FALLBACK_CHAIN_ORIGINS.has(
+								sessionContext.configuredModelChains.default?.origin ?? "session",
+							),
+						},
 					);
 					const controller = this.#defaultFallbackChain();
 					this.seedDefaultFallbackResolution(resolution.activeIndex, resolution.skips);

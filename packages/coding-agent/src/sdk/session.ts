@@ -41,12 +41,14 @@ import { kNoAuth, ModelRegistry } from "../config/model-registry";
 import {
 	defaultModelPerProvider,
 	formatModelString,
+	isQuotaOnlyFallbackProvider,
 	parseModelPattern,
 	resolveAllowedModels,
 	resolveModelChainWithAuth,
 	resolveModelRoleValue,
 	type ScopedModelSelection,
 } from "../config/model-resolver";
+import { normalizeModelSelectorValue } from "../config/model-selector-value";
 import { loadPromptTemplates as loadPromptTemplatesInternal, type PromptTemplate } from "../config/prompt-templates";
 import { Settings, type SkillsSettings } from "../config/settings";
 import { CursorExecHandlers } from "../cursor";
@@ -1226,8 +1228,21 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		const allowedModels = await logger.time("resolveAllowedModels", () =>
 			resolveAllowedModels(modelRegistry, settings, modelMatchPreferences),
 		);
+		const configuredDefault = settings.getModelRole("default");
+		const firstDefault = normalizeModelSelectorValue(configuredDefault)[0];
+		const protectedDefault = options.taskDepth === undefined || options.taskDepth === 0;
+		const firstDefaultOnly = firstDefault
+			? resolveModelRoleValue(firstDefault, allowedModels, {
+					settings,
+					matchPreferences: modelMatchPreferences,
+					modelRegistry,
+				})
+			: undefined;
+		const quotaOnlyDefault =
+			protectedDefault &&
+			isQuotaOnlyFallbackProvider(firstDefaultOnly?.model?.provider ?? firstDefault?.split("/", 1)[0]);
 		const defaultRoleSpec = logger.time("resolveDefaultModelRole", () =>
-			resolveModelRoleValue(settings.getModelRole("default"), allowedModels, {
+			resolveModelRoleValue(quotaOnlyDefault ? firstDefault : configuredDefault, allowedModels, {
 				settings,
 				matchPreferences: modelMatchPreferences,
 				modelRegistry,
@@ -1251,7 +1266,14 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					modelRegistry,
 					settings,
 					providerSessionId,
-					{ managedFallback: defaultModelEntries.length > 1 },
+					{
+						managedFallback: defaultModelEntries.length > 1,
+						quotaOnlyPrimary:
+							protectedDefault &&
+							!["subagent", "startup-override"].includes(
+								existingSession.configuredModelChains.default?.origin ?? "session",
+							),
+					},
 				);
 				model = restoredDefaultResolution.model;
 				if (!model) modelFallbackMessage = `Could not restore model ${defaultModelEntries.join(" -> ")}`;
@@ -1260,6 +1282,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		// If still no model, try settings default.
 		// Skip settings fallback when an explicit model was requested.
+		if (!hasExplicitModel && !model && quotaOnlyDefault && !defaultRoleSpec.model) {
+			throw new Error(`Could not resolve ${firstDefault}; automatic model fallback was not attempted.`);
+		}
 		if (!hasExplicitModel && !model && defaultRoleSpec.model) {
 			const settingsDefaultModel = defaultRoleSpec.model;
 			logger.time("resolveSettingsDefaultModel", () => {
