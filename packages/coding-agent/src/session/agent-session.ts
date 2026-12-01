@@ -14852,7 +14852,6 @@ export class AgentSession {
 			if (transport.class === "quota" && (status === 401 || status === 403)) return { class: "auth" };
 			if (transport.class === "quota" && status !== undefined && status >= 500) return { class: "server" };
 			if (transport.class !== "other") return transport;
-			return transportFailure ? { class: "unknown" } : undefined;
 		}
 		if (transport.class === "rate_limit" && transport.retryAfterMs !== undefined) {
 			// A rate limit whose reset is further away than any retry would wait is a
@@ -17264,9 +17263,11 @@ export class AgentSession {
 						this.sessionId,
 						{
 							managedFallback: true,
-							quotaOnlyPrimary: !EXACT_FALLBACK_CHAIN_ORIGINS.has(
-								sessionContext.configuredModelChains.default?.origin ?? "session",
-							),
+							quotaOnlyPrimary:
+								defaultEntries.length > 1 &&
+								!EXACT_FALLBACK_CHAIN_ORIGINS.has(
+									sessionContext.configuredModelChains.default?.origin ?? "session",
+								),
 						},
 					);
 					const controller = this.#defaultFallbackChain();
