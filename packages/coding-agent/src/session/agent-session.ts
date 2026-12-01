@@ -14614,7 +14614,7 @@ export class AgentSession {
 			controller.chain.appendedFrom === 1 &&
 			!this.settings.get("fallback.models").some(selector => controller.chain.entries.indexOf(selector.trim()) > 0);
 		const resolution = await resolveModelChainWithAuth(
-			this.#usesQuotaOnlyFallback(controller)
+			resolutionStart > 0 && this.#usesQuotaOnlyFallback(controller)
 				? controller.chain.entries.slice(resolutionStart, resolutionStart + 1)
 				: controller.chain.entries.slice(resolutionStart),
 			this.#modelRegistry,
