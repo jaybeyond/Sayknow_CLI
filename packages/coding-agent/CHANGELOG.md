@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-01
+
 ### Fixed
 
 - Keep the current model in regular Codex and Claude sessions unless the provider confirms that usage or credits are exhausted. Missing credentials, generic rate limits, and temporary failures no longer trigger automatic model switches.
-
-## [0.8.1] - 2026-11-30
 
 ## [0.8.0] - 2026-11-29
 
