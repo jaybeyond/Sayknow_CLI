@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep interactive startup available when the configured or restored Codex or Claude primary cannot be selected. Show a manual model-selection hint without automatically switching providers.
 ## [0.8.2] - 2026-12-01
 
 ### Fixed

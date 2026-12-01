@@ -73,6 +73,43 @@ describe("createAgentSession session storage isolation", () => {
 		}
 	});
 
+	for (const restore of [false, true]) {
+		it(`leaves an unavailable Codex primary for manual selection (${restore ? "restored" : "configured"})`, async () => {
+			const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-manual-model-"));
+			tempDirs.push(cwd);
+			const configured = "openai-codex/gpt-6.2-sol:medium";
+			const alternate = "openai/gpt-4o-mini";
+			const settings = Settings.isolated({ enabledModels: [alternate] });
+			settings.setModelRole("default", [configured, alternate]);
+			const manager = SessionManager.inMemory(cwd);
+			const options = {
+				cwd,
+				agentDir: path.join(cwd, "agent"),
+				settings,
+				sessionManager: manager,
+				disableExtensionDiscovery: true,
+				enableMCP: false,
+				enableLsp: false,
+			};
+			if (restore) {
+				manager.appendConfiguredModelChain({
+					role: "default",
+					entries: ["openai-codex/unavailable:medium", alternate],
+					origin: "modelRoles",
+					explicitHead: true,
+				});
+			}
+			const { session, modelFallbackMessage } = await createAgentSession(options);
+			try {
+				expect(session.model).toBeUndefined();
+				expect(modelFallbackMessage).toContain(restore ? "openai-codex/unavailable:medium" : configured);
+				expect(modelFallbackMessage).toContain("/model or --model");
+			} finally {
+				await session.dispose();
+			}
+		});
+	}
+
 	it("uses the provided agentDir for the default persistent session root", async () => {
 		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `pi-sdk-session-isolation-${Snowflake.next()}-`));
 		tempDirs.push(tempDir);

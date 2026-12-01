@@ -818,6 +818,8 @@ export function isQuotaOnlyFallbackProvider(provider: string | undefined): boole
 	return provider === "anthropic" || provider === "openai-codex";
 }
 
+export class ProtectedPrimaryUnavailableError extends Error {}
+
 export interface ModelChainResolutionOptions {
 	managedFallback?: boolean;
 	/** An inconclusive auth lookup must not select an automatic cross-provider fallback. */
@@ -859,7 +861,9 @@ export async function resolveModelChainWithAuth(
 		if (!candidate.model) {
 			skips.push({ selector, reason: "unknown_model" });
 			if (protectedPrimary)
-				throw new Error(`Could not resolve ${selector}; automatic model fallback was not attempted.`);
+				throw new ProtectedPrimaryUnavailableError(
+					`Could not resolve ${selector}; automatic model fallback was not attempted.`,
+				);
 			continue;
 		}
 		if (options?.managedFallback && modelPatterns.length > 1) {
@@ -886,7 +890,9 @@ export async function resolveModelChainWithAuth(
 		}
 		skips.push({ selector, reason: "unauthenticated" });
 		if (protectedPrimary) {
-			throw new Error(`Could not obtain credentials for ${selector}; automatic model fallback was not attempted.`);
+			throw new ProtectedPrimaryUnavailableError(
+				`Could not obtain credentials for ${selector}; automatic model fallback was not attempted.`,
+			);
 		}
 	}
 	return { explicitThinkingLevel: false, activeIndex: modelPatterns.length, skips };

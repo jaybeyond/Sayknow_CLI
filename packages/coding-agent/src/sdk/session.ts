@@ -42,6 +42,7 @@ import {
 	defaultModelPerProvider,
 	formatModelString,
 	isQuotaOnlyFallbackProvider,
+	ProtectedPrimaryUnavailableError,
 	parseModelPattern,
 	resolveAllowedModels,
 	resolveModelChainWithAuth,
@@ -1250,6 +1251,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		);
 		let model = options.model;
 		let modelFallbackMessage: string | undefined;
+		let requiresManualModelSelection = false;
 		const persistedDefaultChain = existingSession.configuredModelChains.default?.entries;
 		const defaultModelEntries =
 			persistedDefaultChain && persistedDefaultChain.length > 0
@@ -1274,7 +1276,13 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 								existingSession.configuredModelChains.default?.origin ?? "session",
 							),
 					},
-				);
+				).catch((error: unknown) => {
+					if (!(error instanceof ProtectedPrimaryUnavailableError)) throw error;
+					requiresManualModelSelection = true;
+					modelFallbackMessage = `${error.message} Choose a model manually with /model or --model.`;
+					return undefined;
+				});
+				if (!restoredDefaultResolution) return;
 				model = restoredDefaultResolution.model;
 				if (!model) modelFallbackMessage = `Could not restore model ${defaultModelEntries.join(" -> ")}`;
 			});
@@ -1282,10 +1290,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		// If still no model, try settings default.
 		// Skip settings fallback when an explicit model was requested.
-		if (!hasExplicitModel && !model && quotaOnlyDefault && !defaultRoleSpec.model) {
-			throw new Error(`Could not resolve ${firstDefault}; automatic model fallback was not attempted.`);
+		if (!hasExplicitModel && !model && !requiresManualModelSelection && quotaOnlyDefault && !defaultRoleSpec.model) {
+			requiresManualModelSelection = true;
+			modelFallbackMessage = `Could not resolve ${firstDefault}; automatic model fallback was not attempted. Choose a model manually with /model or --model.`;
 		}
-		if (!hasExplicitModel && !model && defaultRoleSpec.model) {
+		if (!hasExplicitModel && !model && !requiresManualModelSelection && defaultRoleSpec.model) {
 			const settingsDefaultModel = defaultRoleSpec.model;
 			logger.time("resolveSettingsDefaultModel", () => {
 				// defaultRoleSpec.model already comes from modelRegistry.getAvailable(),
@@ -1961,7 +1970,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		// Fall back to first available model with a valid API key, honoring the
 		// path-scoped `enabledModels` allow-list when configured. Skip when the
 		// user explicitly requested a model via --model that wasn't found.
-		if (!model && !options.modelPattern) {
+		if (!model && !options.modelPattern && !requiresManualModelSelection) {
 			// Re-resolve the allowed set: extension factories above may have
 			// registered providers/models that weren't visible at startup.
 			const fallbackCandidates = await resolveAllowedModels(modelRegistry, settings, modelMatchPreferences);
