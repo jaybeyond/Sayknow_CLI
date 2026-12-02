@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Include the bridge client in npm installs so `skc` and `skc --tmux` can start.
+
 ## [0.8.4] - 2026-12-02
 
 ### Fixed

@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 ROOT_DIR="$(pwd)"
-WORK_DIR="$(mktemp -d)"
+WORK_DIR="$(mktemp -d /tmp/skc-install.XXXXXX)"
 TMP_WORK_DIR="$WORK_DIR/tmp"
 mkdir -p "$TMP_WORK_DIR"
 export TMPDIR="$TMP_WORK_DIR"
@@ -45,23 +45,25 @@ find_tarball() {
 	echo "${matches[0]}"
 }
 
-section "Binary install smoke"
-bun --cwd=packages/natives run build
-bun --cwd=packages/coding-agent run build
+if [[ "${1:-}" != "--tarball-only" ]]; then
+	section "Binary install smoke"
+	bun --cwd=packages/natives run build
+	bun --cwd=packages/coding-agent run build
 
-BINARY_DIR="$WORK_DIR/binary-bin"
-mkdir -p "$BINARY_DIR"
-cp packages/coding-agent/dist/skc "$BINARY_DIR/skc"
-smoke_cli "$BINARY_DIR/skc"
+	BINARY_DIR="$WORK_DIR/binary-bin"
+	mkdir -p "$BINARY_DIR"
+	cp packages/coding-agent/dist/skc "$BINARY_DIR/skc"
+	smoke_cli "$BINARY_DIR/skc"
 
-section "Source install smoke"
-SOURCE_BUN_HOME="$WORK_DIR/bun-source"
-(
-	export BUN_INSTALL="$SOURCE_BUN_HOME"
-	export PATH="$BUN_INSTALL/bin:$PATH"
-	bun --cwd="$ROOT_DIR/packages/coding-agent" link
-	smoke_cli "$BUN_INSTALL/bin/skc"
-)
+	section "Source install smoke"
+	SOURCE_BUN_HOME="$WORK_DIR/bun-source"
+	(
+		export BUN_INSTALL="$SOURCE_BUN_HOME"
+		export PATH="$BUN_INSTALL/bin:$PATH"
+		bun --cwd="$ROOT_DIR/packages/coding-agent" link
+		smoke_cli "$BUN_INSTALL/bin/skc"
+	)
+fi
 
 stage_linux_x64_optional_package() {
 	local target_dir="packages/natives-linux-x64/native"
@@ -73,7 +75,9 @@ stage_linux_x64_optional_package() {
 section "Tarball install smoke"
 TARBALL_DIR="$WORK_DIR/tarballs"
 mkdir -p "$TARBALL_DIR"
-stage_linux_x64_optional_package
+if [[ "$(uname -s)" == "Linux" ]]; then
+	stage_linux_x64_optional_package
+fi
 for pkg in utils natives-linux-x64 natives ai agent bridge-client tui stats coding-agent sayknow-cli; do
 	(
 		cd "$ROOT_DIR/packages/$pkg"
@@ -92,32 +96,46 @@ stats_tgz="$(find_tarball "$TARBALL_DIR"/sayknow-cli-stats-*.tgz)"
 coding_agent_tgz="$(find_tarball "$TARBALL_DIR"/sayknow-cli-coding-agent-*.tgz)"
 wrapper_tgz="$(find_tarball "$TARBALL_DIR"/sayknow-cli-[0-9]*.tgz)"
 
-TARBALL_APP_DIR="$WORK_DIR/tarball-install"
-mkdir -p "$TARBALL_APP_DIR"
+TARBALL_HOME="$WORK_DIR/tarball-home"
+TARBALL_BUN_HOME="$TARBALL_HOME/.bun"
+TARBALL_GLOBAL_DIR="$TARBALL_BUN_HOME/install/global"
+TARBALL_CWD="$WORK_DIR/tarball-cwd"
+TMUX_SOCKET_DIR="$WORK_DIR/tmux"
+mkdir -p "$TARBALL_GLOBAL_DIR" "$TARBALL_CWD" "$TMUX_SOCKET_DIR"
+trap 'TMUX= TMUX_TMPDIR="$TMUX_SOCKET_DIR" tmux kill-server 2>/dev/null || true; rm -rf "$WORK_DIR"' EXIT
+
+# Resolve unpublished packages from their tarballs only when required by the
+# wrapper's dependency graph. Installing them directly masks missing dependencies.
+cat > "$TARBALL_GLOBAL_DIR/package.json" <<EOF
+{
+  "overrides": {
+    "@sayknow-cli/utils": "$utils_tgz",
+    "@sayknow-cli/natives": "$natives_tgz",
+    "@sayknow-cli/natives-linux-x64": "$natives_linux_x64_tgz",
+    "@sayknow-cli/ai": "$ai_tgz",
+    "@sayknow-cli/agent-core": "$agent_tgz",
+    "@sayknow-cli/bridge-client": "$bridge_client_tgz",
+    "@sayknow-cli/tui": "$tui_tgz",
+    "@sayknow-cli/stats": "$stats_tgz",
+    "@sayknow-cli/coding-agent": "$coding_agent_tgz"
+  }
+}
+EOF
+
 (
-	cd "$TARBALL_APP_DIR"
-	bun init -y >/dev/null
-
-	# Write overrides so bun resolves inter-package deps from tarballs, not the registry
-	# (version 12.x.y hasn't been published yet when CI runs pre-release)
-	node -e "
-		const pkg = JSON.parse(require('fs').readFileSync('package.json', 'utf8'));
-		pkg.overrides = {
-			'@sayknow-cli/utils': '$utils_tgz',
-			'@sayknow-cli/natives': '$natives_tgz',
-			'@sayknow-cli/natives-linux-x64': '$natives_linux_x64_tgz',
-			'@sayknow-cli/ai': '$ai_tgz',
-			'@sayknow-cli/agent-core': '$agent_tgz',
-			'@sayknow-cli/bridge-client': '$bridge_client_tgz',
-			'@sayknow-cli/tui': '$tui_tgz',
-			'@sayknow-cli/stats': '$stats_tgz',
-			'@sayknow-cli/coding-agent': '$coding_agent_tgz'
-		};
-		require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2));
-	"
-
-	bun add "$utils_tgz" "$natives_linux_x64_tgz" "$natives_tgz" "$ai_tgz" "$agent_tgz" "$bridge_client_tgz" "$tui_tgz" "$stats_tgz" "$coding_agent_tgz" "$wrapper_tgz"
-	smoke_cli ./node_modules/.bin/skc
+	cd "$TARBALL_CWD"
+	clean_env=(env -i HOME="$TARBALL_HOME" BUN_INSTALL="$TARBALL_BUN_HOME"
+		PATH="$TARBALL_BUN_HOME/bin:$PATH" TMPDIR="$TMPDIR" TMUX_TMPDIR="$TMUX_SOCKET_DIR"
+		TERM=xterm-256color LANG=en_US.UTF-8 SHELL=/bin/sh)
+	"${clean_env[@]}" bun add --global "$wrapper_tgz"
+	skc_bin="$TARBALL_BUN_HOME/bin/skc"
+	"${clean_env[@]}" "$skc_bin" --version
+	"${clean_env[@]}" "$skc_bin" --help >/dev/null
+	"${clean_env[@]}" "$skc_bin" stats --help >/dev/null
+	"${clean_env[@]}" "$skc_bin" --smoke-test
+	# Avoid leaving a detached SDK broker after the PTY closes.
+	"${clean_env[@]}" SKC_SDK_DISABLE=1 bun "$ROOT_DIR/scripts/install-tests/interactive-startup.ts" "$skc_bin"
+	"${clean_env[@]}" SKC_SDK_DISABLE=1 bun "$ROOT_DIR/scripts/install-tests/interactive-startup.ts" "$skc_bin" --tmux
 )
 
 echo ""
