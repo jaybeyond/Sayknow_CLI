@@ -7,10 +7,8 @@
 //! the captured physical pixel size versus the logical display bounds, so the
 //! coordinate contract stays correct on Retina/HiDPI.
 //!
-//! Capture requires the macOS Screen Recording (TCC) permission. When it is not
-//! granted, `CGDisplayCreateImage` returns null and this surfaces
-//! [`CaptureError::CaptureFailed`] rather than silently returning a black
-//! frame.
+//! The controller checks Screen Recording (TCC) permission before calling this
+//! backend. A null image is a capture failure, not evidence of a missing grant.
 //!
 //! Implemented with raw CoreGraphics FFI (no extra crates); the buffer is owned
 //! Rust memory and every Core Graphics handle is released exactly once.
@@ -90,8 +88,7 @@ unsafe extern "C" {
 /// Reason a primary-display capture failed.
 #[derive(Debug, Clone)]
 pub enum CaptureError {
-	/// `CGDisplayCreateImage` returned null or a zero-sized image — commonly the
-	/// Screen Recording permission is not granted.
+	/// `CGDisplayCreateImage` returned null or a zero-sized image.
 	CaptureFailed,
 	/// A Core Graphics color space or bitmap context could not be created.
 	ContextFailed,
@@ -103,7 +100,7 @@ impl fmt::Display for CaptureError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::CaptureFailed => {
-				write!(f, "screen capture failed; the Screen Recording permission may not be granted")
+				write!(f, "screen capture failed: Core Graphics returned no usable image")
 			},
 			Self::ContextFailed => write!(f, "failed to create a Core Graphics bitmap context"),
 			Self::Encode(reason) => write!(f, "failed to encode captured frame as PNG: {reason}"),
@@ -132,9 +129,8 @@ pub struct CapturedFrame {
 /// Capture the current primary display as a PNG plus its coordinate descriptor.
 ///
 /// # Errors
-/// Returns [`CaptureError`] when the OS capture call fails (often a missing
-/// Screen Recording grant), a bitmap context cannot be created, or PNG encoding
-/// fails.
+/// Returns [`CaptureError`] when the OS capture call fails, a bitmap context
+/// cannot be created, or PNG encoding fails.
 pub fn capture_primary_display() -> Result<CapturedFrame, CaptureError> {
 	// SAFETY: pure Core Graphics geometry queries for the active primary display;
 	// no image capture occurs before `CGDisplayCreateImage` below.

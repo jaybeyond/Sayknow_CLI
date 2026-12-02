@@ -13,6 +13,9 @@ use crate::computer::{
 	executor::{DisplayContext, ExecError, InputAction, MacPermissionGate, execute_input},
 	hotkey,
 	input::{MouseButton, guarded_controller},
+	permissions::{
+		PermissionError, require_permissions_for_input, require_screen_recording_for_capture,
+	},
 	supervisor::Supervisor,
 };
 
@@ -28,6 +31,7 @@ impl ComputerController {
 
 	#[napi]
 	pub fn screenshot(&self) -> napi::Result<ComputerScreenshot> {
+		require_screen_recording_for_capture().map_err(permission_error)?;
 		let frame =
 			capture_primary_display().map_err(|err| napi::Error::from_reason(format!("{err}")))?;
 		Ok(ComputerScreenshot {
@@ -41,6 +45,12 @@ impl ComputerController {
 			display_epoch: frame.display_epoch as f64,
 			capture_id:    frame.capture_id,
 		})
+	}
+
+	/// Preflight a batch with input before its first action.
+	#[napi]
+	pub fn check_input_permissions(&self) -> napi::Result<()> {
+		require_permissions_for_input().map_err(permission_error)
 	}
 
 	#[napi]
@@ -121,13 +131,13 @@ impl ComputerController {
 	}
 
 	fn execute(expected_epoch: Option<f64>, action: InputAction) -> napi::Result<()> {
+		require_permissions_for_input().map_err(permission_error)?;
 		hotkey::start();
 		let frame =
 			capture_primary_display().map_err(|err| napi::Error::from_reason(format!("{err}")))?;
 		let display = frame.display;
 		let display_ctx = CapturedDisplayContext { epoch: frame.display_epoch };
-		let mut controller = guarded_controller()
-			.map_err(|err| napi_error("COMPUTER_PERMISSION_REQUIRED", err.to_string()))?;
+		let mut controller = guarded_controller().map_err(permission_error)?;
 		let cancel = || Supervisor::global().is_suspended();
 		execute_input(
 			&action,
@@ -180,6 +190,9 @@ fn epoch_from_f64(value: f64) -> u64 {
 	}
 }
 
+fn permission_error(err: PermissionError) -> napi::Error {
+	napi_error("COMPUTER_PERMISSION_REQUIRED", err.to_string())
+}
 fn exec_error(err: ExecError) -> napi::Error {
 	napi_error(err.code(), err.to_string())
 }

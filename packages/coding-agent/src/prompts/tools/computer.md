@@ -68,7 +68,7 @@ Run a focused sequence in one batch — screenshot first, then act, so coordinat
 - `COMPUTER_COORD_INVALID`: the coordinate was outside the latest screenshot bounds. Capture a fresh screenshot and re-derive coordinates.
 - `COMPUTER_DISPLAY_STALE`: the display changed since the screenshot. Capture a fresh screenshot before acting.
 - `COMPUTER_SUPERVISOR_NOT_LIVE` / `COMPUTER_SUSPENDED` / `COMPUTER_CANCELLED`: stop acting and wait for the user.
-- `COMPUTER_PERMISSION_REQUIRED`: the host needs screen-recording or accessibility permission. Ask the user to grant it.
+- `COMPUTER_PERMISSION_REQUIRED`: ask the user to grant only the missing permissions listed in the error. Capture needs Screen Recording; input needs both Screen Recording and Accessibility. Do not retry before the user grants them.
 - `COMPUTER_DISABLED`: the tool is disabled or the host is unsupported. Do not retry.
 
 After any error, resume with a fresh screenshot rather than guessing.

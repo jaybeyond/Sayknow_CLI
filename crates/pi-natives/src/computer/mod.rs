@@ -82,24 +82,12 @@ pub struct ComputerScreenshot {
 /// surface once the Accessibility gate is satisfied in a granted `skc` process.
 ///
 /// # Errors
-/// Returns an error when capture fails (e.g. Screen Recording not granted).
+/// Returns an error if Screen Recording is not granted or capture fails.
 #[napi(js_name = "computerScreenshot")]
 pub fn computer_screenshot() -> napi::Result<ComputerScreenshot> {
 	#[cfg(target_os = "macos")]
 	{
-		let frame = capture::capture_primary_display()
-			.map_err(|err| napi::Error::from_reason(format!("{err}")))?;
-		Ok(ComputerScreenshot {
-			png:           Uint8Array::from(frame.png),
-			width_px:      frame.display.width_px,
-			height_px:     frame.display.height_px,
-			scale_x:       frame.display.scale_x,
-			scale_y:       frame.display.scale_y,
-			origin_x:      frame.display.origin_x,
-			origin_y:      frame.display.origin_y,
-			display_epoch: frame.display_epoch as f64,
-			capture_id:    frame.capture_id,
-		})
+		ComputerController::new().screenshot()
 	}
 	#[cfg(not(target_os = "macos"))]
 	{

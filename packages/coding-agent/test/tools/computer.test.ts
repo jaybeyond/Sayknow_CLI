@@ -282,6 +282,60 @@ describe("computer tool dispatch", () => {
 		setComputerArchForTests(undefined);
 	});
 
+	it("reports an authorized Core Graphics failure without claiming a permission denial", async () => {
+		setComputerPlatformForTests("darwin");
+		setComputerArchForTests("arm64");
+		setComputerControllerFactoryForTests(() => ({
+			screenshot: () => {
+				throw new Error("screen capture failed: Core Graphics returned no usable image");
+			},
+		}));
+		const result = await new ComputerTool(createSession()).execute("legacy-capture", { action: "screenshot" });
+		expect(result.isError).toBe(true);
+		expect(result.details?.code).toBe("COMPUTER_ERROR");
+		expect(result.content.some(block => block.type === "image")).toBe(false);
+		if (Bun.semver.satisfies(Bun.version, ">=1.4.0")) {
+			expect(textOf(result)).not.toContain("use Bun 1.4.0 or later");
+		} else {
+			expect(textOf(result)).toContain("With Screen Recording already allowed, use Bun 1.4.0 or later");
+		}
+	});
+
+	it("checks both permissions before a mixed batch captures or posts input", async () => {
+		setComputerPlatformForTests("darwin");
+		setComputerArchForTests("arm64");
+		const calls: string[] = [];
+		setComputerControllerFactoryForTests(() => ({
+			checkInputPermissions: () => {
+				calls.push("preflight");
+				throw new Error(
+					"COMPUTER_PERMISSION_REQUIRED: Screen Recording and Accessibility permissions are required.",
+				);
+			},
+			screenshot: () => {
+				calls.push("screenshot");
+				return { widthPx: 20, heightPx: 10 };
+			},
+			click: () => {
+				calls.push("click");
+			},
+		}));
+		const tool = new ComputerTool(createSession());
+		const result = await tool.execute("mixed", {
+			action: "batch",
+			actions: [{ action: "screenshot" }, { action: "click", x: 1, y: 1 }],
+		});
+		expect(calls).toEqual(["preflight"]);
+		expect(result.isError).toBe(true);
+		expect(result.details?.code).toBe("COMPUTER_PERMISSION_REQUIRED");
+		expect(textOf(result)).toContain("Screen Recording and Accessibility permissions are required");
+		expect(textOf(result).match(/COMPUTER_PERMISSION_REQUIRED/g)).toHaveLength(1);
+
+		calls.length = 0;
+		const captureOnly = await tool.execute("capture-only", { action: "batch", actions: [{ action: "screenshot" }] });
+		expect(calls).toEqual(["screenshot"]);
+		expect(captureOnly.details?.status).toBe("success");
+	});
 	it("maps snake_case model actions to native controller methods positionally", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");

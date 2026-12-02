@@ -50,6 +50,8 @@ const COMPUTER_CONTROLLER_DECLARATION = `/**
 export declare class ComputerController {
   constructor()
   screenshot(): ComputerScreenshot
+  /** Check Screen Recording and Accessibility before a batch containing input. */
+  checkInputPermissions(): void
   click(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null): void
   doubleClick(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null): void
   move(expectedEpoch: number | undefined | null, x: number, y: number): void

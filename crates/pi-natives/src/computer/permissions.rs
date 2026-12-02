@@ -62,25 +62,46 @@ pub struct PreflightStatus {
 	pub screen_recording: bool,
 }
 
-/// Error returned when a required permission is missing. Carries the offending
-/// permission so the caller can open the right Settings pane and ask the user
-/// to grant it, then retry.
+/// Missing grants for the requested computer operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PermissionError {
-	/// The missing permission.
-	pub missing: TccPermission,
+pub enum PermissionError {
+	/// The input permission is missing.
+	Accessibility,
+	/// The screen capture permission is missing.
+	ScreenRecording,
+	/// Both grants are missing for an input operation.
+	Both,
+}
+
+impl PermissionError {
+	const fn settings_pane(self) -> TccPermission {
+		match self {
+			Self::Accessibility => TccPermission::Accessibility,
+			Self::ScreenRecording | Self::Both => TccPermission::ScreenRecording,
+		}
+	}
+
+	fn guide_user(self) -> Self {
+		let _ = open_settings(self.settings_pane());
+		self
+	}
 }
 
 impl std::fmt::Display for PermissionError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		let (name, what) = match self.missing {
-			TccPermission::Accessibility => ("Accessibility", "inject input"),
-			TccPermission::ScreenRecording => ("Screen Recording", "capture the screen"),
+		let missing = match self {
+			Self::Accessibility => {
+				"Accessibility permission is required to control the mouse or keyboard."
+			},
+			Self::ScreenRecording => "Screen Recording permission is required to capture the screen.",
+			Self::Both => {
+				"Screen Recording and Accessibility permissions are required to control the desktop."
+			},
 		};
 		write!(
 			f,
-			"COMPUTER_PERMISSION_REQUIRED: {name} permission is required to {what}. Grant it in \
-			 System Settings (opened for you), then retry."
+			"{missing} Grant the missing permissions in System Settings → Privacy & Security, then \
+			 retry."
 		)
 	}
 }
@@ -133,8 +154,7 @@ pub fn require_accessibility_for_input() -> Result<(), PermissionError> {
 	if accessibility_granted() {
 		return Ok(());
 	}
-	let _ = open_settings(TccPermission::Accessibility);
-	Err(PermissionError { missing: TccPermission::Accessibility })
+	Err(PermissionError::Accessibility.guide_user())
 }
 
 /// Ensure Screen Recording is granted for capture.
@@ -148,13 +168,29 @@ pub fn require_screen_recording_for_capture() -> Result<(), PermissionError> {
 	if screen_recording_granted() {
 		return Ok(());
 	}
-	let _ = open_settings(TccPermission::ScreenRecording);
-	Err(PermissionError { missing: TccPermission::ScreenRecording })
+	Err(PermissionError::ScreenRecording.guide_user())
+}
+
+/// Check both grants before capturing an input frame or posting input.
+///
+/// # Errors
+/// Reports each missing grant and opens the first relevant Settings pane.
+pub fn require_permissions_for_input() -> Result<(), PermissionError> {
+	input_permissions(preflight()).map_err(PermissionError::guide_user)
+}
+
+fn input_permissions(status: PreflightStatus) -> Result<(), PermissionError> {
+	match (status.screen_recording, status.accessibility) {
+		(true, true) => Ok(()),
+		(true, false) => Err(PermissionError::Accessibility),
+		(false, true) => Err(PermissionError::ScreenRecording),
+		(false, false) => Err(PermissionError::Both),
+	}
 }
 
 #[cfg(test)]
 mod tests {
-	use super::{TccPermission, preflight};
+	use super::{PermissionError, PreflightStatus, TccPermission, input_permissions, preflight};
 
 	#[test]
 	fn settings_urls_target_the_privacy_panes() {
@@ -167,6 +203,28 @@ mod tests {
 			TccPermission::ScreenRecording
 				.settings_url()
 				.contains("Privacy_ScreenCapture")
+		);
+	}
+
+	#[test]
+	fn input_preflight_reports_every_missing_grant() {
+		let cases = [
+			(true, true, Ok(())),
+			(true, false, Err(PermissionError::Accessibility)),
+			(false, true, Err(PermissionError::ScreenRecording)),
+			(false, false, Err(PermissionError::Both)),
+		];
+		for (screen_recording, accessibility, expected) in cases {
+			assert_eq!(
+				input_permissions(PreflightStatus { screen_recording, accessibility }),
+				expected
+			);
+		}
+		assert_eq!(PermissionError::Both.settings_pane(), TccPermission::ScreenRecording);
+		assert!(
+			PermissionError::Both
+				.to_string()
+				.contains("Screen Recording and Accessibility")
 		);
 	}
 

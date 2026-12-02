@@ -125,6 +125,7 @@ export interface ComputerToolDetails {
 }
 
 type NativeController = {
+	checkInputPermissions?: () => void;
 	screenshot?: () => Promise<NativeScreenshot> | NativeScreenshot;
 	click?: (expectedEpoch: number | undefined, x: number, y: number, button?: string) => void;
 	doubleClick?: (expectedEpoch: number | undefined, x: number, y: number, button?: string) => void;
@@ -168,7 +169,13 @@ function createNativeComputerController(): NativeController {
 			code: "COMPUTER_UNAVAILABLE",
 		});
 	}
-	return new natives.ComputerController();
+	const controller = new natives.ComputerController();
+	if (typeof controller.checkInputPermissions !== "function") {
+		throw new ToolError("Computer permission preflight is unavailable. Rebuild or update the SKC native addon.", {
+			code: "COMPUTER_UNAVAILABLE",
+		});
+	}
+	return controller;
 }
 
 let controllerFactory: ComputerControllerFactory = createNativeComputerController;
@@ -278,6 +285,9 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 			const controller = controllerFactory();
 			const deadline = createComputerDeadline(timeoutMs);
 			if (params.action === "batch") {
+				if (controller.checkInputPermissions && params.actions.some(action => action.action !== "screenshot")) {
+					await runComputerOperation(() => controller.checkInputPermissions?.(), deadline, signal);
+				}
 				const batchResult = await dispatchBatchComputerActions(
 					controller,
 					params.actions,
@@ -303,7 +313,7 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 					}
 					await writeComputerAuditLog(this.session, details);
 					return {
-						...toolResult(details).text(`${details.code}: ${details.message}`).done(),
+						...toolResult(details).text(details.message).done(),
 						isError: true,
 					};
 				}
@@ -355,7 +365,7 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 			details.code = mapped.code;
 			details.message = mapped.message;
 			await writeComputerAuditLog(this.session, details);
-			return { ...toolResult(details).text(`${mapped.code}: ${mapped.message}`).done(), isError: true };
+			return { ...toolResult(details).text(mapped.message).done(), isError: true };
 		}
 	}
 }
@@ -796,7 +806,7 @@ function mapComputerError(error: unknown, hotkey?: string): { code: string; mess
 	if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
 		return {
 			code: "COMPUTER_CANCELLED",
-			message: `Computer action was cancelled. Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey})` : ""}.`,
+			message: `COMPUTER_CANCELLED: Computer action was cancelled. Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey})` : ""}.`,
 		};
 	}
 	const maybe = error as { code?: unknown; message?: unknown };
@@ -810,6 +820,16 @@ function mapComputerError(error: unknown, hotkey?: string): { code: string; mess
 	const messageCode = /^(COMPUTER_[A-Z_]+):/.exec(rawMessage)?.[1];
 	const code = isComputerCode(rawCode) ? rawCode : (messageCode ?? "COMPUTER_ERROR");
 	const reason = messageCode ? rawMessage.slice(messageCode.length + 1).trim() : rawMessage;
+	if (
+		code === "COMPUTER_ERROR" &&
+		reason === "screen capture failed: Core Graphics returned no usable image" &&
+		!Bun.semver.satisfies(Bun.version, ">=1.4.0")
+	) {
+		return {
+			code,
+			message: `${code}: Screen capture failed. With Screen Recording already allowed, use Bun 1.4.0 or later or an updated macOS ARM64 SKC binary, then restart SKC.`,
+		};
+	}
 	const recoveryHints: Record<string, string> = {
 		COMPUTER_COORD_INVALID: "Capture a fresh screenshot and use coordinates within its frame.",
 		COMPUTER_DISPLAY_STALE:
@@ -817,8 +837,7 @@ function mapComputerError(error: unknown, hotkey?: string): { code: string; mess
 		COMPUTER_SUPERVISOR_NOT_LIVE: `Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey})` : ""}.`,
 		COMPUTER_SUSPENDED: `Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey})` : ""}.`,
 		COMPUTER_CANCELLED: `Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey})` : ""}.`,
-		COMPUTER_PERMISSION_REQUIRED:
-			"The host needs screen-recording or accessibility permission. Ask the user to grant it.",
+		COMPUTER_PERMISSION_REQUIRED: "Ask the user to grant the permissions listed above before retrying.",
 		COMPUTER_DISABLED:
 			"The computer tool is disabled or unsupported. Do not retry without enabling it on Apple Silicon macOS.",
 	};
