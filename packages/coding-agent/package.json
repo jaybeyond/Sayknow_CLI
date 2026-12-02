@@ -57,6 +57,7 @@
 		"@sayknow-cli/stats": "catalog:",
 		"@sayknow-cli/agent-core": "catalog:",
 		"@sayknow-cli/ai": "catalog:",
+		"@sayknow-cli/bridge-client": "catalog:",
 		"@sayknow-cli/natives": "catalog:",
 		"@sayknow-cli/tui": "catalog:",
 		"@sayknow-cli/utils": "catalog:",

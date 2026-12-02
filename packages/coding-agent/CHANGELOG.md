@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Include the bridge client in npm installs so `skc` and `skc --tmux` can start.
+- Use a window-qualified session target to avoid crashing tmux 3.2a during startup.
+
 ## [0.8.4] - 2026-12-02
 
 ### Fixed

@@ -204,6 +204,11 @@ jobs:
            env:
               GITHUB_ACTIONS: ""
            run: bun scripts/ci-dev-affected.ts --task="$AFFECTED_TASK_KEY"
+         - name: Smoke interactive startup from the npm tarball
+           if: ${{ matrix.key == 'cli-smoke' }}
+           run: |
+              command -v tmux >/dev/null || bash scripts/ci-install-system-deps.sh
+              bash scripts/install-tests/run-ci.sh --tarball-only
 
    # Branch protection must keep requiring this stable aggregate status.
    test:
