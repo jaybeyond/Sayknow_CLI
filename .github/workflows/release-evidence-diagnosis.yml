@@ -1,0 +1,62 @@
+name: Release evidence diagnosis
+on:
+  push:
+    branches: [release-diagnosis/0.8.4]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: dd990e6b1260c9c0efa99418e0b183e7c15a7159
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.3.14'
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: pi-natives-*
+          path: packages/natives/native
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: '46803958617'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: skc-binary-*
+          path: release-binaries
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: '46803958617'
+      - name: Reproduce evidence without publishing
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = dd990e6b1260c9c0efa99418e0b183e7c15a7159
+          bun scripts/release-binaries-manifest.ts --bin-dir release-binaries --tag sayknow-v0.8.4
+          bun scripts/ci-release-publish.ts --prepare-evidence --evidence-dir "$RUNNER_TEMP/release-evidence"
+          python3 - "$RUNNER_TEMP/release-evidence" <<'PY'
+          import hashlib, json, pathlib, sys, tarfile
+          root = pathlib.Path(sys.argv[1])
+          expected = json.loads((root / 'sayknow-release-packages-expected-v1.json').read_text())
+          files = {}
+          for package in expected['packages']:
+              tarball = root / 'tarballs' / (package['tarball_sha512'] + '.tgz')
+              with tarfile.open(tarball) as archive:
+                  files[package['name']] = {m.name: [m.mode, hashlib.sha256(archive.extractfile(m).read()).hexdigest()] for m in archive if m.isfile()}
+          (root / 'file-digests.json').write_text(json.dumps(files, sort_keys=True))
+          PY
+          cp release-binaries/sayknow-release-binaries.sha256 "$RUNNER_TEMP/release-evidence/"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-evidence-diagnosis-084
+          retention-days: 3
+          path: |
+            ${{ runner.temp }}/release-evidence/sayknow-release-binaries.sha256
+            ${{ runner.temp }}/release-evidence/sayknow-release-packages-expected-v1.json
+            ${{ runner.temp }}/release-evidence/file-digests.json
