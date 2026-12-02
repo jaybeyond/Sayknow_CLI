@@ -1434,6 +1434,13 @@ describe("default launch identity create fence", () => {
 		// window for the target to be swapped. A bare kill-session by name is
 		// exactly the unsafe shape this replaces.
 		expect(calls.some(call => call.args[0] === "kill-session")).toBe(false);
+		expect(calls.find(call => call.args[0] === "display-message")?.args).toEqual([
+			"display-message",
+			"-p",
+			"-t",
+			`=${calls.find(call => call.args[0] === "new-session")?.args[3]}:`,
+			"#{session_id}\t#{pid}\t#{session_created}",
+		]);
 		const guarded = calls.find(call => call.args[0] === "if-shell");
 		expect(guarded).toBeDefined();
 		expect(guarded?.args).toEqual([

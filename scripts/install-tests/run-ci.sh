@@ -102,11 +102,6 @@ TARBALL_GLOBAL_DIR="$TARBALL_BUN_HOME/install/global"
 TARBALL_CWD="$WORK_DIR/tarball-cwd"
 TMUX_SOCKET_DIR="$WORK_DIR/tmux"
 mkdir -p "$TARBALL_GLOBAL_DIR" "$TARBALL_CWD" "$TMUX_SOCKET_DIR"
-# Keep the isolated server and failed panes available for startup diagnostics.
-cat > "$TARBALL_HOME/.tmux.conf" <<'EOF'
-set -s exit-empty off
-set -g remain-on-exit on
-EOF
 trap 'TMUX= TMUX_TMPDIR="$TMUX_SOCKET_DIR" tmux kill-server 2>/dev/null || true; rm -rf "$WORK_DIR"' EXIT
 
 # Resolve unpublished packages from their tarballs only when required by the
@@ -140,7 +135,6 @@ EOF
 	"${clean_env[@]}" "$skc_bin" --smoke-test
 	# Avoid leaving a detached SDK broker after the PTY closes.
 	"${clean_env[@]}" SKC_SDK_DISABLE=1 bun "$ROOT_DIR/scripts/install-tests/interactive-startup.ts" "$skc_bin"
-	"${clean_env[@]}" SKC_SDK_DISABLE=1 tmux start-server
 	"${clean_env[@]}" SKC_SDK_DISABLE=1 bun "$ROOT_DIR/scripts/install-tests/interactive-startup.ts" "$skc_bin" --tmux
 )
 
