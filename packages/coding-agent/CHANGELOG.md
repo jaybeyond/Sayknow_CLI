@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-02
+
 ### Fixed
 
 - Build the macOS ARM64 binary with Bun 1.4.5 to restore screenshot capture on macOS 27. Package installations with an older Bun now suggest upgrading Bun when capture fails despite Screen Recording access.
