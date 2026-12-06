@@ -884,10 +884,9 @@ export class InputController {
 
 	setupEditorSubmitHandler(handleLocalLogin?: (text: string) => Promise<boolean> | undefined): void {
 		this.ctx.editor.onSubmit = async text => {
-			const local = this.ctx.ui.isDispatchingTerminalInputTo(this.ctx.editor)
-				? handleLocalLogin?.(text.trim())
-				: undefined;
-			if (local && (await local)) return;
+			if (handleLocalLogin && this.ctx.ui.isDispatchingTerminalInputTo(this.ctx.editor)) {
+				if (await handleLocalLogin(text.trim())) return;
+			}
 			await this.submitText(text, { ownsComposer: true, editor: this.ctx.editor });
 		};
 	}
