@@ -822,7 +822,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 
 		this.#inputController.setupKeyHandlers();
-		this.#inputController.setupEditorSubmitHandler();
+		this.#inputController.setupEditorSubmitHandler(text => this.#selectorController.handleLocalLoginCommand(text));
 		this.editor.onViewportPageScroll = direction => {
 			this.ui.scrollViewportPages(direction);
 		};
@@ -1589,7 +1589,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.petWidget.setMode(petMode);
 
 		this.#inputController.setupKeyHandlers();
-		this.#inputController.setupEditorSubmitHandler();
+		this.#inputController.setupEditorSubmitHandler(text => this.#selectorController.handleLocalLoginCommand(text));
 		this.editor.onViewportPageScroll = direction => {
 			this.ui.scrollViewportPages(direction);
 		};

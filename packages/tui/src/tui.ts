@@ -2268,6 +2268,17 @@ export class TUI extends Container {
 			}
 		}
 
+		this.#dispatchFocusedTerminalInput(data);
+	}
+
+	#terminalInputTarget?: Component;
+
+	/** True only during synchronous dispatch to this component from the terminal. */
+	isDispatchingTerminalInputTo(component: Component): boolean {
+		return this.#terminalInputTarget === component;
+	}
+
+	#dispatchFocusedTerminalInput(data: string): void {
 		// Pass input to focused component (including Ctrl+C)
 		// The focused component can decide how to handle Ctrl+C
 		if (this.#focusedComponent?.handleInput) {
@@ -2275,7 +2286,13 @@ export class TUI extends Container {
 			if (isKeyRelease(data) && !this.#focusedComponent.wantsKeyRelease) {
 				return;
 			}
-			this.#focusedComponent.handleInput(data);
+			const previous = this.#terminalInputTarget;
+			this.#terminalInputTarget = this.#focusedComponent;
+			try {
+				this.#focusedComponent.handleInput(data);
+			} finally {
+				this.#terminalInputTarget = previous;
+			}
 			this.requestRender(false, "input");
 		}
 	}

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-06
+
+### Added
+
+- `skc antigravity --server <absolute-path>` opens a separate interactive session with Google's official Antigravity ACP server. Sign-in uses the server's browser flow, with no Gemini API key fallback. `/models` lists the models reported for that session.
+- Local `/login` can open Antigravity when `SKC_ANTIGRAVITY_ACP_SERVER` points to a trusted official executable. Exiting ACP returns to the existing SKC session without changing its model or OAuth login.
+- Bounded code reviews resolve the target before delegating to the read-only `architect` role, ask only about missing details that change the review, and report evidence and review status separately. The handoff pattern was inspired by [oheasy](https://github.com/fivetaku/oheasy).
+
+### Fixed
+
+- Retry the saved Codex or Claude primary once startup providers finish loading, without silently switching to another model. If the primary is still unavailable, keep the session open for manual selection.
+
 ## [0.8.4] - 2026-12-02
 
 ### Fixed

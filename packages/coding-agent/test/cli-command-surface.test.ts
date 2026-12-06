@@ -161,6 +161,7 @@ process.exitCode = await child.exited;`;
 			"migrate",
 			"rlm",
 			"update",
+			"antigravity",
 			"read",
 			"plugin",
 			"completion",

@@ -10,6 +10,8 @@ import type { ImportableCredential } from "../../setup/credential-import";
 import { DynamicBorder } from "./dynamic-border";
 
 const OAUTH_SELECTOR_MAX_VISIBLE = 10;
+export const ANTIGRAVITY_LOGIN_ID = "antigravity-acp";
+const ANTIGRAVITY_LOGIN_ENTRY = { id: ANTIGRAVITY_LOGIN_ID, name: "Google Antigravity (ACP)", available: true };
 /**
  * Component that renders an OAuth provider selector.
  */
@@ -27,6 +29,7 @@ export class OAuthSelectorComponent extends Container {
 	#requestRenderCallback?: () => void;
 	#authState: Map<string, "checking" | "valid" | "invalid"> = new Map();
 	#externalCredentialCandidates: ImportableCredential[] = [];
+	#offerAntigravityLogin: boolean;
 	#spinnerFrame: number = 0;
 	#spinnerInterval?: NodeJS.Timeout;
 	#validationGeneration: number = 0;
@@ -39,6 +42,7 @@ export class OAuthSelectorComponent extends Container {
 			validateAuth?: (providerId: string) => Promise<boolean>;
 			requestRender?: () => void;
 			externalCredentialCandidates?: ImportableCredential[];
+			offerAntigravityLogin?: boolean;
 		},
 	) {
 		super();
@@ -49,6 +53,7 @@ export class OAuthSelectorComponent extends Container {
 		this.#validateAuthCallback = options?.validateAuth;
 		this.#requestRenderCallback = options?.requestRender;
 		this.#externalCredentialCandidates = options?.externalCredentialCandidates ?? [];
+		this.#offerAntigravityLogin = mode === "login" && options?.offerAntigravityLogin === true;
 		// Load all OAuth providers
 		this.#loadProviders();
 		this.addChild(new DynamicBorder());
@@ -175,6 +180,7 @@ export class OAuthSelectorComponent extends Container {
 		}));
 		rankedProviders.sort(compareRankedProviders);
 		this.#sortedProviders = rankedProviders.map(({ provider }) => provider);
+		if (this.#offerAntigravityLogin) this.#sortedProviders.unshift(ANTIGRAVITY_LOGIN_ENTRY);
 		if (selectedProviderId !== undefined) {
 			const selectedIndex = this.#sortedProviders.findIndex(provider => provider.id === selectedProviderId);
 			if (selectedIndex >= 0) this.#selectedIndex = selectedIndex;
@@ -197,7 +203,7 @@ export class OAuthSelectorComponent extends Container {
 			if (!provider) continue;
 			const isSelected = i === this.#selectedIndex;
 			const isAvailable = provider.available;
-			const statusIndicator = this.#getStatusIndicator(provider.id);
+			const statusIndicator = provider.id === ANTIGRAVITY_LOGIN_ID ? "" : this.#getStatusIndicator(provider.id);
 
 			let line = "";
 			if (isSelected) {

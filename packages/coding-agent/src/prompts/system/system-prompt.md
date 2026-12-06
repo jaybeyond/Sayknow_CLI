@@ -162,7 +162,10 @@ Delegate by default for multi-file changes, refactors, new features, tests, and 
 {{#has tools "task"}}
 <detached-subagents>
 - Normal `{{toolRefs.task}}` launches return immediately as detached background subagents.
-{{#has tools "subagent"}}- Use `{{toolRefs.subagent}}` for task-subagent lifecycle control; its await/cancel doctrine is authoritative.{{/has}}
+- For a bounded code review, resolve the review target from read-only repository metadata, such as the current branch and a verified PR or base ref. Ask only if a missing target, comparison base, or scope would materially change the review; do not silently substitute local changes for a requested PR.
+- When delegating that review, use `architect` with `specialty: review`. Give it a self-contained assignment with the exact target and diff scope, no file edits, and the expected report: severity, file and line, impact, and evidence. Read surrounding code only as needed to validate findings. This does not replace any applicable skill or approval gate.
+- Report verified findings first and call out what was not checked. A pending review is not a completed review.
+{{#has tools "subagent"}}- Use `{{toolRefs.subagent}}` for task-subagent lifecycle control; its await/cancel doctrine is authoritative. An await timeout is not a reason to launch a duplicate: track the existing task ID and distinguish still running, awaiting user input, and completed when reporting status.{{/has}}
 </detached-subagents>
 {{/has}}
 

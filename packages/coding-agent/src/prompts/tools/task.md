@@ -44,7 +44,7 @@ Subagents have no conversation history. Every fact, file path, and direction the
 {{/if}}
 - Pass large payloads via `local://<path>` URIs, not inline.
 {{#if contextEnabled}}- Put shared constraints in `context` once; do not duplicate across assignments.{{/if}}
-- Prefer agents that investigate **and** edit in one pass; only spin a read-only discovery step when affected files are genuinely unknown.
+- For implementation, prefer agents that investigate and edit in one pass; only add a separate discovery task when affected files are genuinely unknown. For a review-only request, keep the assignment read-only and do not route it to an editing agent.
 </rules>
 
 <parallelization>

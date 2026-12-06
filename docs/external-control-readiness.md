@@ -13,6 +13,20 @@ This document classifies every public SKC surface that an external controller, b
 
 ## Surface details
 
+### Interactive Google Antigravity session
+
+Download the Google Antigravity archive for your platform from the [ACP Registry](https://agentclientprotocol.com/get-started/registry), verify the registry's SHA-256, and extract the entire archive together into a trusted directory outside your workspace. On supported local terminals, launch SKC with the official executable's absolute path in `SKC_ANTIGRAVITY_ACP_SERVER`, then choose **Google Antigravity (ACP)** from `/login` or type `/login antigravity-acp`. Use `/exit` to return to the original SKC session. This entry does not register an OAuth provider or change the active SKC model.
+
+The menu requires a POSIX path with no symbolic links and no group- or world-writable ancestors; it does not search or install the server. Supply the variable from a trusted login shell, not project configuration. When running directly from source with Bun, pass `--no-env-file` to avoid loading project environment files.
+
+The standalone command is also available:
+
+```sh
+skc antigravity --server /absolute/path/to/agy_acp_server.par
+```
+
+On Windows, use the archive's `agy_acp_server.exe` instead. Complete the server's Google sign-in in the browser, then use `/models`, `/model <id>`, and `/exit`. Only models offered by your account's session can be selected. This is a separate local, single-user session; it does not add a model to SKC's regular picker or enable use from RPC, workflows, or scheduled jobs. No Gemini API key or SKC token is handed to the server. The server owns its login and runs as your local user, not in a sandbox; SKC declines ACP permission requests and does not expose its filesystem, terminal, or MCP tools to the server.
+
 ### Standalone TUI and MCP inheritance
 
 Normal standalone SKC (`skc`, `skc --tmux`, and print-mode prompts) does not inherit Claude Code, Codex, Cursor, Gemini, Windsurf, or other tools' MCP servers as a public startup contract. It also does not expose a supported standalone-TUI setting that automatically imports arbitrary MCP servers for the model. See [Standalone SKC MCP support](./standalone-mcp.md) for the user-facing boundary and workarounds.

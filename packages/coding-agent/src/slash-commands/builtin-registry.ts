@@ -24,6 +24,7 @@ import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../
 import { td } from "../i18n";
 import { resolveMemoryBackend } from "../memory-backend";
 import { DynamicBorder } from "../modes/components/dynamic-border";
+import { ANTIGRAVITY_LOGIN_ID } from "../modes/components/oauth-selector";
 import { theme } from "../modes/theme/theme";
 import {
 	type ComposerSubmissionOptions,
@@ -1596,6 +1597,11 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 		handleTui: (command, runtime) => {
 			const manualInput = runtime.ctx.oauthManualInput;
 			const args = command.args.trim();
+			if (args === ANTIGRAVITY_LOGIN_ID) {
+				runtime.ctx.showWarning("Antigravity ACP login is available only from the local interactive editor.");
+				runtime.ctx.editor.setText("");
+				return;
+			}
 			if (args.length > 0) {
 				const matchedProvider = getOAuthProviders().find(provider => provider.id === args);
 				if (matchedProvider) {

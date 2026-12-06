@@ -5,6 +5,7 @@ import type { OAuthProvider } from "@sayknow-cli/ai/utils/oauth/types";
 import type { Component, OverlayHandle, SlashCommand } from "@sayknow-cli/tui";
 import { Input, isPetMode, Loader, Spacer, Text } from "@sayknow-cli/tui";
 import { getAgentDbPath, getProjectDir, logger, VERSION } from "@sayknow-cli/utils";
+import { isLocalAntigravityTerminal, runAntigravity, validateAntigravityLoginServer } from "../../commands/antigravity";
 import type { AppKeybinding } from "../../config/keybindings";
 import {
 	activateModelProfile,
@@ -128,7 +129,7 @@ import type {
 	NotificationsEditorOperations,
 	PreparedTelegramConfiguration,
 } from "../components/notifications-settings-editor";
-import { OAuthSelectorComponent } from "../components/oauth-selector";
+import { ANTIGRAVITY_LOGIN_ID, OAuthSelectorComponent } from "../components/oauth-selector";
 import { isPetAvailable } from "../components/pet-capability";
 import { PetSelectorComponent } from "../components/pet-selector";
 import {
@@ -792,6 +793,72 @@ export class SelectorController {
 	/** At most one OAuth login may run at a time (fixed callback ports, single
 	 *  manual-input slot). Holds the active login's provider + abort handle. */
 	#activeOAuthLogin?: { providerId: string; abort: AbortController };
+	#activeAntigravityLogin = false;
+	readonly #antigravityServer = process.env.SKC_ANTIGRAVITY_ACP_SERVER;
+
+	handleLocalLoginCommand(text: string): Promise<boolean> | undefined {
+		if (!this.ctx.ui.isDispatchingTerminalInputTo(this.ctx.editor) || !isLocalAntigravityTerminal()) return;
+		if (text === "/login") {
+			if (this.ctx.oauthManualInput.hasPending()) return;
+			return this.#showOAuthSelector(
+				"login",
+				undefined,
+				{
+					allowExternalCredentialDiscovery: true,
+					trigger: "bare-login",
+				},
+				true,
+			).then(() => true);
+		}
+		if (/^\/login\s+antigravity-acp$/.test(text)) return this.#handleAntigravityLogin().then(() => true);
+	}
+
+	async #handleAntigravityLogin(): Promise<void> {
+		if (!isLocalAntigravityTerminal()) return;
+		const busy = () =>
+			this.#activeOAuthLogin ||
+			this.ctx.oauthManualInput.hasPending() ||
+			this.ctx.session.isStreaming ||
+			this.ctx.session.isCompacting ||
+			this.ctx.session.queuedMessageCount > 0 ||
+			this.ctx.bashComponent ||
+			this.ctx.pythonComponent;
+		if (this.#activeAntigravityLogin || busy()) {
+			this.ctx.showWarning("Wait for the current operation to finish before starting Antigravity ACP.");
+			return;
+		}
+		if (!this.#antigravityServer) {
+			this.ctx.showWarning(
+				"Install the official Antigravity ACP server from the ACP Registry, then set SKC_ANTIGRAVITY_ACP_SERVER to its absolute path before starting SKC.",
+			);
+			return;
+		}
+		this.#activeAntigravityLogin = true;
+		let suspended = false;
+		let failure: string | undefined;
+		try {
+			const server = await validateAntigravityLoginServer(this.#antigravityServer, process.cwd());
+			if (busy()) {
+				this.ctx.showWarning("Wait for the current operation to finish before starting Antigravity ACP.");
+				return;
+			}
+			this.ctx.ui.stop();
+			suspended = true;
+			await runAntigravity(server, { embedded: true });
+		} catch {
+			failure = suspended
+				? "Antigravity ACP did not complete. Check the official server and try again."
+				: "Antigravity ACP server path was rejected. Set SKC_ANTIGRAVITY_ACP_SERVER to a trusted installation outside this workspace.";
+		} finally {
+			this.#activeAntigravityLogin = false;
+			if (suspended) {
+				this.ctx.ui.start();
+				this.ctx.ui.setFocus(this.ctx.editor);
+				this.ctx.ui.requestRender(true);
+			}
+		}
+		if (failure) this.ctx.showWarning(failure);
+	}
 
 	async #refreshOAuthProviderAuthState(): Promise<void> {
 		const oauthProviders = getOAuthProviders();
@@ -2494,6 +2561,15 @@ export class SelectorController {
 		providerId?: string,
 		options?: OAuthSelectorOptions,
 	): Promise<void> {
+		return this.#showOAuthSelector(mode, providerId, options, false);
+	}
+
+	async #showOAuthSelector(
+		mode: "login" | "logout",
+		providerId: string | undefined,
+		options: OAuthSelectorOptions | undefined,
+		offerAntigravityLogin: boolean,
+	): Promise<void> {
 		if (providerId) {
 			const oauthProvider = getOAuthProviders().find(provider => provider.id === providerId);
 			if (!oauthProvider && !this.ctx.session.modelRegistry.getModelProfiles().has(providerId)) {
@@ -2644,8 +2720,15 @@ export class SelectorController {
 				mode,
 				this.ctx.session.modelRegistry.authStorage,
 				async (selectedProviderId: string) => {
+					const isAntigravity = selectedProviderId === ANTIGRAVITY_LOGIN_ID;
+					if (isAntigravity && (!offerAntigravityLogin || !this.ctx.ui.isDispatchingTerminalInputTo(selector)))
+						return;
 					selector.stopValidation();
 					done();
+					if (isAntigravity) {
+						await this.#handleAntigravityLogin();
+						return;
+					}
 					if (mode === "login") {
 						await this.#handleOAuthLogin(selectedProviderId);
 					} else {
@@ -2669,6 +2752,7 @@ export class SelectorController {
 						this.ctx.ui.requestRender();
 					},
 					externalCredentialCandidates,
+					offerAntigravityLogin,
 				},
 			);
 			return { component: selector, focus: selector };

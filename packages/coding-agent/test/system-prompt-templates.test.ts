@@ -211,6 +211,17 @@ describe("system Handlebars prompt templates", () => {
 		const reduction = 1 - subBytes / fullBytes;
 		expect(reduction).toBeGreaterThanOrEqual(0.25);
 	});
+	test("renders the read-only review handoff only when task delegation is available", async () => {
+		const template = await Bun.file(path.join(systemPromptsDir, "system-prompt.md")).text();
+		const withTask = prompt.render(template, baseRenderContext);
+		const withoutTask = prompt.render(template, { ...baseRenderContext, tools: ["read"] });
+
+		expect(withTask).toContain("resolve the review target from read-only repository metadata");
+		expect(withTask).toContain("use `architect` with `specialty: review`");
+		expect(withTask).toContain("severity, file and line, impact, and evidence");
+		expect(withTask).toContain("An await timeout is not a reason to launch a duplicate");
+		expect(withoutTask).not.toContain("<detached-subagents>");
+	});
 	test("system-prompt omits obsolete MCP discovery plumbing", async () => {
 		const templatePath = path.join(systemPromptsDir, "system-prompt.md");
 		const template = await Bun.file(templatePath).text();

@@ -1251,7 +1251,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		);
 		let model = options.model;
 		let modelFallbackMessage: string | undefined;
-		let requiresManualModelSelection = false;
+		let pendingPrimary: string | undefined;
+		let restoredModelThinking: ThinkingLevel | undefined;
 		const persistedDefaultChain = existingSession.configuredModelChains.default?.entries;
 		const defaultModelEntries =
 			persistedDefaultChain && persistedDefaultChain.length > 0
@@ -1278,23 +1279,26 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					},
 				).catch((error: unknown) => {
 					if (!(error instanceof ProtectedPrimaryUnavailableError)) throw error;
-					requiresManualModelSelection = true;
-					modelFallbackMessage = `${error.message} Choose a model manually with /model or --model.`;
+					pendingPrimary = defaultModelEntries[0];
+					modelFallbackMessage = error.message;
 					return undefined;
 				});
 				if (!restoredDefaultResolution) return;
 				model = restoredDefaultResolution.model;
+				if (model && restoredDefaultResolution.explicitThinkingLevel) {
+					restoredModelThinking = restoredDefaultResolution.thinkingLevel;
+				}
 				if (!model) modelFallbackMessage = `Could not restore model ${defaultModelEntries.join(" -> ")}`;
 			});
 		}
 
 		// If still no model, try settings default.
 		// Skip settings fallback when an explicit model was requested.
-		if (!hasExplicitModel && !model && !requiresManualModelSelection && quotaOnlyDefault && !defaultRoleSpec.model) {
-			requiresManualModelSelection = true;
-			modelFallbackMessage = `Could not resolve ${firstDefault}; automatic model fallback was not attempted. Choose a model manually with /model or --model.`;
+		if (!hasExplicitModel && !model && !pendingPrimary && quotaOnlyDefault && !defaultRoleSpec.model) {
+			pendingPrimary = firstDefault;
+			modelFallbackMessage = `Could not resolve ${firstDefault}; automatic model fallback was not attempted.`;
 		}
-		if (!hasExplicitModel && !model && !requiresManualModelSelection && defaultRoleSpec.model) {
+		if (!hasExplicitModel && !model && !pendingPrimary && defaultRoleSpec.model) {
 			const settingsDefaultModel = defaultRoleSpec.model;
 			logger.time("resolveSettingsDefaultModel", () => {
 				// defaultRoleSpec.model already comes from modelRegistry.getAvailable(),
@@ -1317,6 +1321,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		if (thinkingLevel === undefined && restoredThinkingLevel !== ThinkingLevel.Inherit) {
 			thinkingLevel = restoredThinkingLevel;
 		}
+		thinkingLevel ??= restoredModelThinking;
 
 		if (thinkingLevel === undefined && !hasExplicitModel && defaultRoleSpec.explicitThinkingLevel) {
 			thinkingLevel = defaultRoleSpec.thinkingLevel;
@@ -1967,10 +1972,45 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 		}
 
+		// Some credentials/models become available only after extensions register.
+		// Retry the protected selector, not the other entries in its fallback chain.
+		if (!model && pendingPrimary) {
+			const allowed = await resolveAllowedModels(modelRegistry, settings, modelMatchPreferences);
+			const candidate = resolveModelRoleValue(pendingPrimary, allowed, {
+				settings,
+				matchPreferences: modelMatchPreferences,
+				modelRegistry,
+				sessionId: providerSessionId,
+			});
+			if (
+				candidate.model &&
+				isQuotaOnlyFallbackProvider(candidate.model.provider) &&
+				(await modelRegistry.getApiKey(candidate.model, providerSessionId))
+			) {
+				model = candidate.model;
+				modelFallbackMessage = undefined;
+				if (
+					options.thinkingLevel === undefined &&
+					(restoredThinkingLevel === undefined || restoredThinkingLevel === ThinkingLevel.Inherit) &&
+					candidate.explicitThinkingLevel
+				) {
+					thinkingLevel = candidate.thinkingLevel;
+					thinkingLevelFromSchemaDefault = false;
+				}
+				if (thinkingLevelFromSchemaDefault && model.thinking?.defaultLevel !== undefined) {
+					thinkingLevel = model.thinking.defaultLevel;
+					thinkingLevelFromSchemaDefault = false;
+				}
+				thinkingLevel = resolveThinkingLevelForModel(model, thinkingLevel);
+			} else {
+				modelFallbackMessage = `${modelFallbackMessage} Choose a model manually with /model or --model.`;
+			}
+		}
+
 		// Fall back to first available model with a valid API key, honoring the
 		// path-scoped `enabledModels` allow-list when configured. Skip when the
 		// user explicitly requested a model via --model that wasn't found.
-		if (!model && !options.modelPattern && !requiresManualModelSelection) {
+		if (!model && !options.modelPattern && !pendingPrimary) {
 			// Re-resolve the allowed set: extension factories above may have
 			// registered providers/models that weren't visible at startup.
 			const fallbackCandidates = await resolveAllowedModels(modelRegistry, settings, modelMatchPreferences);

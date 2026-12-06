@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { ThinkingLevel } from "@sayknow-cli/agent-core";
 import { type AssistantMessage, getBundledModel } from "@sayknow-cli/ai";
 import type { Rule } from "@sayknow-cli/coding-agent/capability/rule";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
@@ -104,6 +105,65 @@ describe("createAgentSession session storage isolation", () => {
 				expect(session.model).toBeUndefined();
 				expect(modelFallbackMessage).toContain(restore ? "openai-codex/unavailable:medium" : configured);
 				expect(modelFallbackMessage).toContain("/model or --model");
+			} finally {
+				await session.dispose();
+			}
+		});
+	}
+
+	for (const allowed of [true, false]) {
+		it(`restores a late-registered saved Codex primary only when allowed (${allowed})`, async () => {
+			const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-resume-primary-"));
+			tempDirs.push(cwd);
+			const manager = SessionManager.inMemory(cwd);
+			const id = "resume-codex-fixture";
+			const selector = `openai-codex/${id}:high`;
+			manager.appendMessage({ role: "user", content: "Previous turn", timestamp: Date.now() });
+			manager.appendConfiguredModelChain({
+				role: "default",
+				entries: [selector, "openai/gpt-4o-mini"],
+				origin: "modelRoles",
+				explicitHead: true,
+			});
+			const { session, modelFallbackMessage } = await createAgentSession({
+				cwd,
+				agentDir: path.join(cwd, "agent"),
+				sessionManager: manager,
+				settings: Settings.isolated({ enabledModels: [allowed ? `openai-codex/${id}` : "openai/gpt-4o-mini"] }),
+				disableExtensionDiscovery: true,
+				enableMCP: false,
+				enableLsp: false,
+				extensions: [
+					api => {
+						api.registerProvider("openai-codex", {
+							baseUrl: "https://example.invalid/v1",
+							apiKey: "fixture-key",
+							api: "openai-responses",
+							models: [
+								{
+									id,
+									name: "Resume fixture",
+									reasoning: true,
+									input: ["text"],
+									cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+									contextWindow: 16000,
+									maxTokens: 4000,
+								},
+							],
+						});
+					},
+				],
+			});
+			try {
+				if (allowed) {
+					expect(session.model?.provider).toBe("openai-codex");
+					expect(session.model?.id).toBe(id);
+					expect(session.thinkingLevel).toBe(ThinkingLevel.High);
+					expect(modelFallbackMessage).toBeUndefined();
+				} else {
+					expect(session.model).toBeUndefined();
+					expect(modelFallbackMessage).toContain(`${selector}; automatic model fallback was not attempted`);
+				}
 			} finally {
 				await session.dispose();
 			}
