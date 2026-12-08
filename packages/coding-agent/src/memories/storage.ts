@@ -100,6 +100,25 @@ DELETE FROM jobs WHERE kind IN ('memory_stage1', 'memory_consolidate_global');
 `);
 }
 
+export function forgetThreadByRollout(db: Database, rolloutPath: string): void {
+	db.transaction(() => {
+		const threads = db
+			.query<{ id: string; cwd: string; updated_at: number }, [string]>(
+				"SELECT id, cwd, updated_at FROM threads WHERE rollout_path = ?",
+			)
+			.all(rolloutPath);
+		for (const thread of threads) {
+			db.query("DELETE FROM stage1_outputs WHERE thread_id = ?").run(thread.id);
+			db.query("DELETE FROM jobs WHERE kind = ? AND job_key = ?").run(STAGE1_KIND, thread.id);
+			db.query("DELETE FROM threads WHERE id = ?").run(thread.id);
+			enqueueGlobalWatermark(db, thread.updated_at, thread.cwd, { forceDirtyWhenNotAdvanced: true });
+			// The namespace lock excludes live owners. Clear stale leases/backoff so the next turn can rebuild.
+			db.query(`UPDATE jobs SET status = 'pending', worker_id = NULL, ownership_token = NULL,
+				lease_until = NULL, retry_at = NULL, retry_remaining = ?, last_error = NULL
+				WHERE kind = ? AND job_key = ?`).run(DEFAULT_RETRY_REMAINING, GLOBAL_KIND, globalJobKey(thread.cwd));
+		}
+	})();
+}
 export function upsertThreads(db: Database, threads: MemoryThread[]): void {
 	if (threads.length === 0) return;
 	const stmt = db.prepare(`

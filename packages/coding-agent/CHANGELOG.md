@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- SDK hosts can select a memory namespace for a persistent session, explicitly consolidate its owned rollouts, and clear the namespace without clearing another namespace in the same workspace.
+- SDK hosts can issue seven read-only LSP queries through `getOrCreateReadOnlyClient`. Hosts must supply the confined launch configuration and approve server startup; the SDK does not provide an OS sandbox.
+
 ## [0.8.6] - 2026-12-08
 
 ### Fixed

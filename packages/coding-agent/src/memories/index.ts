@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
-import type * as fsNode from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { renameSync, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentMessage } from "@sayknow-cli/agent-core";
@@ -10,9 +11,18 @@ import {
 	Effort,
 	type Model,
 	resolveDefaultRequestMaxTokens,
+	type Usage,
 } from "@sayknow-cli/ai";
 import { clampThinkingLevelForModel } from "@sayknow-cli/ai/model-thinking";
-import { getAgentDbPath, getMemoriesDir, logger, parseJsonlLenient, prompt } from "@sayknow-cli/utils";
+import {
+	getAgentDbPath,
+	getMemoriesDir,
+	isEnoent,
+	logger,
+	parseJsonlLenient,
+	prompt,
+	untilAborted,
+} from "@sayknow-cli/utils";
 import type { ModelRegistry } from "../config/model-registry";
 import { resolveModelRoleValue } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
@@ -27,6 +37,7 @@ import {
 	clearMemoryData as clearMemoryDataInDb,
 	closeMemoryDb,
 	enqueueGlobalWatermark,
+	forgetThreadByRollout,
 	heartbeatGlobalJob,
 	listStage1OutputsForGlobal,
 	type MemoryThread,
@@ -161,7 +172,7 @@ export function startMemoryStartupTask(options: {
 		return;
 	}
 
-	void runMemoryStartup({ session, settings, modelRegistry, agentDir, config: cfg }).catch(error => {
+	void runMemoryStartup({ session, modelRegistry, agentDir, config: cfg }).catch(error => {
 		logger.warn("Memory startup failed", { error: String(error) });
 	});
 }
@@ -173,11 +184,14 @@ export async function buildMemoryToolDeveloperInstructions(
 	agentDir: string,
 	settings: Settings,
 	session?: AgentSession,
+	namespaceKey?: string,
+	cwd = session?.sessionManager?.getCwd() ?? settings.getCwd(),
 ): Promise<string | undefined> {
 	const cfg = loadMemoryConfig(settings);
-	if (!cfg.enabled) return undefined;
-	const memoryRoot = getMemoryRoot(agentDir, session?.sessionManager?.getCwd() ?? settings.getCwd());
-	const summaryPath = path.join(memoryRoot, "memory_summary.md");
+	if (namespaceKey === undefined && !cfg.enabled) return undefined;
+	const root = namespaceKey === undefined ? undefined : getMemoryNamespaceDir(agentDir, namespaceKey);
+	if (root && (await isMemoryNamespaceCleared(root))) return undefined;
+	const summaryPath = path.join(getMemoryRoot(agentDir, cwd, namespaceKey), "memory_summary.md");
 
 	let text: string;
 	try {
@@ -185,6 +199,7 @@ export async function buildMemoryToolDeveloperInstructions(
 	} catch {
 		return unavailableTemplate;
 	}
+	if (root && (await isMemoryNamespaceCleared(root))) return undefined;
 
 	const summary = text.trim();
 	if (!summary) return unavailableTemplate;
@@ -209,6 +224,82 @@ export async function clearMemoryData(agentDir: string, cwd: string): Promise<vo
 	await fs.rm(getMemoryRoot(agentDir, cwd), { recursive: true, force: true });
 }
 
+// ponytail: one embedding process owns a namespace; coordinate across processes before sharing a data directory.
+const activeNamespaces = new Set<string>();
+const clearingNamespaces = new Set<string>();
+const namespaceWriters = new Map<string, { abort: AbortController; done: Promise<void> }>();
+
+async function isMemoryNamespaceCleared(root: string): Promise<boolean> {
+	if (clearingNamespaces.has(path.resolve(root))) return true;
+	try {
+		await fs.lstat(`${root}.cleared`);
+		return true;
+	} catch (error) {
+		if (isEnoent(error)) return false;
+		throw error;
+	}
+}
+
+async function syncDirectory(dir: string): Promise<void> {
+	const handle = await fs.open(dir, "r");
+	try {
+		await handle.sync();
+	} finally {
+		await handle.close();
+	}
+}
+
+/** Permanently fence a namespace, drain its in-process writer, then delete its data. */
+export async function clearMemoryNamespace(agentDir: string, namespaceKey: string): Promise<void> {
+	const root = path.resolve(getMemoryNamespaceDir(agentDir, namespaceKey));
+	if (activeNamespaces.has(root)) throw new Error("Memory namespace is busy");
+	activeNamespaces.add(root);
+	clearingNamespaces.add(root);
+	const writer = namespaceWriters.get(root);
+	writer?.abort.abort();
+	try {
+		const parent = path.dirname(root);
+		await fs.mkdir(parent, { recursive: true, mode: 0o700 });
+		// A separate marker survives removal of the per-key database and every workspace under it.
+		await fs.mkdir(`${root}.cleared`, { recursive: true, mode: 0o700 });
+		await syncDirectory(parent);
+		await writer?.done;
+		await fs.rm(root, { recursive: true, force: true });
+		await syncDirectory(parent);
+	} finally {
+		clearingNamespaces.delete(root);
+		activeNamespaces.delete(root);
+	}
+}
+
+/** Remove indexed memory for a rollout before unlinking it. The host must fence re-admission until unlink completes. */
+export async function forgetMemoryThread(agentDir: string, namespaceKey: string, rolloutPath: string): Promise<void> {
+	const root = path.resolve(getMemoryNamespaceDir(agentDir, namespaceKey));
+	if (!path.isAbsolute(rolloutPath)) throw new Error("Memory rollout path must be absolute");
+	if (activeNamespaces.has(root) || namespaceWriters.has(root)) throw new Error("Memory namespace is busy");
+	activeNamespaces.add(root);
+	try {
+		if (await isMemoryNamespaceCleared(root)) return;
+		const dbPath = path.join(root, "memory.db");
+		let canonical: string;
+		try {
+			canonical = await fs.realpath(rolloutPath);
+			await fs.stat(dbPath);
+		} catch (error) {
+			if (isEnoent(error)) return;
+			throw error;
+		}
+		const db = openMemoryDb(dbPath);
+		try {
+			forgetThreadByRollout(db, canonical);
+		} finally {
+			closeMemoryDb(db);
+		}
+	} finally {
+		activeNamespaces.delete(root);
+	}
+}
+
 /**
  * Force-enqueue global consolidation maintenance work.
  */
@@ -221,46 +312,130 @@ export function enqueueMemoryConsolidation(agentDir: string, cwd: string, source
 	}
 }
 
-async function runMemoryStartup(options: {
+interface ScopedMemoryRun {
+	/** The same trusted agent directory supplied to createAgentSession. */
+	readonly agentDir: string;
+	readonly namespaceKey: string;
+	readonly cwd: string;
+	readonly signal: AbortSignal;
+	readonly model: Model;
+	readonly apiKey: string;
+	/** One call is reserved for phase two; zero skips consolidation entirely. */
+	readonly maxCalls: number;
+	readonly maxRollouts: number;
+	/** True only while the embedding host still owns the admitted turn and scope. */
+	readonly isCurrent: () => boolean;
+	/** Called with the canonical rollout path before reading any transcript data. */
+	readonly ownsRollout: (realPath: string) => boolean;
+}
+
+export interface ScopedMemoryUsage {
+	readonly phase: 1 | 2;
+	readonly usage: Usage;
+}
+
+type ScopedMemoryContext = ScopedMemoryRun & { usage: ScopedMemoryUsage[] };
+
+function memoryRunEnded(scope: ScopedMemoryRun | undefined): boolean {
+	if (!scope) return false;
+	try {
+		return scope.signal.aborted || scope.isCurrent() !== true;
+	} catch {
+		return true;
+	}
+}
+
+type MemoryRunOptions = {
 	session: AgentSession;
-	settings: Settings;
 	modelRegistry: ModelRegistry;
 	agentDir: string;
 	config: MemoryRuntimeConfig;
-}): Promise<void> {
+	scoped?: ScopedMemoryContext;
+};
+
+/** Explicit host-turn maintenance; returns usage from provider responses received during this invocation. */
+export async function consolidateMemoryNamespace(
+	session: AgentSession,
+	scope: ScopedMemoryRun,
+): Promise<readonly ScopedMemoryUsage[]> {
+	const config = loadMemoryConfig(session.settings);
+	if (!session.sessionManager.getSessionFile() || memoryRunEnded(scope)) return [];
+	if (session.settings.get("memory.backend") !== "off" || config.enabled) {
+		throw new Error("Scoped memory requires the ambient memory backend to be disabled");
+	}
+	if (scope.cwd !== session.sessionManager.getCwd() || !scope.apiKey) {
+		throw new Error("Memory consolidation requires the current workspace and bound model credentials");
+	}
+	if (![scope.maxCalls, scope.maxRollouts].every(value => Number.isSafeInteger(value) && value >= 0)) {
+		throw new Error("Invalid scoped memory budget");
+	}
+	if (scope.maxCalls === 0) return [];
+	const root = path.resolve(getMemoryNamespaceDir(scope.agentDir, scope.namespaceKey));
+	if (activeNamespaces.has(root) || namespaceWriters.has(root)) return [];
+	const abort = new AbortController();
+	const { promise: done, resolve: settled } = Promise.withResolvers<void>();
+	const scoped: ScopedMemoryContext = { ...scope, signal: AbortSignal.any([scope.signal, abort.signal]), usage: [] };
+	const options = {
+		session,
+		modelRegistry: session.modelRegistry,
+		agentDir: scope.agentDir,
+		config: {
+			...config,
+			maxRolloutsPerStartup: Math.min(config.maxRolloutsPerStartup, scope.maxRollouts, scope.maxCalls - 1),
+		},
+		scoped,
+	};
+	namespaceWriters.set(root, { abort, done });
+	try {
+		if ((await isMemoryNamespaceCleared(root)) || memoryRunEnded(scoped)) return [];
+		if (options.config.maxRolloutsPerStartup > 0) await runPhase1(options);
+		if (!memoryRunEnded(scoped)) await runPhase2(options);
+	} catch (error) {
+		if (!memoryRunEnded(scoped)) throw error;
+	} finally {
+		namespaceWriters.delete(root);
+		settled();
+	}
+	return scoped.usage;
+}
+
+async function isOwnedRollout(scope: ScopedMemoryRun, file: string): Promise<boolean> {
+	try {
+		const canonical = await fs.realpath(file);
+		return !memoryRunEnded(scope) && canonical === file && scope.ownsRollout(canonical) === true;
+	} catch {
+		return false;
+	}
+}
+async function runMemoryStartup(options: Omit<MemoryRunOptions, "scoped">): Promise<void> {
 	await runPhase1(options);
 	await runPhase2(options);
 	await options.session.refreshBaseSystemPrompt?.();
 }
 
-async function runPhase1(options: {
-	session: AgentSession;
-	settings: Settings;
-	modelRegistry: ModelRegistry;
-	agentDir: string;
-	config: MemoryRuntimeConfig;
-}): Promise<void> {
-	const { session, modelRegistry, agentDir, config } = options;
-	const db = openMemoryDb(getAgentDbPath(agentDir));
+async function runPhase1(options: MemoryRunOptions): Promise<void> {
+	const { session, modelRegistry, agentDir, config, scoped } = options;
+	const db = scoped
+		? await openMemoryNamespaceDb(agentDir, scoped.namespaceKey)
+		: openMemoryDb(getAgentDbPath(agentDir));
 	const nowSec = unixNow();
 	const workerId = `memory-${process.pid}`;
-	const memoryRoot = getMemoryRoot(agentDir, session.sessionManager.getCwd());
+	const cwd = scoped?.cwd ?? session.sessionManager.getCwd();
+	const memoryRoot = getMemoryRoot(agentDir, cwd, scoped?.namespaceKey);
 	const currentThreadId = session.sessionManager.getSessionId();
 
 	try {
-		const threads = await collectThreads(session, currentThreadId);
+		const threads = await collectThreads(session, currentThreadId, scoped);
+		if (memoryRunEnded(scoped)) return;
 		upsertThreads(db, threads);
 
-		const phase1Model = await resolveMemoryModel({
-			modelRegistry,
-			session,
-			fallbackRole: "default",
-		});
+		const phase1Model =
+			scoped?.model ?? (await resolveMemoryModel({ modelRegistry, session, fallbackRole: "default" }));
 		if (!phase1Model) {
 			logger.debug("Phase1 skipped: no model available");
 			return;
 		}
-		const phase1ApiKey = await modelRegistry.getApiKey(phase1Model, session.sessionId);
+		const phase1ApiKey = scoped ? scoped.apiKey : await modelRegistry.getApiKey(phase1Model, session.sessionId);
 		if (!phase1ApiKey) {
 			logger.debug("Phase1 skipped: no API key for phase1 model", {
 				provider: phase1Model.provider,
@@ -271,7 +446,7 @@ async function runPhase1(options: {
 
 		const claims = claimStage1Jobs(db, {
 			nowSec,
-			cwd: session.sessionManager.getCwd(),
+			cwd,
 			threadScanLimit: config.threadScanLimit,
 			maxRolloutsPerStartup: config.maxRolloutsPerStartup,
 			maxRolloutAgeDays: config.maxRolloutAgeDays,
@@ -300,7 +475,10 @@ async function runPhase1(options: {
 				modelMaxTokens: computeModelTokenBudget(phase1Model, config),
 				config,
 				metadata: session.agent?.metadataForProvider(phase1Model.provider),
+				scoped,
 			});
+			// A late provider response must not record an output or a failure for a cancelled turn.
+			if (memoryRunEnded(scoped)) return;
 
 			if (result.kind === "failed") {
 				logger.error("Memory phase1 stage1 job failed", {
@@ -366,21 +544,18 @@ async function runPhase1(options: {
 	}
 }
 
-async function runPhase2(options: {
-	session: AgentSession;
-	settings: Settings;
-	modelRegistry: ModelRegistry;
-	agentDir: string;
-	config: MemoryRuntimeConfig;
-}): Promise<void> {
-	const { session, modelRegistry, agentDir, config } = options;
-	const cwd = session.sessionManager.getCwd();
-	const db = openMemoryDb(getAgentDbPath(agentDir));
+async function runPhase2(options: MemoryRunOptions): Promise<void> {
+	const { session, modelRegistry, agentDir, config, scoped } = options;
+	const cwd = scoped?.cwd ?? session.sessionManager.getCwd();
+	const db = scoped
+		? await openMemoryNamespaceDb(agentDir, scoped.namespaceKey)
+		: openMemoryDb(getAgentDbPath(agentDir));
 	const nowSec = unixNow();
 	const workerId = `memory-${process.pid}`;
-	const memoryRoot = getMemoryRoot(agentDir, cwd);
+	const memoryRoot = getMemoryRoot(agentDir, cwd, scoped?.namespaceKey);
 
 	try {
+		if (memoryRunEnded(scoped)) return;
 		const claimResult = tryClaimGlobalPhase2Job(db, {
 			workerId,
 			leaseSeconds: config.phase2LeaseSeconds,
@@ -393,26 +568,29 @@ async function runPhase2(options: {
 		const outputs = listStage1OutputsForGlobal(db, config.maxRawMemoriesForGlobal, cwd);
 		const newWatermark = computeCompletionWatermark(claim.inputWatermark, outputs);
 
-		await syncPhase2Artifacts(memoryRoot, outputs);
-		if (outputs.length === 0) {
-			await cleanupConsolidatedArtifacts(memoryRoot);
-			const marked = markGlobalPhase2Succeeded(db, {
+		const complete = () =>
+			markGlobalPhase2Succeeded(db, {
 				ownershipToken: claim.ownershipToken,
 				newWatermark,
 				nowSec: unixNow(),
 				cwd,
 			});
-			if (!marked) {
+		if (!scoped) await syncPhase2Artifacts(memoryRoot, outputs);
+		if (memoryRunEnded(scoped)) return;
+		if (outputs.length === 0) {
+			if (scoped) {
+				await publishScopedPhase2(db, memoryRoot, outputs, undefined, scoped, complete);
+				return;
+			}
+			await cleanupConsolidatedArtifacts(memoryRoot);
+			if (!complete()) {
 				logger.warn("Phase2 empty-input completion lost ownership", { memoryRoot });
 			}
 			return;
 		}
 
-		const phase2Model = await resolveMemoryModel({
-			modelRegistry,
-			session,
-			fallbackRole: "default",
-		});
+		const phase2Model =
+			scoped?.model ?? (await resolveMemoryModel({ modelRegistry, session, fallbackRole: "default" }));
 		if (!phase2Model) {
 			markPhase2FailureWithFallback(db, {
 				claim,
@@ -423,7 +601,7 @@ async function runPhase2(options: {
 			});
 			return;
 		}
-		const phase2ApiKey = await modelRegistry.getApiKey(phase2Model, session.sessionId);
+		const phase2ApiKey = scoped ? scoped.apiKey : await modelRegistry.getApiKey(phase2Model, session.sessionId);
 		if (!phase2ApiKey) {
 			markPhase2FailureWithFallback(db, {
 				claim,
@@ -436,18 +614,21 @@ async function runPhase2(options: {
 		}
 
 		let heartbeatLostOwnership = false;
-		const heartbeat = setInterval(() => {
-			const ok = heartbeatGlobalJob(db, {
-				ownershipToken: claim.ownershipToken,
-				leaseSeconds: config.phase2LeaseSeconds,
-				nowSec: unixNow(),
-				cwd,
-			});
-			if (!ok) {
-				heartbeatLostOwnership = true;
-				clearInterval(heartbeat);
-			}
-		}, config.phase2HeartbeatSeconds * 1000);
+		// Scoped runs already have the namespace lock and are bounded by the host turn.
+		const heartbeat = scoped
+			? undefined
+			: setInterval(() => {
+					const ok = heartbeatGlobalJob(db, {
+						ownershipToken: claim.ownershipToken,
+						leaseSeconds: config.phase2LeaseSeconds,
+						nowSec: unixNow(),
+						cwd,
+					});
+					if (!ok) {
+						heartbeatLostOwnership = true;
+						if (heartbeat) clearInterval(heartbeat);
+					}
+				}, config.phase2HeartbeatSeconds * 1000);
 
 		try {
 			const consolidated = await runConsolidationModel({
@@ -455,21 +636,24 @@ async function runPhase2(options: {
 				model: phase2Model,
 				apiKey: phase2ApiKey,
 				metadata: session.agent?.metadataForProvider(phase2Model.provider),
+				inputRows: scoped ? outputs : undefined,
+				scoped,
 			});
+			if (memoryRunEnded(scoped)) return;
+			if (scoped) {
+				await publishScopedPhase2(db, memoryRoot, outputs, consolidated, scoped, complete);
+				return;
+			}
 			await applyConsolidation(memoryRoot, consolidated);
 			if (heartbeatLostOwnership) {
 				throw new Error("Phase2 lease ownership lost before completion");
 			}
-			const marked = markGlobalPhase2Succeeded(db, {
-				ownershipToken: claim.ownershipToken,
-				newWatermark,
-				nowSec: unixNow(),
-				cwd,
-			});
+			const marked = complete();
 			if (!marked) {
 				throw new Error("Phase2 could not mark success: ownership lost");
 			}
 		} catch (error) {
+			if (memoryRunEnded(scoped)) return;
 			markPhase2FailureWithFallback(db, {
 				claim,
 				retryDelaySeconds: config.phase2RetryDelaySeconds,
@@ -479,10 +663,57 @@ async function runPhase2(options: {
 				error,
 			});
 		} finally {
-			clearInterval(heartbeat);
+			if (heartbeat) clearInterval(heartbeat);
 		}
 	} finally {
 		closeMemoryDb(db);
+	}
+}
+
+/** Stage a complete workspace snapshot, then replace the live link at a single turn boundary. */
+async function publishScopedPhase2(
+	db: Database,
+	memoryRoot: string,
+	outputs: Stage1OutputRow[],
+	consolidated: Awaited<ReturnType<typeof runConsolidationModel>> | undefined,
+	scoped: ScopedMemoryRun,
+	complete: () => boolean,
+): Promise<void> {
+	if (memoryRunEnded(scoped)) return;
+	const parent = path.dirname(memoryRoot);
+	await fs.mkdir(parent, { recursive: true, mode: 0o700 });
+	const name = `generation-${randomUUID()}`;
+	const staged = path.join(parent, name);
+	const link = `${staged}.link`;
+	let published = false;
+	try {
+		await fs.mkdir(staged, { mode: 0o700 });
+		await syncPhase2Artifacts(staged, outputs, scoped);
+		if (consolidated) await applyConsolidation(staged, consolidated, scoped);
+		if (memoryRunEnded(scoped)) return;
+		await fs.symlink(name, link, "dir");
+		if (memoryRunEnded(scoped)) return;
+		// No await between the final ownership check, lease update and live link replacement.
+		// ponytail: a process exit between rename and SQLite commit can replay the completed snapshot;
+		// use one storage engine if the filesystem and DB must also commit atomically across a crash.
+		db.transaction(() => {
+			if (!complete()) throw new Error("Phase2 could not mark success: ownership lost");
+			renameSync(link, memoryRoot);
+			published = true;
+		})();
+		try {
+			for (const entry of await fs.readdir(parent)) {
+				if (entry === name || !/^generation-[a-f0-9-]{36}(\.link)?$/.test(entry)) continue;
+				await fs.rm(path.join(parent, entry), { recursive: true, force: true });
+			}
+		} catch (error) {
+			logger.warn("Failed to remove retired memory generations", { error: String(error) });
+		}
+	} finally {
+		if (!published) {
+			await fs.rm(link, { force: true });
+			await fs.rm(staged, { recursive: true, force: true });
+		}
 	}
 }
 
@@ -524,19 +755,27 @@ function markPhase2FailureWithFallback(
 	}
 }
 
-async function collectThreads(session: AgentSession, currentThreadId?: string): Promise<MemoryThread[]> {
-	const sessionDir = session.sessionManager.getSessionDir();
+async function collectThreads(
+	session: AgentSession,
+	currentThreadId?: string,
+	scoped?: ScopedMemoryRun,
+): Promise<MemoryThread[]> {
+	const sessionDir = scoped
+		? await fs.realpath(session.sessionManager.getSessionDir())
+		: session.sessionManager.getSessionDir();
 	const files = await fs.readdir(sessionDir);
 	const threads: MemoryThread[] = [];
 	for (const name of files) {
 		if (!name.endsWith(".jsonl")) continue;
 		const fullPath = path.join(sessionDir, name);
-		let stat: fsNode.Stats;
+		if (scoped && !(await isOwnedRollout(scoped, fullPath))) continue;
+		let stat: Stats;
 		try {
 			stat = await fs.stat(fullPath);
 		} catch {
 			continue;
 		}
+		if (scoped && !stat.isFile()) continue;
 		let cwd = "";
 		let id = name.slice(0, -6);
 		try {
@@ -553,6 +792,7 @@ async function collectThreads(session: AgentSession, currentThreadId?: string): 
 		}
 
 		if (currentThreadId && id === currentThreadId) continue;
+		if (scoped && cwd !== scoped.cwd) continue;
 		threads.push({
 			id,
 			updatedAt: Math.floor(stat.mtimeMs / 1000),
@@ -603,6 +843,7 @@ async function runStage1Job(options: {
 	modelMaxTokens: number;
 	config: MemoryRuntimeConfig;
 	metadata?: Record<string, unknown>;
+	scoped?: ScopedMemoryContext;
 }): Promise<
 	| {
 			kind: "output";
@@ -614,6 +855,7 @@ async function runStage1Job(options: {
 > {
 	const { claim, model, apiKey, modelMaxTokens, config } = options;
 	try {
+		if (options.scoped && !(await isOwnedRollout(options.scoped, claim.rolloutPath))) return { kind: "no_output" };
 		const rolloutRaw = await Bun.file(claim.rolloutPath).text();
 		const persisted = extractPersistableMessages(rolloutRaw);
 		const serializedItems = JSON.stringify(persisted);
@@ -627,19 +869,25 @@ async function runStage1Job(options: {
 			response_items_json: truncatedItems,
 		});
 
-		const response = await completeSimple(
-			model,
-			{
-				systemPrompt: [stageOneSystemTemplate],
-				messages: [{ role: "user", content: [{ type: "text", text: inputPrompt }], timestamp: Date.now() }],
-			},
-			{
-				apiKey,
-				metadata: options.metadata,
-				maxTokens: Math.max(1024, Math.min(4096, Math.floor(modelMaxTokens * 0.2))),
-				reasoning: clampThinkingLevelForModel(model, Effort.Low),
-			},
+		if (memoryRunEnded(options.scoped)) return { kind: "no_output" };
+		const response = await untilAborted(options.scoped?.signal, () =>
+			completeSimple(
+				model,
+				{
+					systemPrompt: [stageOneSystemTemplate],
+					messages: [{ role: "user", content: [{ type: "text", text: inputPrompt }], timestamp: Date.now() }],
+				},
+				{
+					apiKey,
+					signal: options.scoped?.signal,
+					metadata: options.metadata,
+					maxTokens: Math.max(1024, Math.min(4096, Math.floor(modelMaxTokens * 0.2))),
+					reasoning: clampThinkingLevelForModel(model, Effort.Low),
+				},
+			),
 		);
+		options.scoped?.usage.push({ phase: 1, usage: response.usage });
+		if (memoryRunEnded(options.scoped)) return { kind: "no_output" };
 
 		if (response.stopReason === "error") {
 			return { kind: "failed", reason: response.errorMessage || "stage1 model error" };
@@ -678,28 +926,42 @@ async function runStage1Job(options: {
 	}
 }
 
-async function syncPhase2Artifacts(memoryRoot: string, outputs: Stage1OutputRow[]): Promise<void> {
-	const summariesDir = path.join(memoryRoot, "rollout_summaries");
-	await fs.mkdir(summariesDir, { recursive: true });
-
-	const keepFiles = new Set<string>();
+function rolloutSummariesByFilename(outputs: Stage1OutputRow[]): Map<string, string> {
+	const summaries = new Map<string, string>();
 	for (const row of outputs) {
-		const stem = formatRolloutFilename(row.threadId, row.rolloutSlug);
-		const filename = `${stem}.md`;
-		keepFiles.add(filename);
+		const filename = `${formatRolloutFilename(row.threadId, row.rolloutSlug)}.md`;
 		const body = [`thread_id: ${row.threadId}`, `updated_at: ${row.sourceUpdatedAt}`, "", row.rolloutSummary].join(
 			"\n",
 		);
-		await Bun.write(path.join(summariesDir, filename), `${body.trim()}\n`);
+		summaries.set(filename, body.trim());
+	}
+	return summaries;
+}
+
+async function syncPhase2Artifacts(
+	memoryRoot: string,
+	outputs: Stage1OutputRow[],
+	scoped?: ScopedMemoryRun,
+): Promise<void> {
+	if (memoryRunEnded(scoped)) return;
+	const summariesDir = path.join(memoryRoot, "rollout_summaries");
+	await fs.mkdir(summariesDir, { recursive: true });
+
+	const summaries = rolloutSummariesByFilename(outputs);
+	for (const [filename, text] of summaries) {
+		if (memoryRunEnded(scoped)) return;
+		await Bun.write(path.join(summariesDir, filename), `${text}\n`);
 	}
 
 	const currentFiles = await fs.readdir(summariesDir).catch(() => [] as string[]);
 	for (const file of currentFiles) {
 		if (!file.endsWith(".md")) continue;
-		if (keepFiles.has(file)) continue;
+		if (summaries.has(file)) continue;
+		if (memoryRunEnded(scoped)) return;
 		await fs.rm(path.join(summariesDir, file), { force: true });
 	}
 
+	if (memoryRunEnded(scoped)) return;
 	const rawBody = buildRawMemoriesMarkdown(outputs);
 	await Bun.write(path.join(memoryRoot, "raw_memories.md"), rawBody);
 }
@@ -745,6 +1007,8 @@ async function runConsolidationModel(options: {
 	model: Model;
 	apiKey: string;
 	metadata?: Record<string, unknown>;
+	scoped?: ScopedMemoryContext;
+	inputRows?: Stage1OutputRow[];
 }): Promise<{
 	memoryMd: string;
 	memorySummary: string;
@@ -756,24 +1020,36 @@ async function runConsolidationModel(options: {
 		examples: ConsolidationSkillFileSchema[];
 	}>;
 }> {
-	const { memoryRoot, model, apiKey } = options;
-	const rawMemories = await Bun.file(path.join(memoryRoot, "raw_memories.md")).text();
-	const rolloutSummaries = await readRolloutSummaries(memoryRoot);
+	const { memoryRoot, model, apiKey, inputRows } = options;
+	const rawMemories = inputRows
+		? buildRawMemoriesMarkdown(inputRows)
+		: await Bun.file(path.join(memoryRoot, "raw_memories.md")).text();
+	const rolloutSummaries = inputRows
+		? [...rolloutSummariesByFilename(inputRows)]
+				.sort(([a], [b]) => a.localeCompare(b))
+				.map(([name, text]) => `--- ${name} ---\n${text}`)
+				.join("\n\n")
+		: await readRolloutSummaries(memoryRoot);
 	const reasoning = clampThinkingLevelForModel(model, Effort.Low);
 	const { input, maxTokens } = buildPhase2Request(model, rawMemories, rolloutSummaries, reasoning);
 
-	const response = await completeSimple(
-		model,
-		{
-			messages: [{ role: "user", content: [{ type: "text", text: input }], timestamp: Date.now() }],
-		},
-		{
-			apiKey,
-			metadata: options.metadata,
-			maxTokens,
-			reasoning,
-		},
+	if (memoryRunEnded(options.scoped)) throw new Error("Scoped memory turn ended");
+	const response = await untilAborted(options.scoped?.signal, () =>
+		completeSimple(
+			model,
+			{
+				messages: [{ role: "user", content: [{ type: "text", text: input }], timestamp: Date.now() }],
+			},
+			{
+				apiKey,
+				signal: options.scoped?.signal,
+				metadata: options.metadata,
+				maxTokens,
+				reasoning,
+			},
+		),
 	);
+	options.scoped?.usage.push({ phase: 2, usage: response.usage });
 	if (response.stopReason === "error") {
 		throw new Error(response.errorMessage || "phase2 model error");
 	}
@@ -840,13 +1116,17 @@ async function applyConsolidation(
 			examples: ConsolidationSkillFileSchema[];
 		}>;
 	},
+	scoped?: ScopedMemoryRun,
 ): Promise<void> {
+	if (memoryRunEnded(scoped)) return;
 	await Bun.write(path.join(memoryRoot, "MEMORY.md"), `${consolidated.memoryMd.trim()}\n`);
 	await Bun.write(path.join(memoryRoot, "memory_summary.md"), `${consolidated.memorySummary.trim()}\n`);
+	if (memoryRunEnded(scoped)) return;
 	const skillsDir = path.join(memoryRoot, "skills");
 	await fs.mkdir(skillsDir, { recursive: true });
 	const keep = new Set<string>();
 	for (const skill of consolidated.skills) {
+		if (memoryRunEnded(scoped)) return;
 		const dir = path.join(skillsDir, skill.name);
 		keep.add(skill.name);
 		await fs.mkdir(dir, { recursive: true });
@@ -863,19 +1143,22 @@ async function applyConsolidation(
 		}
 
 		for (const [relativePath, content] of [...files.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+			if (memoryRunEnded(scoped)) return;
 			await Bun.write(path.join(dir, ...relativePath.split("/")), content);
 		}
 
 		const keepFiles = new Set(files.keys());
 		const existingFiles = await listRelativeFiles(dir);
 		for (const relativePath of existingFiles) {
+			if (memoryRunEnded(scoped)) return;
 			if (keepFiles.has(relativePath)) continue;
 			await fs.rm(path.join(dir, ...relativePath.split("/")), { force: true });
 		}
-		await pruneEmptyDirectories(dir);
+		await pruneEmptyDirectories(dir, scoped);
 	}
 	const dirs = await fs.readdir(skillsDir, { withFileTypes: true }).catch(() => []);
 	for (const dirent of dirs) {
+		if (memoryRunEnded(scoped)) return;
 		if (!dirent.isDirectory()) continue;
 		if (keep.has(dirent.name)) continue;
 		await fs.rm(path.join(skillsDir, dirent.name), { recursive: true, force: true });
@@ -896,14 +1179,15 @@ async function listRelativeFiles(rootDir: string, prefix = ""): Promise<string[]
 	return files;
 }
 
-async function pruneEmptyDirectories(rootDir: string): Promise<void> {
+async function pruneEmptyDirectories(rootDir: string, scoped?: ScopedMemoryRun): Promise<void> {
 	const entries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => []);
 	for (const entry of entries) {
+		if (memoryRunEnded(scoped)) return;
 		if (!entry.isDirectory()) continue;
 		const child = path.join(rootDir, entry.name);
-		await pruneEmptyDirectories(child);
+		await pruneEmptyDirectories(child, scoped);
 		const childEntries = await fs.readdir(child).catch(() => []);
-		if (childEntries.length === 0) {
+		if (childEntries.length === 0 && !memoryRunEnded(scoped)) {
 			await fs.rm(child, { recursive: true, force: true });
 		}
 	}
@@ -1262,8 +1546,29 @@ function loadMemoryConfig(settings: Settings): MemoryRuntimeConfig {
 	};
 }
 
-export function getMemoryRoot(agentDir: string, cwd: string): string {
-	return path.join(getMemoriesDir(agentDir), encodeProjectPath(cwd));
+function getMemoryNamespaceDir(agentDir: string, namespaceKey: string): string {
+	if (typeof namespaceKey !== "string" || namespaceKey.length !== 64 || /[^a-f0-9]/.test(namespaceKey)) {
+		throw new Error("Invalid memory namespace key");
+	}
+	return path.join(getMemoriesDir(agentDir), `ns-${namespaceKey}`);
+}
+
+export function getMemoryRoot(agentDir: string, cwd: string, namespaceKey?: string): string {
+	if (namespaceKey === undefined) return path.join(getMemoriesDir(agentDir), encodeProjectPath(cwd));
+	return path.join(
+		getMemoryNamespaceDir(agentDir, namespaceKey),
+		createHash("sha256").update(cwd).digest("hex"),
+		"current",
+	);
+}
+
+/** A physical DB per namespace keeps the existing jobs, thread and output keys isolated without a schema migration. */
+export async function openMemoryNamespaceDb(agentDir: string, namespaceKey: string): Promise<Database> {
+	const dir = getMemoryNamespaceDir(agentDir, namespaceKey);
+	if (await isMemoryNamespaceCleared(dir)) throw new Error("Memory namespace is cleared");
+	await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+	if (await isMemoryNamespaceCleared(dir)) throw new Error("Memory namespace is cleared");
+	return openMemoryDb(path.join(dir, "memory.db"));
 }
 
 function encodeProjectPath(cwd: string): string {

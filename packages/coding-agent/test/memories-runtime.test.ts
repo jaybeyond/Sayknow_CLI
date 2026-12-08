@@ -8,7 +8,11 @@ import * as ai from "@sayknow-cli/ai";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import {
 	buildMemoryToolDeveloperInstructions,
+	clearMemoryNamespace,
+	consolidateMemoryNamespace,
+	forgetMemoryThread,
 	getMemoryRoot,
+	openMemoryNamespaceDb,
 	startMemoryStartupTask,
 } from "@sayknow-cli/coding-agent/memories";
 import * as memoryStorage from "@sayknow-cli/coding-agent/memories/storage";
@@ -16,6 +20,66 @@ import { localBackend } from "@sayknow-cli/coding-agent/memory-backend";
 import { getAgentDbPath, Snowflake } from "@sayknow-cli/utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
+test("namespaces isolate summaries and job rows, and clearing only removes the selected namespace", async () => {
+	const agentDir = await makeTempDir("memory-namespaces");
+	const cwd = "/workspace/project";
+	const settings = Settings.isolated({ "memory.backend": "local" });
+	const session = { sessionManager: { getCwd: () => cwd } } as Parameters<
+		typeof buildMemoryToolDeveloperInstructions
+	>[2];
+	const scopes = ["a".repeat(64), "b".repeat(64)];
+	for (const [i, scope] of scopes.entries()) {
+		const root = getMemoryRoot(agentDir, cwd, scope);
+		await fs.mkdir(root, { recursive: true });
+		await fs.writeFile(path.join(root, "memory_summary.md"), `Scope summary ${i}`);
+		const db = await openMemoryNamespaceDb(agentDir, scope);
+		try {
+			memoryStorage.enqueueGlobalWatermark(db, i + 1, cwd);
+		} finally {
+			memoryStorage.closeMemoryDb(db);
+		}
+	}
+	const [a, b] = scopes as [string, string];
+	const instructions = (scope: string) => buildMemoryToolDeveloperInstructions(agentDir, settings, session, scope);
+	expect(await instructions(a)).toContain("Scope summary 0");
+	expect(await instructions(b)).toContain("Scope summary 1");
+	expect(await instructions(b)).not.toContain("Scope summary 0");
+	const rootA = getMemoryRoot(agentDir, cwd, a);
+	const secondCwd = "/workspace-project";
+	const secondRoot = getMemoryRoot(agentDir, secondCwd, a);
+	expect(secondRoot).not.toEqual(rootA);
+	await fs.mkdir(path.join(secondRoot, "skills"), { recursive: true });
+	await fs.writeFile(path.join(secondRoot, "skills", "SKILL.md"), "Second workspace artifact");
+	const dbA = await openMemoryNamespaceDb(agentDir, a);
+	try {
+		memoryStorage.enqueueGlobalWatermark(dbA, 3, secondCwd);
+		expect(dbA.query("SELECT input_watermark FROM jobs ORDER BY input_watermark").all()).toEqual([
+			{ input_watermark: 1 },
+			{ input_watermark: 3 },
+		]);
+	} finally {
+		memoryStorage.closeMemoryDb(dbA);
+	}
+	const dbBPath = path.join(path.dirname(path.dirname(getMemoryRoot(agentDir, cwd, b))), "memory.db");
+	const dbBBefore = await fs.readFile(dbBPath);
+	await clearMemoryNamespace(agentDir, a);
+	await clearMemoryNamespace(agentDir, a);
+	await expect(fs.stat(path.dirname(path.dirname(rootA)))).rejects.toHaveProperty("code", "ENOENT");
+	expect(await instructions(a)).toBeUndefined();
+	await expect(openMemoryNamespaceDb(agentDir, a)).rejects.toThrow("Memory namespace is cleared");
+	await expect(fs.stat(path.dirname(path.dirname(rootA)))).rejects.toHaveProperty("code", "ENOENT");
+	expect(await instructions(b)).toContain("Scope summary 1");
+	expect(await fs.readFile(dbBPath)).toEqual(dbBBefore);
+	const dbB = await openMemoryNamespaceDb(agentDir, b);
+	try {
+		expect(dbB.query("SELECT input_watermark FROM jobs").all()).toEqual([{ input_watermark: 2 }]);
+	} finally {
+		memoryStorage.closeMemoryDb(dbB);
+	}
+	expect(() => getMemoryRoot(agentDir, cwd, "unallocated")).toThrow("Invalid memory namespace key");
+	await fs.rm(agentDir, { recursive: true, force: true });
+	createdDirs.delete(agentDir);
+});
 interface SessionFixture {
 	agentDir: string;
 	sessionDir: string;
@@ -200,6 +264,249 @@ describe("memories runtime", () => {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
 		createdDirs.clear();
+	});
+
+	test("explicit namespaced consolidation reads only owned rollouts with the bound model", async () => {
+		const fx = await createFixture({ "memory.backend": "off", "memories.enabled": false });
+		await writeRollout(fx, "owned");
+		await writeRollout(fx, "different-bot");
+		const owned = await fs.realpath(path.join(fx.sessionDir, "owned.jsonl"));
+		const signal = new AbortController().signal;
+		const entered = Promise.withResolvers<void>();
+		const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+		const stageOne = Promise.withResolvers<ai.AssistantMessage>();
+		const complete = vi
+			.spyOn(ai, "completeSimple")
+			.mockImplementationOnce(() => {
+				entered.resolve();
+				return stageOne.promise;
+			})
+			.mockResolvedValueOnce(consolidatedResponse());
+		const scope = {
+			agentDir: fx.agentDir,
+			namespaceKey: "a".repeat(64),
+			cwd: fx.agentDir,
+			model: fx.model,
+			apiKey: "bound-key",
+			maxCalls: 2,
+			maxRollouts: 1,
+			signal,
+			isCurrent: () => true,
+			ownsRollout: (file: string) => file === owned,
+		};
+		await consolidateMemoryNamespace(fx.session, { ...scope, signal: AbortSignal.abort() });
+		await consolidateMemoryNamespace(fx.session, { ...scope, maxCalls: 0 });
+		await consolidateMemoryNamespace(fx.session, { ...scope, maxCalls: 1 });
+		await expect(consolidateMemoryNamespace(fx.session, { ...scope, maxRollouts: -1 })).rejects.toThrow(
+			"Invalid scoped memory budget",
+		);
+		expect(complete).not.toHaveBeenCalled();
+		const running = consolidateMemoryNamespace(fx.session, scope);
+		try {
+			await Promise.race([
+				entered.promise,
+				running.then(() => {
+					throw new Error("Scoped consolidation never entered stage one");
+				}),
+			]);
+			await expect(forgetMemoryThread(fx.agentDir, scope.namespaceKey, owned)).rejects.toThrow(
+				"Memory namespace is busy",
+			);
+			await consolidateMemoryNamespace(fx.session, scope);
+			expect(complete).toHaveBeenCalledTimes(1);
+		} finally {
+			stageOne.resolve(stage1Response("owned"));
+			await running;
+		}
+		expect(complete).toHaveBeenCalledTimes(2);
+		expect(await running).toEqual([
+			{ phase: 1, usage: stage1Response("owned").usage },
+			{ phase: 2, usage: consolidatedResponse().usage },
+		]);
+		expect(setIntervalSpy).not.toHaveBeenCalled();
+		for (const [model, , options] of complete.mock.calls) {
+			expect(model).toBe(fx.model);
+			expect(options?.apiKey).toBe("bound-key");
+			expect(options?.signal?.aborted).toBe(false);
+		}
+		expect(fx.modelRegistry.getApiKey).not.toHaveBeenCalled();
+		const db = await openMemoryNamespaceDb(fx.agentDir, scope.namespaceKey);
+		try {
+			expect(db.query("SELECT id FROM threads").all()).toEqual([{ id: "owned" }]);
+		} finally {
+			memoryStorage.closeMemoryDb(db);
+		}
+		expect(
+			await buildMemoryToolDeveloperInstructions(fx.agentDir, fx.settings, fx.session, scope.namespaceKey),
+		).toContain("Summary");
+		await forgetMemoryThread(fx.agentDir, scope.namespaceKey, owned);
+		await fs.unlink(owned);
+		await forgetMemoryThread(fx.agentDir, scope.namespaceKey, owned);
+		const retired = await openMemoryNamespaceDb(fx.agentDir, scope.namespaceKey);
+		try {
+			expect(retired.query("SELECT id FROM threads").all()).toEqual([]);
+			expect(retired.query("SELECT thread_id FROM stage1_outputs").all()).toEqual([]);
+			expect(retired.query("SELECT kind, status FROM jobs").all()).toEqual([
+				{ kind: "memory_consolidate_global", status: "pending" },
+			]);
+		} finally {
+			memoryStorage.closeMemoryDb(retired);
+		}
+		await consolidateMemoryNamespace(fx.session, scope);
+		expect(
+			await buildMemoryToolDeveloperInstructions(fx.agentDir, fx.settings, fx.session, scope.namespaceKey),
+		).not.toContain("Consolidated summary");
+		const current = getMemoryRoot(fx.agentDir, fx.agentDir, scope.namespaceKey);
+		expect((await fs.readdir(path.dirname(current))).sort()).toEqual(["current", await fs.readlink(current)]);
+		await expect(fs.stat(path.join(current, "memory_summary.md"))).rejects.toHaveProperty("code", "ENOENT");
+		await clearMemoryNamespace(fx.agentDir, scope.namespaceKey);
+		await consolidateMemoryNamespace(fx.session, scope);
+		expect(complete).toHaveBeenCalledTimes(2);
+		await expect(openMemoryNamespaceDb(fx.agentDir, scope.namespaceKey)).rejects.toThrow(
+			"Memory namespace is cleared",
+		);
+	});
+	test("clear fences and drains a writer without waiting for its late provider response", async () => {
+		const fx = await createFixture({ "memory.backend": "off", "memories.enabled": false });
+		await writeRollout(fx, "owned");
+		const owned = await fs.realpath(path.join(fx.sessionDir, "owned.jsonl"));
+		const entered = Promise.withResolvers<AbortSignal | undefined>();
+		const reply = Promise.withResolvers<ai.AssistantMessage>();
+		const provider = vi.spyOn(ai, "completeSimple").mockImplementationOnce((_model, _context, options) => {
+			entered.resolve(options?.signal);
+			return reply.promise;
+		});
+		const scope = {
+			agentDir: fx.agentDir,
+			cwd: fx.agentDir,
+			namespaceKey: "3".repeat(64),
+			model: fx.model,
+			apiKey: "bound-key",
+			maxCalls: 2,
+			maxRollouts: 1,
+			signal: new AbortController().signal,
+			isCurrent: () => true,
+			ownsRollout: (file: string) => file === owned,
+		};
+		const root = path.dirname(path.dirname(getMemoryRoot(fx.agentDir, fx.agentDir, scope.namespaceKey)));
+		const running = consolidateMemoryNamespace(fx.session, scope);
+		const providerSignal = await Promise.race([
+			entered.promise,
+			running.then(() => {
+				throw new Error("No provider call");
+			}),
+		]);
+		try {
+			await clearMemoryNamespace(fx.agentDir, scope.namespaceKey);
+			await running;
+			expect(providerSignal?.aborted).toBe(true);
+			await expect(fs.stat(root)).rejects.toHaveProperty("code", "ENOENT");
+		} finally {
+			reply.resolve(stage1Response("owned"));
+		}
+		await consolidateMemoryNamespace(fx.session, scope);
+		expect(provider).toHaveBeenCalledTimes(1);
+		await expect(fs.stat(root)).rejects.toHaveProperty("code", "ENOENT");
+	});
+
+	test.each([1, 2])("does not commit a late provider response from an ended turn in phase %i", async phase => {
+		const fx = await createFixture({ "memory.backend": "off", "memories.enabled": false });
+		await writeRollout(fx, "owned");
+		const owned = await fs.realpath(path.join(fx.sessionDir, "owned.jsonl"));
+		const controller = new AbortController();
+		let current = true;
+		const late = Promise.withResolvers<ai.AssistantMessage>();
+		const complete = vi.spyOn(ai, "completeSimple");
+		if (phase === 2) complete.mockResolvedValueOnce(stage1Response("owned"));
+		complete.mockImplementationOnce(async () => {
+			if (phase === 1) {
+				controller.abort();
+				return late.promise;
+			}
+			current = false;
+			return consolidatedResponse();
+		});
+		const scope = {
+			agentDir: fx.agentDir,
+			namespaceKey: "c".repeat(64),
+			cwd: fx.agentDir,
+			model: fx.model,
+			apiKey: "bound-key",
+			maxCalls: 2,
+			maxRollouts: 1,
+			signal: controller.signal,
+			isCurrent: () => current,
+			ownsRollout: (file: string) => file === owned,
+		};
+		const run = consolidateMemoryNamespace(fx.session, scope);
+		try {
+			await Promise.race([
+				run,
+				Bun.sleep(1_000).then(() => {
+					throw new Error("Scoped run did not settle without a provider response");
+				}),
+			]);
+		} finally {
+			late.resolve(stage1Response("owned"));
+			await run;
+		}
+		expect(complete).toHaveBeenCalledTimes(phase);
+		const db = await openMemoryNamespaceDb(fx.agentDir, scope.namespaceKey);
+		try {
+			expect(db.query("SELECT thread_id FROM stage1_outputs").all()).toEqual(
+				phase === 1 ? [] : [{ thread_id: "owned" }],
+			);
+			const kind = phase === 1 ? "memory_stage1" : "memory_consolidate_global";
+			expect(db.query("SELECT status, last_error FROM jobs WHERE kind = ?").get(kind)).toEqual({
+				status: "running",
+				last_error: null,
+			});
+		} finally {
+			memoryStorage.closeMemoryDb(db);
+		}
+		const root = getMemoryRoot(fx.agentDir, scope.cwd, scope.namespaceKey);
+		await expect(fs.stat(root)).rejects.toHaveProperty("code", "ENOENT");
+	});
+
+	test("keeps the prior published generation when abort arrives during replacement staging", async () => {
+		const fx = await createFixture({ "memory.backend": "off", "memories.enabled": false });
+		await writeRollout(fx, "owned");
+		const owned = await fs.realpath(path.join(fx.sessionDir, "owned.jsonl"));
+		const namespaceKey = "d".repeat(64);
+		const root = getMemoryRoot(fx.agentDir, fx.agentDir, namespaceKey);
+		const summaryPath = path.join(root, "memory_summary.md");
+		const parent = path.dirname(root);
+		const previous = "generation-00000000-0000-4000-8000-000000000000";
+		await fs.mkdir(path.join(parent, previous), { recursive: true });
+		await fs.symlink(previous, root, "dir");
+		await fs.writeFile(summaryPath, "prior summary");
+		await fs.writeFile(path.join(root, "raw_memories.md"), "prior raw memory");
+		const controller = new AbortController();
+		const symlink = fs.symlink;
+		vi.spyOn(fs, "symlink").mockImplementation(async (...args) => {
+			await symlink(...args);
+			if (String(args[1]).endsWith(".link")) controller.abort();
+		});
+		vi.spyOn(ai, "completeSimple")
+			.mockResolvedValueOnce(stage1Response("owned"))
+			.mockResolvedValueOnce(consolidatedResponse());
+		await consolidateMemoryNamespace(fx.session, {
+			agentDir: fx.agentDir,
+			namespaceKey,
+			cwd: fx.agentDir,
+			model: fx.model,
+			apiKey: "bound-key",
+			maxCalls: 2,
+			maxRollouts: 1,
+			signal: controller.signal,
+			isCurrent: () => true,
+			ownsRollout: (file: string) => file === owned,
+		});
+		expect(controller.signal.aborted).toBe(true);
+		expect(await fs.readFile(summaryPath, "utf8")).toBe("prior summary");
+		expect(await fs.readFile(path.join(root, "raw_memories.md"), "utf8")).toBe("prior raw memory");
+		expect(await fs.readlink(root)).toBe(previous);
+		expect((await fs.readdir(parent)).sort()).toEqual(["current", previous]);
 	});
 
 	test("startup gating skips when disabled or subagent depth", async () => {

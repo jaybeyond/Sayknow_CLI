@@ -91,6 +91,7 @@ import { loadSkills, type Skill, type SkillWarning, setActiveSkills } from "../e
 import type { FileSlashCommand } from "../extensibility/slash-commands";
 import type { HindsightSessionState } from "../hindsight/state";
 import { initializeLocalRoot, LocalProtocolHandler, type LocalProtocolOptions } from "../internal-urls";
+import { buildMemoryToolDeveloperInstructions, getMemoryRoot } from "../memories";
 import { resolveMemoryBackend } from "../memory-backend";
 import btwUserPrompt from "../prompts/system/btw-user.md" with { type: "text" };
 import asyncResultTemplate from "../prompts/tools/async-result.md" with { type: "text" };
@@ -405,6 +406,8 @@ export interface CreateAgentSessionOptions {
 
 	/** Enable LSP integration (tool, formatting, diagnostics, warmup). Default: true */
 	enableLsp?: boolean;
+	/** Host-owned key for a top-level persistent session. Requires ambient memory to be disabled. */
+	memoryNamespaceKey?: string;
 	/** Skip Python kernel availability check and prelude warmup */
 	skipPythonPreflight?: boolean;
 	/** Tool names explicitly requested (enables disabled-by-default tools) */
@@ -1005,6 +1008,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	}
 	const cwd = options.cwd ?? getProjectDir();
 	const agentDir = options.agentDir ?? getDefaultAgentDir();
+	const memoryNamespaceKey = options.memoryNamespaceKey;
+	if (memoryNamespaceKey !== undefined) {
+		if (isCanonicalSubSession) throw new Error("Scoped memory is not available in nested sessions");
+		getMemoryRoot(agentDir, cwd, memoryNamespaceKey);
+	}
 	const eventBus = options.eventBus ?? new EventBus();
 
 	registerSshCleanup();
@@ -1085,6 +1093,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			installRuntimeCredentialSelector(earlyCredentialSelectorProvider);
 		}
 		const settings = options.settings ?? (await logger.time("settings", Settings.init, { cwd, agentDir }));
+		if (
+			memoryNamespaceKey !== undefined &&
+			(settings.get("memory.backend") !== "off" || settings.get("memories.enabled") === true)
+		) {
+			throw new Error("Scoped memory requires the ambient memory backend to be disabled");
+		}
 		modelRegistry.applyConfiguredModelBindings(settings);
 		// Multi-account order comes from settings (the env var still overrides it); apply it
 		// before the first model-availability probe picks an account for this session.
@@ -2270,11 +2284,18 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					promptMetadataModel = previousPromptMetadataModel;
 				}
 			})();
-			const memoryInstructions = await resolveMemoryBackend(settings).buildDeveloperInstructions(
-				agentDir,
-				settings,
-				session,
-			);
+			const memoryInstructions =
+				memoryNamespaceKey !== undefined
+					? sessionManager.getSessionFile()
+						? await buildMemoryToolDeveloperInstructions(
+								agentDir,
+								settings,
+								session,
+								memoryNamespaceKey,
+								sessionManager.getCwd(),
+							)
+						: undefined
+					: await resolveMemoryBackend(settings).buildDeveloperInstructions(agentDir, settings, session);
 
 			const appendPrompt: string | undefined = memoryInstructions ?? undefined;
 			let pluginSystemAppendices = "";
@@ -2894,18 +2915,20 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				? discoverStartupLspServers(cwd)
 				: undefined;
 
-		logger.time("startMemoryStartupTask", () =>
-			Promise.resolve(
-				resolveMemoryBackend(settings).start({
-					session,
-					settings,
-					modelRegistry,
-					agentDir,
-					taskDepth,
-					parentHindsightSessionState: options.parentHindsightSessionState,
-				}),
-			),
-		);
+		if (memoryNamespaceKey === undefined) {
+			logger.time("startMemoryStartupTask", () =>
+				Promise.resolve(
+					resolveMemoryBackend(settings).start({
+						session,
+						settings,
+						modelRegistry,
+						agentDir,
+						taskDepth,
+						parentHindsightSessionState: options.parentHindsightSessionState,
+					}),
+				),
+			);
+		}
 
 		// Exact-config managers do not receive reactive callbacks; their tools are
 		// registered once in the session-owned catalog.

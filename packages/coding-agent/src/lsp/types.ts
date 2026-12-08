@@ -401,6 +401,8 @@ export interface LspClient {
 	name: string;
 	cwd: string;
 	config: ServerConfig;
+	readonly readOnly?: boolean;
+	readonly admitPath?: (path: string) => boolean;
 	proc: ptree.ChildProcess<"pipe">;
 	owner?: OwnedProcess;
 	requestId: number;

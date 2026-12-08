@@ -9,6 +9,9 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import type { ExtensionFactory } from "@sayknow-cli/coding-agent/extensibility/extensions";
 import { LocalProtocolHandler, resolveLocalRoot, resolveLocalUrlToPath } from "@sayknow-cli/coding-agent/internal-urls";
+import { MemoryProtocolHandler } from "@sayknow-cli/coding-agent/internal-urls/memory-protocol";
+import { parseInternalUrl } from "@sayknow-cli/coding-agent/internal-urls/parse";
+import { getMemoryRoot } from "@sayknow-cli/coding-agent/memories";
 import { AgentRegistry } from "@sayknow-cli/coding-agent/registry/agent-registry";
 import { createAgentSession } from "@sayknow-cli/coding-agent/sdk";
 import { createSecretObfuscator } from "@sayknow-cli/coding-agent/secrets";
@@ -217,6 +220,45 @@ describe("createAgentSession session storage isolation", () => {
 			}
 		});
 	}
+
+	it("injects only the host-selected memory namespace with ambient memory off", async () => {
+		const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "skc-sdk-memory-scope-")));
+		tempDirs.push(cwd);
+		const agentDir = path.join(cwd, "agent");
+		const keys = ["a".repeat(64), "b".repeat(64)];
+		for (const [index, key] of [...keys, undefined].entries()) {
+			const root = getMemoryRoot(agentDir, cwd, key);
+			fs.mkdirSync(root, { recursive: true });
+			fs.writeFileSync(path.join(root, "memory_summary.md"), `scope-fixture-${index}`);
+			if (key) fs.writeFileSync(path.join(root, "scoped-sdk-test-only.md"), `scope-fixture-${index}`);
+		}
+		for (const [index, memoryNamespaceKey] of [...keys, undefined].entries()) {
+			const { session } = await createAgentSession({
+				cwd,
+				agentDir,
+				memoryNamespaceKey,
+				settings: Settings.isolated({ "memory.backend": "off" }),
+				disableExtensionDiscovery: true,
+				skills: [],
+				contextFiles: [],
+				promptTemplates: [],
+				slashCommands: [],
+				enableMCP: false,
+				enableLsp: false,
+			});
+			try {
+				const prompt = session.systemPrompt.join("\n");
+				for (const other of [0, 1, 2]) {
+					expect(prompt.includes(`scope-fixture-${other}`)).toBe(index < 2 && index === other);
+				}
+				await expect(
+					new MemoryProtocolHandler().resolve(parseInternalUrl("memory://root/scoped-sdk-test-only.md")),
+				).rejects.toThrow(/Memory (file not found|artifacts are not available)/);
+			} finally {
+				await session.dispose();
+			}
+		}
+	});
 
 	it("uses the provided agentDir for the default persistent session root", async () => {
 		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `pi-sdk-session-isolation-${Snowflake.next()}-`));
