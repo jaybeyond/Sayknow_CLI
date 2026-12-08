@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-08
+
 ### Fixed
 
 - Refresh the Codex account model catalog before reporting a saved primary model unavailable at startup, without switching to a different model.
