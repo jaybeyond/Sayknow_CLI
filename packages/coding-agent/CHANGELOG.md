@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.7] - 2026-12-08
+
 ### Added
 
 - SDK hosts can select a memory namespace for a persistent session, explicitly consolidate its owned rollouts, and clear the namespace without clearing another namespace in the same workspace.
