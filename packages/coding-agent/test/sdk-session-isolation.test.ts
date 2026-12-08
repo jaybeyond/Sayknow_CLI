@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { ThinkingLevel } from "@sayknow-cli/agent-core";
 import { type AssistantMessage, getBundledModel } from "@sayknow-cli/ai";
 import type { Rule } from "@sayknow-cli/coding-agent/capability/rule";
+import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import type { ExtensionFactory } from "@sayknow-cli/coding-agent/extensibility/extensions";
 import { LocalProtocolHandler, resolveLocalRoot, resolveLocalUrlToPath } from "@sayknow-cli/coding-agent/internal-urls";
@@ -71,6 +72,53 @@ describe("createAgentSession session storage isolation", () => {
 		}
 		for (const tempDir of tempDirs.splice(0)) {
 			fs.rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+
+	it("discovers an account-only Codex default before warning on first launch", async () => {
+		const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-first-codex-"));
+		tempDirs.push(cwd);
+		const registry = new ModelRegistry(await discoverAuthStorage(cwd));
+		const id = "account-only-codex-fixture";
+		const refresh = spyOn(registry, "refreshProvider").mockImplementation(async provider => {
+			registry.registerProvider(provider, {
+				baseUrl: "https://example.invalid/v1",
+				apiKey: "fixture",
+				api: "openai-responses",
+				models: [
+					{
+						id,
+						name: id,
+						reasoning: true,
+						input: ["text"],
+						contextWindow: 16000,
+						maxTokens: 4000,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					},
+				],
+			});
+		});
+		try {
+			const { session, modelFallbackMessage } = await createAgentSession({
+				cwd,
+				agentDir: cwd,
+				modelRegistry: registry,
+				sessionManager: SessionManager.inMemory(cwd),
+				settings: Settings.isolated({ modelRoles: { default: `openai-codex/${id}:high` } }),
+				disableExtensionDiscovery: true,
+				enableMCP: false,
+				enableLsp: false,
+			});
+			try {
+				expect(refresh).toHaveBeenCalledWith("openai-codex", "online-if-uncached");
+				expect(session.model?.id).toBe(id);
+				expect(session.thinkingLevel).toBe(ThinkingLevel.High);
+				expect(modelFallbackMessage).toBeUndefined();
+			} finally {
+				await session.dispose();
+			}
+		} finally {
+			refresh.mockRestore();
 		}
 	});
 

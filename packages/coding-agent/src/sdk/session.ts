@@ -1975,7 +1975,25 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		// Some credentials/models become available only after extensions register.
 		// Retry the protected selector, not the other entries in its fallback chain.
 		if (!model && pendingPrimary) {
-			const allowed = await resolveAllowedModels(modelRegistry, settings, modelMatchPreferences);
+			let allowed = await resolveAllowedModels(modelRegistry, settings, modelMatchPreferences);
+			// Interactive startup refreshes discovery in the background only after session creation.
+			// A saved Codex selector may already exist in the account catalog, but not in static models.
+			if (
+				pendingPrimary.startsWith("openai-codex/") &&
+				!resolveModelRoleValue(pendingPrimary, allowed, {
+					settings,
+					matchPreferences: modelMatchPreferences,
+					modelRegistry,
+					sessionId: providerSessionId,
+				}).model
+			) {
+				try {
+					await modelRegistry.refreshProvider("openai-codex", "online-if-uncached");
+					allowed = await resolveAllowedModels(modelRegistry, settings, modelMatchPreferences);
+				} catch {
+					// Keep the protected-primary warning; do not substitute another model on discovery failure.
+				}
+			}
 			const candidate = resolveModelRoleValue(pendingPrimary, allowed, {
 				settings,
 				matchPreferences: modelMatchPreferences,
