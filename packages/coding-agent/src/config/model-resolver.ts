@@ -826,6 +826,7 @@ export interface ModelChainResolutionOptions {
 	retryPrimaryAuth?: (model: Model<Api>) => boolean;
 	/** A protected primary can only yield to another model after a live quota failure. */
 	quotaOnlyPrimary?: boolean;
+	refreshMissingCodexPrimary?: () => Promise<void>;
 	signal?: AbortSignal;
 }
 
@@ -848,12 +849,20 @@ export async function resolveModelChainWithAuth(
 	const authOptions = options?.signal ? { signal: options.signal } : undefined;
 	for (let activeIndex = 0; activeIndex < modelPatterns.length; activeIndex += 1) {
 		const selector = modelPatterns[activeIndex];
-		const candidate = resolveModelRoleValue(selector, availableModels, {
-			settings,
-			matchPreferences,
-			modelRegistry,
-			sessionId,
-		});
+		const lookupOptions = { settings, matchPreferences, modelRegistry, sessionId };
+		let candidate = resolveModelRoleValue(selector, availableModels, lookupOptions);
+		if (
+			!candidate.model &&
+			activeIndex === 0 &&
+			options?.quotaOnlyPrimary &&
+			selector.trim().startsWith("openai-codex/") &&
+			options.refreshMissingCodexPrimary
+		) {
+			options.signal?.throwIfAborted();
+			await options.refreshMissingCodexPrimary();
+			options.signal?.throwIfAborted();
+			candidate = resolveModelRoleValue(selector, modelRegistry.getAvailable(), lookupOptions);
+		}
 		const protectedPrimary =
 			activeIndex === 0 &&
 			options?.quotaOnlyPrimary &&

@@ -81,12 +81,13 @@ describe("AgentSession automatic model fallback", () => {
 	function createSession(
 		settingsOverrides: Record<string, unknown>,
 		streamFor: (model: Model) => AssistantMessageEventStream,
+		initialModel: Model = primary!,
 	): { calls: string[]; switches: Array<Extract<AgentSessionEvent, { type: "model_fallback_switched" }>> } {
 		const calls: string[] = [];
 		const switches: Array<Extract<AgentSessionEvent, { type: "model_fallback_switched" }>> = [];
 		const agent = new Agent({
 			getApiKey: provider => `${provider}-test-key`,
-			initialState: { model: primary, systemPrompt: ["Test"], tools: [], messages: [] },
+			initialState: { model: initialModel, systemPrompt: ["Test"], tools: [], messages: [] },
 			streamFn: (model => {
 				calls.push(selector(model));
 				return streamFor(model);
@@ -98,7 +99,7 @@ describe("AgentSession automatic model fallback", () => {
 			"retry.baseDelayMs": 1,
 			...settingsOverrides,
 		});
-		settings.setModelRole("default", selector(primary!));
+		settings.setModelRole("default", selector(initialModel));
 		session = new AgentSession({
 			agent,
 			sessionManager: SessionManager.inMemory(),
@@ -111,6 +112,26 @@ describe("AgentSession automatic model fallback", () => {
 		return { calls, switches };
 	}
 
+	it("recovers a missing Codex catalog entry between prompts without switching models", async () => {
+		const codex: Model = { ...primary!, provider: "openai-codex", id: "account-only-astra" };
+		authStorage.setRuntimeApiKey("openai-codex", "fixture");
+		authStorage.setRuntimeApiKey("openai", "fixture");
+		const { calls, switches } = createSession({}, successfulStream, codex);
+		const registry = session!.modelRegistry;
+		const available = registry.getAvailable();
+		let visible = true;
+		vi.spyOn(registry, "getAvailable").mockImplementation(() => (visible ? [codex, ...available] : available));
+		const refresh = vi.spyOn(registry, "refreshProvider").mockImplementation(async provider => {
+			visible = provider === "openai-codex";
+		});
+		await session!.prompt("first");
+		expect(refresh).not.toHaveBeenCalled();
+		visible = false;
+		await session!.prompt("continue");
+		expect(refresh).toHaveBeenCalledTimes(1);
+		expect(calls).toEqual([selector(codex), selector(codex)]);
+		expect(switches).toEqual([]);
+	});
 	it("does not move to another logged-in provider when the protected default has no credentials", async () => {
 		authStorage.setRuntimeApiKey("openai", "test-key");
 		const { calls, switches } = createSession({}, successfulStream);

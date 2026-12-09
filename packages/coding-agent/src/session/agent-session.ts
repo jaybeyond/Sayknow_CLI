@@ -14624,6 +14624,7 @@ export class AgentSession {
 				managedFallback: true,
 				signal,
 				quotaOnlyPrimary: !EXACT_FALLBACK_CHAIN_ORIGINS.has(controller.chain.origin),
+				refreshMissingCodexPrimary: () => this.#modelRegistry.refreshProvider("openai-codex", "online-if-uncached"),
 				retryPrimaryAuth: automaticOnlyTail ? model => this.#modelRegistry.hasConfiguredAuth(model) : undefined,
 			},
 		);

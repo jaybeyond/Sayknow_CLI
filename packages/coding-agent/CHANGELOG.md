@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Retry lookup of a temporarily missing Codex primary before a follow-up prompt, without switching models or requiring manual reselection.
+
 ## [0.8.7] - 2026-12-08
 
 ### Added
