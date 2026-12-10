@@ -5,7 +5,12 @@ import type { OAuthProvider } from "@sayknow-cli/ai/utils/oauth/types";
 import type { Component, OverlayHandle, SlashCommand } from "@sayknow-cli/tui";
 import { Input, isPetMode, Loader, Spacer, Text } from "@sayknow-cli/tui";
 import { getAgentDbPath, getProjectDir, logger, VERSION } from "@sayknow-cli/utils";
-import { isLocalAntigravityTerminal, runAntigravity, validateAntigravityLoginServer } from "../../commands/antigravity";
+import {
+	isLocalAntigravityTerminal,
+	runAntigravity,
+	validateAntigravityLoginServer,
+	withInstalledAntigravityCli,
+} from "../../commands/antigravity";
 import type { AppKeybinding } from "../../config/keybindings";
 import {
 	activateModelProfile,
@@ -827,24 +832,30 @@ export class SelectorController {
 			this.ctx.showWarning("Wait for the current operation to finish before starting Antigravity ACP.");
 			return;
 		}
-		if (!this.#antigravityServer) {
-			this.ctx.showWarning(
-				"Install the official Antigravity ACP server from the ACP Registry, then set SKC_ANTIGRAVITY_ACP_SERVER to its absolute path before starting SKC.",
-			);
-			return;
-		}
 		this.#activeAntigravityLogin = true;
 		let suspended = false;
 		let failure: string | undefined;
 		try {
-			const server = await validateAntigravityLoginServer(this.#antigravityServer, process.cwd());
-			if (busy()) {
-				this.ctx.showWarning("Wait for the current operation to finish before starting Antigravity ACP.");
-				return;
+			const launch = async (server: string, launchArgs: readonly string[]) => {
+				if (busy()) {
+					this.ctx.showWarning("Wait for the current operation to finish before starting Antigravity ACP.");
+					return false;
+				}
+				this.ctx.ui.stop();
+				suspended = true;
+				await runAntigravity(server, { embedded: true, launchArgs });
+				return true;
+			};
+			const started = this.#antigravityServer
+				? await launch(await validateAntigravityLoginServer(this.#antigravityServer, process.cwd()), [])
+				: await withInstalledAntigravityCli(process.cwd(), server => launch(server, ["acp"]));
+			if (started === undefined) {
+				this.ctx.showWarning(
+					process.platform === "darwin"
+						? "Install the official Antigravity CLI with `brew install --cask antigravity-cli`, then retry /login."
+						: "Antigravity CLI auto-discovery is available on macOS. Set SKC_ANTIGRAVITY_ACP_SERVER to a trusted server path.",
+				);
 			}
-			this.ctx.ui.stop();
-			suspended = true;
-			await runAntigravity(server, { embedded: true });
 		} catch {
 			failure = suspended
 				? "Antigravity ACP did not complete. Check the official server and try again."
