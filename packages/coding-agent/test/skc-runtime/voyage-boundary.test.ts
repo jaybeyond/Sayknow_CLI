@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createHash } from "node:crypto";
 import {
 	assertCommittedScopeCoverage,
 	assertVerificationScopeGoals,
@@ -20,7 +20,6 @@ import {
 	captureVoyageBoundarySnapshot,
 	type VoyageBoundarySnapshot,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-change-set";
-import { VoyageProofStore, type VoyageProofIntentV1 } from "@sayknow-cli/coding-agent/task/voyage-proof-store";
 import {
 	createVoyagePlan,
 	createVoyageVerificationDispatch,
@@ -30,6 +29,7 @@ import {
 	readVoyagePlan,
 	runNativeVoyageCommand,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
+import { type VoyageProofIntentV1, VoyageProofStore } from "@sayknow-cli/coding-agent/task/voyage-proof-store";
 
 const oid = "a".repeat(40);
 const scopeInput = {
@@ -393,7 +393,9 @@ describe("Voyage verification boundary foundation", () => {
 				});
 			expect(await authorize("goal-planning")).toBeUndefined();
 			expect(
-				(await readVoyageLedger(cwd, sessionId)).filter(row => row.event === "boundary_verification_intents_issued"),
+				(await readVoyageLedger(cwd, sessionId)).filter(
+					row => row.event === "boundary_verification_intents_issued",
+				),
 			).toHaveLength(0);
 			const firstAuthorization = await authorize();
 			const firstClaim = firstAuthorization
@@ -407,7 +409,9 @@ describe("Voyage verification boundary foundation", () => {
 			expect(secondClaim?.intent.tuple.laneRole).toBe("executorQa");
 			const exhaustedAuthorization = await authorize();
 			expect(
-				exhaustedAuthorization ? await dispatch.claim({ ...claimInput, authorization: exhaustedAuthorization }) : undefined,
+				exhaustedAuthorization
+					? await dispatch.claim({ ...claimInput, authorization: exhaustedAuthorization })
+					: undefined,
 			).toBeUndefined();
 			expect(
 				(await readVoyageLedger(cwd, sessionId)).filter(

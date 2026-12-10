@@ -1786,12 +1786,7 @@ export function createVoyageVerificationDispatch(input: {
 	return {
 		async authorize({ cwd, workflow, phase }) {
 			const sessionId = input.getSessionId()?.trim();
-			if (
-				!sessionId ||
-				workflow?.skill !== "voyage" ||
-				workflow.sessionId !== sessionId ||
-				phase !== "verifying"
-			) {
+			if (!sessionId || workflow?.skill !== "voyage" || workflow.sessionId !== sessionId || phase !== "verifying") {
 				return undefined;
 			}
 			const plan = await readVoyagePlan(cwd, sessionId);
@@ -3620,10 +3615,7 @@ function validateCompleteCheckpointTargetGoal(goal: VoyageGoal): void {
 		`Cannot checkpoint ${goal.id} as complete while its durable goals.json status is ${goal.status}; only active or retryable failed goals can be completed.`,
 	);
 }
-function sameFrozenVerificationBoundary(
-	left: VoyageVerificationBoundary,
-	right: VoyageVerificationBoundary,
-): boolean {
+function sameFrozenVerificationBoundary(left: VoyageVerificationBoundary, right: VoyageVerificationBoundary): boolean {
 	return (
 		left.boundaryId === right.boundaryId &&
 		left.generation === right.generation &&
@@ -3661,7 +3653,9 @@ async function assertLockedCompleteCheckpointBoundary(input: {
 	}
 	const snapshot = await captureVoyageBoundarySnapshot(binding.worktreeRoot, lockedBoundary);
 	if (snapshot.sourceHash !== lockedBoundary.baseline.sourceHash)
-		throw new Error("Voyage verification boundary source changed after terminal proof; re-run verification before completing");
+		throw new Error(
+			"Voyage verification boundary source changed after terminal proof; re-run verification before completing",
+		);
 }
 export async function checkpointVoyageGoal(input: {
 	cwd: string;

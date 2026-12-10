@@ -2311,7 +2311,6 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 		}
 	}
 
-
 	if (retryStartedAt !== undefined) {
 		const duration = boundedDuration(retryStartedAt);
 		retryTotalMs = Math.min(7 * 24 * 60 * 60 * 1000, retryTotalMs + duration);
