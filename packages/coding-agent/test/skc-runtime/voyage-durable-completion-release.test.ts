@@ -12,7 +12,7 @@ import { computeVoyagePlanGeneration } from "@sayknow-cli/coding-agent/skc-runti
 import {
 	addVoyageSubgoal,
 	checkpointVoyageGoal,
-	createVoyagePlan,
+	createVoyagePlan as createVoyagePlanForLegacyFixture,
 	hashStructuredValue,
 	readVoyagePlan,
 	startNextVoyageGoal,
@@ -52,6 +52,20 @@ async function tempDir(): Promise<string> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "voyage-durable-release-"));
 	tempRoots.push(dir);
 	return dir;
+}
+/**
+ * These guard cases operate on persisted aggregate plans from before boundary
+ * admission, so retain that legacy fixture shape deliberately.
+ */
+async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForLegacyFixture>[0]) {
+	const sessionId = input.sessionId?.trim() || process.env.SKC_SESSION_ID || "default";
+	const plan = await createVoyagePlanForLegacyFixture({ ...input, sessionId, skcGoalMode: "per-story" });
+	plan.skcGoalMode = input.skcGoalMode ?? "aggregate";
+	await fs.writeFile(
+		path.join(sessionVoyageDir(input.cwd, sessionId), "goals.json"),
+		`${JSON.stringify(plan, null, 2)}\n`,
+	);
+	return plan;
 }
 
 function isReleaseAllowed(state: VoyageGuardState): boolean {

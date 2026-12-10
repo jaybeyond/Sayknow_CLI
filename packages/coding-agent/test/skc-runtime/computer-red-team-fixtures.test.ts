@@ -99,10 +99,12 @@ function syntheticPng(): Buffer {
 	return Buffer.concat([PNG_SIGNATURE, pngChunk("IHDR", ihdr), pngChunk("IDAT", deflateSync(raw)), pngChunk("IEND")]);
 }
 
-async function seedPlan(root: string): Promise<void> {
+// These cases exercise compatibility for a committed, preexisting unbound plan.
+async function seedLegacyPlan(root: string): Promise<void> {
 	await createVoyagePlan({
 		cwd: root,
 		brief: "@goal computer gate fixture",
+		skcGoalMode: "per-story",
 	});
 	await runGit(root, [
 		"add",
@@ -249,7 +251,7 @@ describe("computer red-team fixture matrix", () => {
 	it("preserves non-computer validation when unchanged", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		expect(await checkpoint(root, executorQa())).toContain("Checkpointed G001 as complete");
 	});
@@ -257,7 +259,7 @@ describe("computer red-team fixture matrix", () => {
 	it("fails computer code change missing a mandatory case", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		await seedComputerChange(root);
 		const message = await checkpoint(
@@ -275,7 +277,7 @@ describe("computer red-team fixture matrix", () => {
 	it("fails not_applicable on a mandatory case", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		await seedComputerChange(root);
 		const cases = CASES.map(id => ({
@@ -294,7 +296,7 @@ describe("computer red-team fixture matrix", () => {
 	it("fails mandatory case with inline-only metadata artifact", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await seedComputerChange(root);
 		await writeQaArtifacts(root);
 		const message = await checkpoint(
@@ -318,7 +320,7 @@ describe("computer red-team fixture matrix", () => {
 	it("passes full valid computer gate", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		await seedComputerChange(root);
 		expect(await checkpoint(root, executorQa({ computerTouching: true }))).toContain("Checkpointed G001 as complete");
@@ -327,7 +329,7 @@ describe("computer red-team fixture matrix", () => {
 	it("does not trigger from declaration-only without trusted computer change", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		const qa = executorQa({ computerTouching: false, surface: "native" });
 		expect(await checkpoint(root, qa)).toContain("Checkpointed G001 as complete");
@@ -336,7 +338,7 @@ describe("computer red-team fixture matrix", () => {
 	it("does not trigger from non-computer edit to tools index registration", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		await seedComputerChange(root, "packages/coding-agent/src/tools/index.ts");
 		const cases = (executorQa().adversarialCases as Record<string, unknown>[]).filter(
@@ -349,7 +351,7 @@ describe("computer red-team fixture matrix", () => {
 	it("triggers from computer-specific tools index registration diff", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		await seedComputerChange(
 			root,
@@ -378,7 +380,7 @@ export function isToolAllowed(name: string): boolean {
 	it("allows non-operational docs-only computer tiering", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		await seedComputerChange(root, "docs/computer-use/README.md");
 		const qa = executorQa({ computerTouching: false, surface: "native" });
@@ -388,7 +390,7 @@ export function isToolAllowed(name: string): boolean {
 	it("does not trigger from a non-computer settings-schema edit", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		await seedComputerChange(
 			root,
@@ -404,8 +406,8 @@ export function isToolAllowed(name: string): boolean {
 
 	it("does not trigger from CI path-only non-computer settings-schema edit", async () => {
 		const root = await tempDir();
-		await createVoyagePlan({ cwd: root, brief: "@goal computer gate fixture" });
-		await startNextVoyageGoal({ cwd: root });
+		await initRepo(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		const savedChangedPaths = process.env.CI_DEV_CHANGED_PATHS;
 		process.env.CI_DEV_CHANGED_PATHS = "packages/coding-agent/src/config/settings-schema.ts";
@@ -424,7 +426,7 @@ export function isToolAllowed(name: string): boolean {
 	it("triggers from a computer-specific settings-schema diff", async () => {
 		const root = await tempDir();
 		await initRepo(root);
-		await seedPlan(root);
+		await seedLegacyPlan(root);
 		await writeQaArtifacts(root);
 		await seedComputerChange(
 			root,

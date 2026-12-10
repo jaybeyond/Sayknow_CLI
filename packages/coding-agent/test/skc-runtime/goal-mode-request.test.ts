@@ -40,6 +40,36 @@ async function tempDir(): Promise<string> {
 afterEach(async () => {
 	await Promise.all(tempRoots.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })));
 });
+async function runGit(cwd: string, args: string[]): Promise<string> {
+	const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, exitCode] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	if (exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${stdout}${stderr}`);
+	return stdout.trim();
+}
+
+async function initRepo(root: string): Promise<void> {
+	await runGit(root, ["init"]);
+	await runGit(root, ["config", "user.email", "test@example.com"]);
+	await runGit(root, ["config", "user.name", "Test User"]);
+	await Bun.write(path.join(root, "README.md"), "base\n");
+	await runGit(root, ["add", "README.md"]);
+	await runGit(root, ["commit", "-m", "base"]);
+	await runGit(root, ["branch", "-M", "main"]);
+}
+
+async function verificationScope(root: string): Promise<string> {
+	const oid = await runGit(root, ["rev-parse", "HEAD"]);
+	return JSON.stringify({
+		schemaVersion: 1,
+		objectFormat: await runGit(root, ["rev-parse", "--show-object-format"]),
+		integrationBase: { ref: "main", oid },
+		entries: [{ role: "goal_owned", goalId: "G001", paths: ["README.md"], surfaces: ["runtime"] }],
+	});
+}
 
 describe("SKC voyage goal mode request", () => {
 	it("detects create-goals invocations without matching flags", () => {
@@ -245,6 +275,7 @@ describe("SKC voyage goal mode request", () => {
 
 	it("queues a pending activation request even when the session file already has an active goal", async () => {
 		const root = await tempDir();
+		await initRepo(root);
 		const sessionFile = path.join(root, "session.jsonl");
 		const timestamp = new Date().toISOString();
 		const existingGoal = {
@@ -274,12 +305,24 @@ describe("SKC voyage goal mode request", () => {
 
 		const cliPath = path.resolve(import.meta.dir, "..", "..", "src", "cli.ts");
 
-		const result = Bun.spawnSync(["bun", cliPath, "voyage", "create-goals", "--brief", "Ship native goal"], {
-			cwd: root,
-			env: { ...process.env, [SKC_SESSION_FILE_ENV]: sessionFile, [SKC_SESSION_ID_ENV]: "session-owner" },
-			stdout: "pipe",
-			stderr: "pipe",
-		});
+		const result = Bun.spawnSync(
+			[
+				"bun",
+				cliPath,
+				"voyage",
+				"create-goals",
+				"--brief",
+				"Ship native goal",
+				"--verification-scope-json",
+				await verificationScope(root),
+			],
+			{
+				cwd: root,
+				env: { ...process.env, [SKC_SESSION_FILE_ENV]: sessionFile, [SKC_SESSION_ID_ENV]: "session-owner" },
+				stdout: "pipe",
+				stderr: "pipe",
+			},
+		);
 
 		expect(result.exitCode, result.stderr.toString()).toBe(0);
 		// The pending request is stamped with the producing session and must not

@@ -40,7 +40,7 @@ skc voyage checkpoint --goal-id <id> --status complete --evidence "<evidence>" -
 skc voyage checkpoint --goal-id <id> --status failed --evidence "<blocker/evidence>"
 skc voyage record-review-blockers --goal-id <id> --title "Resolve final review blockers" --objective "<blocker-resolution objective>" --evidence "<review findings>"
 skc voyage succession offer --target-repo <path> --goal-id <id> --authorize "<statement>" --authorized-by <identity>
-skc voyage succession adopt --offer <path>
+skc voyage succession adopt --offer <path> --verification-scope-json '<verified-target-scope-json>'
 skc voyage succession status --json
 ```
 

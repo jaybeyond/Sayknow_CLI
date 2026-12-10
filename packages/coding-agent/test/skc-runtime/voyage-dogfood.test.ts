@@ -4,8 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { deflateSync } from "node:zlib";
 
+import { sessionVoyageDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import {
-	createVoyagePlan,
+	createVoyagePlan as createVoyagePlanForLegacyFixture,
 	runNativeVoyageCommand,
 	startNextVoyageGoal,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
@@ -41,6 +42,20 @@ async function tempDir(): Promise<string> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "voyage-dogfood-"));
 	tempRoots.push(dir);
 	return dir;
+}
+/**
+ * Dogfood proof checks target the established legacy aggregate fixture, not
+ * admission of a new unscoped plan.
+ */
+async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForLegacyFixture>[0]) {
+	const sessionId = input.sessionId?.trim() || process.env.SKC_SESSION_ID || "default";
+	const plan = await createVoyagePlanForLegacyFixture({ ...input, sessionId, skcGoalMode: "per-story" });
+	plan.skcGoalMode = input.skcGoalMode ?? "aggregate";
+	await fs.writeFile(
+		path.join(sessionVoyageDir(input.cwd, sessionId), "goals.json"),
+		`${JSON.stringify(plan, null, 2)}\n`,
+	);
+	return plan;
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

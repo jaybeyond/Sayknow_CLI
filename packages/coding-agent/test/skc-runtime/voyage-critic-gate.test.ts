@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { deflateSync } from "node:zlib";
+import { sessionVoyageDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import { verifyVoyageDurableCompletionState } from "@sayknow-cli/coding-agent/skc-runtime/voyage-guard";
 import {
 	CRITIC_GATE_HARD_STOP_EVENT,
@@ -16,7 +17,7 @@ import {
 import {
 	appendLedger,
 	countVoyageNudges,
-	createVoyagePlan,
+	createVoyagePlan as createVoyagePlanForLegacyFixture,
 	readVoyageLedger,
 	readVoyagePlan,
 	recordVoyageBlockerClassification,
@@ -40,6 +41,20 @@ async function tempDir(): Promise<string> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "voyage-critic-gate-"));
 	tempRoots.push(dir);
 	return dir;
+}
+/**
+ * These cases exercise persisted pre-boundary aggregate plans. Materialize the
+ * legacy shape explicitly rather than admitting a new unscoped aggregate plan.
+ */
+async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForLegacyFixture>[0]) {
+	const sessionId = input.sessionId?.trim() || process.env.SKC_SESSION_ID || "default";
+	const plan = await createVoyagePlanForLegacyFixture({ ...input, sessionId, skcGoalMode: "per-story" });
+	plan.skcGoalMode = input.skcGoalMode ?? "aggregate";
+	await fs.writeFile(
+		path.join(sessionVoyageDir(input.cwd, sessionId), "goals.json"),
+		`${JSON.stringify(plan, null, 2)}\n`,
+	);
+	return plan;
 }
 
 afterEach(async () => {

@@ -14,7 +14,7 @@ import {
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-guard";
 import {
 	countVoyageNudges,
-	createVoyagePlan,
+	createVoyagePlan as createVoyagePlanForNewRun,
 	getVoyageStatus,
 	readVoyageLedger,
 	readVoyagePlan,
@@ -34,8 +34,45 @@ const tempRoots: string[] = [];
 
 async function tempDir(): Promise<string> {
 	const dir = await fs.mkdtemp(path.join(process.cwd(), ".tmp-voyage-nudge-guard-"));
+	await git(dir, ["init", "--initial-branch=main"]);
+	for (let index = 1; index <= 20; index++)
+		await fs.writeFile(path.join(dir, `fixture-${String(index).padStart(3, "0")}.txt`), "fixture\n");
+	await git(dir, ["add", "."]);
+	await git(dir, ["-c", "user.name=Voyage Test", "-c", "user.email=voyage@example.test", "commit", "-m", "fixture"]);
 	tempRoots.push(dir);
 	return dir;
+}
+async function git(cwd: string, args: string[]): Promise<string> {
+	const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, status] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	if (status !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+	return stdout.trim();
+}
+
+async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForNewRun>[0]) {
+	if (input.skcGoalMode === "per-story") return await createVoyagePlanForNewRun(input);
+
+	const goalCount = input.brief.split(/\r?\n/).filter(line => /^@goal\s*:/.test(line)).length || 1;
+	const oid = await git(input.cwd, ["rev-parse", "HEAD"]);
+	const objectFormat = await git(input.cwd, ["rev-parse", "--show-object-format"]);
+	return await createVoyagePlanForNewRun({
+		...input,
+		verificationScopeJson: JSON.stringify({
+			schemaVersion: 1,
+			objectFormat,
+			integrationBase: { ref: "main", oid },
+			entries: Array.from({ length: goalCount }, (_, index) => ({
+				role: "goal_owned",
+				goalId: `G${String(index + 1).padStart(3, "0")}`,
+				paths: [`fixture-${String(index + 1).padStart(3, "0")}.txt`],
+				surfaces: ["runtime"],
+			})),
+		}),
+	});
 }
 
 async function setProjectBudget(cwd: string, budget: number): Promise<void> {

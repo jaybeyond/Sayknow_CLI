@@ -6,11 +6,14 @@ import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import type { Skill } from "@sayknow-cli/coding-agent/extensibility/skills";
 import { SKILL_PROMPT_MESSAGE_TYPE } from "@sayknow-cli/coding-agent/session/messages";
 import { runNativeBlueprintCommand } from "@sayknow-cli/coding-agent/skc-runtime/blueprint-runtime";
-import { modeStatePath } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import { modeStatePath, sessionVoyageDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import { appendOrMergeSonarRound } from "@sayknow-cli/coding-agent/skc-runtime/sonar-recorder";
 import { runNativeSonarCommand } from "@sayknow-cli/coding-agent/skc-runtime/sonar-runtime";
 import { runNativeStateCommand } from "@sayknow-cli/coding-agent/skc-runtime/state-runtime";
-import { createVoyagePlan, runNativeVoyageCommand } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
+import {
+	createVoyagePlan as createVoyagePlanForLegacyFixture,
+	runNativeVoyageCommand,
+} from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { SkillTool } from "@sayknow-cli/coding-agent/tools/skill";
 
@@ -42,6 +45,20 @@ async function tempDir(prefix = "skc-handoff-thrift-"): Promise<string> {
 	const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), prefix)));
 	roots.push(dir);
 	return dir;
+}
+/**
+ * The compact handoff golden intentionally consumes the legacy aggregate plan
+ * format rather than creating a new plan without a verification scope.
+ */
+async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForLegacyFixture>[0]) {
+	const sessionId = input.sessionId?.trim() || process.env.SKC_SESSION_ID || "default";
+	const plan = await createVoyagePlanForLegacyFixture({ ...input, sessionId, skcGoalMode: "per-story" });
+	plan.skcGoalMode = input.skcGoalMode ?? "aggregate";
+	await fs.writeFile(
+		path.join(sessionVoyageDir(input.cwd, sessionId), "goals.json"),
+		`${JSON.stringify(plan, null, 2)}\n`,
+	);
+	return plan;
 }
 
 afterEach(async () => {

@@ -2,9 +2,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { deflateSync } from "node:zlib";
-import { modeStatePath as sessionModeStatePath } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import {
-	createVoyagePlan,
+	modeStatePath as sessionModeStatePath,
+	sessionVoyageDir,
+} from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
+import {
+	createVoyagePlan as createVoyagePlanForLegacyFixture,
 	readVoyageLedger,
 	readVoyagePlan,
 	runNativeVoyageCommand,
@@ -40,6 +43,20 @@ async function tempDir(): Promise<string> {
 	await runGit(dir, ["add", "README.md"]);
 	await runGit(dir, ["commit", "-m", "initial"]);
 	return dir;
+}
+/**
+ * Review reconciliation starts from the persisted pre-admission aggregate
+ * fixture, preserving its legacy semantics without creating an unscoped plan.
+ */
+async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForLegacyFixture>[0]) {
+	const sessionId = input.sessionId?.trim() || process.env.SKC_SESSION_ID || "default";
+	const plan = await createVoyagePlanForLegacyFixture({ ...input, sessionId, skcGoalMode: "per-story" });
+	plan.skcGoalMode = input.skcGoalMode ?? "aggregate";
+	await fs.writeFile(
+		path.join(sessionVoyageDir(input.cwd, sessionId), "goals.json"),
+		`${JSON.stringify(plan, null, 2)}\n`,
+	);
+	return plan;
 }
 
 afterEach(async () => {
