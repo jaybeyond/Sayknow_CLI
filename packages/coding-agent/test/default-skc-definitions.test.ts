@@ -550,6 +550,14 @@ Project executor override body.
 		expect(voyage).toContain("Per-story runs cannot use validation batches");
 		expect(voyage).toContain("These choices bind the run at creation");
 		expect(voyage).toContain("normal strict terminal QA/review gate");
+		expect(voyage).toContain("--verification-scope-json");
+		expect(voyage).toContain("verification_scope_required");
+		expect(voyage).toContain("verification_scope_excluded_mode");
+		expect(voyage).toContain("integrationBase.oid");
+		expect(voyage.replaceAll('\\"', '"')).toContain('"goalId":"G001"');
+		expect(voyage).toContain("packages/coding-agent/src/skc-runtime/voyage-runtime.ts");
+		expect(voyage).toContain("skc voyage validate-boundary --json");
+		expect(voyage).toContain("accepts only `--json`");
 
 		// B: validation-batch contract summary in the SKILL; full contract in the fragment.
 		expect(voyage).toContain("## Validation batches (aggregate-only)");

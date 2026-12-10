@@ -1617,6 +1617,13 @@
       },
       {
         "appliesToVerbs": [
+          "create-goals"
+        ],
+        "name": "verification-scope-json",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
           "complete-goals"
         ],
         "name": "retry-failed",
@@ -1945,6 +1952,7 @@
         "appliesToVerbs": [
           "status",
           "create-goals",
+          "validate-boundary",
           "complete-goals",
           "review",
           "checkpoint",
@@ -2015,6 +2023,10 @@
       },
       {
         "name": "create-goals",
+        "surface": "command-positional"
+      },
+      {
+        "name": "validate-boundary",
         "surface": "command-positional"
       },
       {

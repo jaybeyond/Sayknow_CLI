@@ -30,8 +30,10 @@ Use these `skc voyage` commands:
 ```sh
 skc voyage status
 skc voyage status --json
-skc voyage create-goals --brief "<brief>"
-skc voyage create-goals --brief-file <path>
+skc voyage create-goals --brief "<brief>" --verification-scope-json '<verified-scope-json>'
+skc voyage create-goals --brief-file <path> --verification-scope-json '<verified-scope-json>'
+skc voyage validate-boundary
+skc voyage validate-boundary --json
 skc voyage complete-goals
 skc voyage complete-goals --retry-failed
 skc voyage checkpoint --goal-id <id> --status complete --evidence "<evidence>" --quality-gate-json <quality-gate-json-or-path>
@@ -82,17 +84,28 @@ goal({"op":"resume"})
    Stories become `G001`, `G002`, … in order.
 
 2. Before creating goals, choose the validation boundary for this **new** run:
+   - Ordinary aggregate-mode runs require `--verification-scope-json`. The v1 scope has exactly `schemaVersion`, `objectFormat`, `integrationBase`, and `entries`; it covers every created goal with sorted, unique repository-relative tracked paths and surfaces. Pin `integrationBase.oid` to the full SHA-1 (40 hex) or SHA-256 (64 hex) OID that the accepted `integrationBase.ref` currently resolves to; never use an abbreviated OID or an inferred path set.
+   - For example, after confirming `packages/coding-agent/src/skc-runtime/voyage-runtime.ts` is a tracked path for `G001`, bind it to the full OID returned for the integration ref:
+   ```sh
+   BASE_REF="refs/heads/main"
+   OBJECT_FORMAT="$(git rev-parse --show-object-format)"
+   BASE_OID="$(git rev-parse --verify "${BASE_REF}^{commit}")"
+   SCOPE_JSON="{\"schemaVersion\":1,\"objectFormat\":\"${OBJECT_FORMAT}\",\"integrationBase\":{\"ref\":\"${BASE_REF}\",\"oid\":\"${BASE_OID}\"},\"entries\":[{\"role\":\"goal_owned\",\"goalId\":\"G001\",\"paths\":[\"packages/coding-agent/src/skc-runtime/voyage-runtime.ts\"],\"surfaces\":[\"voyage-runtime\"]}]}"
+   skc voyage create-goals --brief "Update Voyage runtime" --verification-scope-json "${SCOPE_JSON}"
+   ```
    - Merge validation-coupled stories into one goal and fan out executor slices inside it when they share the same feature stack, acceptance surface, red-team surface, or final review boundary. This keeps one review/QA boundary without losing parallel implementation.
-   - When those stories must remain separate for scheduling, keep aggregate mode and create their explicit validation batch with `--batch-json` in the same `create-goals` command. Non-final members then retain targeted verification and cleanup; the final member retains the normal strict terminal QA/review gate for the whole batch.
-   - Use `--skc-goal-mode per-story` only when one SKC goal context and a full completion boundary per story are explicitly preferred. Per-story runs cannot use validation batches.
-   - These choices bind the run at creation. Do not re-create, rebind, or retroactively batch an existing run; continue it with its recorded aggregate/per-story mode and batch membership.
+   - When those stories must remain separate for scheduling, keep aggregate mode and create their explicit validation batch with `--batch-json` in the same `create-goals` command. This is an excluded mode: no verification scope is accepted. Non-final members then retain targeted verification and cleanup; the final member retains the normal strict terminal QA/review gate for the whole batch.
+   - Use `--skc-goal-mode per-story` only when one SKC goal context and a full completion boundary per story are explicitly preferred. This is an excluded mode: no verification scope is accepted. Per-story runs cannot use validation batches.
+   - Pipeline-eligible metadata is also an excluded mode: no verification scope is accepted. A scope supplied with any excluded mode fails with `verification_scope_excluded_mode`.
+   - An ordinary aggregate run without a scope fails with `verification_scope_required`. These choices bind the run at creation. Do not re-create, rebind, or retroactively batch an existing run; continue it with its recorded aggregate/per-story mode and batch membership.
 3. Run one of:
-   - `skc voyage create-goals --brief "<brief>"`
-   - `skc voyage create-goals --brief-file <path>`
-   - `cat <brief> | skc voyage create-goals --from-stdin`
-   - `skc voyage create-goals --brief-file <path> --batch-json '[{"schemaVersion":1,"batchId":"VB001","memberIds":["G001","G002","G003"],"finalGoalId":"G003"}]'` when separate aggregate goals share one validation boundary
-   - `skc voyage create-goals --skc-goal-mode per-story --brief "<brief>"` only when one SKC goal context per story is explicitly preferred
-4. Inspect `.skc/_session-{sessionid}/voyage/goals.json` and refine if needed.
+   - `skc voyage create-goals --brief "<brief>" --verification-scope-json '<verified-scope-json>'`
+   - `skc voyage create-goals --brief-file <path> --verification-scope-json '<verified-scope-json>'`
+   - `cat <brief> | skc voyage create-goals --from-stdin --verification-scope-json '<verified-scope-json>'`
+   - `skc voyage create-goals --brief-file <path> --batch-json '[{"schemaVersion":1,"batchId":"VB001","memberIds":["G001","G002","G003"],"finalGoalId":"G003"}]'` when separate aggregate goals share one validation boundary (excluded mode; no scope)
+   - `skc voyage create-goals --skc-goal-mode per-story --brief "<brief>"` only when one SKC goal context per story is explicitly preferred (excluded mode; no scope)
+4. `skc voyage validate-boundary` is read-only diagnostics for the persisted boundary; it writes no state, ledger, or workflow reconciliation and cannot repair, rebase, or start verification lanes. It prints `Voyage verification boundary: unbound` when no boundary is persisted; `--json` emits the diagnostic report. It accepts only `--json`; any other argument fails with `validate-boundary accepts only --json (received <arguments>)`. A malformed persisted boundary fails with `persisted_boundary_invalid`.
+5. Inspect `.skc/_session-{sessionid}/voyage/goals.json` and refine if needed.
 
 ## Complete goals
 
@@ -225,7 +238,7 @@ For failed, timed-out, or contract-violating slices, record durable ledger evide
 
 Sequential execution remains the default. Voyage may use runtime-backed pipelined scheduling only when `goals.json` metadata proves original-plan independence and disjoint target files/surfaces for the prior and next goals. This is a leader-owned Voyage runtime contract, not hidden Octo scheduling and not a substitute for the native executor parallelism contract above.
 
-Pipeline metadata is explicit-only: create eligible goals with `skc voyage create-goals --goal-metadata-json '<json>'` or `createVoyagePlan({ goalMetadata })`. Brief-only or missing metadata remains valid but ineligible and falls back to sequential scheduling. Pipelining is **aggregate mode only**.
+Pipeline metadata is explicit-only: create eligible goals with `skc voyage create-goals --brief-file <path> --goal-metadata-json '<eligible-goal-metadata-json>'` or `createVoyagePlan({ goalMetadata })`. This is an excluded mode, so no verification scope is accepted. Brief-only or missing metadata remains valid but ineligible and falls back to sequential scheduling. Pipelining is **aggregate mode only**.
 
 The full lifecycle commands (`start-pipeline-overlap`, `join-pipeline-overlap`, `rebaseline-pipeline-overlap`) and the fail-closed overlap rules — at most one eligible next goal per join window, G(N) remains active until a clean join, quarantine and re-baseline on dirty joins or lost handles, complete checkpoints fail closed on open overlaps or unattributable change-set paths — are specified in the internal `pipeline-validation-contracts` fragment (`skill-fragments/voyage/pipeline-validation-contracts.md`). Load that fragment before operating an overlap; the runtime enforces its rules verbatim.
 

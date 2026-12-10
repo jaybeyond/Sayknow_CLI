@@ -2016,8 +2016,7 @@ export async function createVoyagePlan(input: {
 	if (input.verificationScopeJson !== undefined && boundaryExcludedMode) {
 		throw new VoyageBoundaryAdmissionError("verification_scope_excluded_mode");
 	}
-	const existingPlan = await readVoyagePlan(input.cwd, input.sessionId);
-	if (input.verificationScopeJson === undefined && !boundaryExcludedMode && !existingPlan) {
+	if (input.verificationScopeJson === undefined && !boundaryExcludedMode) {
 		throw new VoyageBoundaryAdmissionError("verification_scope_required");
 	}
 	const repositoryBinding = await captureRepositoryBinding(input.cwd, {
@@ -2034,17 +2033,6 @@ export async function createVoyagePlan(input: {
 		createdAt: now,
 		updatedAt: now,
 	});
-	if (input.verificationScopeJson === undefined) {
-		const plan = createPlan();
-		await writePlan(input.cwd, plan, input.sessionId);
-		await appendLedger(
-			input.cwd,
-			{ event: "plan_created", goalIds: plan.goals.map(goal => goal.id) },
-			input.sessionId,
-		);
-		return plan;
-	}
-
 	const sessionId =
 		input.sessionId?.trim() ||
 		resolveSkcSessionForWrite(input.cwd, { envSessionId: process.env.SKC_SESSION_ID }).skcSessionId;
@@ -2052,10 +2040,16 @@ export async function createVoyagePlan(input: {
 		if (await readVoyagePlan(input.cwd, sessionId)) {
 			throw new VoyageBoundaryAdmissionError("verification_boundary_requires_new_run");
 		}
+		if (input.verificationScopeJson === undefined) {
+			const plan = createPlan();
+			await writePlan(input.cwd, plan, sessionId, { lockHeld: true });
+			await appendLedger(input.cwd, { event: "plan_created", goalIds: plan.goals.map(goal => goal.id) }, sessionId);
+			return plan;
+		}
 		const boundary = await admitVoyageVerificationBoundary({
 			cwd: input.cwd,
 			goals,
-			verificationScopeJson: input.verificationScopeJson!,
+			verificationScopeJson: input.verificationScopeJson,
 		});
 		const plan = createPlan(boundary);
 		await writePlan(input.cwd, plan, sessionId, { lockHeld: true });

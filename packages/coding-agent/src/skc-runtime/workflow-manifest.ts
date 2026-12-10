@@ -282,6 +282,7 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 				"status",
 				"create",
 				"create-goals",
+				"validate-boundary",
 				"complete-goals",
 				"checkpoint",
 				"review",
@@ -309,6 +310,7 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 			},
 			{ name: "batch-json", type: "string", appliesToVerbs: ["create-goals"] },
 			{ name: "validation-batch-json", type: "string", appliesToVerbs: ["create-goals"] },
+			{ name: "verification-scope-json", type: "string", appliesToVerbs: ["create-goals"] },
 			{ name: "retry-failed", type: "boolean", appliesToVerbs: ["complete-goals"] },
 			{ name: "goal-id", type: "string", required: true, appliesToVerbs: ["checkpoint", "record-review-blockers"] },
 			{
@@ -456,6 +458,7 @@ export const WORKFLOW_MANIFEST: Record<CanonicalSkcWorkflowSkill, SkillManifest>
 				appliesToVerbs: [
 					"status",
 					"create-goals",
+					"validate-boundary",
 					"complete-goals",
 					"review",
 					"checkpoint",

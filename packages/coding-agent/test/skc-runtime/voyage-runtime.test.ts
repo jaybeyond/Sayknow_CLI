@@ -845,7 +845,6 @@ describe("voyage CLI replay validation", () => {
 	});
 
 	it("rejects path-qualified or case-spoofed replay executables", async () => {
-		const root = await tempDir();
 		for (const command of [
 			["./git", "status"],
 			["/tmp/npm", "--version"],
@@ -853,7 +852,7 @@ describe("voyage CLI replay validation", () => {
 			["GIT", "status"],
 		]) {
 			const error = await expectRejectedExecutorQa(
-				root,
+				await tempDir(),
 				cliExecutorQa([cliReplayArtifact({ command, recordedStdout: "" })]),
 			);
 			expect(error).toContain("allowlist");
