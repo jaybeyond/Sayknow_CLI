@@ -14,6 +14,7 @@ import { APP_NAME, getAgentDir, VERSION } from "@sayknow-cli/utils/dirs";
 const AUTH_METHOD = "oauth-personal";
 const REQUEST_TIMEOUT_MS = 30_000;
 const SIGN_IN_TIMEOUT_MS = 300_000;
+const HOMEBREW_CASK_ROOTS = ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"] as const;
 
 async function withDeadline<T>(request: Promise<T>, timeout: number): Promise<T> {
 	const expired = Promise.withResolvers<never>();
@@ -94,6 +95,78 @@ export async function validateAntigravityLoginServer(server: string, workspace: 
 		throw reject();
 	}
 }
+async function findHomebrewAntigravityCli(caskRoots: readonly string[]): Promise<string | undefined> {
+	for (const caskRoot of caskRoots) {
+		const caskDirectory = path.join(caskRoot, "antigravity-cli");
+		let versions: string[];
+		try {
+			versions = await fs.readdir(caskDirectory);
+		} catch {
+			continue;
+		}
+		for (const version of versions.sort().reverse()) {
+			const executable = path.join(caskDirectory, version, "antigravity");
+			try {
+				const stats = await fs.lstat(executable);
+				if (stats.isFile() && !stats.isSymbolicLink()) return executable;
+			} catch {
+				// Try the next installed version.
+			}
+		}
+	}
+	return undefined;
+}
+
+async function verifyStagedAntigravityCli(executable: string): Promise<boolean> {
+	const verification = Bun.spawn(
+		[
+			"/usr/bin/codesign",
+			"--verify",
+			"--strict",
+			"-R",
+			'anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV" and identifier "cli"',
+			executable,
+		],
+		{ stdout: "ignore", stderr: "ignore" },
+	);
+	return (await verification.exited) === 0;
+}
+
+/**
+ * Finds the Homebrew cask executable, stages it in a private SKC-owned directory,
+ * and removes that directory after `use` settles.
+ */
+export async function withInstalledAntigravityCli<T>(
+	workspace: string,
+	use: (server: string) => Promise<T>,
+	caskRoots: readonly string[] = HOMEBREW_CASK_ROOTS,
+): Promise<T | undefined> {
+	if (process.platform !== "darwin") return undefined;
+	const source = await findHomebrewAntigravityCli(caskRoots);
+	if (!source) return undefined;
+
+	let staging: string | undefined;
+	let ready = false;
+	try {
+		const stagingRoot = path.join(getAgentDir(), "antigravity-cli");
+		await fs.mkdir(stagingRoot, { recursive: true, mode: 0o700 });
+		await fs.chmod(stagingRoot, 0o700);
+		staging = await fs.mkdtemp(`${await fs.realpath(stagingRoot)}${path.sep}`);
+		await fs.chmod(staging, 0o700);
+		const executable = path.join(staging, "cli");
+		await fs.copyFile(source, executable);
+		await fs.chmod(executable, 0o700);
+		if (!(await verifyStagedAntigravityCli(executable))) return undefined;
+		const trusted = await validateAntigravityLoginServer(executable, workspace);
+		ready = true;
+		return await use(trusted);
+	} catch (error) {
+		if (ready) throw error;
+		return undefined;
+	} finally {
+		if (staging) await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
+	}
+}
 
 export default class Antigravity extends Command {
 	static description = "Use Google's official Antigravity ACP server in an interactive Google account session";
@@ -111,7 +184,10 @@ export default class Antigravity extends Command {
 	}
 }
 
-export async function runAntigravity(server: string, options?: { embedded?: boolean }): Promise<void> {
+export async function runAntigravity(
+	server: string,
+	options?: { embedded?: boolean; launchArgs?: readonly string[] },
+): Promise<void> {
 	if (!isLocalAntigravityTerminal()) {
 		throw new Error(
 			"Antigravity personal sign-in requires an interactive terminal on this machine, outside worker sessions.",
@@ -129,7 +205,6 @@ export async function runAntigravity(server: string, options?: { embedded?: bool
 	for (const key of [
 		"HOME",
 		"USERPROFILE",
-		"PATH",
 		"SystemRoot",
 		"TEMP",
 		"TMP",
@@ -146,14 +221,17 @@ export async function runAntigravity(server: string, options?: { embedded?: bool
 	await fs.mkdir(geminiHome, { recursive: true, mode: 0o700 });
 	const cwd = process.cwd();
 	if (options?.embedded) executable = await validateAntigravityLoginServer(executable, cwd);
-	const child = Bun.spawn([executable, ...(process.platform === "linux" ? ["--uid="] : [])], {
-		// The ACP session receives the workspace explicitly. Startup does not run in it.
-		cwd: path.dirname(executable),
-		env,
-		stdin: "pipe",
-		stdout: "pipe",
-		stderr: "ignore",
-	});
+	const child = Bun.spawn(
+		[executable, ...(options?.launchArgs ?? []), ...(process.platform === "linux" ? ["--uid="] : [])],
+		{
+			// The ACP session receives the workspace explicitly. Startup does not run in it.
+			cwd: path.dirname(executable),
+			env,
+			stdin: "pipe",
+			stdout: "pipe",
+			stderr: "ignore",
+		},
+	);
 	let config: SessionConfigOption[] = [];
 	let sessionId: string | undefined;
 	let activePrompt: Promise<unknown> | undefined;

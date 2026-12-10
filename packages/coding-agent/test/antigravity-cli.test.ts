@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { validateAntigravityLoginServer } from "../src/commands/antigravity";
+import { validateAntigravityLoginServer, withInstalledAntigravityCli } from "../src/commands/antigravity";
 
 const cli = path.resolve(import.meta.dir, "../src/cli.ts");
 
@@ -19,7 +19,7 @@ for await (const line of lines) {
   let result;
   switch (r.method) {
     case 'initialize':
-      if (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_APPLICATION_CREDENTIALS || Object.keys(r.params.clientCapabilities).length) process.exit(2);
+      if (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_APPLICATION_CREDENTIALS || process.env.PATH || Object.keys(r.params.clientCapabilities).length) process.exit(2);
       result = {protocolVersion:1,authMethods:[{id:'gemini-api-key',name:'API key'},{id:'oauth-personal',name:'Personal'}]}; break;
     case 'authenticate':
       if (r.params.methodId !== 'oauth-personal') process.exit(3);
@@ -60,6 +60,54 @@ test("rejects noninteractive Antigravity before accessing the executable", async
 	});
 	expect(await new Response(proc.stderr).text()).toContain("requires an interactive terminal");
 	expect(await proc.exited).toBe(1);
+});
+test.skipIf(process.platform !== "darwin")("rejects unsigned cask executables and Homebrew wrappers", async () => {
+	const root = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-cask-"));
+	try {
+		const cask = path.join(root, "antigravity-cli", "1.5.27", "antigravity");
+		const workspace = path.join(root, "workspace");
+		await fs.mkdir(path.dirname(cask), { recursive: true });
+		await fs.mkdir(workspace);
+		await Bun.write(cask, fixture(process.execPath));
+		await fs.chmod(cask, 0o700);
+		let launched = false;
+		expect(
+			await withInstalledAntigravityCli(workspace, async () => {
+				launched = true;
+			}, [root]),
+		).toBeUndefined();
+		expect(launched).toBe(false);
+
+		await fs.rm(cask);
+		await fs.mkdir(path.join(path.dirname(cask), ".homebrew-command-wrappers"));
+		await Bun.write(path.join(path.dirname(cask), ".homebrew-command-wrappers", "agy"), fixture(process.execPath));
+		expect(
+			await withInstalledAntigravityCli(workspace, async () => {
+				launched = true;
+			}, [root]),
+		).toBeUndefined();
+		expect(launched).toBe(false);
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+test.skipIf(process.platform !== "darwin")("stages and launches a discovered official Cask executable", async () => {
+	const workspace = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-workspace-"));
+	try {
+		let staged: string | undefined;
+		const result = await withInstalledAntigravityCli(workspace, async server => {
+			staged = server;
+			expect(path.basename(server)).toBe("cli");
+			expect(await validateAntigravityLoginServer(server, workspace)).toBe(server);
+			return "launched";
+		});
+		if (result === undefined) return;
+		expect(result).toBe("launched");
+		expect(staged).toBeDefined();
+		expect(await Bun.file(staged!).exists()).toBe(false);
+	} finally {
+		await fs.rm(workspace, { recursive: true, force: true });
+	}
 });
 
 for (const denied of [false, true]) {

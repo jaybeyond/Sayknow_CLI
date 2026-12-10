@@ -15,9 +15,9 @@ This document classifies every public SKC surface that an external controller, b
 
 ### Interactive Google Antigravity session
 
-Download the Google Antigravity archive for your platform from the [ACP Registry](https://agentclientprotocol.com/get-started/registry), verify the registry's SHA-256, and extract the entire archive together into a trusted directory outside your workspace. On supported local terminals, launch SKC with the official executable's absolute path in `SKC_ANTIGRAVITY_ACP_SERVER`, then choose **Google Antigravity (ACP)** from `/login` or type `/login antigravity-acp`. Use `/exit` to return to the original SKC session. This entry does not register an OAuth provider or change the active SKC model.
+On macOS, install the official CLI with `brew install --cask antigravity-cli`, then choose **Google Antigravity (ACP)** from `/login` in a local SKC terminal. No wrapper or environment variable is needed for a supported Homebrew installation. Use `/models` inside `agy>` to see the models offered for that session and `/exit` to return to SKC. This entry does not register an OAuth provider or change the active SKC model.
 
-The menu requires a POSIX path with no symbolic links and no group- or world-writable ancestors; it does not search or install the server. Supply the variable from a trusted login shell, not project configuration. When running directly from source with Bun, pass `--no-env-file` to avoid loading project environment files.
+Alternatively, download the Google Antigravity archive for your platform from the [ACP Registry](https://agentclientprotocol.com/get-started/registry), verify its SHA-256, and extract it into a trusted directory outside your workspace. Set `SKC_ANTIGRAVITY_ACP_SERVER` to the absolute path of the standalone ACP server before starting SKC. This explicit override takes precedence and requires a POSIX path with no symbolic links or group- or world-writable ancestors. Supply it from a trusted shell, not project configuration. When running directly from source with Bun, pass `--no-env-file`.
 
 The standalone command is also available:
 
