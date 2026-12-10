@@ -124,6 +124,7 @@ import { type CustomMessage, convertToLlm } from "../session/messages";
 import type { DetectedLanguage } from "../session/response-language";
 import { createReadonlySessionManager, SessionManager } from "../session/session-manager";
 import { formatNoModelsAvailableFallback } from "../setup/model-onboarding-guidance";
+import { createVoyageVerificationDispatch } from "../skc-runtime/voyage-runtime";
 import { isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
 import { closeAllConnections } from "../ssh/connection-manager";
 import { unmountAll } from "../ssh/sshfs-mount";
@@ -134,7 +135,6 @@ import {
 	loadProjectContextFiles as loadContextFilesInternal,
 } from "../system-prompt";
 import { AgentOutputManager } from "../task/output-manager";
-import { createVoyageVerificationDispatch } from "../skc-runtime/voyage-runtime";
 import { parseThinkingLevel, resolveThinkingLevelForModel, toReasoningEffort } from "../thinking";
 import { isMCPBridgeTool, selectRestorableDiscoveredBuiltinToolNames } from "../tool-discovery/tool-index";
 import {

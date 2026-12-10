@@ -1751,7 +1751,10 @@ export async function inspectVoyageVerificationBoundary(
 		assertVerificationScopeGoals(scope, new Set(plan.goals.map(goal => goal.id)));
 		assertCommittedScopeCoverage(scope, baseline);
 		inventory = inventoryInitialExcludedEdits(scope, baseline);
-		if (JSON.stringify(inventory.initialExcludedEdits) !== JSON.stringify(boundary.initialInventory?.initialExcludedEdits)) {
+		if (
+			JSON.stringify(inventory.initialExcludedEdits) !==
+			JSON.stringify(boundary.initialInventory?.initialExcludedEdits)
+		) {
 			throw new VoyageBoundaryAdmissionError("persisted_boundary_invalid");
 		}
 	} catch (error) {
@@ -1856,10 +1859,7 @@ async function refreezeVoyageVerificationBoundary(input: {
 	plan: VoyagePlan;
 	boundary: VoyageVerificationBoundary;
 }): Promise<VoyageVerificationBoundary> {
-	const current = await captureVoyageBoundarySnapshot(
-		input.boundary.repositoryBinding.worktreeRoot,
-		input.boundary,
-	);
+	const current = await captureVoyageBoundarySnapshot(input.boundary.repositoryBinding.worktreeRoot, input.boundary);
 	assertCommittedScopeCoverage(input.boundary.scope, current);
 	const classification = classifyBoundarySnapshot(
 		input.boundary.scope,

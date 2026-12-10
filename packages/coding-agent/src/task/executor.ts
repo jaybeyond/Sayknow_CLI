@@ -74,8 +74,8 @@ import {
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
 	type TaskToolDetails,
 } from "./types";
+import { type VoyageProofIntentV1, VoyageProofStore } from "./voyage-proof-store";
 import { type ExecutorExecutionMode, resolveVoyageRedTeamActivation } from "./voyage-redteam-activation";
-import { VoyageProofStore, type VoyageProofIntentV1 } from "./voyage-proof-store";
 
 /** Agent event types to forward for progress tracking. */
 const agentEventTypes = new Set<AgentEvent["type"]>([
@@ -776,27 +776,37 @@ function permissionOnlyBridge(bridge: ClientBridge | undefined): ClientBridge | 
 }
 
 function voyageSemanticProjection(intent: VoyageProofIntentV1, value: unknown): unknown {
-	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("verification semantic output is not an object");
+	if (!value || typeof value !== "object" || Array.isArray(value))
+		throw new Error("verification semantic output is not an object");
 	const record = value as Record<string, unknown>;
 	if (intent.tuple.laneRole === "criticReview") {
 		const outcome = record.reviewOutcome;
-		if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) throw new Error("review semantic output is missing reviewOutcome");
+		if (!outcome || typeof outcome !== "object" || Array.isArray(outcome))
+			throw new Error("review semantic output is missing reviewOutcome");
 		const review = outcome as Record<string, unknown>;
-		if (!["OKAY", "ITERATE", "REJECT", "BLOCKED"].includes(String(review.verdict)) || !Array.isArray(review.findingKeys) || !review.findingKeys.every(key => typeof key === "string")) {
+		if (
+			!["OKAY", "ITERATE", "REJECT", "BLOCKED"].includes(String(review.verdict)) ||
+			!Array.isArray(review.findingKeys) ||
+			!review.findingKeys.every(key => typeof key === "string")
+		) {
 			throw new Error("review semantic output violates the closed schema");
 		}
 		return { reviewOutcome: { verdict: review.verdict, findingKeys: review.findingKeys } };
 	}
 	const outcome = record.qaOutcome;
-	if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) throw new Error("QA semantic output is missing qaOutcome");
+	if (!outcome || typeof outcome !== "object" || Array.isArray(outcome))
+		throw new Error("QA semantic output is missing qaOutcome");
 	const qa = outcome as Record<string, unknown>;
-	if (typeof qa.passed !== "boolean" || !Array.isArray(qa.failedCheckKeys) || !qa.failedCheckKeys.every(key => typeof key === "string")) {
+	if (
+		typeof qa.passed !== "boolean" ||
+		!Array.isArray(qa.failedCheckKeys) ||
+		!qa.failedCheckKeys.every(key => typeof key === "string")
+	) {
 		throw new Error("QA semantic output violates the closed schema");
 	}
 	return { qaOutcome: { passed: qa.passed, failedCheckKeys: qa.failedCheckKeys } };
 }
 export async function runSubprocess(options: ExecutorOptions): Promise<SingleResult> {
-
 	const {
 		cwd,
 		agent,
@@ -2272,7 +2282,8 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 				process: { exitCode, terminal: exitCode === 0 ? "success" : "failure" },
 				semantic,
 			});
-			if (publication.status === "conflicted") throw new Error("Voyage verification receipt conflicts with a durable attempt");
+			if (publication.status === "conflicted")
+				throw new Error("Voyage verification receipt conflicts with a durable attempt");
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			stderr = `${stderr}${stderr ? "\n" : ""}Voyage proof publication failed: ${message}`;

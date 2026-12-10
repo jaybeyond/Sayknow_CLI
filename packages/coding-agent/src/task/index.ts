@@ -47,8 +47,8 @@ import {
 	type TaskToolDetails,
 	type TaskToolSchemaInstance,
 } from "./types";
-import { parseExecutorExecutionMode } from "./voyage-redteam-activation";
 import type { VoyageVerificationClaim } from "./voyage-proof-dispatch";
+import { parseExecutorExecutionMode } from "./voyage-redteam-activation";
 
 // Import review tools for side effects (registers subagent tool handlers)
 import "../tools/review";
@@ -1298,7 +1298,9 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		// task.simple can disable the task-call override while leaving agent/session schemas intact.
 		const effectiveOutputSchema =
 			executionOverrides?.voyageOutputSchema ??
-			(customSchemaEnabled ? (outputSchema ?? effectiveAgent.output ?? this.session.outputSchema) : (effectiveAgent.output ?? this.session.outputSchema));
+			(customSchemaEnabled
+				? (outputSchema ?? effectiveAgent.output ?? this.session.outputSchema)
+				: (effectiveAgent.output ?? this.session.outputSchema));
 
 		// Handle empty or missing tasks
 		if (!boundParams.tasks || boundParams.tasks.length === 0) {

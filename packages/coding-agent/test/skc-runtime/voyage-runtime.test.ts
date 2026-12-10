@@ -1063,9 +1063,9 @@ describe("native SKC voyage runtime", () => {
 	it("requires an explicit scoped git admission for a new ordinary aggregate and returns its public receipt", async () => {
 		const root = await tempDir();
 
-		await expect(
-			createVoyagePlanForNewRun({ cwd: root, brief: "Scoped ordinary aggregate" }),
-		).rejects.toThrow("verification_scope_required");
+		await expect(createVoyagePlanForNewRun({ cwd: root, brief: "Scoped ordinary aggregate" })).rejects.toThrow(
+			"verification_scope_required",
+		);
 		const nonGitRoot = await nonGitTempDir();
 		await expect(
 			createVoyagePlanForNewRun({

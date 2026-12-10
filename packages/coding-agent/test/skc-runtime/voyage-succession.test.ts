@@ -493,10 +493,7 @@ describe("voyage succession — source ownership is exclusive against in-flight 
 		const beforeGoals = await Bun.file(path.join(sessionVoyageDir(target, TARGET_SESSION), "goals.json")).text();
 
 		const retryInput = await adoptionInput(target, offered.offerPath);
-		const retries = await Promise.allSettled([
-			adoptVoyageSuccession(retryInput),
-			adoptVoyageSuccession(retryInput),
-		]);
+		const retries = await Promise.allSettled([adoptVoyageSuccession(retryInput), adoptVoyageSuccession(retryInput)]);
 		for (const outcome of retries) {
 			expect(outcome.status).toBe("fulfilled");
 			if (outcome.status === "fulfilled") expect(outcome.value.reconciled).toBe(true);
@@ -846,10 +843,9 @@ describe("voyage succession — adoption establishes fresh target authority", ()
 		const plan = await readVoyagePlan(target, TARGET_SESSION);
 		expect(plan?.repositoryBinding?.worktreeRoot).toBe(target);
 		expect(plan?.verificationBoundary?.repositoryBinding.worktreeRoot).toBe(target);
-		expect(plan?.verificationBoundary?.scope.entries.map(entry => entry.role === "goal_owned" && entry.goalId)).toEqual([
-			"G001",
-			"G002",
-		]);
+		expect(
+			plan?.verificationBoundary?.scope.entries.map(entry => entry.role === "goal_owned" && entry.goalId),
+		).toEqual(["G001", "G002"]);
 		expect(plan?.goals.map(goal => goal.status)).toEqual(["pending", "pending"]);
 		expect(plan?.goals.every(goal => goal.completionVerification === undefined)).toBe(true);
 		expect(plan?.goals.every(goal => goal.validationBatch === undefined)).toBe(true);
@@ -897,7 +893,10 @@ describe("voyage succession — adoption establishes fresh target authority", ()
 		await adopt(target, offered.offerPath);
 		const goalsPath = path.join(sessionVoyageDir(target, TARGET_SESSION), "goals.json");
 		const before = await Bun.file(goalsPath).text();
-		const differentScope = (await verificationScopeJson(target, ["G001"])).replace("fixture-001.txt", "fixture-002.txt");
+		const differentScope = (await verificationScopeJson(target, ["G001"])).replace(
+			"fixture-001.txt",
+			"fixture-002.txt",
+		);
 
 		await expectSuccessionError(
 			adoptVoyageSuccession({

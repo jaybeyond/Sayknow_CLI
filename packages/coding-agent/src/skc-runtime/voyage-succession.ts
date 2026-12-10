@@ -84,6 +84,7 @@ import {
 } from "./state-writer";
 import { isBatchDependencyGroupKind } from "./voyage-key-aliases";
 import {
+	admitVoyageVerificationBoundary,
 	getVoyagePaths,
 	readVoyageLedger,
 	readVoyagePlan,
@@ -94,7 +95,6 @@ import {
 	type VoyagePlan,
 	type VoyageSkcGoalMode,
 	type VoyageVerificationBoundary,
-	admitVoyageVerificationBoundary,
 	withVoyagePlanOwnership,
 	writePlan,
 } from "./voyage-runtime";
@@ -1367,7 +1367,10 @@ async function publishAdoptionUnderTargetOwnership(
 		);
 	}
 	if (!admittedBoundary)
-		throw new VoyageSuccessionError("offer_untrusted", "Aggregate succession adoption requires a target verification boundary.");
+		throw new VoyageSuccessionError(
+			"offer_untrusted",
+			"Aggregate succession adoption requires a target verification boundary.",
+		);
 	const targetVerificationBoundary = ownClaim?.targetVerificationBoundary ?? admittedBoundary;
 
 	// Repository-wide exclusion, atomic by O_EXCL rather than scan-then-write.

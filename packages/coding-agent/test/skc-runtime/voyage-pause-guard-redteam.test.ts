@@ -41,9 +41,7 @@ async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForNewR
 			schemaVersion: 1,
 			objectFormat,
 			integrationBase: { ref: "main", oid },
-			entries: [
-				{ role: "goal_owned", goalId: "G001", paths: ["fixture-001.txt"], surfaces: ["runtime"] },
-			],
+			entries: [{ role: "goal_owned", goalId: "G001", paths: ["fixture-001.txt"], surfaces: ["runtime"] }],
 		}),
 	});
 }
