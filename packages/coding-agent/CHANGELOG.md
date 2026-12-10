@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-12-10
+
 ### Changed
 
 - Blueprint reviewers record the exact plan they reviewed so a resumed pass can reuse matching verdicts without repeating the review.
