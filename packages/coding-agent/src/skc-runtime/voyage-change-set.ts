@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { SKC_SESSION_ACTIVITY_FILE } from "./session-layout";
 import {
 	categorizeComputerChangePath,
 	isSettingsSchemaPath,
@@ -299,7 +300,10 @@ function boundaryPath(value: string): string {
  * observable.
  */
 function isRuntimeOwnedUntrackedBoundaryPath(value: string): boolean {
-	return /^\.skc\/_session-[^/]+\/(?:voyage|state)(?:\/|$)/.test(value);
+	return (
+		/^\.skc\/_session-[^/]+\/(?:voyage|state)(?:\/|$)/.test(value) ||
+		(/^\.skc\/_session-[^/]+\/[^/]+$/.test(value) && path.posix.basename(value) === SKC_SESSION_ACTIVITY_FILE)
+	);
 }
 
 function boundaryUntrackedPaths(output: string): string[] {
