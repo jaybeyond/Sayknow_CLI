@@ -379,17 +379,36 @@ describe("Voyage verification boundary foundation", () => {
 				createVoyagePlan({ cwd, sessionId, brief: "Do not overwrite", verificationScopeJson: "{}" }),
 			).rejects.toThrow("verification_boundary_requires_new_run");
 			expect((await readVoyagePlan(cwd, sessionId))?.brief).toBe(plan.brief);
-			const dispatch = () => createVoyageVerificationDispatch({ getSessionId: () => sessionId });
+			const dispatch = createVoyageVerificationDispatch({ getSessionId: () => sessionId });
 			const binding = plan.verificationBoundary!.repositoryBinding;
 			const claimInput = {
 				cwd,
 				repositoryBinding: { worktreeRoot: binding.worktreeRoot, commonDir: binding.commonDir! },
 			};
-			const firstClaim = await dispatch().claim(claimInput);
-			const secondClaim = await dispatch().claim(claimInput);
+			const authorize = (phase = "verifying") =>
+				dispatch.authorize({
+					cwd,
+					workflow: { skill: "voyage", sessionId },
+					phase,
+				});
+			expect(await authorize("goal-planning")).toBeUndefined();
+			expect(
+				(await readVoyageLedger(cwd, sessionId)).filter(row => row.event === "boundary_verification_intents_issued"),
+			).toHaveLength(0);
+			const firstAuthorization = await authorize();
+			const firstClaim = firstAuthorization
+				? await dispatch.claim({ ...claimInput, authorization: firstAuthorization })
+				: undefined;
+			const secondAuthorization = await authorize();
+			const secondClaim = secondAuthorization
+				? await dispatch.claim({ ...claimInput, authorization: secondAuthorization })
+				: undefined;
 			expect(firstClaim?.intent.tuple.laneRole).toBe("criticReview");
 			expect(secondClaim?.intent.tuple.laneRole).toBe("executorQa");
-			expect(await dispatch().claim(claimInput)).toBeUndefined();
+			const exhaustedAuthorization = await authorize();
+			expect(
+				exhaustedAuthorization ? await dispatch.claim({ ...claimInput, authorization: exhaustedAuthorization }) : undefined,
+			).toBeUndefined();
 			expect(
 				(await readVoyageLedger(cwd, sessionId)).filter(
 					row => row.event === "boundary_verification_intents_issued",
@@ -405,15 +424,26 @@ describe("Voyage verification boundary foundation", () => {
 				state: "source_stale",
 				paths: ["tracked"],
 			});
-			const refrozenReview = await dispatch().claim(claimInput);
-			const refrozenQa = await dispatch().claim(claimInput);
+			const refrozenReviewAuthorization = await authorize();
+			const refrozenReview = refrozenReviewAuthorization
+				? await dispatch.claim({ ...claimInput, authorization: refrozenReviewAuthorization })
+				: undefined;
+			const refrozenQaAuthorization = await authorize();
+			const refrozenQa = refrozenQaAuthorization
+				? await dispatch.claim({ ...claimInput, authorization: refrozenQaAuthorization })
+				: undefined;
 			expect(refrozenReview?.intent.tuple.laneRole).toBe("criticReview");
 			expect(refrozenQa?.intent.tuple.laneRole).toBe("executorQa");
 			expect(refrozenReview?.intent.tuple.generation).toBe("2");
 			expect(refrozenQa?.intent.tuple.generation).toBe("2");
 			expect(refrozenReview?.intent.sourceHash).not.toBe(firstClaim?.intent.sourceHash);
 			expect(refrozenQa?.intent.sourceHash).toBe(refrozenReview?.intent.sourceHash);
-			expect(await dispatch().claim(claimInput)).toBeUndefined();
+			const refrozenExhaustedAuthorization = await authorize();
+			expect(
+				refrozenExhaustedAuthorization
+					? await dispatch.claim({ ...claimInput, authorization: refrozenExhaustedAuthorization })
+					: undefined,
+			).toBeUndefined();
 			const refrozenPlan = await readVoyagePlan(cwd, sessionId);
 			expect(refrozenPlan?.verificationBoundary).toMatchObject({
 				generation: 2,
@@ -442,7 +472,12 @@ describe("Voyage verification boundary foundation", () => {
 				state: "modified_after_baseline",
 				paths: ["untracked"],
 			});
-			await expect(dispatch().claim(claimInput)).rejects.toThrow("verification_scope_conflict");
+			const conflictingAuthorization = await authorize();
+			await expect(
+				conflictingAuthorization
+					? dispatch.claim({ ...claimInput, authorization: conflictingAuthorization })
+					: Promise.resolve(undefined),
+			).rejects.toThrow("verification_scope_conflict");
 			expect(await readVoyageLedger(cwd, sessionId)).not.toEqual(before);
 			expect(await readVoyagePlan(cwd, sessionId)).toMatchObject({
 				verificationBoundary: {

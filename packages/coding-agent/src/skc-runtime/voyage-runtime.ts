@@ -3,7 +3,11 @@ import * as path from "node:path";
 import { getConfigRootDir } from "@sayknow-cli/utils";
 import type { WorkflowHudSummary } from "../skill-state/active-state";
 import { buildVoyageHudSummary as buildWorkflowVoyageHudSummary } from "../skill-state/workflow-hud";
-import type { VoyageVerificationClaim, VoyageVerificationDispatch } from "../task/voyage-proof-dispatch";
+import type {
+	VoyageVerificationAuthorization,
+	VoyageVerificationClaim,
+	VoyageVerificationDispatch,
+} from "../task/voyage-proof-dispatch";
 import { type VoyageProofIntentV1, VoyageProofStore, voyageProofIntentDigest } from "../task/voyage-proof-store";
 import { renderCliWriteReceipt } from "./cli-write-receipt";
 import { DEFAULT_VOYAGE_OBJECTIVE } from "./goal-mode-request";
@@ -1771,19 +1775,37 @@ export async function inspectVoyageVerificationBoundary(
 /**
  * Creates the host-only dispatch bridge for the two ordinary defensive
  * verification lanes. Task input never selects an intent, role, path, or task
- * instruction: this closure derives all of them from the frozen Voyage plan.
+ * instruction. A claim is possible only while the host reports this session's
+ * private Voyage `verifying` phase; ordinary task calls do not issue or consume
+ * proof intents.
  */
 export function createVoyageVerificationDispatch(input: {
 	getSessionId: () => string | null | undefined;
 }): VoyageVerificationDispatch {
+	const authorizations = new WeakSet<object>();
 	return {
-		async isActive({ cwd }) {
+		async authorize({ cwd, workflow, phase }) {
 			const sessionId = input.getSessionId()?.trim();
-			if (!sessionId) return false;
+			if (
+				!sessionId ||
+				workflow?.skill !== "voyage" ||
+				workflow.sessionId !== sessionId ||
+				phase !== "verifying"
+			) {
+				return undefined;
+			}
 			const plan = await readVoyagePlan(cwd, sessionId);
-			return plan?.skcGoalMode === "aggregate" && plan.verificationBoundary !== undefined;
+			if (plan?.skcGoalMode !== "aggregate" || plan.verificationBoundary === undefined) return undefined;
+			const authorization: VoyageVerificationAuthorization = Object.freeze({
+				kind: "voyage-terminal-verification",
+			});
+			authorizations.add(authorization);
+			return authorization;
 		},
 		async claim(claimInput) {
+			if (!authorizations.delete(claimInput.authorization)) {
+				throw new VoyageBoundaryAdmissionError("verification_dispatch_unauthorized");
+			}
 			const sessionId = input.getSessionId()?.trim();
 			if (!sessionId) return undefined;
 			const issued = await issueVoyageVerificationIntents({

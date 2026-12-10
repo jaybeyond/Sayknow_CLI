@@ -613,7 +613,22 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			return createTaskModeError(`Session repository binding rejected before task discovery: ${message}`);
 		}
 		const voyageDispatch = this.session.getVoyageVerificationDispatch?.();
-		if (voyageDispatch && (await voyageDispatch.isActive({ cwd: this.session.cwd }))) {
+		const voyageAuthorization = voyageDispatch
+			? await voyageDispatch.authorize({
+					cwd: this.session.cwd,
+					workflow: (() => {
+						const active = this.session.getActiveSkillState?.();
+						return active
+							? {
+									skill: active.skill,
+									...(active.session_id ? { sessionId: active.session_id } : {}),
+								}
+							: undefined;
+					})(),
+					phase: this.session.getActiveSkillPhase?.(),
+				})
+			: undefined;
+		if (voyageDispatch && voyageAuthorization) {
 			try {
 				if (!this.#sessionRepositoryBinding.commonDir) {
 					return createTaskModeError("Voyage verification dispatch requires a repository common directory.");
@@ -624,6 +639,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						worktreeRoot: this.#sessionRepositoryBinding.worktreeRoot,
 						commonDir: this.#sessionRepositoryBinding.commonDir,
 					},
+					authorization: voyageAuthorization,
 				});
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);

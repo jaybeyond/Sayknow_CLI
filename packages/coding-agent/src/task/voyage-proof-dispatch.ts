@@ -6,11 +6,20 @@ import type { ExecutorExecutionMode } from "./voyage-redteam-activation";
  * task schema: only the Voyage runtime may attach it to a ToolSession.
  */
 export interface VoyageVerificationDispatch {
-	isActive(input: { cwd: string }): Promise<boolean>;
+	authorize(input: {
+		cwd: string;
+		workflow: { skill: string; sessionId?: string } | undefined;
+		phase: string | undefined;
+	}): Promise<VoyageVerificationAuthorization | undefined>;
 	claim(input: {
 		cwd: string;
 		repositoryBinding: { worktreeRoot: string; commonDir: string };
+		authorization: VoyageVerificationAuthorization;
 	}): Promise<VoyageVerificationClaim | undefined>;
+}
+
+export interface VoyageVerificationAuthorization {
+	readonly kind: "voyage-terminal-verification";
 }
 
 export interface VoyageVerificationClaim {
