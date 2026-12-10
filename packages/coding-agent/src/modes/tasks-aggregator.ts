@@ -35,6 +35,7 @@ const SESSION_STATUS: Record<ObservableSession["status"], TaskStatus> = {
 	completed: "done",
 	failed: "failed",
 	aborted: "cancelled",
+	paused: "waiting",
 };
 const SUBAGENT_STATUS: Record<SubagentRecord["status"], TaskStatus> = {
 	running: "running",

@@ -169,6 +169,31 @@ describe("virtual viewport golden parity", () => {
 		expect(on.writes).toEqual(off.writes);
 	}, 60000);
 
+	it("admits every new response line to tmux history with either viewport mode", async () => {
+		const response = rows(55, "new-response");
+		const replay = (flag: "0" | "1") =>
+			withViewportFlag(flag, async () => {
+				const term = new VirtualTerminal(77, 34, { isProcessTerminal: true });
+				const tui = new TUI(term);
+				const transcript = new MutableLines(rows(70, "tool"));
+				tui.addChild(transcript);
+				try {
+					tui.start();
+					await settle(term);
+					transcript.setLine(1, "offscreen-tool-completed");
+					for (const line of response) transcript.append(line);
+					tui.requestRender(false, "parity.offscreen-edit-and-growth");
+					await settle(term);
+					const frame = capture(term);
+					expect(frame.scrollback.filter(line => line.startsWith("new-response-"))).toEqual(response);
+					return frame;
+				} finally {
+					tui.stop();
+				}
+			});
+		Bun.env.TMUX = "parity-fixture";
+		expect(await replay("1")).toEqual(await replay("0"));
+	});
 	it("normalizes at most viewport plus overscan lines for a large bottom append", async () => {
 		await withViewportFlag("1", async () => {
 			renderMetrics.reset();

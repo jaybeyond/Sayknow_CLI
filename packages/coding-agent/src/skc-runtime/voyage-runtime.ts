@@ -3,14 +3,34 @@ import * as path from "node:path";
 import { getConfigRootDir } from "@sayknow-cli/utils";
 import type { WorkflowHudSummary } from "../skill-state/active-state";
 import { buildVoyageHudSummary as buildWorkflowVoyageHudSummary } from "../skill-state/workflow-hud";
+import type { VoyageVerificationClaim, VoyageVerificationDispatch } from "../task/voyage-proof-dispatch";
+import { type VoyageProofIntentV1, VoyageProofStore, voyageProofIntentDigest } from "../task/voyage-proof-store";
 import { renderCliWriteReceipt } from "./cli-write-receipt";
 import { DEFAULT_VOYAGE_OBJECTIVE } from "./goal-mode-request";
 import {
 	assertCwdMatchesRepositoryBinding,
 	captureRepositoryBinding,
 	parseRepositoryBinding,
+	publicRepositoryBinding,
 	type RepositoryBinding,
 } from "./repository-binding";
+import {
+	assertCommittedScopeCoverage,
+	assertVerificationScopeGoals,
+	type BoundaryInventory,
+	type BoundarySnapshotClassification,
+	classifyBoundarySnapshot,
+	hashVerificationScope,
+	inventoryInitialExcludedEdits,
+	parseVerificationScope,
+	type VerificationScope,
+} from "./voyage-boundary";
+import {
+	admitVoyageBoundaryGitContext,
+	captureVoyageBoundarySnapshot,
+	hashVoyageBoundarySnapshot,
+	type VoyageBoundarySnapshot,
+} from "./voyage-change-set";
 import {
 	normalizeQualityGateInput,
 	normalizeReviewFindingKey,
@@ -46,6 +66,7 @@ import {
 	readVoyageSuccessionFence,
 	runVoyageSuccessionCommand,
 } from "./voyage-succession";
+import { resolveVoyageTerminalProof, voyageTerminalProofContractHash } from "./voyage-terminal-proof";
 
 export {
 	CRITIC_GATE_HARD_STOP_EVENT,
@@ -207,6 +228,26 @@ export interface VoyageGoal {
 	validationBatch?: VoyageValidationBatchMetadata;
 }
 
+export interface VoyageVerificationBoundary {
+	schemaVersion: 1;
+	baseSelection: "operator_supplied_integration_base";
+	baseRef: string;
+	baseOid: string;
+	objectFormat: "sha1" | "sha256";
+	repositoryBinding: RepositoryBinding;
+	runStartHeadOid: string;
+	headOid: string;
+	validationProtocolVersion: 1;
+	validatedAt: string;
+	scope: VerificationScope;
+	boundaryId: string;
+	contractHash: string;
+	scopeHash: string;
+	baseline: VoyageBoundarySnapshot;
+	initialInventory: BoundaryInventory;
+	generation: 1;
+}
+
 export interface VoyagePlan {
 	version: 1;
 	brief: string;
@@ -216,6 +257,8 @@ export interface VoyagePlan {
 	goals: VoyageGoal[];
 	/** Authoritative repository identity for multi-repo fail-closed spawn (#2901). */
 	repositoryBinding?: RepositoryBinding;
+	/** Private boundary state; no CLI lifecycle action exposes or mutates this directly. */
+	verificationBoundary?: VoyageVerificationBoundary;
 	createdAt: string;
 	updatedAt: string;
 	[key: string]: unknown;
@@ -1416,6 +1459,18 @@ function normalizePlan(raw: unknown): VoyagePlan {
 	if (record.repositoryBinding !== undefined) {
 		repositoryBinding = parseRepositoryBinding(record.repositoryBinding);
 	}
+	const rawBoundary = record.verificationBoundary;
+	if (
+		rawBoundary !== undefined &&
+		(!rawBoundary ||
+			typeof rawBoundary !== "object" ||
+			Array.isArray(rawBoundary) ||
+			!("schemaVersion" in rawBoundary) ||
+			rawBoundary.schemaVersion !== 1)
+	) {
+		throw new VoyageBoundaryAdmissionError("persisted_boundary_invalid");
+	}
+	const verificationBoundary = rawBoundary as VoyageVerificationBoundary | undefined;
 	return {
 		version: 1,
 		brief,
@@ -1426,6 +1481,7 @@ function normalizePlan(raw: unknown): VoyagePlan {
 		createdAt,
 		updatedAt,
 		...(repositoryBinding ? { repositoryBinding } : {}),
+		...(verificationBoundary ? { verificationBoundary } : {}),
 		...(typeof record.state_revision === "number" && Number.isFinite(record.state_revision)
 			? { state_revision: record.state_revision }
 			: {}),
@@ -1579,6 +1635,320 @@ function parseGoalsFromBrief(brief: string): ParsedGoal[] {
 	});
 }
 
+export class VoyageBoundaryAdmissionError extends Error {
+	readonly code = "context_unavailable" as const;
+
+	constructor(message: string) {
+		super(message);
+		this.name = "VoyageBoundaryAdmissionError";
+	}
+}
+
+/**
+ * Internal-only admission. Command dispatch remains unchanged until terminal
+ * proof enforcement is wired, so this cannot activate a partial lifecycle.
+ */
+export async function admitVoyageVerificationBoundary(input: {
+	cwd: string;
+	goals: readonly Pick<VoyageGoal, "id">[];
+	verificationScopeJson: string;
+}): Promise<VoyageVerificationBoundary> {
+	let rawScope: unknown;
+	try {
+		rawScope = JSON.parse(input.verificationScopeJson);
+	} catch {
+		throw new VoyageBoundaryAdmissionError("verification_scope_invalid");
+	}
+	const scope = parseVerificationScope(rawScope);
+	assertVerificationScopeGoals(scope, new Set(input.goals.map(goal => goal.id)));
+
+	const binding = await captureRepositoryBinding(input.cwd, { displayPath: input.cwd });
+	if (!binding.commonDir || !binding.head) throw new VoyageBoundaryAdmissionError("context_unavailable");
+	const activeBinding = await assertCwdMatchesRepositoryBinding(input.cwd, binding);
+	if (path.resolve(activeBinding.worktreeRoot) !== path.resolve(binding.worktreeRoot))
+		throw new VoyageBoundaryAdmissionError("context_unavailable");
+	if (!activeBinding.head || activeBinding.head !== binding.head)
+		throw new VoyageBoundaryAdmissionError("context_unavailable");
+
+	try {
+		const admitted = await admitVoyageBoundaryGitContext(input.cwd, {
+			integrationBase: scope.integrationBase,
+			runStartHeadOid: binding.head,
+			objectFormat: scope.objectFormat,
+		});
+		const baseline = await captureVoyageBoundarySnapshot(binding.worktreeRoot, {
+			baseOid: admitted.baseOid,
+			runStartHeadOid: admitted.runStartHeadOid,
+			objectFormat: scope.objectFormat,
+		});
+		assertCommittedScopeCoverage(scope, baseline);
+		const reassertedBinding = await assertCwdMatchesRepositoryBinding(input.cwd, binding);
+		if (path.resolve(reassertedBinding.worktreeRoot) !== path.resolve(binding.worktreeRoot))
+			throw new VoyageBoundaryAdmissionError("context_unavailable");
+		if (!reassertedBinding.head || reassertedBinding.head !== admitted.runStartHeadOid)
+			throw new VoyageBoundaryAdmissionError("context_unavailable");
+		return {
+			schemaVersion: 1,
+			baseSelection: "operator_supplied_integration_base",
+			baseRef: scope.integrationBase.ref,
+			baseOid: admitted.baseOid,
+			objectFormat: scope.objectFormat,
+			repositoryBinding: publicRepositoryBinding(binding),
+			runStartHeadOid: admitted.runStartHeadOid,
+			headOid: baseline.headOid,
+			validationProtocolVersion: 1,
+			validatedAt: new Date().toISOString(),
+			boundaryId: crypto.randomUUID(),
+			scope,
+			scopeHash: hashVerificationScope(scope),
+			contractHash: voyageTerminalProofContractHash(),
+			baseline,
+			initialInventory: inventoryInitialExcludedEdits(scope, baseline),
+			generation: 1,
+		};
+	} catch (error) {
+		if (error instanceof VoyageBoundaryAdmissionError) throw error;
+		throw new VoyageBoundaryAdmissionError(error instanceof Error ? error.message : "context_unavailable");
+	}
+}
+
+/** Read-only inspection for boundary-aware callers. Unbound plans remain unchanged. */
+export async function inspectVoyageVerificationBoundary(
+	cwd: string,
+	sessionId?: string,
+): Promise<BoundarySnapshotClassification | { state: "unbound" }> {
+	const plan = await readVoyagePlan(cwd, sessionId);
+	const boundary = plan?.verificationBoundary;
+	if (!boundary) return { state: "unbound" };
+	const binding = await assertCwdMatchesRepositoryBinding(cwd, boundary.repositoryBinding);
+	if (binding.worktreeRoot !== boundary.repositoryBinding.worktreeRoot) {
+		throw new VoyageBoundaryAdmissionError("repository_binding_mismatch");
+	}
+	const scope = parseVerificationScope(boundary.scope);
+	const baseline = boundary.baseline;
+	if (
+		hashVerificationScope(scope) !== boundary.scopeHash ||
+		scope.integrationBase.oid !== boundary.baseOid ||
+		scope.integrationBase.ref !== boundary.baseRef ||
+		scope.objectFormat !== boundary.objectFormat ||
+		baseline?.protocolVersion !== 1 ||
+		baseline.baseOid !== boundary.baseOid ||
+		baseline.objectFormat !== boundary.objectFormat ||
+		baseline.runStartHeadOid !== boundary.runStartHeadOid ||
+		baseline.headOid !== boundary.runStartHeadOid ||
+		boundary.headOid !== boundary.runStartHeadOid ||
+		!Array.isArray(baseline.records) ||
+		!Array.isArray(baseline.changedPaths) ||
+		!Array.isArray(baseline.committedPaths) ||
+		hashVoyageBoundarySnapshot(baseline) !== baseline.sourceHash
+	) {
+		throw new VoyageBoundaryAdmissionError("persisted_boundary_invalid");
+	}
+	assertVerificationScopeGoals(scope, new Set(plan.goals.map(goal => goal.id)));
+	assertCommittedScopeCoverage(scope, baseline);
+	const inventory = inventoryInitialExcludedEdits(scope, baseline);
+	if (
+		JSON.stringify(inventory.initialExcludedEdits) !== JSON.stringify(boundary.initialInventory?.initialExcludedEdits)
+	) {
+		throw new VoyageBoundaryAdmissionError("persisted_boundary_invalid");
+	}
+	const snapshot = await captureVoyageBoundarySnapshot(binding.worktreeRoot, boundary);
+	return classifyBoundarySnapshot(scope, baseline, snapshot, inventory);
+}
+/**
+ * Creates the host-only dispatch bridge for the two ordinary defensive
+ * verification lanes. Task input never selects an intent, role, path, or task
+ * instruction: this closure derives all of them from the frozen Voyage plan.
+ */
+export function createVoyageVerificationDispatch(input: {
+	getSessionId: () => string | null | undefined;
+}): VoyageVerificationDispatch {
+	return {
+		async isActive({ cwd }) {
+			const sessionId = input.getSessionId()?.trim();
+			if (!sessionId) return false;
+			const plan = await readVoyagePlan(cwd, sessionId);
+			return plan?.skcGoalMode === "aggregate" && plan.verificationBoundary !== undefined;
+		},
+		async claim(claimInput) {
+			const sessionId = input.getSessionId()?.trim();
+			if (!sessionId) return undefined;
+			const issued = await issueVoyageVerificationIntents({
+				cwd: claimInput.cwd,
+				sessionId,
+				repositoryBinding: claimInput.repositoryBinding,
+			});
+			if (!issued) return undefined;
+
+			const store = VoyageProofStore.open({ cwd: claimInput.cwd, sessionId });
+			for (const role of ["criticReview", "executorQa"] as const) {
+				if (await store.claimIntent(issued[role])) return verificationClaimForIntent(issued[role]);
+			}
+			return undefined;
+		},
+	};
+}
+
+function verificationClaimForIntent(intent: VoyageProofIntentV1): VoyageVerificationClaim {
+	if (intent.tuple.laneRole === "criticReview") {
+		return {
+			intent,
+			agent: "critic",
+			assignment:
+				'Perform an ordinary defensive source review of the frozen repository. Do not modify files or state. Return only the closed review outcome through yield: { reviewOutcome: { verdict: "OKAY" | "ITERATE" | "REJECT" | "BLOCKED", findingKeys: string[] } }.',
+			description: "Ordinary defensive source review",
+			outputSchema: {
+				type: "object",
+				required: ["reviewOutcome"],
+				additionalProperties: false,
+				properties: {
+					reviewOutcome: {
+						type: "object",
+						required: ["verdict", "findingKeys"],
+						additionalProperties: false,
+						properties: {
+							verdict: { enum: ["OKAY", "ITERATE", "REJECT", "BLOCKED"] },
+							findingKeys: { type: "array", items: { type: "string" } },
+						},
+					},
+				},
+			},
+		};
+	}
+	return {
+		intent,
+		agent: "executor",
+		assignment:
+			"Run only ordinary regression tests needed to assess the frozen repository. Do not modify files or state, and do not run attack-mode or offensive workflows. Return only the closed QA outcome through yield: { qaOutcome: { passed: boolean, failedCheckKeys: string[] } }.",
+		description: "Ordinary defensive regression-test lane",
+		outputSchema: {
+			type: "object",
+			required: ["qaOutcome"],
+			additionalProperties: false,
+			properties: {
+				qaOutcome: {
+					type: "object",
+					required: ["passed", "failedCheckKeys"],
+					additionalProperties: false,
+					properties: {
+						passed: { type: "boolean" },
+						failedCheckKeys: { type: "array", items: { type: "string" } },
+					},
+				},
+			},
+		},
+	};
+}
+
+async function issueVoyageVerificationIntents(input: {
+	cwd: string;
+	sessionId: string;
+	repositoryBinding: { worktreeRoot: string; commonDir: string };
+}): Promise<Record<"criticReview" | "executorQa", VoyageProofIntentV1> | undefined> {
+	return await withVoyagePlanOwnership(input.cwd, input.sessionId, async () => {
+		const plan = await readVoyagePlan(input.cwd, input.sessionId);
+		const boundary = plan?.verificationBoundary;
+		if (!plan || !boundary || plan.skcGoalMode !== "aggregate") return undefined;
+		if (
+			boundary.repositoryBinding.worktreeRoot !== input.repositoryBinding.worktreeRoot ||
+			boundary.repositoryBinding.commonDir !== input.repositoryBinding.commonDir
+		) {
+			throw new VoyageBoundaryAdmissionError("repository_binding_mismatch");
+		}
+		const snapshot = await captureVoyageBoundarySnapshot(boundary.repositoryBinding.worktreeRoot, boundary);
+		if (hashVoyageBoundarySnapshot(snapshot) !== boundary.baseline.sourceHash) {
+			throw new VoyageBoundaryAdmissionError("boundary_snapshot_changed");
+		}
+
+		const ledger = await readVoyageLedger(input.cwd, input.sessionId);
+		const prior = ledger.filter(
+			event =>
+				event.event === "boundary_verification_intents_issued" &&
+				event.boundaryId === boundary.boundaryId &&
+				event.generation === boundary.generation,
+		);
+		if (prior.length > 1) throw new VoyageBoundaryAdmissionError("verification_intents_ambiguous");
+		if (prior.length === 1) {
+			const pins = prior[0]?.proofIntents as Record<string, unknown> | undefined;
+			const critic = pins?.criticReview as { intent?: VoyageProofIntentV1; intentDigest?: string } | undefined;
+			const qa = pins?.executorQa as { intent?: VoyageProofIntentV1; intentDigest?: string } | undefined;
+			if (!critic?.intent || !qa?.intent) throw new VoyageBoundaryAdmissionError("verification_intents_invalid");
+			for (const [role, pin] of [
+				["criticReview", critic],
+				["executorQa", qa],
+			] as const) {
+				const saved = pin.intent;
+				if (
+					!saved?.tuple ||
+					saved.tuple.laneRole !== role ||
+					saved.tuple.sessionId !== input.sessionId ||
+					saved.tuple.boundaryId !== boundary.boundaryId ||
+					saved.tuple.generation !== String(boundary.generation) ||
+					saved.tuple.worktreeRoot !== input.repositoryBinding.worktreeRoot ||
+					saved.tuple.commonDir !== input.repositoryBinding.commonDir ||
+					saved.sourceHash !== snapshot.sourceHash ||
+					saved.scopeHash !== boundary.scopeHash ||
+					saved.contractHash !== voyageTerminalProofContractHash() ||
+					voyageProofIntentDigest(saved) !== pin.intentDigest
+				) {
+					throw new VoyageBoundaryAdmissionError("verification_intents_invalid");
+				}
+			}
+			if (
+				critic.intent.tuple.laneId === qa.intent.tuple.laneId ||
+				critic.intent.tuple.receiptId === qa.intent.tuple.receiptId
+			) {
+				throw new VoyageBoundaryAdmissionError("verification_intents_invalid");
+			}
+			return { criticReview: critic.intent, executorQa: qa.intent };
+		}
+
+		const semanticContractDigest = (role: "criticReview" | "executorQa") =>
+			hashStructuredValue(
+				role === "criticReview"
+					? { reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
+					: { qaOutcome: { passed: true, failedCheckKeys: [] } },
+			);
+		const intent = (laneRole: "criticReview" | "executorQa"): VoyageProofIntentV1 => ({
+			schemaVersion: 1,
+			tuple: {
+				worktreeRoot: boundary.repositoryBinding.worktreeRoot,
+				commonDir: input.repositoryBinding.commonDir,
+				sessionId: input.sessionId,
+				boundaryId: boundary.boundaryId,
+				generation: String(boundary.generation),
+				laneRole,
+				laneId: crypto.randomUUID(),
+				receiptId: crypto.randomUUID(),
+			},
+			sourceHash: boundary.baseline.sourceHash,
+			scopeHash: boundary.scopeHash,
+			contractHash: boundary.contractHash,
+			semanticContractDigest: semanticContractDigest(laneRole),
+		});
+		const intents = { criticReview: intent("criticReview"), executorQa: intent("executorQa") };
+		const store = VoyageProofStore.open({ cwd: input.cwd, sessionId: input.sessionId });
+		const [criticPin, qaPin] = await Promise.all([
+			store.persistIntent(intents.criticReview),
+			store.persistIntent(intents.executorQa),
+		]);
+		await appendLedger(
+			input.cwd,
+			{
+				event: "boundary_verification_intents_issued",
+				boundaryId: boundary.boundaryId,
+				generation: boundary.generation,
+				proofIntents: {
+					criticReview: { intent: intents.criticReview, intentDigest: criticPin.intentDigest },
+					executorQa: { intent: intents.executorQa, intentDigest: qaPin.intentDigest },
+				},
+			},
+			input.sessionId,
+		);
+		return intents;
+	});
+}
+
 export async function createVoyagePlan(input: {
 	cwd: string;
 	brief: string;
@@ -1588,6 +1958,8 @@ export async function createVoyagePlan(input: {
 	goalMetadataJson?: string;
 	validationBatches?: VoyageValidationBatchInput[];
 	validationBatchJson?: string;
+	/** Internal-only; command dispatch intentionally does not populate this yet. */
+	verificationBoundaryScopeJson?: string;
 }): Promise<VoyagePlan> {
 	const brief = input.brief.trim();
 	if (!brief) throw new Error("Voyage brief is required");
@@ -1630,22 +2002,74 @@ export async function createVoyagePlan(input: {
 		goal.validationBatch = validationBatchByGoalId.get(goal.id);
 		validateValidationBatchPipelineExclusion(goal);
 	}
+	if (
+		input.verificationBoundaryScopeJson !== undefined &&
+		(input.skcGoalMode === "per-story" ||
+			validationBatches.length > 0 ||
+			goals.some(goal => goal.pipelineMetadata?.eligible))
+	) {
+		throw new VoyageBoundaryAdmissionError("verification_scope_excluded_mode");
+	}
 	const repositoryBinding = await captureRepositoryBinding(input.cwd, {
 		displayPath: input.cwd,
 	});
-	const plan: VoyagePlan = {
+	const createPlan = (boundary?: VoyageVerificationBoundary): VoyagePlan => ({
 		version: 1,
 		brief,
 		skcGoalMode: input.skcGoalMode ?? "aggregate",
 		skcObjective: DEFAULT_VOYAGE_OBJECTIVE,
 		goals,
-		repositoryBinding,
+		repositoryBinding: boundary?.repositoryBinding ?? repositoryBinding,
+		...(boundary ? { verificationBoundary: boundary } : {}),
 		createdAt: now,
 		updatedAt: now,
-	};
-	await writePlan(input.cwd, plan, input.sessionId);
-	await appendLedger(input.cwd, { event: "plan_created", goalIds: plan.goals.map(goal => goal.id) }, input.sessionId);
-	return plan;
+	});
+	if (input.verificationBoundaryScopeJson === undefined) {
+		const plan = createPlan();
+		await writePlan(input.cwd, plan, input.sessionId);
+		await appendLedger(
+			input.cwd,
+			{ event: "plan_created", goalIds: plan.goals.map(goal => goal.id) },
+			input.sessionId,
+		);
+		return plan;
+	}
+
+	const sessionId =
+		input.sessionId?.trim() ||
+		resolveSkcSessionForWrite(input.cwd, { envSessionId: process.env.SKC_SESSION_ID }).skcSessionId;
+	return await withVoyagePlanOwnership(input.cwd, sessionId, async () => {
+		if (await readVoyagePlan(input.cwd, sessionId)) {
+			throw new VoyageBoundaryAdmissionError("verification_boundary_requires_new_run");
+		}
+		const boundary = await admitVoyageVerificationBoundary({
+			cwd: input.cwd,
+			goals,
+			verificationScopeJson: input.verificationBoundaryScopeJson!,
+		});
+		const plan = createPlan(boundary);
+		await writePlan(input.cwd, plan, sessionId, { lockHeld: true });
+		await appendLedger(
+			input.cwd,
+			{
+				event: "plan_created",
+				goalIds: plan.goals.map(goal => goal.id),
+			},
+			sessionId,
+		);
+		await appendLedger(
+			input.cwd,
+			{
+				event: "boundary_baselined",
+				schemaVersion: 1,
+				generation: boundary.generation,
+				scopeHash: boundary.scopeHash,
+				sourceHash: boundary.baseline.sourceHash,
+			},
+			sessionId,
+		);
+		return plan;
+	});
 }
 
 export function selectNextSchedulableGoal<T extends { status: VoyageGoalStatus }>(
@@ -3115,6 +3539,39 @@ export async function checkpointVoyageGoal(input: {
 	const sessionId = await resolveVoyageOwnershipSession(input.cwd, null);
 	const plan = await readVoyagePlan(input.cwd, sessionId);
 	if (!plan) throw new Error("No Voyage plan found. Run `skc voyage create-goals --brief ...` first.");
+	if (input.status === "complete" && plan.verificationBoundary) {
+		const boundary = plan.verificationBoundary;
+		const scope = parseVerificationScope(boundary.scope);
+		if (
+			!boundary.boundaryId ||
+			boundary.contractHash !== voyageTerminalProofContractHash() ||
+			hashVerificationScope(scope) !== boundary.scopeHash ||
+			hashVoyageBoundarySnapshot(boundary.baseline) !== boundary.baseline.sourceHash
+		) {
+			throw new Error("Voyage verification boundary has invalid frozen identity");
+		}
+		const binding = await assertCwdMatchesRepositoryBinding(input.cwd, boundary.repositoryBinding);
+		if (
+			binding.worktreeRoot !== boundary.repositoryBinding.worktreeRoot ||
+			binding.commonDir !== boundary.repositoryBinding.commonDir ||
+			!binding.commonDir
+		) {
+			throw new Error("Voyage verification boundary repository identity changed");
+		}
+		const proof = await resolveVoyageTerminalProof({
+			cwd: input.cwd,
+			sessionId,
+			boundaryId: boundary.boundaryId,
+			worktreeRoot: binding.worktreeRoot,
+			commonDir: binding.commonDir,
+			generation: boundary.generation,
+			sourceHash: boundary.baseline.sourceHash,
+			scopeHash: boundary.scopeHash,
+			contractHash: boundary.contractHash,
+			ledger: await readVoyageLedger(input.cwd, sessionId),
+		});
+		if (!proof.ok) throw new Error(`Voyage verification boundary cannot complete: ${proof.reason}`);
+	}
 	const goal = plan.goals.find(item => item.id === input.goalId);
 	if (!goal) throw new Error(`No Voyage goal found for ${input.goalId}.`);
 	await assertVoyageAdoptionPublished(input.cwd, sessionId);

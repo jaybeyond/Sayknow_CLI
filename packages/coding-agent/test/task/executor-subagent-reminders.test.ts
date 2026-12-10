@@ -406,8 +406,17 @@ describe("runSubprocess yield reminders", () => {
 			id: "subagent-retry-qualification",
 			eventBus,
 			modelOverride: "test/mock",
+			queueEnteredAt: performance.now() - 300,
 			modelRegistry,
 		});
+		if (result.exitCode !== 0) throw new Error(result.error ?? result.stderr);
+		const timing = result.latency;
+		expect(timing?.retryCount).toBe(2);
+		expect(timing?.queueMs).toBeGreaterThanOrEqual(300);
+		expect(timing?.totalMs).toBeGreaterThanOrEqual(
+			(timing?.queueMs ?? 0) + (timing?.startToFirstAssistantDeltaMs ?? Infinity),
+		);
+		expect(timing?.startToFirstAssistantDeltaMs).toBeGreaterThanOrEqual(0);
 		const states = (event: string) =>
 			progressUpdates.filter(update => update.event === event).map(update => update.progress);
 		for (const event of [

@@ -134,6 +134,7 @@ import {
 	loadProjectContextFiles as loadContextFilesInternal,
 } from "../system-prompt";
 import { AgentOutputManager } from "../task/output-manager";
+import { createVoyageVerificationDispatch } from "../skc-runtime/voyage-runtime";
 import { parseThinkingLevel, resolveThinkingLevelForModel, toReasoningEffort } from "../thinking";
 import { isMCPBridgeTool, selectRestorableDiscoveredBuiltinToolNames } from "../tool-discovery/tool-index";
 import {
@@ -1503,6 +1504,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			if (model) return formatModelString(model);
 			return undefined;
 		};
+		const voyageVerificationDispatch = createVoyageVerificationDispatch({
+			getSessionId: () => sessionManager.getSessionId?.() ?? null,
+		});
 		const toolSession: ToolSession = {
 			get cwd() {
 				return sessionManager.getCwd();
@@ -1532,6 +1536,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			trackEvalExecution: (execution, abortController) =>
 				session ? session.trackEvalExecution(execution, abortController) : execution,
 			getSessionId: () => sessionManager.getSessionId?.() ?? null,
+			getVoyageVerificationDispatch: () => voyageVerificationDispatch,
 			isManagedSessionDestination: () => sessionManager.isManagedDestination(),
 			getActiveSkillState: () => session?.getActiveSkillState(),
 			getActiveSkillPhase: () => session?.getActiveSkillPhase(),

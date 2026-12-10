@@ -27,6 +27,7 @@ import type { ToolChoiceQueue } from "../session/tool-choice-queue";
 import type { SkillActiveEntry } from "../skill-state/active-state";
 import { TaskTool } from "../task";
 import type { AgentOutputManager } from "../task/output-manager";
+import type { VoyageVerificationDispatch } from "../task/voyage-proof-dispatch";
 import type { DiscoverableTool, DiscoverableToolSearchIndex } from "../tool-discovery/tool-index";
 import type { EventBus } from "../utils/event-bus";
 import { WebSearchTool } from "../web/search";
@@ -334,6 +335,8 @@ export interface ToolSession {
 	getGoalModeState?: () => GoalModeState | undefined;
 	/** SDK workflow-gate emitter, when a remote gate responder is connected. */
 	getWorkflowGateEmitter?: () => WorkflowGateEmitter | undefined;
+	/** Host-private Voyage proof dispatch authority; never populated from tool input. */
+	getVoyageVerificationDispatch?: () => VoyageVerificationDispatch | undefined;
 	/**
 	 * Optional SDK-routed answer source for interactive asks. When present, the
 	 * tool races the local UI selection against the remote SDK answer.

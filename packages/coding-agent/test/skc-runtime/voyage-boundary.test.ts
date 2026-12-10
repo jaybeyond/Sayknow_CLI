@@ -1,0 +1,358 @@
+import { describe, expect, it } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+	assertCommittedScopeCoverage,
+	assertVerificationScopeGoals,
+	classifyBoundarySnapshot,
+	hasFreshTerminalProof,
+	hashVerificationScope,
+	inventoryInitialExcludedEdits,
+	parseVerificationScope,
+	runBoundedFrozenVerificationChecks,
+	runFrozenVerificationChecks,
+	VerificationScopeError,
+} from "@sayknow-cli/coding-agent/skc-runtime/voyage-boundary";
+import {
+	admitVoyageBoundaryGitContext,
+	captureVoyageBoundarySnapshot,
+	type VoyageBoundarySnapshot,
+} from "@sayknow-cli/coding-agent/skc-runtime/voyage-change-set";
+import {
+	createVoyagePlan,
+	createVoyageVerificationDispatch,
+	getVoyagePaths,
+	inspectVoyageVerificationBoundary,
+	readVoyageLedger,
+	readVoyagePlan,
+} from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
+
+const oid = "a".repeat(40);
+const scopeInput = {
+	schemaVersion: 1,
+	objectFormat: "sha1",
+	integrationBase: { ref: "main", oid },
+	entries: [{ role: "goal_owned", goalId: "goal-a", paths: ["src/a.ts"], surfaces: ["runtime"] }],
+};
+
+function snapshot(records: VoyageBoundarySnapshot["records"], sourceHash: string): VoyageBoundarySnapshot {
+	return {
+		protocolVersion: 1,
+		objectFormat: "sha1",
+		baseOid: oid,
+		runStartHeadOid: oid,
+		headOid: oid,
+		headTreeOid: oid,
+		indexDigest: oid,
+		records,
+		changedPaths: records.filter(record => record.kind === "untracked").map(record => record.path),
+		committedPaths: [],
+		sourceHash,
+	};
+}
+
+describe("Voyage verification boundary foundation", () => {
+	it("parses only a closed canonical scope and hashes it deterministically", () => {
+		const scope = parseVerificationScope(scopeInput);
+		expect(hashVerificationScope(scope)).toBe(
+			hashVerificationScope(parseVerificationScope(structuredClone(scopeInput))),
+		);
+		expect(() => parseVerificationScope({ ...scopeInput, unexpected: true })).toThrow(VerificationScopeError);
+		expect(() => parseVerificationScope({ ...scopeInput, integrationBase: { ref: "main", oid: "abc" } })).toThrow(
+			VerificationScopeError,
+		);
+		expect(() => assertVerificationScopeGoals(scope, new Set(["goal-a", "goal-b"]))).toThrow(
+			"does not cover goal: goal-b",
+		);
+		expect(() =>
+			assertCommittedScopeCoverage(scope, { ...snapshot([], "base"), committedPaths: ["outside.ts"] }),
+		).toThrow("Unowned integration-base changes");
+	});
+
+	it("keeps initial excluded edits separate from a later mutation", () => {
+		const scope = parseVerificationScope(scopeInput);
+		const baseline = snapshot(
+			[
+				{ path: "src/a.ts", kind: "tracked", indexOid: oid, worktreeDigest: oid },
+				{ path: "notes.txt", kind: "untracked", worktreeDigest: "b".repeat(40) },
+			],
+			"baseline",
+		);
+		const inventory = inventoryInitialExcludedEdits(scope, baseline);
+		expect(inventory.initialExcludedEdits).toEqual(["notes.txt"]);
+		expect(classifyBoundarySnapshot(scope, baseline, baseline, inventory)).toEqual({
+			state: "initial_out_of_scope",
+			paths: ["notes.txt"],
+		});
+		const mutated = snapshot(
+			[
+				{ path: "src/a.ts", kind: "tracked", indexOid: oid, worktreeDigest: oid },
+				{ path: "notes.txt", kind: "untracked", worktreeDigest: "c".repeat(40) },
+			],
+			"mutated",
+		);
+		expect(classifyBoundarySnapshot(scope, baseline, mutated, inventory)).toEqual({
+			state: "modified_after_baseline",
+			paths: ["notes.txt"],
+		});
+		const ownedEdit = snapshot(
+			baseline.records.map(record =>
+				record.path === "src/a.ts" ? { ...record, worktreeDigest: "changed" } : record,
+			),
+			"owned-change",
+		);
+		expect(classifyBoundarySnapshot(scope, baseline, ownedEdit, inventory)).toEqual({
+			state: "source_stale",
+			paths: ["src/a.ts"],
+		});
+	});
+
+	it("requires same-generation complete joined terminal proof", () => {
+		expect(
+			hasFreshTerminalProof(
+				{ generation: 2, sourceHash: "source", fullScope: true, reviewJoined: true, qaJoined: true },
+				"source",
+				2,
+			),
+		).toBe(true);
+		expect(
+			hasFreshTerminalProof(
+				{ generation: 1, sourceHash: "source", fullScope: true, reviewJoined: true, qaJoined: true },
+				"source",
+				2,
+			),
+		).toBe(false);
+		expect(
+			hasFreshTerminalProof(
+				{ generation: 2, sourceHash: "source", fullScope: false, reviewJoined: true, qaJoined: true },
+				"source",
+				2,
+			),
+		).toBe(false);
+	});
+	it("joins matching blockers once and escalates after one unsuccessful recheck", async () => {
+		const identity = {
+			boundaryId: "run",
+			generation: 1,
+			sourceHash: "source",
+			scopeHash: "scope",
+			contractHash: "contract",
+		};
+		const calls: string[] = [];
+		const blocked = (lane: string) => async () => {
+			calls.push(lane);
+			return {
+				identity,
+				status: "blocked" as const,
+				artifactIds: [lane],
+				findings: [{ key: "missing-assertion", summary: "Missing assertion" }],
+			};
+		};
+		const result = await runBoundedFrozenVerificationChecks({
+			identity,
+			readCurrentIdentity: async () => identity,
+			review: blocked("review"),
+			qa: blocked("qa"),
+			recheck: { review: blocked("review-recheck"), qa: blocked("qa-recheck") },
+		});
+		expect(result.findings).toEqual([{ key: "missing-assertion", summary: "Missing assertion" }]);
+		expect(result.escalated).toBe(true);
+		expect(result.rechecks).toBe(1);
+		expect(calls).toEqual(["review", "qa", "review-recheck", "qa-recheck"]);
+	});
+	it("runs both checks before either finishes and rejects changed proof identity", async () => {
+		const barrier = Promise.withResolvers<void>();
+		const events: string[] = [];
+		const identity = {
+			boundaryId: "run",
+			generation: 1,
+			sourceHash: "source",
+			scopeHash: "scope",
+			contractHash: "contract",
+		};
+		let current = identity;
+		const lane = (name: string) => async (bound: typeof identity) => {
+			events.push(`${name}:start`);
+			await barrier.promise;
+			events.push(`${name}:finish`);
+			return { identity: bound, status: "clean" as const, artifactIds: [name] };
+		};
+		const run = () =>
+			runFrozenVerificationChecks({
+				identity,
+				readCurrentIdentity: async () => current,
+				review: lane("review"),
+				qa: lane("qa"),
+			});
+		const first = run();
+		await Bun.sleep(0);
+		barrier.resolve();
+		expect((await first).qa.artifactIds).toEqual(["qa"]);
+		expect(events).toEqual(["review:start", "qa:start", "review:finish", "qa:finish"]);
+		events.length = 0;
+		current = { ...identity, sourceHash: "new" };
+		await expect(run()).rejects.toThrow("identity changed");
+		expect(events).toEqual([]);
+		current = identity;
+		await expect(
+			runFrozenVerificationChecks({
+				identity,
+				readCurrentIdentity: async () => current,
+				review: async bound => {
+					current = { ...bound, generation: 2 };
+					return lane("review")(bound);
+				},
+				qa: lane("qa"),
+			}),
+		).rejects.toThrow("identity changed");
+	});
+	it("captures untracked content without writing Git state", async () => {
+		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "voyage-boundary-"));
+		const git = (...args: string[]) => {
+			const result = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+			if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+			return result.stdout.toString().trim();
+		};
+		try {
+			git("init", "-q", "--object-format=sha1");
+			await Bun.write(path.join(cwd, ".git/info/exclude"), "/.skc/\n");
+			await Bun.write(path.join(cwd, "tracked"), "original");
+			git("add", "tracked");
+			git(
+				"-c",
+				"user.name=Fixture",
+				"-c",
+				"user.email=fixture@example.test",
+				"-c",
+				"commit.gpgsign=false",
+				"commit",
+				"-qm",
+				"fixture",
+			);
+			const head = git("rev-parse", "HEAD");
+			const basis = { runStartHeadOid: head, objectFormat: "sha1" as const };
+			git("branch", "integration-base", head);
+			expect(
+				await admitVoyageBoundaryGitContext(cwd, {
+					...basis,
+					integrationBase: { ref: "integration-base", oid: head },
+				}),
+			).toEqual({ baseOid: head, runStartHeadOid: head });
+			await expect(
+				admitVoyageBoundaryGitContext(cwd, { ...basis, integrationBase: { ref: head, oid: head } }),
+			).rejects.toThrow("unambiguous Git ref");
+			await Bun.write(path.join(cwd, "tracked"), "staged");
+			git("add", "tracked");
+			const indexBefore = await fs.readFile(path.join(cwd, ".git/index"));
+			const objectsBefore = git("count-objects");
+			await Bun.write(path.join(cwd, "untracked"), "version one");
+			const capture = () =>
+				captureVoyageBoundarySnapshot(cwd, { baseOid: head, runStartHeadOid: head, objectFormat: "sha1" });
+			const first = await capture();
+			await Bun.write(path.join(cwd, "untracked"), "version two");
+			const second = await capture();
+			expect(first.records.map(record => record.path)).toEqual(["tracked", "untracked"]);
+			expect(first.changedPaths).toEqual(["tracked", "untracked"]);
+			expect(second.sourceHash).not.toBe(first.sourceHash);
+			expect(await fs.readFile(path.join(cwd, ".git/index"))).toEqual(indexBefore);
+			expect(git("count-objects")).toBe(objectsBefore);
+			const sessionId = "boundary-fixture";
+			const rejected = "unknown-goal-fixture";
+			const rejectedPaths = getVoyagePaths(cwd, rejected);
+			await expect(
+				createVoyagePlan({
+					cwd,
+					sessionId: rejected,
+					brief: "One goal",
+					verificationBoundaryScopeJson: JSON.stringify({
+						...scopeInput,
+						integrationBase: { ref: "HEAD", oid: head },
+					}),
+				}),
+			).rejects.toThrow("Unknown verification scope goal");
+			for (const file of [rejectedPaths.goalsPath, rejectedPaths.ledgerPath]) {
+				await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+			}
+			const legacySession = "paused-legacy-fixture";
+			const legacyPlan = await createVoyagePlan({ cwd, sessionId: legacySession, brief: "Existing goal" });
+			const legacyPaths = getVoyagePaths(cwd, legacySession);
+			legacyPlan.goals[0]!.status = "blocked";
+			await Bun.write(legacyPaths.goalsPath, JSON.stringify(legacyPlan));
+			const readLegacyBytes = () =>
+				Promise.all([legacyPaths.goalsPath, legacyPaths.ledgerPath].map(file => fs.readFile(file)));
+			const beforeLegacy = await readLegacyBytes();
+			expect(await inspectVoyageVerificationBoundary(cwd, legacySession)).toEqual({ state: "unbound" });
+			await expect(
+				createVoyagePlan({
+					cwd,
+					sessionId: legacySession,
+					brief: "Do not retrofit",
+					verificationBoundaryScopeJson: "{}",
+				}),
+			).rejects.toThrow("verification_boundary_requires_new_run");
+			expect(await readLegacyBytes()).toEqual(beforeLegacy);
+			const plan = await createVoyagePlan({
+				cwd,
+				sessionId,
+				brief: "Verify the tracked change",
+				verificationBoundaryScopeJson: JSON.stringify({
+					...scopeInput,
+					integrationBase: { ref: "integration-base", oid: head },
+					entries: [{ role: "goal_owned", goalId: "G001", paths: ["tracked"], surfaces: ["runtime"] }],
+				}),
+			});
+			expect((await readVoyagePlan(cwd, sessionId))?.verificationBoundary?.baseline.sourceHash).toBe(
+				second.sourceHash,
+			);
+			expect(plan.verificationBoundary?.initialInventory.initialExcludedEdits).toEqual(["untracked"]);
+			expect((await readVoyageLedger(cwd, sessionId)).at(-1)?.event).toBe("boundary_baselined");
+			await expect(
+				createVoyagePlan({ cwd, sessionId, brief: "Do not overwrite", verificationBoundaryScopeJson: "{}" }),
+			).rejects.toThrow("verification_boundary_requires_new_run");
+			expect((await readVoyagePlan(cwd, sessionId))?.brief).toBe(plan.brief);
+			const dispatch = () => createVoyageVerificationDispatch({ getSessionId: () => sessionId });
+			const binding = plan.verificationBoundary!.repositoryBinding;
+			const claimInput = {
+				cwd,
+				repositoryBinding: { worktreeRoot: binding.worktreeRoot, commonDir: binding.commonDir! },
+			};
+			const firstClaim = await dispatch().claim(claimInput);
+			const secondClaim = await dispatch().claim(claimInput);
+			expect(firstClaim?.intent.tuple.laneRole).toBe("criticReview");
+			expect(secondClaim?.intent.tuple.laneRole).toBe("executorQa");
+			expect(await dispatch().claim(claimInput)).toBeUndefined();
+			expect(
+				(await readVoyageLedger(cwd, sessionId)).filter(
+					row => row.event === "boundary_verification_intents_issued",
+				),
+			).toHaveLength(1);
+			const before = await readVoyageLedger(cwd, sessionId);
+			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
+				state: "initial_out_of_scope",
+				paths: ["untracked"],
+			});
+			await Bun.write(path.join(cwd, "tracked"), "in scope");
+			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
+				state: "source_stale",
+				paths: ["tracked"],
+			});
+			await Bun.write(path.join(cwd, "untracked"), "outside scope");
+			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
+				state: "modified_after_baseline",
+				paths: ["untracked"],
+			});
+			expect(await readVoyageLedger(cwd, sessionId)).toEqual(before);
+			expect(await readVoyagePlan(cwd, sessionId)).toMatchObject({
+				verificationBoundary: plan.verificationBoundary,
+			});
+			const goalsPath = getVoyagePaths(cwd, sessionId).goalsPath;
+			const persisted = await Bun.file(goalsPath).json();
+			persisted.verificationBoundary.baseline.changedPaths = [];
+			await Bun.write(goalsPath, JSON.stringify(persisted));
+			await expect(inspectVoyageVerificationBoundary(cwd, sessionId)).rejects.toThrow("persisted_boundary_invalid");
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true });
+		}
+	});
+});

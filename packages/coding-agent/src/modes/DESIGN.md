@@ -301,6 +301,16 @@ configured submit key sends the draft; while busy it steers or queues according
 to the current mode. Typing `@` still opens file completion, and paste works
 as before. Placeholder hints that do not fit drop whole `·` entries from the
 end, down to the bare `Type your message` lead; a key hint is never cut mid-label.
+The live subagent activity strip is a passive direct child immediately after the
+composer, so it is part of the existing pinned suffix rather than an overlay. It
+renders only active children, has no focus behavior, and uses at most three rows;
+the final row becomes `+N more active subagents` when needed. Labels are sanitized
+and ANSI-aware cell-truncated, including CJK text. Context usage is never shown as
+completion. Open-ended work shows current activity and elapsed time instead.
+Progress refreshes coalesce in a non-resetting 250 ms window; terminal lifecycle
+changes are reflected immediately and identical visible rows do not trigger a
+redraw. `Ctrl+S` opens the detailed observer; in tmux, `s` opens a read-only
+split of the selected live execution without rerunning or cancelling it.
 
 ## Sticky transcript viewport contract
 

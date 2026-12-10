@@ -52,6 +52,12 @@ export const TASK_SUBAGENT_PROGRESS_CHANNEL = "task:subagent:progress";
 /** EventBus channel for subagent lifecycle (start/end) */
 export const TASK_SUBAGENT_LIFECYCLE_CHANNEL = "task:subagent:lifecycle";
 
+export interface SubagentExecutionIdentity {
+	ownerId: string;
+	subagentId: string;
+	executionId: string;
+}
+
 /** Payload emitted on TASK_SUBAGENT_PROGRESS_CHANNEL */
 export interface SubagentProgressPayload {
 	index: number;
@@ -61,6 +67,20 @@ export interface SubagentProgressPayload {
 	assignment?: string;
 	progress: AgentProgress;
 	sessionFile?: string;
+	executionIdentity?: SubagentExecutionIdentity;
+}
+/** Bounded monotonic timings for subagent execution. Contains no prompt, output, or tool-argument text. */
+export interface SubagentLatencyMetrics {
+	queueMs: number;
+	startToFirstAssistantEventMs?: number;
+	startToFirstAssistantDeltaMs?: number;
+	toolCount: number;
+	toolTotalMs: number;
+	toolMaxMs: number;
+	retryCount: number;
+	retryTotalMs: number;
+	retryMaxMs: number;
+	totalMs?: number;
 }
 
 /** Payload emitted on TASK_SUBAGENT_LIFECYCLE_CHANNEL */
@@ -72,6 +92,8 @@ export interface SubagentLifecyclePayload {
 	status: "started" | "completed" | "failed" | "aborted" | "paused";
 	sessionFile?: string;
 	index: number;
+	latency?: SubagentLatencyMetrics;
+	executionIdentity?: SubagentExecutionIdentity;
 }
 
 const assignmentDescription = "per-task instructions; self-contained";
@@ -380,6 +402,8 @@ export interface SingleResult {
 	stderr: string;
 	truncated: boolean;
 	durationMs: number;
+	/** Bounded monotonic timings for this subagent. */
+	latency?: SubagentLatencyMetrics;
 	/** Cumulative input + output + cacheWrite tokens across all turns. Excludes cacheRead (re-reads cached context every turn, making cumulative sum misleading). */
 	tokens: number;
 	/** Latest per-turn context size at task completion. See `AgentProgress.contextTokens`. */

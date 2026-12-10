@@ -72,6 +72,7 @@ import {
 	warnWhenPetCapabilitySettled,
 } from "./components/pet-capability";
 import { type PetMode, SayknowPetWidget } from "./components/sayknow-pet-widget";
+import { SubagentActivityStripComponent } from "./components/subagent-activity-strip";
 import type { ToolExecutionHandle } from "./components/tool-execution";
 import { StatusLineComponent } from "./components/tool-status-header";
 import { composeToolText } from "./components/tool-transcript-format";
@@ -366,6 +367,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	petFloorContainer: Container = new Container();
 	petWidget: SayknowPetWidget | undefined;
 	statusLine: StatusLineComponent;
+	subagentActivityStrip: SubagentActivityStripComponent;
 
 	isInitialized = false;
 	isBackgrounded = false;
@@ -685,6 +687,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.statusLine.setActionRegistry(this.#inputController.actionRegistry, () => this.keybindings);
 		this.promptSuggestion = new PromptSuggestionController(this);
 		this.#observerRegistry = new SessionObserverRegistry();
+		this.subagentActivityStrip = new SubagentActivityStripComponent(this.#observerRegistry);
 	}
 
 	getCurrentSessionNotificationStatus(): NotificationSessionStatus | undefined {
@@ -782,6 +785,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.statusLine); // Main status rail + hook statuses; composer chrome is rendered by the editor.
 		this.ui.addChild(this.hookWidgetContainerAbove);
 		this.ui.addChild(this.editorContainer);
+		this.ui.addChild(this.subagentActivityStrip);
 		this.ui.addChild(this.petFloorContainer);
 		this.ui.addChild(this.hookWidgetContainerBelow);
 		this.ui.setBottomPinnedComponent(this.statusLine);
@@ -835,8 +839,13 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#observerRegistry.subscribeToEventBus(this.#eventBus);
 		}
 		this.#observerRegistry.setMainSession(this.sessionManager.getSessionFile() ?? undefined);
+		let activeSubagentCount = 0;
 		this.#observerRegistry.onChange(() => {
-			this.statusLine.setSubagentCount(this.#observerRegistry.getActiveSubagentCount());
+			const count = this.#observerRegistry.getActiveSubagentCount();
+			const changed = this.subagentActivityStrip.update(this.ui.terminal.columns);
+			if (count === activeSubagentCount && !changed) return;
+			activeSubagentCount = count;
+			this.statusLine.setSubagentCount(count);
 			this.ui.requestRender();
 		});
 
@@ -1461,6 +1470,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		this.#eventBusUnsubscribers = [];
 		this.#tasksAggregator?.dispose();
+		this.#selectorController.closeSubagentSplit();
 		this.#observerRegistry.dispose();
 		this.#eventController.dispose();
 		this.statusLine.dispose();

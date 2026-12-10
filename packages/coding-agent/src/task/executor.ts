@@ -6,6 +6,7 @@
 
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import type {
 	AgentEvent,
 	AgentIdentity,
@@ -66,12 +67,15 @@ import {
 	type ModelSubstitutionWarning,
 	type ReviewFinding,
 	type SingleResult,
+	type SubagentExecutionIdentity,
+	type SubagentLatencyMetrics,
 	TASK_SUBAGENT_EVENT_CHANNEL,
 	TASK_SUBAGENT_LIFECYCLE_CHANNEL,
 	TASK_SUBAGENT_PROGRESS_CHANNEL,
 	type TaskToolDetails,
 } from "./types";
 import { type ExecutorExecutionMode, resolveVoyageRedTeamActivation } from "./voyage-redteam-activation";
+import { VoyageProofStore, type VoyageProofIntentV1 } from "./voyage-proof-store";
 
 /** Agent event types to forward for progress tracking. */
 const agentEventTypes = new Set<AgentEvent["type"]>([
@@ -208,6 +212,9 @@ export interface ExecutorOptions {
 	runMode?: "initial" | "resume" | "message";
 	resumeMessage?: string;
 	subagentId?: string;
+	/** Monotonic timestamp recorded when the task entered the concurrency queue. */
+	queueEnteredAt?: number;
+	executionIdentity?: SubagentExecutionIdentity;
 	/**
 	 * Active model selector of the parent session, used as an auth-aware fallback
 	 * if the resolved subagent model has no working credentials. See #985.
@@ -286,6 +293,8 @@ export interface ExecutorOptions {
 	/** Skills to autoload via sendCustomMessage before the first prompt */
 	autoloadSkills?: Skill[];
 	forkContextSeed?: ForkContextSeed;
+	/** Host-claimed Voyage verification intent. Never derived from child output or task input. */
+	voyageProofIntent?: VoyageProofIntentV1;
 }
 
 export class ManagedTaskPersistence {
@@ -766,7 +775,28 @@ function permissionOnlyBridge(bridge: ClientBridge | undefined): ClientBridge | 
 	};
 }
 
+function voyageSemanticProjection(intent: VoyageProofIntentV1, value: unknown): unknown {
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("verification semantic output is not an object");
+	const record = value as Record<string, unknown>;
+	if (intent.tuple.laneRole === "criticReview") {
+		const outcome = record.reviewOutcome;
+		if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) throw new Error("review semantic output is missing reviewOutcome");
+		const review = outcome as Record<string, unknown>;
+		if (!["OKAY", "ITERATE", "REJECT", "BLOCKED"].includes(String(review.verdict)) || !Array.isArray(review.findingKeys) || !review.findingKeys.every(key => typeof key === "string")) {
+			throw new Error("review semantic output violates the closed schema");
+		}
+		return { reviewOutcome: { verdict: review.verdict, findingKeys: review.findingKeys } };
+	}
+	const outcome = record.qaOutcome;
+	if (!outcome || typeof outcome !== "object" || Array.isArray(outcome)) throw new Error("QA semantic output is missing qaOutcome");
+	const qa = outcome as Record<string, unknown>;
+	if (typeof qa.passed !== "boolean" || !Array.isArray(qa.failedCheckKeys) || !qa.failedCheckKeys.every(key => typeof key === "string")) {
+		throw new Error("QA semantic output violates the closed schema");
+	}
+	return { qaOutcome: { passed: qa.passed, failedCheckKeys: qa.failedCheckKeys } };
+}
 export async function runSubprocess(options: ExecutorOptions): Promise<SingleResult> {
+
 	const {
 		cwd,
 		agent,
@@ -783,6 +813,10 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 		onProgress,
 	} = options;
 	const startTime = Date.now();
+	const startedAt = performance.now();
+	const boundedDuration = (from: number, to = performance.now()) =>
+		Math.min(Math.max(0, to - from), 7 * 24 * 60 * 60 * 1000);
+	const queueMs = options.queueEnteredAt === undefined ? 0 : boundedDuration(options.queueEnteredAt, startedAt);
 
 	// Initialize progress
 	const progress: AgentProgress = {
@@ -883,6 +917,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 	const finalOutputChunks: string[] = [];
 	const RECENT_OUTPUT_TAIL_BYTES = 8 * 1024;
 	let recentOutputTail = "";
+	let recentOutputDirty = false;
 	let stderr = "";
 	let resolved = false;
 	type AbortReason = "signal" | "terminate" | "timeout";
@@ -908,6 +943,27 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 	let retryStartOrdinal = 0;
 	const seenAssistantMessages = new WeakSet<AgentMessage>();
 	const seenAssistantMessageIdentities = new Set<string>();
+	let firstAssistantEventMs: number | undefined;
+	let firstAssistantDeltaMs: number | undefined;
+	let retryStartedAt: number | undefined;
+	const toolStartedAt = new Map<string, number>();
+	let toolTotalMs = 0;
+	let toolMaxMs = 0;
+	let providerRetryCount = 0;
+	let retryTotalMs = 0;
+	let retryMaxMs = 0;
+	const latency = (totalMs?: number): SubagentLatencyMetrics => ({
+		queueMs,
+		...(firstAssistantEventMs === undefined ? {} : { startToFirstAssistantEventMs: firstAssistantEventMs }),
+		...(firstAssistantDeltaMs === undefined ? {} : { startToFirstAssistantDeltaMs: firstAssistantDeltaMs }),
+		toolCount: progress.toolCount,
+		toolTotalMs,
+		toolMaxMs,
+		retryCount: providerRetryCount,
+		retryTotalMs,
+		retryMaxMs,
+		...(totalMs === undefined ? {} : { totalMs }),
+	});
 
 	// Accumulate usage incrementally from message_end events (no memory for streaming events)
 	const accumulatedUsage = {
@@ -988,6 +1044,11 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 	let progressTimeoutId: NodeJS.Timeout | null = null;
 
 	const emitProgressNow = () => {
+		if (recentOutputDirty) {
+			const lines = recentOutputTail.split("\n").filter(line => line.trim());
+			progress.recentOutput = lines.slice(-8).reverse();
+			recentOutputDirty = false;
+		}
 		progress.durationMs = Date.now() - startTime;
 		const progressSnapshot = structuredClone(progress);
 		onProgress?.(progressSnapshot);
@@ -1000,6 +1061,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 				assignment,
 				progress: progressSnapshot,
 				sessionFile: null,
+				executionIdentity: options.executionIdentity,
 			});
 		}
 		lastProgressEmitMs = Date.now();
@@ -1126,22 +1188,18 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 		return isProviderStreamingUpdate(event);
 	};
 
-	const updateRecentOutputLines = () => {
-		const lines = recentOutputTail.split("\n").filter(line => line.trim());
-		progress.recentOutput = lines.slice(-8).reverse();
-	};
-
 	const appendRecentOutputTail = (text: string) => {
 		if (!text) return;
 		recentOutputTail += text;
 		if (recentOutputTail.length > RECENT_OUTPUT_TAIL_BYTES) {
 			recentOutputTail = recentOutputTail.slice(-RECENT_OUTPUT_TAIL_BYTES);
 		}
-		updateRecentOutputLines();
+		recentOutputDirty = true;
 	};
 
 	const resetRecentOutput = () => {
 		recentOutputTail = "";
+		recentOutputDirty = false;
 		progress.recentOutput = [];
 	};
 
@@ -1172,6 +1230,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 		switch (event.type) {
 			case "message_start": {
 				if (event.message.role !== "assistant") break;
+				firstAssistantEventMs ??= boundedDuration(startedAt);
 				const retryWasActive = Boolean(progress.retryState);
 				const recoversRetry = isProviderBackedRecoveryEvent(event, eventOrdinal);
 				rememberAssistantMessage(event.message);
@@ -1193,6 +1252,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 					(event as { toolArgs?: Record<string, unknown> }).toolArgs || event.args || {},
 				);
 				progress.currentToolStartMs = now;
+				if (toolStartedAt.size < 128) toolStartedAt.set(event.toolCallId, performance.now());
 				const intent = event.intent?.trim();
 				if (intent) {
 					progress.lastIntent = intent;
@@ -1206,6 +1266,13 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 			}
 
 			case "tool_execution_end": {
+				const toolStarted = toolStartedAt.get(event.toolCallId);
+				if (toolStarted !== undefined) {
+					toolStartedAt.delete(event.toolCallId);
+					const duration = boundedDuration(toolStarted);
+					toolTotalMs = Math.min(7 * 24 * 60 * 60 * 1000, toolTotalMs + duration);
+					toolMaxMs = Math.max(toolMaxMs, duration);
+				}
 				if (progress.currentTool) {
 					progress.recentTools.unshift({
 						tool: progress.currentTool,
@@ -1304,6 +1371,17 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 				if (recoversRetry) {
 					progress.retryState = undefined;
 					flushProgress = true;
+				}
+				const update = event.assistantMessageEvent;
+				if (
+					firstAssistantDeltaMs === undefined &&
+					typeof update?.type === "string" &&
+					providerStreamingUpdateTypes.has(update.type) &&
+					"delta" in update &&
+					typeof update.delta === "string" &&
+					update.delta.length > 0
+				) {
+					firstAssistantDeltaMs = boundedDuration(startedAt);
 				}
 				const textDelta = getProviderTextDelta(event);
 				if (textDelta !== undefined) appendRecentOutputTail(textDelta);
@@ -1760,7 +1838,9 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 					description: options.description,
 					status: "started",
 					sessionFile: null,
+					executionIdentity: options.executionIdentity,
 					index,
+					latency: latency(),
 				});
 			}
 
@@ -1895,6 +1975,8 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 					for (const message of session.messages) {
 						if (message.role === "assistant") rememberAssistantMessage(message);
 					}
+					retryStartedAt = performance.now();
+					providerRetryCount++;
 					progress.retryState = {
 						attempt: event.attempt,
 						maxAttempts: event.maxAttempts,
@@ -1913,6 +1995,12 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 					return;
 				}
 				if (event.type === "auto_retry_end") {
+					if (retryStartedAt !== undefined) {
+						const duration = boundedDuration(retryStartedAt);
+						retryTotalMs = Math.min(7 * 24 * 60 * 60 * 1000, retryTotalMs + duration);
+						retryMaxMs = Math.max(retryMaxMs, duration);
+						retryStartedAt = undefined;
+					}
 					const attempt = progress.retryState?.attempt ?? event.attempt;
 					progress.retryState = undefined;
 					if (!event.success) {
@@ -2165,6 +2253,33 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 			}
 		}
 	}
+	if (options.voyageProofIntent) {
+		try {
+			if (options.parentSessionId !== options.voyageProofIntent.tuple.sessionId) {
+				throw new Error("Voyage verification intent session does not match the executing host session");
+			}
+			const semantic = voyageSemanticProjection(options.voyageProofIntent, lastYield?.data);
+			const store = VoyageProofStore.open({ cwd, sessionId: options.voyageProofIntent.tuple.sessionId });
+			const publication = await store.publishAttempt({
+				intent: options.voyageProofIntent,
+				output: {
+					output: Buffer.from(rawOutput, "utf8"),
+					metadata: Buffer.from(
+						JSON.stringify({ id, exitCode, outputSha256: createHash("sha256").update(rawOutput).digest("hex") }),
+						"utf8",
+					),
+				},
+				process: { exitCode, terminal: exitCode === 0 ? "success" : "failure" },
+				semantic,
+			});
+			if (publication.status === "conflicted") throw new Error("Voyage verification receipt conflicts with a durable attempt");
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			stderr = `${stderr}${stderr ? "\n" : ""}Voyage proof publication failed: ${message}`;
+			exitCode = 1;
+			paused = false;
+		}
+	}
 
 	// Update final progress. A wall-clock timeout always wins: if the runtime
 	// limit fired we report aborted/failed regardless of whether a yield landed
@@ -2186,6 +2301,23 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 	progress.status = paused ? "paused" : wasAborted ? "aborted" : exitCode === 0 ? "completed" : "failed";
 	scheduleProgress(true);
 
+	if (retryStartedAt !== undefined) {
+		const duration = boundedDuration(retryStartedAt);
+		retryTotalMs = Math.min(7 * 24 * 60 * 60 * 1000, retryTotalMs + duration);
+		retryMaxMs = Math.max(retryMaxMs, duration);
+		retryStartedAt = undefined;
+	}
+	const terminalLatency = latency(Math.min(7 * 24 * 60 * 60 * 1000, queueMs + boundedDuration(startedAt)));
+	logger.debug("Subagent latency", {
+		id,
+		queueMs: terminalLatency.queueMs,
+		firstAssistantEventMs: terminalLatency.startToFirstAssistantEventMs,
+		firstAssistantDeltaMs: terminalLatency.startToFirstAssistantDeltaMs,
+		toolTotalMs: terminalLatency.toolTotalMs,
+		retryTotalMs: terminalLatency.retryTotalMs,
+		totalMs: terminalLatency.totalMs,
+	});
+
 	// Emit lifecycle end event after finalization so yield status is reflected
 	if (options.eventBus) {
 		options.eventBus.emit(TASK_SUBAGENT_LIFECYCLE_CHANNEL, {
@@ -2195,7 +2327,9 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 			description: options.description,
 			status: progress.status as "completed" | "failed" | "aborted" | "paused",
 			sessionFile: null,
+			executionIdentity: options.executionIdentity,
 			index,
+			latency: terminalLatency,
 		});
 	}
 
@@ -2213,6 +2347,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 		stderr,
 		truncated: Boolean(truncated),
 		durationMs: Date.now() - startTime,
+		latency: terminalLatency,
 		tokens: progress.tokens,
 		contextTokens: progress.contextTokens,
 		contextWindow: progress.contextWindow,

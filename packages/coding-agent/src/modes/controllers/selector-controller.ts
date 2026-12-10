@@ -162,8 +162,9 @@ import { TreeSelectorComponent } from "../components/tree-selector";
 import { TypeSafeKeyPromptComponent } from "../components/typesafe-key-prompt";
 import { UserMessageSelectorComponent } from "../components/user-message-selector";
 import type { JobsObserver } from "../jobs-observer";
-import type { SessionObserverRegistry } from "../session-observer-registry";
+import type { ObservableSession, SessionObserverRegistry } from "../session-observer-registry";
 import type { TasksAggregator } from "../tasks-aggregator";
+import { TmuxSubagentObserver } from "../tmux-subagent-observer";
 import type { TranscriptItemRegistry } from "../transcript-item-registry";
 
 const CALLBACK_SERVER_PROVIDERS = new Set<string>([
@@ -776,6 +777,7 @@ export class SelectorController {
 	#sessionsDashboard?: SessionsDashboardComponent;
 	#tasksPane?: TasksPaneComponent;
 	#closeTasksPane?: () => void;
+	#closeSubagentSplit?: () => void;
 
 	#credentialAutoImportStateStore?: CredentialAutoImportStateStore;
 
@@ -2777,6 +2779,11 @@ export class SelectorController {
 		});
 	}
 
+	closeSubagentSplit(): void {
+		this.#closeSubagentSplit?.();
+		this.#closeSubagentSplit = undefined;
+	}
+
 	showSessionObserver(registry: SessionObserverRegistry): void {
 		const observeKeys = this.ctx.keybindings.getKeys("app.session.observe");
 		let cleanup: (() => void) | undefined;
@@ -2788,7 +2795,33 @@ export class SelectorController {
 			this.ctx.ui.requestRender();
 		};
 
-		const selector = new SessionObserverOverlayComponent(registry, done, observeKeys);
+		const openSplit = (selected: ObservableSession) => {
+			this.closeSubagentSplit();
+			const tmuxObserver = new TmuxSubagentObserver(() =>
+				registry.getSessions().find(session => session.id === selected.id),
+			);
+			const result = tmuxObserver.open();
+			if (!result.ok) {
+				this.ctx.showStatus(
+					result.reason === "identity_unavailable"
+						? "Tmux observer unavailable for this subagent execution; keeping in-app detail."
+						: "Tmux observer unavailable; keeping in-app detail.",
+				);
+				return;
+			}
+			const unsubscribe = registry.onChange(() => tmuxObserver.sync());
+			this.#closeSubagentSplit = () => {
+				unsubscribe();
+				tmuxObserver.close();
+			};
+			done();
+		};
+		const selector = new SessionObserverOverlayComponent(
+			registry,
+			done,
+			observeKeys,
+			process.env.TMUX_PANE ? openSplit : undefined,
+		);
 
 		cleanup = registry.onChange(() => {
 			selector.refreshFromRegistry();

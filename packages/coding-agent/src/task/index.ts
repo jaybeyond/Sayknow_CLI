@@ -12,9 +12,11 @@
  *   - Progress tracking via JSON events
  *   - Session artifacts for debugging
  */
+
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import type { AgentTool, AgentToolResult, AgentToolUpdateCallback } from "@sayknow-cli/agent-core";
 import type { Model, Usage } from "@sayknow-cli/ai";
 import { $pickenv, logger, prompt, Snowflake } from "@sayknow-cli/utils";
@@ -46,6 +48,7 @@ import {
 	type TaskToolSchemaInstance,
 } from "./types";
 import { parseExecutorExecutionMode } from "./voyage-redteam-activation";
+import type { VoyageVerificationClaim } from "./voyage-proof-dispatch";
 
 // Import review tools for side effects (registers subagent tool handlers)
 import "../tools/review";
@@ -238,6 +241,7 @@ export type {
 	AgentDefinition,
 	AgentProgress,
 	SingleResult,
+	SubagentExecutionIdentity,
 	SubagentLifecyclePayload,
 	SubagentProgressPayload,
 	TaskParams,
@@ -592,12 +596,9 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		signal?: AbortSignal,
 		onUpdate?: AgentToolUpdateCallback<TaskToolDetails>,
 	): Promise<AgentToolResult<TaskToolDetails>> {
-		const params = rawParams as TaskParams;
+		let params = rawParams as TaskParams;
+		let voyageProofClaim: VoyageVerificationClaim | undefined;
 		const simpleMode = this.#getTaskSimpleMode();
-		const validationError = validateTaskModeParams(simpleMode, params);
-		if (validationError) {
-			return createTaskModeError(validationError);
-		}
 
 		// Re-verify session authority before using any discovered agents or scheduling work.
 		try {
@@ -610,6 +611,49 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						? error.message
 						: String(error);
 			return createTaskModeError(`Session repository binding rejected before task discovery: ${message}`);
+		}
+		const voyageDispatch = this.session.getVoyageVerificationDispatch?.();
+		if (voyageDispatch && (await voyageDispatch.isActive({ cwd: this.session.cwd }))) {
+			try {
+				if (!this.#sessionRepositoryBinding.commonDir) {
+					return createTaskModeError("Voyage verification dispatch requires a repository common directory.");
+				}
+				voyageProofClaim = await voyageDispatch.claim({
+					cwd: this.session.cwd,
+					repositoryBinding: {
+						worktreeRoot: this.#sessionRepositoryBinding.worktreeRoot,
+						commonDir: this.#sessionRepositoryBinding.commonDir,
+					},
+				});
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				return createTaskModeError(`Voyage verification dispatch rejected before task scheduling: ${message}`);
+			}
+			if (!voyageProofClaim) {
+				return createTaskModeError("Voyage verification dispatch has no matching pending host intent.");
+			}
+			const { intent } = voyageProofClaim;
+			if (
+				intent.tuple.worktreeRoot !== this.#sessionRepositoryBinding.worktreeRoot ||
+				intent.tuple.commonDir !== this.#sessionRepositoryBinding.commonDir
+			) {
+				return createTaskModeError("Voyage verification intent repository binding does not match this session.");
+			}
+			params = {
+				agent: voyageProofClaim.agent,
+				tasks: [
+					{
+						id: intent.tuple.laneId,
+						assignment: voyageProofClaim.assignment,
+						description: voyageProofClaim.description ?? "",
+						...(voyageProofClaim.executionMode ? { executionMode: voyageProofClaim.executionMode } : {}),
+					},
+				],
+			};
+		}
+		const validationError = validateTaskModeParams(simpleMode, params);
+		if (validationError) {
+			return createTaskModeError(validationError);
 		}
 
 		const rawTaskItems = params.tasks ?? [];
@@ -750,7 +794,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				return manager.register(
 					"task",
 					descriptor.task.id,
-					async ({ signal: runSignal }) => {
+					async ({ signal: runSignal, jobId }) => {
 						const result = await this.#executeSync(
 							descriptor.toolCallId,
 							{ ...descriptor.params, tasks: [descriptor.task] },
@@ -763,6 +807,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 								resumeMessage: message,
 								sessionFiles: new Map([[descriptor.task.id, descriptor.sessionFile]]),
 								suppressRoiReconciliation: true,
+								executionId: jobId,
 							},
 						);
 						const finalText = result.content.find(part => part.type === "text")?.text ?? "(no output)";
@@ -864,10 +909,11 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 				const subtaskSessionFile = managedPersistence
 					? null
 					: path.join(batchArtifactsDir ?? externalTaskSessionsDir!, `${uniqueId}.jsonl`);
+				const queueEnteredAt = performance.now();
 				const jobId = manager.register(
 					"task",
 					label,
-					async ({ signal: runSignal, reportProgress }) => {
+					async ({ signal: runSignal, reportProgress, jobId }) => {
 						const startedAt = Date.now();
 						const progress = progressByTaskId.get(taskItem.id);
 						await semaphore.acquire();
@@ -896,6 +942,10 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 								{
 									sessionFiles: new Map([[uniqueId, subtaskSessionFile]]),
 									suppressRoiReconciliation: true,
+									queueEnteredAt: new Map([[uniqueId, queueEnteredAt]]),
+									executionId: jobId,
+									voyageProofIntent: voyageProofClaim?.intent,
+									voyageOutputSchema: voyageProofClaim?.outputSchema,
 								},
 							);
 							const finalText = result.content.find(part => part.type === "text")?.text ?? "(no output)";
@@ -1103,6 +1153,10 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			runMode?: "initial" | "resume" | "message";
 			resumeMessage?: string;
 			sessionFiles?: ReadonlyMap<string, string | null>;
+			queueEnteredAt?: ReadonlyMap<string, number>;
+			executionId?: string;
+			voyageProofIntent?: import("./voyage-proof-store").VoyageProofIntentV1;
+			voyageOutputSchema?: unknown;
 			/**
 			 * Set for per-child async runs: the spawnPlan is carried for gate
 			 * consistency, but batch-level ROI reconciliation must not be computed
@@ -1242,9 +1296,9 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 
 		// Output schema priority: task call > agent frontmatter > inherited parent session.
 		// task.simple can disable the task-call override while leaving agent/session schemas intact.
-		const effectiveOutputSchema = customSchemaEnabled
-			? (outputSchema ?? effectiveAgent.output ?? this.session.outputSchema)
-			: (effectiveAgent.output ?? this.session.outputSchema);
+		const effectiveOutputSchema =
+			executionOverrides?.voyageOutputSchema ??
+			(customSchemaEnabled ? (outputSchema ?? effectiveAgent.output ?? this.session.outputSchema) : (effectiveAgent.output ?? this.session.outputSchema));
 
 		// Handle empty or missing tasks
 		if (!boundParams.tasks || boundParams.tasks.length === 0) {
@@ -1474,6 +1528,8 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			);
 			const promptTemplates = this.session.promptTemplates;
 
+			const queueEnteredAtByTaskId =
+				executionOverrides?.queueEnteredAt ?? new Map(tasksWithUniqueIds.map(task => [task.id, performance.now()]));
 			// Initialize progress for all tasks
 			for (let i = 0; i < tasksWithUniqueIds.length; i++) {
 				const taskItem = tasksWithUniqueIds[i];
@@ -1529,6 +1585,10 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 					sessionFile?: string | null;
 				},
 			) => {
+				const ownerId = this.session.getAgentId?.();
+				const executionId = executionOverrides?.executionId;
+				const executionIdentity =
+					ownerId && executionId ? { ownerId, subagentId: task.id, executionId } : undefined;
 				// Route THIS child. A declared specialty is deterministic; otherwise a
 				// batch shares an agent but not a workload, so a joined classification
 				// would have to answer for an implementation slice and a test slice at
@@ -1589,6 +1649,8 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						description: task.description,
 						index,
 						id: task.id,
+						queueEnteredAt: queueEnteredAtByTaskId.get(task.id),
+						executionIdentity,
 						runMode: overrides?.runMode ?? executionOverrides?.runMode,
 						resumeMessage: overrides?.resumeMessage ?? executionOverrides?.resumeMessage,
 						subagentId: task.id,
@@ -1605,6 +1667,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						managedPersistence,
 						contextFile: contextFilePath,
 						ircAvailable: hasAvailableIrcTool(this.session),
+						voyageProofIntent: executionOverrides?.voyageProofIntent,
 						enableLsp: subagentLspEnabled,
 						signal,
 						eventBus: this.session.eventBus,
@@ -1668,6 +1731,8 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						description: task.description,
 						index,
 						id: task.id,
+						queueEnteredAt: queueEnteredAtByTaskId.get(task.id),
+						executionIdentity,
 						runMode: overrides?.runMode ?? executionOverrides?.runMode,
 						resumeMessage: overrides?.resumeMessage ?? executionOverrides?.resumeMessage,
 						subagentId: task.id,
@@ -1683,6 +1748,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						artifactsDir: effectiveArtifactsDir,
 						managedPersistence,
 						contextFile: contextFilePath,
+						voyageProofIntent: executionOverrides?.voyageProofIntent,
 						ircAvailable: hasAvailableIrcTool(this.session),
 						enableLsp: subagentLspEnabled,
 						signal,

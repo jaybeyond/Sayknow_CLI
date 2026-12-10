@@ -34,10 +34,16 @@ export class SessionObserverOverlayComponent extends TranscriptViewerOverlay {
 	#registry: SessionObserverRegistry;
 	#onDone: () => void;
 	#observeKeys: readonly KeyId[];
+	#onObserveInTmux?: (session: ObservableSession) => void;
 	#selectedSessionId?: string;
 	#cache?: ObserverCache;
 
-	constructor(registry: SessionObserverRegistry, onDone: () => void, observeKeys: KeyId[]) {
+	constructor(
+		registry: SessionObserverRegistry,
+		onDone: () => void,
+		observeKeys: KeyId[],
+		onObserveInTmux?: (session: ObservableSession) => void,
+	) {
 		// The option closures run during the base constructor's initial refresh,
 		// where `this` is still in its temporal dead zone; route through a box
 		// that is populated immediately after super() returns.
@@ -53,13 +59,13 @@ export class SessionObserverOverlayComponent extends TranscriptViewerOverlay {
 			maxExpandedLines: 100,
 			getHeaderLines: () => (box.component ? box.component.#headerLines() : []),
 			getFooterLines: () => (box.component ? box.component.#footerLines() : []),
-			footerControls:
-				"j/k:select  Enter:expand  PgUp/PgDn:page  [/]/←→:cycle agents  Esc/Ctrl+S:close  g/G:top/bottom",
+			footerControls: `j/k:select  Enter:expand  PgUp/PgDn:page  [/]/←→:cycle agents${onObserveInTmux ? "  s:tmux split" : ""}  Esc${observeKeys.includes("ctrl+s") ? "/Ctrl+S" : ""}:close  g/G:top/bottom`,
 		});
 		box.component = this;
 		this.#registry = registry;
 		this.#onDone = onDone;
 		this.#observeKeys = observeKeys;
+		this.#onObserveInTmux = onObserveInTmux;
 		this.#selectedSessionId = this.#mostRecent()?.id;
 		if (!this.#selectedSessionId) queueMicrotask(onDone);
 		this.refresh();
@@ -69,6 +75,11 @@ export class SessionObserverOverlayComponent extends TranscriptViewerOverlay {
 		this.refresh();
 	}
 	override handleInput(keyData: string): void {
+		if (keyData === "s" && this.#onObserveInTmux) {
+			const session = this.#selectedSession();
+			if (session) this.#onObserveInTmux(session);
+			return;
+		}
 		if (this.#observeKeys.some(key => matchesKey(keyData, key))) {
 			this.#onDone();
 			return;
@@ -101,6 +112,9 @@ export class SessionObserverOverlayComponent extends TranscriptViewerOverlay {
 		this.#cache = undefined;
 		this.resetSourceState();
 		this.refresh();
+	}
+	#selectedSession(): ObservableSession | undefined {
+		return this.#registry.getSessions().find(candidate => candidate.id === this.#selectedSessionId);
 	}
 	#entries(): readonly TranscriptViewerEntry[] {
 		const session = this.#registry.getSessions().find(candidate => candidate.id === this.#selectedSessionId);
