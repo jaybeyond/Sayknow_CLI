@@ -533,7 +533,7 @@ Project executor override body.
 		expect(voyage).toContain("Role agents return implementation/review evidence");
 	});
 
-	it("documents validation-batch granularity, contract, and intra-goal lane parallelism in the voyage prompt", async () => {
+	it("documents validation-boundary decisions at goal creation, batch contract, and intra-goal lane parallelism in the voyage prompt", async () => {
 		const voyage = await Bun.file(
 			path.join(repoRoot, "packages", "coding-agent", "src", "defaults", "skc", "skills", "voyage", "SKILL.md"),
 		).text();
@@ -543,8 +543,13 @@ Project executor override body.
 		expect(voyage).toContain("Merge validation-coupled stories into one goal");
 		expect(voyage).toContain("fan out executor slices");
 		expect(voyage).toContain("the same feature stack");
-		expect(voyage).toContain("the same red-team surface");
-		expect(voyage).toContain("the same final review boundary");
+		expect(voyage).toContain("red-team surface");
+		expect(voyage).toContain("final review boundary");
+		expect(voyage).toContain("Before creating goals, choose the validation boundary for this **new** run");
+		expect(voyage).toContain("in the same `create-goals` command");
+		expect(voyage).toContain("Per-story runs cannot use validation batches");
+		expect(voyage).toContain("These choices bind the run at creation");
+		expect(voyage).toContain("normal strict terminal QA/review gate");
 
 		// B: validation-batch contract summary in the SKILL; full contract in the fragment.
 		expect(voyage).toContain("## Validation batches (aggregate-only)");

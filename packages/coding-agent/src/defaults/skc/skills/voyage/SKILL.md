@@ -81,23 +81,18 @@ goal({"op":"resume"})
 
    Stories become `G001`, `G002`, … in order.
 
-2. Run one of:
+2. Before creating goals, choose the validation boundary for this **new** run:
+   - Merge validation-coupled stories into one goal and fan out executor slices inside it when they share the same feature stack, acceptance surface, red-team surface, or final review boundary. This keeps one review/QA boundary without losing parallel implementation.
+   - When those stories must remain separate for scheduling, keep aggregate mode and create their explicit validation batch with `--batch-json` in the same `create-goals` command. Non-final members then retain targeted verification and cleanup; the final member retains the normal strict terminal QA/review gate for the whole batch.
+   - Use `--skc-goal-mode per-story` only when one SKC goal context and a full completion boundary per story are explicitly preferred. Per-story runs cannot use validation batches.
+   - These choices bind the run at creation. Do not re-create, rebind, or retroactively batch an existing run; continue it with its recorded aggregate/per-story mode and batch membership.
+3. Run one of:
    - `skc voyage create-goals --brief "<brief>"`
    - `skc voyage create-goals --brief-file <path>`
    - `cat <brief> | skc voyage create-goals --from-stdin`
+   - `skc voyage create-goals --brief-file <path> --batch-json '[{"schemaVersion":1,"batchId":"VB001","memberIds":["G001","G002","G003"],"finalGoalId":"G003"}]'` when separate aggregate goals share one validation boundary
    - `skc voyage create-goals --skc-goal-mode per-story --brief "<brief>"` only when one SKC goal context per story is explicitly preferred
-3. Inspect `.skc/_session-{sessionid}/voyage/goals.json` and refine if needed.
-
-### Create-goals granularity: merge validation-coupled stories
-
-Before splitting a brief into many thin stories, check whether the candidate stories are **validation-coupled**. Merge validation-coupled stories into one goal and fan out executor slices inside that goal instead of creating one goal per slice. Two stories are validation-coupled when they share any of:
-
-- the same feature stack (one story's code cannot be meaningfully verified without the other's),
-- the same acceptance surface,
-- the same red-team surface, or
-- the same final review boundary (they can only be signed off as a unit).
-
-Fanning out executor slices inside a single merged goal keeps one review/QA boundary while preserving parallel implementation. When validation-coupled stories must stay as separate goals for scheduling reasons, use an aggregate-mode **validation batch** (below) so the coupled review happens once at the final member.
+4. Inspect `.skc/_session-{sessionid}/voyage/goals.json` and refine if needed.
 
 ## Complete goals
 
