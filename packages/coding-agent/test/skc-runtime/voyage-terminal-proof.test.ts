@@ -4,6 +4,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+	frozenVerificationManifestDigest,
 	resolveVoyageTerminalProof,
 	voyageTerminalProofContractHash,
 } from "../../src/skc-runtime/voyage-terminal-proof";
@@ -67,17 +68,12 @@ it("requires two pre-issued matching lane results, not just two successful proce
 		const check = (ledger = [event]) => resolveVoyageTerminalProof({ ...basis, ledger });
 		expect((await check([])).ok).toBe(false);
 		const publish = async (intent: VoyageProofIntentV1, outcome: object) => {
-			const result = { verificationManifest: basis.manifest, ...outcome };
+			const result = { manifestDigest: frozenVerificationManifestDigest(basis.manifest), ...outcome };
 			const output = JSON.stringify(result);
 			await store.publishAttempt({
 				intent,
 				process: { terminal: "success", exitCode: 0 },
-				semantic: {
-					verificationManifest: Object.fromEntries(
-						Object.entries(basis.manifest).sort(([a], [b]) => a.localeCompare(b)),
-					),
-					...outcome,
-				},
+				semantic: result,
 				output: {
 					output: Buffer.from(output),
 					metadata: Buffer.from(JSON.stringify({ exitCode: 0, outputSha256: digest(output) })),

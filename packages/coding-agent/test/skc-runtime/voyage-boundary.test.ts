@@ -30,6 +30,7 @@ import {
 	runNativeVoyageCommand,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
 import {
+	frozenVerificationManifestDigest,
 	resolveVoyageTerminalProof,
 	type VoyageFrozenVerificationManifest,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-terminal-proof";
@@ -42,15 +43,6 @@ const scopeInput = {
 	integrationBase: { ref: "main", oid },
 	entries: [{ role: "goal_owned", goalId: "goal-a", paths: ["src/a.ts"], surfaces: ["runtime"] }],
 };
-function stable(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(stable);
-	if (!value || typeof value !== "object") return value;
-	return Object.fromEntries(
-		Object.entries(value as Record<string, unknown>)
-			.sort(([left], [right]) => left.localeCompare(right))
-			.map(([key, item]) => [key, stable(item)]),
-	);
-}
 
 function snapshot(records: VoyageBoundarySnapshot["records"], sourceHash: string): VoyageBoundarySnapshot {
 	return {
@@ -95,8 +87,14 @@ async function publishPassingTerminalProof(
 ): Promise<void> {
 	const semantic =
 		intent.tuple.laneRole === "criticReview"
-			? { verificationManifest: stable(manifest), reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
-			: { verificationManifest: stable(manifest), qaOutcome: { passed: true, failedCheckKeys: [] } };
+			? {
+					manifestDigest: frozenVerificationManifestDigest(manifest),
+					reviewOutcome: { verdict: "OKAY", findingKeys: [] },
+				}
+			: {
+					manifestDigest: frozenVerificationManifestDigest(manifest),
+					qaOutcome: { passed: true, failedCheckKeys: [] },
+				};
 	const output = new TextEncoder().encode(JSON.stringify(semantic));
 	const metadata = new TextEncoder().encode(
 		JSON.stringify({ exitCode: 0, outputSha256: createHash("sha256").update(output).digest("hex") }),
@@ -467,6 +465,11 @@ describe("Voyage verification boundary foundation", () => {
 			).toHaveLength(1);
 			expect(firstClaim?.assignment).toContain(plan.verificationBoundary!.baseline.sourceHash);
 			expect(firstClaim?.assignment).toContain(JSON.stringify(plan.verificationBoundary!.baseline.records));
+			expect(firstClaim?.outputSchema).toMatchObject({
+				properties: {
+					manifestDigest: { const: frozenVerificationManifestDigest(manifestFor(plan.verificationBoundary!)) },
+				},
+			});
 			const mismatchedManifest = {
 				...manifestFor(plan.verificationBoundary!),
 				sourceHash: "0".repeat(64),

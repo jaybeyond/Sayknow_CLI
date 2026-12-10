@@ -790,10 +790,23 @@ function voyageSemanticProjection(intent: VoyageProofIntentV1, value: unknown): 
 	if (!value || typeof value !== "object" || Array.isArray(value))
 		throw new Error("verification semantic output is not an object");
 	const record = value as Record<string, unknown>;
-	const manifest = record.verificationManifest;
-	if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) || Object.keys(record).length !== 2) {
-		throw new Error("verification semantic output is missing its frozen manifest");
+	const manifestDigest = record.manifestDigest;
+	if (typeof manifestDigest !== "string" || Object.keys(record).length !== 2) {
+		throw new Error("verification semantic output is missing its frozen manifest digest");
 	}
+	const expectedManifestDigest = createHash("sha256")
+		.update(
+			JSON.stringify(
+				stableVoyageSemanticValue(
+					intent.tuple.laneRole === "criticReview"
+						? { manifestDigest, reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
+						: { manifestDigest, qaOutcome: { passed: true, failedCheckKeys: [] } },
+				),
+			),
+		)
+		.digest("hex");
+	if (expectedManifestDigest !== intent.semanticContractDigest)
+		throw new Error("verification semantic output manifest digest does not match its intent");
 	if (intent.tuple.laneRole === "criticReview") {
 		const outcome = record.reviewOutcome;
 		if (!outcome || typeof outcome !== "object" || Array.isArray(outcome))
@@ -807,7 +820,7 @@ function voyageSemanticProjection(intent: VoyageProofIntentV1, value: unknown): 
 			throw new Error("review semantic output violates the closed schema");
 		}
 		return {
-			verificationManifest: stableVoyageSemanticValue(manifest),
+			manifestDigest,
 			reviewOutcome: { verdict: review.verdict, findingKeys: review.findingKeys },
 		};
 	}
@@ -823,7 +836,7 @@ function voyageSemanticProjection(intent: VoyageProofIntentV1, value: unknown): 
 		throw new Error("QA semantic output violates the closed schema");
 	}
 	return {
-		verificationManifest: stableVoyageSemanticValue(manifest),
+		manifestDigest,
 		qaOutcome: { passed: qa.passed, failedCheckKeys: qa.failedCheckKeys },
 	};
 }

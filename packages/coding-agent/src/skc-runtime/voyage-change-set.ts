@@ -302,6 +302,7 @@ function boundaryPath(value: string): string {
 function isRuntimeOwnedUntrackedBoundaryPath(value: string): boolean {
 	return (
 		/^\.skc\/_session-[^/]+\/(?:voyage|state)(?:\/|$)/.test(value) ||
+		/^\.skc\/_session-[^/]+\/(?:runtime\/runtime-state\.json|token-logs\/token-log\.jsonl)$/.test(value) ||
 		(/^\.skc\/_session-[^/]+\/[^/]+$/.test(value) && path.posix.basename(value) === SKC_SESSION_ACTIVITY_FILE)
 	);
 }

@@ -71,6 +71,7 @@ import {
 	runVoyageSuccessionCommand,
 } from "./voyage-succession";
 import {
+	frozenVerificationManifestDigest,
 	resolveVoyageTerminalProof,
 	type VoyageFrozenVerificationManifest,
 	voyageTerminalProofContractHash,
@@ -1873,18 +1874,19 @@ function verificationClaimForIntent(
 	intent: VoyageProofIntentV1,
 	manifest: VoyageFrozenVerificationManifest,
 ): VoyageVerificationClaim {
+	const manifestDigest = frozenVerificationManifestDigest(manifest);
 	if (intent.tuple.laneRole === "criticReview") {
 		return {
 			intent,
 			agent: "critic",
-			assignment: `Perform an ordinary defensive source review of the host-frozen repository manifest below. Do not modify files or state. Return only the closed review outcome bound to that exact manifest through yield: { verificationManifest: ${JSON.stringify(manifest)}, reviewOutcome: { verdict: "OKAY" | "ITERATE" | "REJECT" | "BLOCKED", findingKeys: string[] } }.`,
+			assignment: `Perform an ordinary defensive source review of the host-frozen repository manifest below. Do not modify files or state. Return only the closed review outcome bound to that manifest through yield: { manifestDigest: "${manifestDigest}", reviewOutcome: { verdict: "OKAY" | "ITERATE" | "REJECT" | "BLOCKED", findingKeys: string[] } }. Manifest: ${JSON.stringify(manifest)}.`,
 			description: "Ordinary defensive source review",
 			outputSchema: {
 				type: "object",
-				required: ["verificationManifest", "reviewOutcome"],
+				required: ["manifestDigest", "reviewOutcome"],
 				additionalProperties: false,
 				properties: {
-					verificationManifest: { const: manifest },
+					manifestDigest: { const: manifestDigest },
 					reviewOutcome: {
 						type: "object",
 						required: ["verdict", "findingKeys"],
@@ -1901,14 +1903,14 @@ function verificationClaimForIntent(
 	return {
 		intent,
 		agent: "executor",
-		assignment: `Run only ordinary regression tests needed to assess the host-frozen repository manifest below. Do not modify files or state, and do not run attack-mode or offensive workflows. Return only the closed QA outcome bound to that exact manifest through yield: { verificationManifest: ${JSON.stringify(manifest)}, qaOutcome: { passed: boolean, failedCheckKeys: string[] } }.`,
+		assignment: `Run only ordinary regression tests needed to assess the host-frozen repository manifest below. Do not modify files or state, and do not run attack-mode or offensive workflows. Return only the closed QA outcome bound to that manifest through yield: { manifestDigest: "${manifestDigest}", qaOutcome: { passed: boolean, failedCheckKeys: string[] } }. Manifest: ${JSON.stringify(manifest)}.`,
 		description: "Ordinary defensive regression-test lane",
 		outputSchema: {
 			type: "object",
-			required: ["verificationManifest", "qaOutcome"],
+			required: ["manifestDigest", "qaOutcome"],
 			additionalProperties: false,
 			properties: {
-				verificationManifest: { const: manifest },
+				manifestDigest: { const: manifestDigest },
 				qaOutcome: {
 					type: "object",
 					required: ["passed", "failedCheckKeys"],
@@ -2048,12 +2050,12 @@ async function issueVoyageVerificationIntents(input: {
 			return { criticReview: critic.intent, executorQa: qa.intent };
 		}
 
-		const manifest = frozenVerificationManifest(boundary);
+		const manifestDigest = frozenVerificationManifestDigest(frozenVerificationManifest(boundary));
 		const semanticContractDigest = (role: "criticReview" | "executorQa") =>
 			hashStructuredValue(
 				role === "criticReview"
-					? { verificationManifest: manifest, reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
-					: { verificationManifest: manifest, qaOutcome: { passed: true, failedCheckKeys: [] } },
+					? { manifestDigest, reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
+					: { manifestDigest, qaOutcome: { passed: true, failedCheckKeys: [] } },
 			);
 		const intent = (laneRole: "criticReview" | "executorQa"): VoyageProofIntentV1 => ({
 			schemaVersion: 1,

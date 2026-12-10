@@ -10,16 +10,16 @@ export function voyageTerminalProofContractHash(): string {
 	return createHash("sha256")
 		.update(
 			JSON.stringify({
-				version: 2,
+				version: 3,
 				lanes: {
 					criticReview: {
-						verificationManifest: "host-frozen",
+						manifestDigest: "host-frozen",
 						outcome: "reviewOutcome",
 						verdict: "OKAY",
 						findingKeys: [],
 					},
 					executorQa: {
-						verificationManifest: "host-frozen",
+						manifestDigest: "host-frozen",
 						outcome: "qaOutcome",
 						passed: true,
 						failedCheckKeys: [],
@@ -100,13 +100,8 @@ function semanticDigest(
 	} catch {
 		return undefined;
 	}
-	if (
-		!value ||
-		Object.keys(value).length !== 2 ||
-		frozenVerificationManifestDigest(value.verificationManifest as VoyageFrozenVerificationManifest) !==
-			frozenVerificationManifestDigest(expectedManifest)
-	)
-		return undefined;
+	const manifestDigest = frozenVerificationManifestDigest(expectedManifest);
+	if (!value || Object.keys(value).length !== 2 || value.manifestDigest !== manifestDigest) return undefined;
 	if (role === "criticReview") {
 		const outcome = record(value.reviewOutcome);
 		if (
@@ -118,7 +113,7 @@ function semanticDigest(
 			return undefined;
 		return digest(
 			JSON.stringify({
-				verificationManifest: stable(expectedManifest),
+				manifestDigest,
 				reviewOutcome: { verdict: outcome.verdict, findingKeys: outcome.findingKeys },
 			}),
 		);
@@ -133,7 +128,7 @@ function semanticDigest(
 		return undefined;
 	return digest(
 		JSON.stringify({
-			verificationManifest: stable(expectedManifest),
+			manifestDigest,
 			qaOutcome: { passed: outcome.passed, failedCheckKeys: outcome.failedCheckKeys },
 		}),
 	);
