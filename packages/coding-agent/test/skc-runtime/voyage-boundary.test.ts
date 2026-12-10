@@ -29,6 +29,10 @@ import {
 	readVoyagePlan,
 	runNativeVoyageCommand,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
+import {
+	resolveVoyageTerminalProof,
+	type VoyageFrozenVerificationManifest,
+} from "@sayknow-cli/coding-agent/skc-runtime/voyage-terminal-proof";
 import { type VoyageProofIntentV1, VoyageProofStore } from "@sayknow-cli/coding-agent/task/voyage-proof-store";
 
 const oid = "a".repeat(40);
@@ -38,6 +42,15 @@ const scopeInput = {
 	integrationBase: { ref: "main", oid },
 	entries: [{ role: "goal_owned", goalId: "goal-a", paths: ["src/a.ts"], surfaces: ["runtime"] }],
 };
+function stable(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(stable);
+	if (!value || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value as Record<string, unknown>)
+			.sort(([left], [right]) => left.localeCompare(right))
+			.map(([key, item]) => [key, stable(item)]),
+	);
+}
 
 function snapshot(records: VoyageBoundarySnapshot["records"], sourceHash: string): VoyageBoundarySnapshot {
 	return {
@@ -54,11 +67,36 @@ function snapshot(records: VoyageBoundarySnapshot["records"], sourceHash: string
 		sourceHash,
 	};
 }
-async function publishPassingTerminalProof(cwd: string, sessionId: string, intent: VoyageProofIntentV1): Promise<void> {
+function manifestFor(boundary: {
+	baseOid: string;
+	headOid: string;
+	scope: unknown;
+	scopeHash: string;
+	baseline: VoyageBoundarySnapshot;
+}): VoyageFrozenVerificationManifest {
+	return {
+		schemaVersion: 1,
+		baseOid: boundary.baseOid,
+		headOid: boundary.headOid,
+		scope: boundary.scope,
+		scopeHash: boundary.scopeHash,
+		changedPaths: boundary.baseline.changedPaths,
+		committedPaths: boundary.baseline.committedPaths,
+		changedFiles: boundary.baseline.records,
+		sourceHash: boundary.baseline.sourceHash,
+	};
+}
+
+async function publishPassingTerminalProof(
+	cwd: string,
+	sessionId: string,
+	intent: VoyageProofIntentV1,
+	manifest: VoyageFrozenVerificationManifest,
+): Promise<void> {
 	const semantic =
 		intent.tuple.laneRole === "criticReview"
-			? { reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
-			: { qaOutcome: { passed: true, failedCheckKeys: [] } };
+			? { verificationManifest: stable(manifest), reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
+			: { verificationManifest: stable(manifest), qaOutcome: { passed: true, failedCheckKeys: [] } };
 	const output = new TextEncoder().encode(JSON.stringify(semantic));
 	const metadata = new TextEncoder().encode(
 		JSON.stringify({ exitCode: 0, outputSha256: createHash("sha256").update(output).digest("hex") }),
@@ -418,6 +456,29 @@ describe("Voyage verification boundary foundation", () => {
 					row => row.event === "boundary_verification_intents_issued",
 				),
 			).toHaveLength(1);
+			expect(firstClaim?.assignment).toContain(plan.verificationBoundary!.baseline.sourceHash);
+			expect(firstClaim?.assignment).toContain(JSON.stringify(plan.verificationBoundary!.baseline.records));
+			const mismatchedManifest = {
+				...manifestFor(plan.verificationBoundary!),
+				sourceHash: "0".repeat(64),
+			};
+			await publishPassingTerminalProof(cwd, sessionId, firstClaim!.intent, mismatchedManifest);
+			await publishPassingTerminalProof(cwd, sessionId, secondClaim!.intent, mismatchedManifest);
+			await expect(
+				resolveVoyageTerminalProof({
+					cwd,
+					sessionId,
+					boundaryId: plan.verificationBoundary!.boundaryId,
+					worktreeRoot: binding.worktreeRoot,
+					commonDir: binding.commonDir!,
+					generation: plan.verificationBoundary!.generation,
+					sourceHash: plan.verificationBoundary!.baseline.sourceHash,
+					scopeHash: plan.verificationBoundary!.scopeHash,
+					contractHash: plan.verificationBoundary!.contractHash,
+					ledger: await readVoyageLedger(cwd, sessionId),
+					manifest: manifestFor(plan.verificationBoundary!),
+				}),
+			).resolves.toMatchObject({ ok: false });
 			const before = await readVoyageLedger(cwd, sessionId);
 			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
 				state: "initial_out_of_scope",
@@ -462,8 +523,33 @@ describe("Voyage verification boundary foundation", () => {
 			expect(
 				(await readVoyageLedger(cwd, sessionId)).filter(row => row.event === "boundary_revalidated"),
 			).toHaveLength(1);
-			await publishPassingTerminalProof(cwd, sessionId, refrozenReview!.intent);
-			await publishPassingTerminalProof(cwd, sessionId, refrozenQa!.intent);
+			await publishPassingTerminalProof(
+				cwd,
+				sessionId,
+				refrozenReview!.intent,
+				manifestFor(refrozenPlan!.verificationBoundary!),
+			);
+			await publishPassingTerminalProof(
+				cwd,
+				sessionId,
+				refrozenQa!.intent,
+				manifestFor(refrozenPlan!.verificationBoundary!),
+			);
+			await expect(
+				resolveVoyageTerminalProof({
+					cwd,
+					sessionId,
+					boundaryId: refrozenPlan!.verificationBoundary!.boundaryId,
+					worktreeRoot: binding.worktreeRoot,
+					commonDir: binding.commonDir!,
+					generation: refrozenPlan!.verificationBoundary!.generation,
+					sourceHash: refrozenPlan!.verificationBoundary!.baseline.sourceHash,
+					scopeHash: refrozenPlan!.verificationBoundary!.scopeHash,
+					contractHash: refrozenPlan!.verificationBoundary!.contractHash,
+					ledger: await readVoyageLedger(cwd, sessionId),
+					manifest: manifestFor(refrozenPlan!.verificationBoundary!),
+				}),
+			).resolves.toEqual({ ok: true });
 			await Bun.write(path.join(cwd, "tracked"), "changed after terminal proof");
 			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
 				state: "source_stale",

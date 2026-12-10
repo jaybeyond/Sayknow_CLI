@@ -10,10 +10,20 @@ export function voyageTerminalProofContractHash(): string {
 	return createHash("sha256")
 		.update(
 			JSON.stringify({
-				version: 1,
+				version: 2,
 				lanes: {
-					criticReview: { outcome: "reviewOutcome", verdict: "OKAY", findingKeys: [] },
-					executorQa: { outcome: "qaOutcome", passed: true, failedCheckKeys: [] },
+					criticReview: {
+						verificationManifest: "host-frozen",
+						outcome: "reviewOutcome",
+						verdict: "OKAY",
+						findingKeys: [],
+					},
+					executorQa: {
+						verificationManifest: "host-frozen",
+						outcome: "qaOutcome",
+						passed: true,
+						failedCheckKeys: [],
+					},
 				},
 			}),
 		)
@@ -22,6 +32,32 @@ export function voyageTerminalProofContractHash(): string {
 
 type LaneRole = "criticReview" | "executorQa";
 type LedgerEvent = Record<string, unknown>;
+export interface VoyageFrozenVerificationManifest {
+	schemaVersion: 1;
+	baseOid: string;
+	headOid: string;
+	scope: unknown;
+	scopeHash: string;
+	changedPaths: readonly string[];
+	committedPaths: readonly string[];
+	changedFiles: readonly unknown[];
+	sourceHash: string;
+}
+
+function stable(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(stable);
+	if (!value || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value as Record<string, unknown>)
+			.filter(([, item]) => item !== undefined)
+			.sort(([left], [right]) => left.localeCompare(right))
+			.map(([key, item]) => [key, stable(item)]),
+	);
+}
+
+export function frozenVerificationManifestDigest(manifest: VoyageFrozenVerificationManifest): string {
+	return digest(JSON.stringify(stable(manifest)));
+}
 
 function digest(value: string | Uint8Array): string {
 	return createHash("sha256").update(value).digest("hex");
@@ -53,14 +89,24 @@ function issuedIntents(event: LedgerEvent): Map<LaneRole, VoyageProofIntentV1> |
 	return result;
 }
 
-function semanticDigest(role: LaneRole, output: Uint8Array): string | undefined {
+function semanticDigest(
+	role: LaneRole,
+	output: Uint8Array,
+	expectedManifest: VoyageFrozenVerificationManifest,
+): string | undefined {
 	let value: Record<string, unknown>;
 	try {
 		value = record(JSON.parse(new TextDecoder().decode(output)))!;
 	} catch {
 		return undefined;
 	}
-	if (!value) return undefined;
+	if (
+		!value ||
+		Object.keys(value).length !== 2 ||
+		frozenVerificationManifestDigest(value.verificationManifest as VoyageFrozenVerificationManifest) !==
+			frozenVerificationManifestDigest(expectedManifest)
+	)
+		return undefined;
 	if (role === "criticReview") {
 		const outcome = record(value.reviewOutcome);
 		if (
@@ -70,7 +116,12 @@ function semanticDigest(role: LaneRole, output: Uint8Array): string | undefined 
 			outcome.findingKeys.length !== 0
 		)
 			return undefined;
-		return digest(JSON.stringify({ reviewOutcome: { verdict: outcome.verdict, findingKeys: outcome.findingKeys } }));
+		return digest(
+			JSON.stringify({
+				verificationManifest: stable(expectedManifest),
+				reviewOutcome: { verdict: outcome.verdict, findingKeys: outcome.findingKeys },
+			}),
+		);
 	}
 	const outcome = record(value.qaOutcome);
 	if (
@@ -80,7 +131,12 @@ function semanticDigest(role: LaneRole, output: Uint8Array): string | undefined 
 		outcome.failedCheckKeys.length !== 0
 	)
 		return undefined;
-	return digest(JSON.stringify({ qaOutcome: { passed: outcome.passed, failedCheckKeys: outcome.failedCheckKeys } }));
+	return digest(
+		JSON.stringify({
+			verificationManifest: stable(expectedManifest),
+			qaOutcome: { passed: outcome.passed, failedCheckKeys: outcome.failedCheckKeys },
+		}),
+	);
 }
 
 /**
@@ -98,6 +154,7 @@ export async function resolveVoyageTerminalProof(input: {
 	scopeHash: string;
 	contractHash: string;
 	ledger: readonly LedgerEvent[];
+	manifest: VoyageFrozenVerificationManifest;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
 	if (!HEX.test(input.sourceHash) || !HEX.test(input.scopeHash) || !HEX.test(input.contractHash))
 		return { ok: false, reason: "frozen verification identity is invalid" };
@@ -144,7 +201,7 @@ export async function resolveVoyageTerminalProof(input: {
 				!meta ||
 				meta.exitCode !== 0 ||
 				meta.outputSha256 !== resolved.receipt.outputSha256 ||
-				semanticDigest(role, output) !== resolved.receipt.semanticDigest
+				semanticDigest(role, output, input.manifest) !== resolved.receipt.semanticDigest
 			)
 				return { ok: false, reason: `durable ${role} output or metadata does not match its pin` };
 		} catch {

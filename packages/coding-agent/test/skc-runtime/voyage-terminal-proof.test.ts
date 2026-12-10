@@ -23,6 +23,17 @@ it("requires two pre-issued matching lane results, not just two successful proce
 			sourceHash: digest("source"),
 			scopeHash: digest("scope"),
 			contractHash: voyageTerminalProofContractHash(),
+			manifest: {
+				schemaVersion: 1 as const,
+				baseOid: "a".repeat(40),
+				headOid: "b".repeat(40),
+				scope: {},
+				scopeHash: digest("scope"),
+				changedPaths: [],
+				committedPaths: [],
+				changedFiles: [],
+				sourceHash: digest("source"),
+			},
 		};
 		const store = VoyageProofStore.open(basis);
 		const issue = async (role: "criticReview" | "executorQa") => {
@@ -56,11 +67,17 @@ it("requires two pre-issued matching lane results, not just two successful proce
 		const check = (ledger = [event]) => resolveVoyageTerminalProof({ ...basis, ledger });
 		expect((await check([])).ok).toBe(false);
 		const publish = async (intent: VoyageProofIntentV1, outcome: object) => {
-			const output = JSON.stringify(outcome);
+			const result = { verificationManifest: basis.manifest, ...outcome };
+			const output = JSON.stringify(result);
 			await store.publishAttempt({
 				intent,
 				process: { terminal: "success", exitCode: 0 },
-				semantic: outcome,
+				semantic: {
+					verificationManifest: Object.fromEntries(
+						Object.entries(basis.manifest).sort(([a], [b]) => a.localeCompare(b)),
+					),
+					...outcome,
+				},
 				output: {
 					output: Buffer.from(output),
 					metadata: Buffer.from(JSON.stringify({ exitCode: 0, outputSha256: digest(output) })),

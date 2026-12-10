@@ -70,7 +70,11 @@ import {
 	readVoyageSuccessionFence,
 	runVoyageSuccessionCommand,
 } from "./voyage-succession";
-import { resolveVoyageTerminalProof, voyageTerminalProofContractHash } from "./voyage-terminal-proof";
+import {
+	resolveVoyageTerminalProof,
+	type VoyageFrozenVerificationManifest,
+	voyageTerminalProofContractHash,
+} from "./voyage-terminal-proof";
 
 export {
 	CRITIC_GATE_HARD_STOP_EVENT,
@@ -1811,27 +1815,49 @@ export function createVoyageVerificationDispatch(input: {
 			if (!issued) return undefined;
 
 			const store = VoyageProofStore.open({ cwd: claimInput.cwd, sessionId });
+			const plan = await readVoyagePlan(claimInput.cwd, sessionId);
+			const boundary = plan?.verificationBoundary;
+			if (!boundary || boundary.baseline.sourceHash !== issued.criticReview.sourceHash)
+				throw new VoyageBoundaryAdmissionError("verification_intents_invalid");
 			for (const role of ["criticReview", "executorQa"] as const) {
-				if (await store.claimIntent(issued[role])) return verificationClaimForIntent(issued[role]);
+				if (await store.claimIntent(issued[role]))
+					return verificationClaimForIntent(issued[role], frozenVerificationManifest(boundary));
 			}
 			return undefined;
 		},
 	};
 }
 
-function verificationClaimForIntent(intent: VoyageProofIntentV1): VoyageVerificationClaim {
+function frozenVerificationManifest(boundary: VoyageVerificationBoundary): VoyageFrozenVerificationManifest {
+	return {
+		schemaVersion: 1,
+		baseOid: boundary.baseOid,
+		headOid: boundary.headOid,
+		scope: boundary.scope,
+		scopeHash: boundary.scopeHash,
+		changedPaths: boundary.baseline.changedPaths,
+		committedPaths: boundary.baseline.committedPaths,
+		changedFiles: boundary.baseline.records,
+		sourceHash: boundary.baseline.sourceHash,
+	};
+}
+
+function verificationClaimForIntent(
+	intent: VoyageProofIntentV1,
+	manifest: VoyageFrozenVerificationManifest,
+): VoyageVerificationClaim {
 	if (intent.tuple.laneRole === "criticReview") {
 		return {
 			intent,
 			agent: "critic",
-			assignment:
-				'Perform an ordinary defensive source review of the frozen repository. Do not modify files or state. Return only the closed review outcome through yield: { reviewOutcome: { verdict: "OKAY" | "ITERATE" | "REJECT" | "BLOCKED", findingKeys: string[] } }.',
+			assignment: `Perform an ordinary defensive source review of the host-frozen repository manifest below. Do not modify files or state. Return only the closed review outcome bound to that exact manifest through yield: { verificationManifest: ${JSON.stringify(manifest)}, reviewOutcome: { verdict: "OKAY" | "ITERATE" | "REJECT" | "BLOCKED", findingKeys: string[] } }.`,
 			description: "Ordinary defensive source review",
 			outputSchema: {
 				type: "object",
-				required: ["reviewOutcome"],
+				required: ["verificationManifest", "reviewOutcome"],
 				additionalProperties: false,
 				properties: {
+					verificationManifest: { const: manifest },
 					reviewOutcome: {
 						type: "object",
 						required: ["verdict", "findingKeys"],
@@ -1848,14 +1874,14 @@ function verificationClaimForIntent(intent: VoyageProofIntentV1): VoyageVerifica
 	return {
 		intent,
 		agent: "executor",
-		assignment:
-			"Run only ordinary regression tests needed to assess the frozen repository. Do not modify files or state, and do not run attack-mode or offensive workflows. Return only the closed QA outcome through yield: { qaOutcome: { passed: boolean, failedCheckKeys: string[] } }.",
+		assignment: `Run only ordinary regression tests needed to assess the host-frozen repository manifest below. Do not modify files or state, and do not run attack-mode or offensive workflows. Return only the closed QA outcome bound to that exact manifest through yield: { verificationManifest: ${JSON.stringify(manifest)}, qaOutcome: { passed: boolean, failedCheckKeys: string[] } }.`,
 		description: "Ordinary defensive regression-test lane",
 		outputSchema: {
 			type: "object",
-			required: ["qaOutcome"],
+			required: ["verificationManifest", "qaOutcome"],
 			additionalProperties: false,
 			properties: {
+				verificationManifest: { const: manifest },
 				qaOutcome: {
 					type: "object",
 					required: ["passed", "failedCheckKeys"],
@@ -1995,11 +2021,12 @@ async function issueVoyageVerificationIntents(input: {
 			return { criticReview: critic.intent, executorQa: qa.intent };
 		}
 
+		const manifest = frozenVerificationManifest(boundary);
 		const semanticContractDigest = (role: "criticReview" | "executorQa") =>
 			hashStructuredValue(
 				role === "criticReview"
-					? { reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
-					: { qaOutcome: { passed: true, failedCheckKeys: [] } },
+					? { verificationManifest: manifest, reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
+					: { verificationManifest: manifest, qaOutcome: { passed: true, failedCheckKeys: [] } },
 			);
 		const intent = (laneRole: "criticReview" | "executorQa"): VoyageProofIntentV1 => ({
 			schemaVersion: 1,
@@ -3698,6 +3725,7 @@ export async function checkpointVoyageGoal(input: {
 			scopeHash: boundary.scopeHash,
 			contractHash: boundary.contractHash,
 			ledger: await readVoyageLedger(input.cwd, sessionId),
+			manifest: frozenVerificationManifest(boundary),
 		});
 		if (!proof.ok) throw new Error(`Voyage verification boundary cannot complete: ${proof.reason}`);
 	}

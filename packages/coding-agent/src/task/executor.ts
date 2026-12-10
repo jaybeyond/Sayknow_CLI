@@ -775,10 +775,25 @@ function permissionOnlyBridge(bridge: ClientBridge | undefined): ClientBridge | 
 	};
 }
 
+function stableVoyageSemanticValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(stableVoyageSemanticValue);
+	if (!value || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value as Record<string, unknown>)
+			.filter(([, item]) => item !== undefined)
+			.sort(([left], [right]) => left.localeCompare(right))
+			.map(([key, item]) => [key, stableVoyageSemanticValue(item)]),
+	);
+}
+
 function voyageSemanticProjection(intent: VoyageProofIntentV1, value: unknown): unknown {
 	if (!value || typeof value !== "object" || Array.isArray(value))
 		throw new Error("verification semantic output is not an object");
 	const record = value as Record<string, unknown>;
+	const manifest = record.verificationManifest;
+	if (!manifest || typeof manifest !== "object" || Array.isArray(manifest) || Object.keys(record).length !== 2) {
+		throw new Error("verification semantic output is missing its frozen manifest");
+	}
 	if (intent.tuple.laneRole === "criticReview") {
 		const outcome = record.reviewOutcome;
 		if (!outcome || typeof outcome !== "object" || Array.isArray(outcome))
@@ -791,7 +806,10 @@ function voyageSemanticProjection(intent: VoyageProofIntentV1, value: unknown): 
 		) {
 			throw new Error("review semantic output violates the closed schema");
 		}
-		return { reviewOutcome: { verdict: review.verdict, findingKeys: review.findingKeys } };
+		return {
+			verificationManifest: stableVoyageSemanticValue(manifest),
+			reviewOutcome: { verdict: review.verdict, findingKeys: review.findingKeys },
+		};
 	}
 	const outcome = record.qaOutcome;
 	if (!outcome || typeof outcome !== "object" || Array.isArray(outcome))
@@ -804,7 +822,10 @@ function voyageSemanticProjection(intent: VoyageProofIntentV1, value: unknown): 
 	) {
 		throw new Error("QA semantic output violates the closed schema");
 	}
-	return { qaOutcome: { passed: qa.passed, failedCheckKeys: qa.failedCheckKeys } };
+	return {
+		verificationManifest: stableVoyageSemanticValue(manifest),
+		qaOutcome: { passed: qa.passed, failedCheckKeys: qa.failedCheckKeys },
+	};
 }
 export async function runSubprocess(options: ExecutorOptions): Promise<SingleResult> {
 	const {
@@ -2290,9 +2311,13 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 			const publication = await store.publishAttempt({
 				intent: options.voyageProofIntent,
 				output: {
-					output: Buffer.from(rawOutput, "utf8"),
+					output: Buffer.from(JSON.stringify(semantic), "utf8"),
 					metadata: Buffer.from(
-						JSON.stringify({ id, exitCode, outputSha256: createHash("sha256").update(rawOutput).digest("hex") }),
+						JSON.stringify({
+							id,
+							exitCode,
+							outputSha256: createHash("sha256").update(JSON.stringify(semantic)).digest("hex"),
+						}),
 						"utf8",
 					),
 				},
