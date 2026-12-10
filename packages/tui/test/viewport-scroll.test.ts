@@ -1823,4 +1823,30 @@ describe("registered viewport anchor", () => {
 			tui.stop();
 		}
 	});
+	it("admits a long new answer to native history when an offscreen tool card changes", async () => {
+		const term = new VirtualTerminal(77, 34, { isProcessTerminal: true });
+		const tui = new TUI(term);
+		const transcript = new Lines(Array.from({ length: 70 }, (_, index) => `도구 출력 ${index}`));
+		const editor = new FocusedEditor(["입력창"]);
+		tui.addChild(transcript);
+		tui.addChild(editor);
+		tui.setFocus(editor);
+		try {
+			tui.requestRender(true);
+			tui.start();
+			await settle(term);
+			expect(term.getScrollBuffer().filter(line => line.startsWith("도구 출력"))).toEqual(
+				Array.from({ length: 70 }, (_, index) => `도구 출력 ${index}`),
+			);
+			const answer = Array.from({ length: 55 }, (_, index) => `새 답변 ${String(index).padStart(2, "0")}`);
+			transcript.setLine(2, "도구 상태 변경");
+			for (const line of answer) transcript.append(line);
+			tui.requestRender();
+			await settle(term);
+			expect(term.getScrollBuffer().filter(line => line.startsWith("새 답변"))).toEqual(answer);
+			expect(editor.focused).toBe(true);
+		} finally {
+			tui.stop();
+		}
+	});
 });

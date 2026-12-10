@@ -2065,8 +2065,12 @@ export class TUI extends Container {
 			this.#lineNormalizationCache.clear();
 			this.#lineTruncationCache.clear();
 			this.#lineEmitWidthCache.clear();
-			this.#previousWidth = -1; // -1 triggers widthChanged, forcing a full clear
-			this.#previousHeight = -1; // -1 triggers heightChanged, forcing a full clear
+			// Before the first paint there is no native history to preserve. A fake
+			// resize here would paint only the viewport and omit earlier lines.
+			if (this.#previousWidth !== 0 || !preserveViewportCursor) {
+				this.#previousWidth = -1;
+				this.#previousHeight = -1;
+			}
 			this.#lineNormalizationCacheLimit = 0;
 			this.#lineTruncationCacheLimit = 0;
 			if (!preserveViewportCursor) {
@@ -3433,7 +3437,16 @@ export class TUI extends Container {
 			const nextViewportTop = targetViewportTop;
 			const currentScreenRow = Math.max(0, Math.min(height - 1, hardwareCursorRow - prevViewportTop));
 			let buffer = "\x1b[?2026h";
-			if (currentScreenRow > 0) {
+			if (
+				this.#previousHeight > 0 &&
+				this.#previousHeight !== height &&
+				this.#maxLinesRendered >= Math.max(this.#previousHeight, height) &&
+				shouldPreserveScrollbackOnFullClear(this.terminal)
+			) {
+				// The host reflows a full screen on resize. The old relative cursor
+				// row no longer identifies its top and can scroll duplicate rows.
+				buffer += "\x1b[H";
+			} else if (currentScreenRow > 0) {
 				buffer += `\x1b[${currentScreenRow}A`;
 			}
 			buffer += "\r";
@@ -3675,25 +3688,28 @@ export class TUI extends Container {
 			return;
 		}
 
-		// Differential rendering can only touch what was actually visible. If a
-		// streaming status/header line changes above a live-following viewport, keep
-		// the terminal pinned by diffing from the visible top instead of clearing and
-		// replaying the transcript. If the user paged away, keep the historical
-		// full-redraw behavior so scrollback is repaired rather than snapping them
-		// back to live.
+		// Native scrollback cannot be edited in place. When a frame grows, start at
+		// the current physical top and let new rows actually scroll into history.
 		if (firstChanged < prevViewportTop) {
-			logRedraw(`firstChanged < viewportTop (${firstChanged} < ${prevViewportTop})`);
-			if (
-				useViewportRepaintPath(this.terminal) ||
-				(newLines.length <= this.#previousLines.length &&
-					(this.#previousLines.length > height || newLines.length > height) &&
-					allowsHostNeutralOverflowRepaint(this.terminal))
-			) {
-				viewportRepaint(`firstChanged < viewportTop (${firstChanged} < ${prevViewportTop})`);
+			const reason = `firstChanged < viewportTop (${firstChanged} < ${prevViewportTop})`;
+			logRedraw(reason);
+			const repaintHost = useViewportRepaintPath(this.terminal);
+			if (repaintHost && nextLiveViewportTop > prevViewportTop) {
+				firstChanged = prevViewportTop;
+				appendStart = false;
+			} else {
+				if (
+					repaintHost ||
+					(newLines.length <= this.#previousLines.length &&
+						(this.#previousLines.length > height || newLines.length > height) &&
+						allowsHostNeutralOverflowRepaint(this.terminal))
+				) {
+					viewportRepaint(reason);
+				} else {
+					fullRender(true, "firstChanged < viewportTop");
+				}
 				return;
 			}
-			fullRender(true, "firstChanged < viewportTop");
-			return;
 		}
 
 		// Render from first changed line to end
