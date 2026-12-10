@@ -93,6 +93,8 @@ import {
 	type VoyageLedgerEvent,
 	type VoyagePlan,
 	type VoyageSkcGoalMode,
+	type VoyageVerificationBoundary,
+	admitVoyageVerificationBoundary,
 	withVoyagePlanOwnership,
 	writePlan,
 } from "./voyage-runtime";
@@ -108,6 +110,7 @@ export const SUCCESSION_ADOPTED_EVENT = "succession_adopted" as const;
 
 const SUCCESSION_DIR_NAME = "succession";
 const SUCCESSION_FENCE_FILE = "outgoing-fence.json";
+const SUCCESSION_TARGET_LOCK_SESSION_ID = "__voyage-succession-target__";
 const SUCCESSION_ADOPTION_FILE = "adoption.json";
 
 /**
@@ -262,6 +265,7 @@ export interface VoyageSuccessionAdoption {
 		verifiedAt: string;
 	};
 	goalMap: VoyageSuccessionGoalMapping[];
+	targetVerificationBoundary: VoyageVerificationBoundary;
 	/**
 	 * Content digest of the plan this operation is entitled to publish, recorded
 	 * before publication. A pending replay may only proceed when the target plan
@@ -971,6 +975,7 @@ export interface VoyageSuccessionAdoptInput {
 	sessionId?: string | null;
 	offerPath: string;
 	skcGoalMode?: VoyageSkcGoalMode;
+	verificationScopeJson?: string;
 }
 
 export interface VoyageSuccessionAdoptResult {
@@ -1266,24 +1271,24 @@ export async function adoptVoyageSuccession(input: VoyageSuccessionAdoptInput): 
 		);
 	}
 
-	// Everything from here on inspects and republishes this session's plan, so it
-	// runs inside the same ownership exclusion the target's own admission uses.
-	// Without it, two identical retries — or a retry racing a successful first
-	// caller that has already started work — can interleave claim inspection with
-	// publication and reset committed target progress (#5353).
-	return withVoyagePlanOwnership(input.cwd, sessionId, () =>
-		publishAdoptionUnderTargetOwnership({
-			input,
-			sessionId,
-			offer,
-			offerSha256,
-			resolvedOfferPath,
-			fencePath,
-			sourceRepository,
-			targetActual,
-			currentDigests,
-			unselectedDrift,
-		}),
+	// Serialize every adoption into this worktree as well as the destination
+	// session. Boundary inventory capture observes untracked state, so allowing
+	// another session to publish while a scope is being admitted is unsafe.
+	return withVoyagePlanOwnership(input.cwd, SUCCESSION_TARGET_LOCK_SESSION_ID, () =>
+		withVoyagePlanOwnership(input.cwd, sessionId, () =>
+			publishAdoptionUnderTargetOwnership({
+				input,
+				sessionId,
+				offer,
+				offerSha256,
+				resolvedOfferPath,
+				fencePath,
+				sourceRepository,
+				targetActual,
+				currentDigests,
+				unselectedDrift,
+			}),
+		),
 	);
 }
 
@@ -1330,6 +1335,40 @@ async function publishAdoptionUnderTargetOwnership(
 		sourceGoalId: carried.sourceGoalId,
 		targetGoalId: `G${String(index + 1).padStart(3, "0")}`,
 	}));
+	const skcGoalMode = input.skcGoalMode ?? "aggregate";
+	if (skcGoalMode === "aggregate" && input.verificationScopeJson === undefined)
+		throw new VoyageSuccessionError(
+			"offer_untrusted",
+			"Aggregate succession adoption requires a fresh --verification-scope-json for the target repository.",
+		);
+	if (skcGoalMode === "per-story" && input.verificationScopeJson !== undefined)
+		throw new VoyageSuccessionError(
+			"offer_untrusted",
+			"Per-story succession adoption does not accept --verification-scope-json.",
+		);
+	const admittedBoundary =
+		input.verificationScopeJson === undefined
+			? undefined
+			: await admitVoyageVerificationBoundary({
+					cwd: input.cwd,
+					goals: goalMap.map(row => ({ id: row.targetGoalId })),
+					verificationScopeJson: input.verificationScopeJson,
+				});
+	if (ownClaim && !ownClaim.targetVerificationBoundary) {
+		throw new VoyageSuccessionError(
+			"publication_conflict",
+			`Succession ${offer.operationId} has a legacy unscoped target claim and cannot reconcile as a scoped aggregate run.`,
+		);
+	}
+	if (ownClaim && admittedBoundary && ownClaim.targetVerificationBoundary.scopeHash !== admittedBoundary.scopeHash) {
+		throw new VoyageSuccessionError(
+			"publication_conflict",
+			`Succession ${offer.operationId} was claimed with a different target verification scope; retries must use the exact adopted scope.`,
+		);
+	}
+	if (!admittedBoundary)
+		throw new VoyageSuccessionError("offer_untrusted", "Aggregate succession adoption requires a target verification boundary.");
+	const targetVerificationBoundary = ownClaim?.targetVerificationBoundary ?? admittedBoundary;
 
 	// Repository-wide exclusion, atomic by O_EXCL rather than scan-then-write.
 	// A per-session claim plus a directory scan is a TOCTOU: two simultaneous
@@ -1375,7 +1414,7 @@ async function publishAdoptionUnderTargetOwnership(
 		brief: composeSuccessorBrief(offer, goalMap),
 		// Fresh target-side validation policy. The source's mode is provenance in
 		// the offer; it never silently selects the successor's validation posture.
-		skcGoalMode: input.skcGoalMode ?? "aggregate",
+		skcGoalMode,
 		skcObjective: DEFAULT_VOYAGE_OBJECTIVE,
 		goals: offer.carryover.goals.map((carried, index) => ({
 			id: goalMap[index]!.targetGoalId,
@@ -1386,6 +1425,7 @@ async function publishAdoptionUnderTargetOwnership(
 			updatedAt: plannedAt,
 		})),
 		repositoryBinding: targetActual,
+		verificationBoundary: targetVerificationBoundary,
 		createdAt: plannedAt,
 		updatedAt: plannedAt,
 	};
@@ -1450,6 +1490,7 @@ async function publishAdoptionUnderTargetOwnership(
 			verifiedAt: now,
 		},
 		goalMap,
+		targetVerificationBoundary,
 		expectedPlanDigest,
 		plannedAt,
 		offerPath: resolvedOfferPath,
@@ -1614,6 +1655,7 @@ export async function runVoyageSuccessionCommand(args: readonly string[], cwd: s
 				cwd,
 				offerPath: flagValue(args, "--offer") ?? "",
 				skcGoalMode: mode === "per-story" || mode === "aggregate" ? mode : undefined,
+				verificationScopeJson: flagValue(args, "--verification-scope-json"),
 			});
 			return {
 				status: 0,

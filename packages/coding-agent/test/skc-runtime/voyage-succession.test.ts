@@ -62,6 +62,8 @@ async function tempRepo(label: string): Promise<string> {
 	await Bun.$`git config user.email fixture@example.invalid`.cwd(dir).quiet();
 	await Bun.$`git config user.name Fixture`.cwd(dir).quiet();
 	await Bun.write(path.join(dir, "README.md"), `${label}\n`);
+	for (let index = 1; index <= 3; index += 1)
+		await Bun.write(path.join(dir, `fixture-${String(index).padStart(3, "0")}.txt`), "fixture\n");
 	await Bun.$`git add -A`.cwd(dir).quiet();
 	await Bun.$`git commit -q -m init`.cwd(dir).quiet();
 	return dir;
@@ -83,9 +85,31 @@ const SOURCE_BRIEF = [
 	"Daily report must reconcile against the upstream processor totals.",
 ].join("\n");
 
-async function seedSourcePlan(cwd: string): Promise<void> {
+async function verificationScopeJson(cwd: string, goalIds: readonly string[]): Promise<string> {
+	const oid = (await Bun.$`git rev-parse HEAD`.cwd(cwd).text()).trim();
+	return JSON.stringify({
+		schemaVersion: 1,
+		objectFormat: "sha1",
+		integrationBase: { ref: "HEAD", oid },
+		entries: goalIds.map(goalId => ({
+			role: "goal_owned",
+			goalId,
+			paths: [`fixture-${goalId.slice(1)}.txt`],
+			surfaces: ["runtime"],
+		})),
+	});
+}
+
+async function seedSourcePlan(cwd: string, skcGoalMode?: "per-story"): Promise<void> {
 	process.env.SKC_SESSION_ID = SOURCE_SESSION;
-	await createVoyagePlan({ cwd, brief: SOURCE_BRIEF, sessionId: SOURCE_SESSION });
+	await createVoyagePlan({
+		cwd,
+		brief: SOURCE_BRIEF,
+		sessionId: SOURCE_SESSION,
+		...(skcGoalMode
+			? { skcGoalMode }
+			: { verificationScopeJson: await verificationScopeJson(cwd, ["G001", "G002", "G003"]) }),
+	});
 }
 
 function sourceArtifactPaths(cwd: string): { brief: string; goals: string; ledger: string } {
@@ -132,9 +156,20 @@ async function offer(
 	});
 }
 
+async function adoptionInput(targetRepo: string, offerPath: string, sessionId = TARGET_SESSION) {
+	const offer = JSON.parse(await fs.readFile(offerPath, "utf-8")) as { carryover: { goals: unknown[] } };
+	const goalIds = offer.carryover.goals.map((_, index) => `G${String(index + 1).padStart(3, "0")}`);
+	return {
+		cwd: targetRepo,
+		sessionId,
+		offerPath,
+		verificationScopeJson: await verificationScopeJson(targetRepo, goalIds),
+	};
+}
+
 async function adopt(targetRepo: string, offerPath: string, sessionId = TARGET_SESSION) {
 	process.env.SKC_SESSION_ID = sessionId;
-	return await adoptVoyageSuccession({ cwd: targetRepo, sessionId, offerPath });
+	return await adoptVoyageSuccession(await adoptionInput(targetRepo, offerPath, sessionId));
 }
 
 async function expectSuccessionError(
@@ -342,7 +377,7 @@ describe("voyage succession — source ownership is exclusive against in-flight 
 
 	it("refuses a fenced goal before completion validation runs", async () => {
 		const source = await tempRepo("source");
-		await seedSourcePlan(source);
+		await seedSourcePlan(source, "per-story");
 		await startNextVoyageGoal({ cwd: source, sessionId: SOURCE_SESSION });
 		await plantFence(source, ["G001"]);
 
@@ -457,9 +492,10 @@ describe("voyage succession — source ownership is exclusive against in-flight 
 		await startNextVoyageGoal({ cwd: target, sessionId: TARGET_SESSION });
 		const beforeGoals = await Bun.file(path.join(sessionVoyageDir(target, TARGET_SESSION), "goals.json")).text();
 
+		const retryInput = await adoptionInput(target, offered.offerPath);
 		const retries = await Promise.allSettled([
-			adoptVoyageSuccession({ cwd: target, sessionId: TARGET_SESSION, offerPath: offered.offerPath }),
-			adoptVoyageSuccession({ cwd: target, sessionId: TARGET_SESSION, offerPath: offered.offerPath }),
+			adoptVoyageSuccession(retryInput),
+			adoptVoyageSuccession(retryInput),
 		]);
 		for (const outcome of retries) {
 			expect(outcome.status).toBe("fulfilled");
@@ -486,9 +522,10 @@ describe("voyage succession — source ownership is exclusive against in-flight 
 		// describing bytes that are not on disk, which is exactly what pending-replay
 		// reconciliation trusts.
 		process.env.SKC_SESSION_ID = TARGET_SESSION;
+		const firstAdoptionInput = await adoptionInput(target, offered.offerPath);
 		const outcomes = await Promise.allSettled([
-			adoptVoyageSuccession({ cwd: target, sessionId: TARGET_SESSION, offerPath: offered.offerPath }),
-			adoptVoyageSuccession({ cwd: target, sessionId: TARGET_SESSION, offerPath: offered.offerPath }),
+			adoptVoyageSuccession(firstAdoptionInput),
+			adoptVoyageSuccession(firstAdoptionInput),
 		]);
 		expect(outcomes.filter(outcome => outcome.status === "fulfilled").length).toBe(2);
 
@@ -808,6 +845,11 @@ describe("voyage succession — adoption establishes fresh target authority", ()
 
 		const plan = await readVoyagePlan(target, TARGET_SESSION);
 		expect(plan?.repositoryBinding?.worktreeRoot).toBe(target);
+		expect(plan?.verificationBoundary?.repositoryBinding.worktreeRoot).toBe(target);
+		expect(plan?.verificationBoundary?.scope.entries.map(entry => entry.role === "goal_owned" && entry.goalId)).toEqual([
+			"G001",
+			"G002",
+		]);
 		expect(plan?.goals.map(goal => goal.status)).toEqual(["pending", "pending"]);
 		expect(plan?.goals.every(goal => goal.completionVerification === undefined)).toBe(true);
 		expect(plan?.goals.every(goal => goal.validationBatch === undefined)).toBe(true);
@@ -826,6 +868,47 @@ describe("voyage succession — adoption establishes fresh target authority", ()
 		const sourcePlan = await readVoyagePlan(source, SOURCE_SESSION);
 		expect(sourcePlan?.repositoryBinding?.worktreeRoot).toBe(source);
 		expect(sourcePlan?.goals.map(goal => goal.id)).toEqual(["G001", "G002", "G003"]);
+	});
+	it("rejects an invalid target verification scope before any target mutation", async () => {
+		const source = await tempRepo("source");
+		const target = await tempRepo("target");
+		await seedSourcePlan(source);
+		const beforeSource = await sourceDigests(source);
+		const offered = await offer(source, target, ["G002"]);
+
+		await expect(
+			adoptVoyageSuccession({
+				cwd: target,
+				sessionId: TARGET_SESSION,
+				offerPath: offered.offerPath,
+				verificationScopeJson: "{}",
+			}),
+		).rejects.toThrow("verification scope");
+		expect(await readVoyagePlan(target, TARGET_SESSION)).toBeNull();
+		expect(await Bun.file(voyageSuccessionAdoptionPath(target, TARGET_SESSION)).exists()).toBe(false);
+		expect(await sourceDigests(source)).toEqual(beforeSource);
+	});
+
+	it("refuses a retry with a different target scope without resetting the bound plan", async () => {
+		const source = await tempRepo("source");
+		const target = await tempRepo("target");
+		await seedSourcePlan(source);
+		const offered = await offer(source, target, ["G002"]);
+		await adopt(target, offered.offerPath);
+		const goalsPath = path.join(sessionVoyageDir(target, TARGET_SESSION), "goals.json");
+		const before = await Bun.file(goalsPath).text();
+		const differentScope = (await verificationScopeJson(target, ["G001"])).replace("fixture-001.txt", "fixture-002.txt");
+
+		await expectSuccessionError(
+			adoptVoyageSuccession({
+				cwd: target,
+				sessionId: TARGET_SESSION,
+				offerPath: offered.offerPath,
+				verificationScopeJson: differentScope,
+			}),
+			"publication_conflict",
+		);
+		expect(await Bun.file(goalsPath).text()).toBe(before);
 	});
 
 	it("records provenance without granting the successor any inherited completion authority", async () => {
@@ -987,7 +1070,12 @@ describe("voyage succession — adoption establishes fresh target authority", ()
 		const offered = await offer(source, target, ["G002"]);
 
 		process.env.SKC_SESSION_ID = TARGET_SESSION;
-		await createVoyagePlan({ cwd: target, brief: "Unrelated existing run.", sessionId: TARGET_SESSION });
+		await createVoyagePlan({
+			cwd: target,
+			brief: "Unrelated existing run.",
+			sessionId: TARGET_SESSION,
+			verificationScopeJson: await verificationScopeJson(target, ["G001"]),
+		});
 
 		await expectSuccessionError(adopt(target, offered.offerPath), "target_occupied");
 	});
@@ -1051,11 +1139,14 @@ describe("voyage succession — adoption establishes fresh target authority", ()
 		// sessions observe an empty registry and each create its own session-local
 		// claim, producing two owners for one operation.
 		delete process.env.SKC_SESSION_ID;
-		const outcomes = await Promise.allSettled(
-			[TARGET_SESSION, `${TARGET_SESSION}-second`].map(sessionId =>
-				adoptVoyageSuccession({ cwd: target, sessionId, offerPath: offered.offerPath }),
-			),
-		);
+		const [firstInput, secondInput] = await Promise.all([
+			adoptionInput(target, offered.offerPath, TARGET_SESSION),
+			adoptionInput(target, offered.offerPath, `${TARGET_SESSION}-second`),
+		]);
+		const outcomes = await Promise.allSettled([
+			adoptVoyageSuccession(firstInput),
+			adoptVoyageSuccession(secondInput),
+		]);
 
 		expect(outcomes.filter(outcome => outcome.status === "fulfilled")).toHaveLength(1);
 		const refused = outcomes.find(outcome => outcome.status === "rejected");
@@ -1221,7 +1312,15 @@ describe("voyage succession — CLI surface", () => {
 
 		process.env.SKC_SESSION_ID = TARGET_SESSION;
 		const adopted = await runNativeVoyageCommand(
-			["succession", "adopt", "--offer", offerPayload.offer_path, "--json"],
+			[
+				"succession",
+				"adopt",
+				"--offer",
+				offerPayload.offer_path,
+				"--verification-scope-json",
+				await verificationScopeJson(target, ["G001"]),
+				"--json",
+			],
 			target,
 		);
 		expect(adopted.status).toBe(0);
