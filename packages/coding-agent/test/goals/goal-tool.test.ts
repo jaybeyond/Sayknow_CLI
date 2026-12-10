@@ -38,6 +38,36 @@ function cloneState(state: GoalModeState | undefined): GoalModeState | undefined
 function createToolSession(overrides: Partial<ToolSession>): ToolSession {
 	return overrides as ToolSession;
 }
+async function git(cwd: string, args: string[]): Promise<string> {
+	const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, status] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	if (status !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+	return stdout.trim();
+}
+
+async function createScopedVoyagePlan(cwd: string, brief: string, sessionId: string) {
+	await git(cwd, ["init", "--initial-branch=main"]);
+	await fs.writeFile(path.join(cwd, "fixture.txt"), "fixture\n");
+	await git(cwd, ["add", "fixture.txt"]);
+	await git(cwd, ["-c", "user.name=Voyage Test", "-c", "user.email=voyage@example.test", "commit", "-m", "fixture"]);
+	const oid = await git(cwd, ["rev-parse", "HEAD"]);
+	const objectFormat = await git(cwd, ["rev-parse", "--show-object-format"]);
+	return await createVoyagePlan({
+		cwd,
+		brief,
+		sessionId,
+		verificationScopeJson: JSON.stringify({
+			schemaVersion: 1,
+			objectFormat,
+			integrationBase: { ref: "main", oid },
+			entries: [{ role: "goal_owned", goalId: "G001", paths: ["fixture.txt"], surfaces: ["runtime"] }],
+		}),
+	});
+}
 
 function createRuntimeHarness(initialState?: GoalModeState) {
 	let state = cloneState(initialState);
@@ -256,7 +286,7 @@ describe("GoalTool", () => {
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-goal-voyage-"));
 		try {
 			const sessionId = "goal-tool-voyage-test";
-			const plan = await createVoyagePlan({ cwd: root, brief: "Ship verified voyage", sessionId });
+			const plan = await createScopedVoyagePlan(root, "Ship verified voyage", sessionId);
 			// Isolate the receipt gate: disable the pre-gate try-harder nudge (covered
 			// separately in voyage-nudge-guard.test.ts).
 			await fs.mkdir(path.join(root, ".skc"), { recursive: true });

@@ -27,7 +27,8 @@ import {
 import {
 	addVoyageSubgoal,
 	checkpointVoyageGoal,
-	createVoyagePlan,
+	createVoyagePlan as createVoyagePlanForNewRun,
+	getVoyagePaths,
 	startNextVoyageGoal,
 } from "../src/skc-runtime/voyage-runtime";
 import { getWorkflowMutationDecision } from "../src/skill-state/workflow-mutation-guard";
@@ -72,6 +73,15 @@ describe("SKC native skill-state hooks", () => {
 	async function cwd(): Promise<string> {
 		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-skill-hooks-"));
 		return tempDir;
+	}
+	async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForNewRun>[0]) {
+		const plan = await createVoyagePlanForNewRun({ ...input, skcGoalMode: "per-story" });
+		const goalsPath = getVoyagePaths(input.cwd, input.sessionId).goalsPath;
+		const legacyPlan = JSON.parse(await fs.readFile(goalsPath, "utf8"));
+		legacyPlan.skcGoalMode = "aggregate";
+		delete legacyPlan.verificationBoundary;
+		await fs.writeFile(goalsPath, `${JSON.stringify(legacyPlan, null, 2)}\n`);
+		return { ...plan, skcGoalMode: "aggregate" as const };
 	}
 
 	async function writePersistedSessionFile(

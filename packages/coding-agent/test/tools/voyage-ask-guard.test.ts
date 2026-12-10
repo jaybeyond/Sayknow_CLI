@@ -6,7 +6,7 @@ import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { isVoyageAskBlocked } from "@sayknow-cli/coding-agent/skc-runtime/voyage-guard";
 import {
 	computeVoyagePlanGeneration,
-	createVoyagePlan,
+	createVoyagePlan as createVoyagePlanForNewRun,
 	getVoyagePaths,
 	hashStructuredValue,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
@@ -21,8 +21,37 @@ const tempRoots: string[] = [];
 
 async function tempDir(): Promise<string> {
 	const dir = await fs.mkdtemp(path.join(process.cwd(), ".tmp-voyage-ask-guard-"));
+	await git(dir, ["init", "--initial-branch=main"]);
+	await fs.writeFile(path.join(dir, "fixture.txt"), "fixture\n");
+	await git(dir, ["add", "fixture.txt"]);
+	await git(dir, ["-c", "user.name=Voyage Test", "-c", "user.email=voyage@example.test", "commit", "-m", "fixture"]);
 	tempRoots.push(dir);
 	return dir;
+}
+
+async function git(cwd: string, args: string[]): Promise<string> {
+	const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, status] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	if (status !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+	return stdout.trim();
+}
+
+async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForNewRun>[0]) {
+	const oid = await git(input.cwd, ["rev-parse", "HEAD"]);
+	const objectFormat = await git(input.cwd, ["rev-parse", "--show-object-format"]);
+	return await createVoyagePlanForNewRun({
+		...input,
+		verificationScopeJson: JSON.stringify({
+			schemaVersion: 1,
+			objectFormat,
+			integrationBase: { ref: "main", oid },
+			entries: [{ role: "goal_owned", goalId: "G001", paths: ["fixture.txt"], surfaces: ["runtime"] }],
+		}),
+	});
 }
 
 afterEach(async () => {

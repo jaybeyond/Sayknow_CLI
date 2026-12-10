@@ -21,11 +21,11 @@
     },
     "scrollback": {
       "file": "scrollback.txt",
-      "sha256": "0edea8eca618b6aebf94e10f29f0aeb2693fa7f71b4a29f84ca215e2e0106e70"
+      "sha256": "edfdabe7f27da7bb7cbc32fbac6372baa92d7913810ca8ceefe65f30509fb406"
     },
     "writelog": {
       "file": "writelog.bin",
-      "sha256": "c8ecf54f860bb184002f563f82d0a124165616ab18c3871119cf98f5eadcacf6"
+      "sha256": "59a099c60049a8c40835664f8ce0d92db49717fc3f083cf9e8225745b46cea32"
     }
   }
 }

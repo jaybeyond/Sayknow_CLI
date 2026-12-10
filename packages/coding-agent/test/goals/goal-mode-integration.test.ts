@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { Agent } from "@sayknow-cli/agent-core";
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
@@ -22,6 +23,31 @@ function createToolSession(cwd: string, settings: Settings, overrides: Partial<T
 		settings,
 		...overrides,
 	};
+}
+async function git(cwd: string, args: string[]): Promise<string> {
+	const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, status] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	if (status !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+	return stdout.trim();
+}
+
+async function createVoyageVerificationScope(cwd: string): Promise<string> {
+	await git(cwd, ["init", "--initial-branch=main"]);
+	await fs.writeFile(path.join(cwd, "fixture.txt"), "fixture\n");
+	await git(cwd, ["add", "fixture.txt"]);
+	await git(cwd, ["-c", "user.name=Voyage Test", "-c", "user.email=voyage@example.test", "commit", "-m", "fixture"]);
+	const oid = await git(cwd, ["rev-parse", "HEAD"]);
+	const objectFormat = await git(cwd, ["rev-parse", "--show-object-format"]);
+	return JSON.stringify({
+		schemaVersion: 1,
+		objectFormat,
+		integrationBase: { ref: "main", oid },
+		entries: [{ role: "goal_owned", goalId: "G001", paths: ["fixture.txt"], surfaces: ["runtime"] }],
+	});
 }
 
 type GoalHarness = {
@@ -226,8 +252,9 @@ describe("InteractiveMode goal mode integration", () => {
 
 	it("arms the active goal tool after skc voyage create-goals succeeds", async () => {
 		const cliPath = path.resolve(import.meta.dir, "..", "..", "src", "cli.ts");
+		const verificationScopeJson = await createVoyageVerificationScope(harness.tempDir.path());
 		const result = await harness.session.executeBash(
-			`bun ${JSON.stringify(cliPath)} voyage create-goals --brief "Complete voyage regression"`,
+			`bun ${JSON.stringify(cliPath)} voyage create-goals --brief "Complete voyage regression" --verification-scope-json ${JSON.stringify(verificationScopeJson)}`,
 		);
 
 		expect(result.exitCode).toBe(0);
