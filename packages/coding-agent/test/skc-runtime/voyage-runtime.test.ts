@@ -21,13 +21,13 @@ import {
 	addVoyageSubgoal,
 	buildVoyageHudSummary,
 	checkpointVoyageGoal,
-	createVoyagePlan,
+	createVoyagePlan as createVoyagePlanForNewRun,
 	getVoyageStatus,
 	hashStructuredValue,
 	readVoyageLedger,
 	readVoyagePlan,
 	resolveGitBase,
-	runNativeVoyageCommand,
+	runNativeVoyageCommand as runNativeVoyageCommandForNewRun,
 	startNextVoyageGoal,
 	type VoyageCommandResult,
 	validateExecutorQaRedTeamEvidenceForReview,
@@ -52,8 +52,105 @@ beforeEach(() => {
 	delete process.env.SKC_SESSION_FILE;
 });
 
+async function git(cwd: string, args: string[]): Promise<string> {
+	const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+	const [stdout, stderr, status] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	if (status !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr}`);
+	return stdout.trim();
+}
+
+async function initializeGitFixture(dir: string): Promise<void> {
+	await git(dir, ["init", "--initial-branch=main"]);
+	for (let index = 1; index <= 20; index++)
+		await fs.writeFile(path.join(dir, `fixture-${String(index).padStart(3, "0")}.txt`), "fixture\n");
+	await git(dir, ["add", "."]);
+	await git(dir, ["-c", "user.name=Voyage Test", "-c", "user.email=voyage@example.test", "commit", "-m", "fixture"]);
+}
+
+function goalIdsForBrief(brief: string): string[] {
+	const count = brief.split(/\r?\n/).filter(line => /^@goal\s*:/.test(line)).length || 1;
+	return Array.from({ length: count }, (_, index) => `G${String(index + 1).padStart(3, "0")}`);
+}
+
+async function verificationScopeJson(root: string, brief: string): Promise<string> {
+	const oid = await git(root, ["rev-parse", "HEAD"]);
+	return JSON.stringify({
+		schemaVersion: 1,
+		objectFormat: "sha1",
+		integrationBase: { ref: "main", oid },
+		entries: goalIdsForBrief(brief).map(goalId => ({
+			role: "goal_owned",
+			goalId,
+			paths: [`fixture-${goalId.slice(1)}.txt`],
+			surfaces: ["runtime"],
+		})),
+	});
+}
+
+function isBoundaryExcludedCreate(input: {
+	skcGoalMode?: string;
+	goalMetadata?: unknown;
+	goalMetadataJson?: string;
+	validationBatches?: unknown;
+	validationBatchJson?: string;
+}): boolean {
+	return (
+		input.skcGoalMode === "per-story" ||
+		input.goalMetadata !== undefined ||
+		input.goalMetadataJson !== undefined ||
+		input.validationBatches !== undefined ||
+		input.validationBatchJson !== undefined
+	);
+}
+
+/**
+ * Most runtime cases exercise operations on a persisted pre-admission aggregate,
+ * not admission itself. Materialize that legacy shape without creating a new
+ * ordinary aggregate through the compatibility path.
+ */
+async function createVoyagePlan(input: Parameters<typeof createVoyagePlanForNewRun>[0]) {
+	if (input.verificationScopeJson !== undefined || isBoundaryExcludedCreate(input))
+		return await createVoyagePlanForNewRun(input);
+
+	const plan = await createVoyagePlanForNewRun({ ...input, skcGoalMode: "per-story" });
+	plan.skcGoalMode = "aggregate";
+	const sessionId = input.sessionId?.trim() || process.env.SKC_SESSION_ID!;
+	await fs.writeFile(
+		path.join(sessionVoyageDir(input.cwd, sessionId), "goals.json"),
+		`${JSON.stringify(plan, null, 2)}\n`,
+	);
+	return plan;
+}
+
+async function runNativeVoyageCommand(args: string[], root: string): Promise<VoyageCommandResult> {
+	if (
+		args[0] === "create-goals" &&
+		!args.includes("--verification-scope-json") &&
+		!args.includes("--skc-goal-mode") &&
+		!args.includes("--goal-metadata-json") &&
+		!args.includes("--batch-json") &&
+		!args.includes("--validation-batch-json")
+	) {
+		const briefIndex = args.indexOf("--brief");
+		if (briefIndex >= 0 && args[briefIndex + 1] !== undefined) {
+			args = [...args, "--verification-scope-json", await verificationScopeJson(root, args[briefIndex + 1]!)];
+		}
+	}
+	return await runNativeVoyageCommandForNewRun(args, root);
+}
+
 async function tempDir(): Promise<string> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "voyage-runtime-"));
+	await initializeGitFixture(dir);
+	tempRoots.push(dir);
+	return dir;
+}
+async function nonGitTempDir(): Promise<string> {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "voyage-runtime-git-base-"));
 	tempRoots.push(dir);
 	return dir;
 }
@@ -963,6 +1060,54 @@ describe("native SKC voyage runtime", () => {
 		expect(result.stdout).toContain("No Voyage plan found");
 		expect(status.exists).toBe(false);
 		expect(status.status).toBe("missing");
+	});
+	it("requires an explicit scoped git admission for a new ordinary aggregate and returns its public receipt", async () => {
+		const root = await tempDir();
+
+		await expect(
+			createVoyagePlanForNewRun({ cwd: root, brief: "Scoped ordinary aggregate" }),
+		).rejects.toThrow("verification_scope_required");
+		const nonGitRoot = await nonGitTempDir();
+		await expect(
+			createVoyagePlanForNewRun({
+				cwd: nonGitRoot,
+				brief: "Scoped ordinary aggregate",
+				verificationScopeJson: JSON.stringify({
+					schemaVersion: 1,
+					objectFormat: "sha1",
+					integrationBase: { ref: "main", oid: "a".repeat(40) },
+					entries: [
+						{
+							role: "goal_owned",
+							goalId: "G001",
+							paths: ["fixture-001.txt"],
+							surfaces: ["runtime"],
+						},
+					],
+				}),
+			}),
+		).rejects.toThrow("context_unavailable");
+
+		const result = await runNativeVoyageCommandForNewRun(
+			[
+				"create-goals",
+				"--brief",
+				"Scoped ordinary aggregate",
+				"--verification-scope-json",
+				await verificationScopeJson(root, "Scoped ordinary aggregate"),
+				"--json",
+			],
+			root,
+		);
+
+		expect(result.status).toBe(0);
+		expect(JSON.parse(result.stdout ?? "{}")).toEqual({
+			ok: true,
+			goals_count: 1,
+			goal_ids: ["G001"],
+			goals_path: path.join(sessionVoyageDir(root, TEST_SESSION_ID), "goals.json"),
+		});
+		expect((await readVoyagePlan(root))?.verificationBoundary?.scope.entries).toHaveLength(1);
 	});
 
 	it("creates a durable aggregate plan and ledger", async () => {
@@ -5495,7 +5640,7 @@ describe("voyage mode-state + HUD reconciliation (#342)", () => {
 	it("derived HUD cache stale-skips an older reconcile source", async () => {
 		const root = await tempDir();
 		await withSessionId(TEST_SESSION_ID, async () => {
-			await runNativeVoyageCommand(["create-goals", "--brief", "Ship exact HUD"], root);
+			await createVoyagePlan({ cwd: root, brief: "Ship exact HUD" });
 			await reconcileWorkflowSkillState({
 				cwd: root,
 				mode: "voyage",
@@ -5633,7 +5778,7 @@ describe("resolveGitBase nearest integration base", () => {
 	}
 
 	it("scopes a dev-forked branch to dev, not a stale main", async () => {
-		const dir = await tempDir();
+		const dir = await nonGitTempDir();
 		await git(dir, ["init", "-q"]);
 		await git(dir, ["checkout", "-q", "-b", "main"]);
 		await commit(dir, "base.txt", "base");
@@ -5647,7 +5792,7 @@ describe("resolveGitBase nearest integration base", () => {
 	});
 
 	it("honors an explicit branch argument", async () => {
-		const dir = await tempDir();
+		const dir = await nonGitTempDir();
 		await git(dir, ["init", "-q"]);
 		await git(dir, ["checkout", "-q", "-b", "main"]);
 		await commit(dir, "base.txt", "base");

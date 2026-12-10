@@ -1720,37 +1720,45 @@ export async function inspectVoyageVerificationBoundary(
 	const plan = await readVoyagePlan(cwd, sessionId);
 	const boundary = plan?.verificationBoundary;
 	if (!boundary) return { state: "unbound" };
-	const binding = await assertCwdMatchesRepositoryBinding(cwd, boundary.repositoryBinding);
-	if (binding.worktreeRoot !== boundary.repositoryBinding.worktreeRoot) {
+	let scope: VerificationScope;
+	let baseline: VoyageBoundarySnapshot;
+	let inventory: BoundaryInventory;
+	let repositoryBinding: RepositoryBinding;
+	try {
+		repositoryBinding = parseRepositoryBinding(boundary.repositoryBinding);
+		scope = parseVerificationScope(boundary.scope);
+		baseline = boundary.baseline;
+		if (
+			hashVerificationScope(scope) !== boundary.scopeHash ||
+			scope.integrationBase.oid !== boundary.baseOid ||
+			scope.integrationBase.ref !== boundary.baseRef ||
+			scope.objectFormat !== boundary.objectFormat ||
+			baseline?.protocolVersion !== 1 ||
+			baseline.baseOid !== boundary.baseOid ||
+			baseline.objectFormat !== boundary.objectFormat ||
+			baseline.runStartHeadOid !== boundary.runStartHeadOid ||
+			baseline.headOid !== boundary.runStartHeadOid ||
+			boundary.headOid !== boundary.runStartHeadOid ||
+			!Array.isArray(baseline.records) ||
+			!Array.isArray(baseline.changedPaths) ||
+			!Array.isArray(baseline.committedPaths) ||
+			hashVoyageBoundarySnapshot(baseline) !== baseline.sourceHash
+		) {
+			throw new VoyageBoundaryAdmissionError("persisted_boundary_invalid");
+		}
+		assertVerificationScopeGoals(scope, new Set(plan.goals.map(goal => goal.id)));
+		assertCommittedScopeCoverage(scope, baseline);
+		inventory = inventoryInitialExcludedEdits(scope, baseline);
+		if (JSON.stringify(inventory.initialExcludedEdits) !== JSON.stringify(boundary.initialInventory?.initialExcludedEdits)) {
+			throw new VoyageBoundaryAdmissionError("persisted_boundary_invalid");
+		}
+	} catch (error) {
+		if (error instanceof VoyageBoundaryAdmissionError) throw error;
+		throw new VoyageBoundaryAdmissionError("persisted_boundary_invalid");
+	}
+	const binding = await assertCwdMatchesRepositoryBinding(cwd, repositoryBinding);
+	if (binding.worktreeRoot !== repositoryBinding.worktreeRoot) {
 		throw new VoyageBoundaryAdmissionError("repository_binding_mismatch");
-	}
-	const scope = parseVerificationScope(boundary.scope);
-	const baseline = boundary.baseline;
-	if (
-		hashVerificationScope(scope) !== boundary.scopeHash ||
-		scope.integrationBase.oid !== boundary.baseOid ||
-		scope.integrationBase.ref !== boundary.baseRef ||
-		scope.objectFormat !== boundary.objectFormat ||
-		baseline?.protocolVersion !== 1 ||
-		baseline.baseOid !== boundary.baseOid ||
-		baseline.objectFormat !== boundary.objectFormat ||
-		baseline.runStartHeadOid !== boundary.runStartHeadOid ||
-		baseline.headOid !== boundary.runStartHeadOid ||
-		boundary.headOid !== boundary.runStartHeadOid ||
-		!Array.isArray(baseline.records) ||
-		!Array.isArray(baseline.changedPaths) ||
-		!Array.isArray(baseline.committedPaths) ||
-		hashVoyageBoundarySnapshot(baseline) !== baseline.sourceHash
-	) {
-		throw new VoyageBoundaryAdmissionError("persisted_boundary_invalid");
-	}
-	assertVerificationScopeGoals(scope, new Set(plan.goals.map(goal => goal.id)));
-	assertCommittedScopeCoverage(scope, baseline);
-	const inventory = inventoryInitialExcludedEdits(scope, baseline);
-	if (
-		JSON.stringify(inventory.initialExcludedEdits) !== JSON.stringify(boundary.initialInventory?.initialExcludedEdits)
-	) {
-		throw new VoyageBoundaryAdmissionError("persisted_boundary_invalid");
 	}
 	const snapshot = await captureVoyageBoundarySnapshot(binding.worktreeRoot, boundary);
 	return classifyBoundarySnapshot(scope, baseline, snapshot, inventory);
@@ -1958,8 +1966,7 @@ export async function createVoyagePlan(input: {
 	goalMetadataJson?: string;
 	validationBatches?: VoyageValidationBatchInput[];
 	validationBatchJson?: string;
-	/** Internal-only; command dispatch intentionally does not populate this yet. */
-	verificationBoundaryScopeJson?: string;
+	verificationScopeJson?: string;
 }): Promise<VoyagePlan> {
 	const brief = input.brief.trim();
 	if (!brief) throw new Error("Voyage brief is required");
@@ -2002,13 +2009,16 @@ export async function createVoyagePlan(input: {
 		goal.validationBatch = validationBatchByGoalId.get(goal.id);
 		validateValidationBatchPipelineExclusion(goal);
 	}
-	if (
-		input.verificationBoundaryScopeJson !== undefined &&
-		(input.skcGoalMode === "per-story" ||
-			validationBatches.length > 0 ||
-			goals.some(goal => goal.pipelineMetadata?.eligible))
-	) {
+	const boundaryExcludedMode =
+		input.skcGoalMode === "per-story" ||
+		validationBatches.length > 0 ||
+		goals.some(goal => goal.pipelineMetadata?.eligible);
+	if (input.verificationScopeJson !== undefined && boundaryExcludedMode) {
 		throw new VoyageBoundaryAdmissionError("verification_scope_excluded_mode");
+	}
+	const existingPlan = await readVoyagePlan(input.cwd, input.sessionId);
+	if (input.verificationScopeJson === undefined && !boundaryExcludedMode && !existingPlan) {
+		throw new VoyageBoundaryAdmissionError("verification_scope_required");
 	}
 	const repositoryBinding = await captureRepositoryBinding(input.cwd, {
 		displayPath: input.cwd,
@@ -2024,7 +2034,7 @@ export async function createVoyagePlan(input: {
 		createdAt: now,
 		updatedAt: now,
 	});
-	if (input.verificationBoundaryScopeJson === undefined) {
+	if (input.verificationScopeJson === undefined) {
 		const plan = createPlan();
 		await writePlan(input.cwd, plan, input.sessionId);
 		await appendLedger(
@@ -2045,7 +2055,7 @@ export async function createVoyagePlan(input: {
 		const boundary = await admitVoyageVerificationBoundary({
 			cwd: input.cwd,
 			goals,
-			verificationScopeJson: input.verificationBoundaryScopeJson!,
+			verificationScopeJson: input.verificationScopeJson!,
 		});
 		const plan = createPlan(boundary);
 		await writePlan(input.cwd, plan, sessionId, { lockHeld: true });
@@ -4717,6 +4727,7 @@ const FLAGS_WITH_VALUES = new Set([
 	"--brief",
 	"--brief-file",
 	"--skc-goal-mode",
+	"--verification-scope-json",
 	"--goal-id",
 	"--status",
 	"--evidence",
@@ -4783,6 +4794,18 @@ function renderVoyageHelp(args: readonly string[]): string | null {
 	if (!args.some(isHelpArg) && args[0] !== "help") return null;
 	const subject =
 		args[0] === "help" ? args.find((arg, index) => index > 0 && !arg.startsWith("-")) : commandName(args);
+	if (subject === "validate-boundary") {
+		return [
+			"Run native SKC Voyage workflow commands",
+			"",
+			"USAGE",
+			"  $ skc voyage validate-boundary [--json]",
+			"",
+			"Validate the persisted Voyage verification boundary without writing state, ledger, or workflow reconciliation.",
+			"The command is diagnostic only; it cannot repair, rebase, or start verification lanes.",
+			"",
+		].join("\n");
+	}
 	if (subject === "checkpoint") {
 		return [
 			"Run native SKC Voyage workflow commands",
@@ -4924,6 +4947,7 @@ function renderVoyageHelp(args: readonly string[]): string | null {
 		"COMMANDS",
 		"  status",
 		"  create-goals",
+		"  validate-boundary",
 		"  complete-goals",
 		"  checkpoint",
 		"  review",
@@ -5287,6 +5311,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 					skcGoalMode: mode,
 					goalMetadataJson: flagValue(args, "--goal-metadata-json"),
 					validationBatchJson: batchFlag?.value,
+					verificationScopeJson: flagValue(args, "--verification-scope-json"),
 				});
 				return {
 					status: 0,
@@ -5302,6 +5327,22 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 								goals_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath,
 							})
 						: `Created Voyage plan with ${plan.goals.length} goal${plan.goals.length === 1 ? "" : "s"} at ${getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath}.\n`,
+				};
+			}
+			case "validate-boundary": {
+				const unsupported = args.filter(arg => arg !== "validate-boundary" && arg !== "--json");
+				if (unsupported.length > 0)
+					throw new Error(`validate-boundary accepts only --json (received ${unsupported.join(", ")})`);
+				const report = await inspectVoyageVerificationBoundary(cwd, sessionId);
+				return {
+					status: 0,
+					stdout: json
+						? `${JSON.stringify(report, null, 2)}\n`
+						: report.state === "unbound"
+							? "Voyage verification boundary: unbound\n"
+							: `Voyage verification boundary: ${report.state}${
+									"paths" in report ? ` (${report.paths.join(", ")})` : ""
+								}\n`,
 				};
 			}
 			case "complete-goals":

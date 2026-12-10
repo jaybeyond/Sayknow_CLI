@@ -26,6 +26,7 @@ import {
 	inspectVoyageVerificationBoundary,
 	readVoyageLedger,
 	readVoyagePlan,
+	runNativeVoyageCommand,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
 
 const oid = "a".repeat(40);
@@ -231,6 +232,50 @@ describe("Voyage verification boundary foundation", () => {
 				"fixture",
 			);
 			const head = git("rev-parse", "HEAD");
+			const previousSessionId = process.env.SKC_SESSION_ID;
+			const cliSessionId = "cli-boundary-fixture";
+			process.env.SKC_SESSION_ID = cliSessionId;
+			try {
+				const missingScope = await runNativeVoyageCommand(["create-goals", "--brief", "Missing scope"], cwd);
+				expect(missingScope).toMatchObject({ status: 1, stderr: "verification_scope_required\n" });
+				const cliPaths = getVoyagePaths(cwd, cliSessionId);
+				for (const file of [cliPaths.goalsPath, cliPaths.ledgerPath]) {
+					await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+				}
+				const scopeJson = JSON.stringify({
+					...scopeInput,
+					integrationBase: { ref: "HEAD", oid: head },
+					entries: [{ role: "goal_owned", goalId: "G001", paths: ["tracked"], surfaces: ["runtime"] }],
+				});
+				expect(
+					await runNativeVoyageCommand(
+						["create-goals", "--brief", "Scoped goal", "--verification-scope-json", scopeJson, "--json"],
+						cwd,
+					),
+				).toMatchObject({ status: 0 });
+				const beforeValidation = await Promise.all(
+					[cliPaths.goalsPath, cliPaths.ledgerPath].map(file => fs.readFile(file)),
+				);
+				const validation = await runNativeVoyageCommand(["validate-boundary", "--json"], cwd);
+				expect(validation).toEqual({ status: 0, stdout: '{\n  "state": "unchanged"\n}\n' });
+				expect(await Promise.all([cliPaths.goalsPath, cliPaths.ledgerPath].map(file => fs.readFile(file)))).toEqual(
+					beforeValidation,
+				);
+				expect(await runNativeVoyageCommand(["validate-boundary", "--repair"], cwd)).toMatchObject({
+					status: 1,
+					stderr: "validate-boundary accepts only --json (received --repair)\n",
+				});
+				const persisted = await Bun.file(cliPaths.goalsPath).json();
+				persisted.verificationBoundary.scope.entries[0].paths = "tracked";
+				await Bun.write(cliPaths.goalsPath, JSON.stringify(persisted));
+				expect(await runNativeVoyageCommand(["validate-boundary"], cwd)).toMatchObject({
+					status: 1,
+					stderr: "persisted_boundary_invalid\n",
+				});
+			} finally {
+				if (previousSessionId === undefined) delete process.env.SKC_SESSION_ID;
+				else process.env.SKC_SESSION_ID = previousSessionId;
+			}
 			const basis = { runStartHeadOid: head, objectFormat: "sha1" as const };
 			git("branch", "integration-base", head);
 			expect(
@@ -265,7 +310,7 @@ describe("Voyage verification boundary foundation", () => {
 					cwd,
 					sessionId: rejected,
 					brief: "One goal",
-					verificationBoundaryScopeJson: JSON.stringify({
+					verificationScopeJson: JSON.stringify({
 						...scopeInput,
 						integrationBase: { ref: "HEAD", oid: head },
 					}),
@@ -275,7 +320,12 @@ describe("Voyage verification boundary foundation", () => {
 				await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
 			}
 			const legacySession = "paused-legacy-fixture";
-			const legacyPlan = await createVoyagePlan({ cwd, sessionId: legacySession, brief: "Existing goal" });
+			const legacyPlan = await createVoyagePlan({
+				cwd,
+				sessionId: legacySession,
+				brief: "Existing goal",
+				skcGoalMode: "per-story",
+			});
 			const legacyPaths = getVoyagePaths(cwd, legacySession);
 			legacyPlan.goals[0]!.status = "blocked";
 			await Bun.write(legacyPaths.goalsPath, JSON.stringify(legacyPlan));
@@ -288,7 +338,7 @@ describe("Voyage verification boundary foundation", () => {
 					cwd,
 					sessionId: legacySession,
 					brief: "Do not retrofit",
-					verificationBoundaryScopeJson: "{}",
+					verificationScopeJson: "{}",
 				}),
 			).rejects.toThrow("verification_boundary_requires_new_run");
 			expect(await readLegacyBytes()).toEqual(beforeLegacy);
@@ -296,7 +346,7 @@ describe("Voyage verification boundary foundation", () => {
 				cwd,
 				sessionId,
 				brief: "Verify the tracked change",
-				verificationBoundaryScopeJson: JSON.stringify({
+				verificationScopeJson: JSON.stringify({
 					...scopeInput,
 					integrationBase: { ref: "integration-base", oid: head },
 					entries: [{ role: "goal_owned", goalId: "G001", paths: ["tracked"], surfaces: ["runtime"] }],
@@ -308,7 +358,7 @@ describe("Voyage verification boundary foundation", () => {
 			expect(plan.verificationBoundary?.initialInventory.initialExcludedEdits).toEqual(["untracked"]);
 			expect((await readVoyageLedger(cwd, sessionId)).at(-1)?.event).toBe("boundary_baselined");
 			await expect(
-				createVoyagePlan({ cwd, sessionId, brief: "Do not overwrite", verificationBoundaryScopeJson: "{}" }),
+				createVoyagePlan({ cwd, sessionId, brief: "Do not overwrite", verificationScopeJson: "{}" }),
 			).rejects.toThrow("verification_boundary_requires_new_run");
 			expect((await readVoyagePlan(cwd, sessionId))?.brief).toBe(plan.brief);
 			const dispatch = () => createVoyageVerificationDispatch({ getSessionId: () => sessionId });
