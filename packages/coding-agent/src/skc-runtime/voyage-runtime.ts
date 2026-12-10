@@ -1779,34 +1779,54 @@ export async function inspectVoyageVerificationBoundary(
 /**
  * Creates the host-only dispatch bridge for the two ordinary defensive
  * verification lanes. Task input never selects an intent, role, path, or task
- * instruction. A claim is possible only while the host reports this session's
- * private Voyage `verifying` phase; ordinary task calls do not issue or consume
- * proof intents.
+ * instruction. A claim is possible only for this session's active final aggregate
+ * goal; ordinary task calls do not issue or consume proof intents.
  */
+function isActiveFinalVoyageVerificationStage(
+	plan: VoyagePlan,
+): plan is VoyagePlan & { verificationBoundary: VoyageVerificationBoundary } {
+	if (plan.skcGoalMode !== "aggregate" || plan.verificationBoundary === undefined) return false;
+	if (plan.goals.some(goal => goal.status === "blocked" || goal.status === "review_blocked")) return false;
+	const finalGoal = plan.goals.at(-1);
+	if (finalGoal?.status !== "active") return false;
+	return plan.goals.slice(0, -1).every(goal => TERMINAL_OR_SKIPPED_STATUSES.has(goal.status));
+}
+
 export function createVoyageVerificationDispatch(input: {
 	getSessionId: () => string | null | undefined;
 }): VoyageVerificationDispatch {
-	const authorizations = new WeakSet<object>();
+	const authorizations = new WeakMap<object, { cwd: string; sessionId: string }>();
 	return {
 		async authorize({ cwd, workflow, phase }) {
 			const sessionId = input.getSessionId()?.trim();
-			if (!sessionId || workflow?.skill !== "voyage" || workflow.sessionId !== sessionId || phase !== "verifying") {
+			if (!sessionId || workflow?.skill !== "voyage" || workflow.sessionId !== sessionId || phase !== "active") {
 				return undefined;
 			}
 			const plan = await readVoyagePlan(cwd, sessionId);
-			if (plan?.skcGoalMode !== "aggregate" || plan.verificationBoundary === undefined) return undefined;
+			if (!plan || !isActiveFinalVoyageVerificationStage(plan)) return undefined;
 			const authorization: VoyageVerificationAuthorization = Object.freeze({
 				kind: "voyage-terminal-verification",
 			});
-			authorizations.add(authorization);
+			authorizations.set(authorization, { cwd, sessionId });
 			return authorization;
 		},
 		async claim(claimInput) {
-			if (!authorizations.delete(claimInput.authorization)) {
+			const authorized = authorizations.get(claimInput.authorization);
+			if (!authorized) {
 				throw new VoyageBoundaryAdmissionError("verification_dispatch_unauthorized");
 			}
+			authorizations.delete(claimInput.authorization);
 			const sessionId = input.getSessionId()?.trim();
-			if (!sessionId) return undefined;
+			if (!sessionId || sessionId !== authorized.sessionId || claimInput.cwd !== authorized.cwd) return undefined;
+			const plan = await readVoyagePlan(claimInput.cwd, sessionId);
+			if (!plan || !isActiveFinalVoyageVerificationStage(plan)) return undefined;
+			const boundary = plan.verificationBoundary;
+			if (
+				boundary.repositoryBinding.worktreeRoot !== claimInput.repositoryBinding.worktreeRoot ||
+				boundary.repositoryBinding.commonDir !== claimInput.repositoryBinding.commonDir
+			) {
+				throw new VoyageBoundaryAdmissionError("repository_binding_mismatch");
+			}
 			const issued = await issueVoyageVerificationIntents({
 				cwd: claimInput.cwd,
 				sessionId,
@@ -1815,13 +1835,20 @@ export function createVoyageVerificationDispatch(input: {
 			if (!issued) return undefined;
 
 			const store = VoyageProofStore.open({ cwd: claimInput.cwd, sessionId });
-			const plan = await readVoyagePlan(claimInput.cwd, sessionId);
-			const boundary = plan?.verificationBoundary;
-			if (!boundary || boundary.baseline.sourceHash !== issued.criticReview.sourceHash)
+			const claimedPlan = await readVoyagePlan(claimInput.cwd, sessionId);
+			if (!claimedPlan || !isActiveFinalVoyageVerificationStage(claimedPlan))
 				throw new VoyageBoundaryAdmissionError("verification_intents_invalid");
+			const claimedBoundary = claimedPlan.verificationBoundary;
+			if (
+				claimedBoundary.repositoryBinding.worktreeRoot !== claimInput.repositoryBinding.worktreeRoot ||
+				claimedBoundary.repositoryBinding.commonDir !== claimInput.repositoryBinding.commonDir ||
+				claimedBoundary.baseline.sourceHash !== issued.criticReview.sourceHash
+			) {
+				throw new VoyageBoundaryAdmissionError("verification_intents_invalid");
+			}
 			for (const role of ["criticReview", "executorQa"] as const) {
 				if (await store.claimIntent(issued[role]))
-					return verificationClaimForIntent(issued[role], frozenVerificationManifest(boundary));
+					return verificationClaimForIntent(issued[role], frozenVerificationManifest(claimedBoundary));
 			}
 			return undefined;
 		},

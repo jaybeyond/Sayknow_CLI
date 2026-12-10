@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { requestsVoyageTerminalVerification, VOYAGE_TERMINAL_VERIFICATION_TASK_ID } from "../../src/task";
 import { taskItemSchema } from "../../src/task/types";
 import {
 	assignmentRequestsVoyageRedTeam,
@@ -56,6 +57,34 @@ describe("assignmentRequestsVoyageRedTeam", () => {
 			assignmentRequestsVoyageRedTeam("You are the executor red-team lane for this story's live CLI surface."),
 		).toBe(true);
 		expect(assignmentRequestsVoyageRedTeam("Run the executorQa red team pass.")).toBe(true);
+	});
+});
+describe("Voyage terminal verification task intent", () => {
+	test("requires the dedicated single-task marker", () => {
+		expect(
+			requestsVoyageTerminalVerification({
+				agent: "critic",
+				tasks: [{ id: VOYAGE_TERMINAL_VERIFICATION_TASK_ID }],
+			}),
+		).toBe(true);
+		expect(
+			requestsVoyageTerminalVerification({
+				agent: "critic",
+				tasks: [{ id: "Review" }],
+			}),
+		).toBe(false);
+		expect(
+			requestsVoyageTerminalVerification({
+				agent: "critic",
+				tasks: [{ id: VOYAGE_TERMINAL_VERIFICATION_TASK_ID }, { id: "Other" }],
+			}),
+		).toBe(false);
+		expect(
+			requestsVoyageTerminalVerification({
+				agent: "planner",
+				tasks: [{ id: VOYAGE_TERMINAL_VERIFICATION_TASK_ID }],
+			}),
+		).toBe(false);
 	});
 });
 

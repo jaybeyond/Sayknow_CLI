@@ -100,6 +100,18 @@ interface TaskResumeDescriptor {
 	forkContextSeed?: ForkContextSeed;
 	agentSource: AgentDefinition["source"];
 }
+export const VOYAGE_TERMINAL_VERIFICATION_TASK_ID = "VoyageTerminalVerification";
+
+export function requestsVoyageTerminalVerification(params: {
+	agent: string;
+	tasks?: readonly { id: string }[];
+}): boolean {
+	return (
+		(params.agent === "critic" || params.agent === "executor") &&
+		params.tasks?.length === 1 &&
+		params.tasks[0]?.id === VOYAGE_TERMINAL_VERIFICATION_TASK_ID
+	);
+}
 
 function isTaskResumeDescriptor(value: unknown): value is TaskResumeDescriptor {
 	return typeof value === "object" && value !== null && "task" in value && "params" in value;
@@ -613,21 +625,22 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			return createTaskModeError(`Session repository binding rejected before task discovery: ${message}`);
 		}
 		const voyageDispatch = this.session.getVoyageVerificationDispatch?.();
-		const voyageAuthorization = voyageDispatch
-			? await voyageDispatch.authorize({
-					cwd: this.session.cwd,
-					workflow: (() => {
-						const active = this.session.getActiveSkillState?.();
-						return active
-							? {
-									skill: active.skill,
-									...(active.session_id ? { sessionId: active.session_id } : {}),
-								}
-							: undefined;
-					})(),
-					phase: this.session.getActiveSkillPhase?.(),
-				})
-			: undefined;
+		const voyageAuthorization =
+			voyageDispatch && requestsVoyageTerminalVerification(params)
+				? await voyageDispatch.authorize({
+						cwd: this.session.cwd,
+						workflow: (() => {
+							const active = this.session.getActiveSkillState?.();
+							return active
+								? {
+										skill: active.skill,
+										...(active.session_id ? { sessionId: active.session_id } : {}),
+									}
+								: undefined;
+						})(),
+						phase: this.session.getActiveSkillPhase?.(),
+					})
+				: undefined;
 		if (voyageDispatch && voyageAuthorization) {
 			try {
 				if (!this.#sessionRepositoryBinding.commonDir) {

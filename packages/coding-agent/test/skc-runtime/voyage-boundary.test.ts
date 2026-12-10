@@ -417,19 +417,28 @@ describe("Voyage verification boundary foundation", () => {
 				createVoyagePlan({ cwd, sessionId, brief: "Do not overwrite", verificationScopeJson: "{}" }),
 			).rejects.toThrow("verification_boundary_requires_new_run");
 			expect((await readVoyagePlan(cwd, sessionId))?.brief).toBe(plan.brief);
+			plan.goals[0]!.status = "active";
+			await Bun.write(getVoyagePaths(cwd, sessionId).goalsPath, JSON.stringify(plan));
 			const dispatch = createVoyageVerificationDispatch({ getSessionId: () => sessionId });
 			const binding = plan.verificationBoundary!.repositoryBinding;
 			const claimInput = {
 				cwd,
 				repositoryBinding: { worktreeRoot: binding.worktreeRoot, commonDir: binding.commonDir! },
 			};
-			const authorize = (phase = "verifying") =>
+			const authorize = (phase = "active") =>
 				dispatch.authorize({
 					cwd,
 					workflow: { skill: "voyage", sessionId },
 					phase,
 				});
 			expect(await authorize("goal-planning")).toBeUndefined();
+			expect(await authorize("verifying")).toBeUndefined();
+			expect(await authorize("paused")).toBeUndefined();
+			plan.goals[0]!.status = "blocked";
+			await Bun.write(getVoyagePaths(cwd, sessionId).goalsPath, JSON.stringify(plan));
+			expect(await authorize()).toBeUndefined();
+			plan.goals[0]!.status = "active";
+			await Bun.write(getVoyagePaths(cwd, sessionId).goalsPath, JSON.stringify(plan));
 			expect(
 				(await readVoyageLedger(cwd, sessionId)).filter(
 					row => row.event === "boundary_verification_intents_issued",
