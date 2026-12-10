@@ -68,7 +68,7 @@ RUN cat > /repo/scripts/publish-local.sh <<'SCRIPT'
 set -e
 
 REGISTRY="http://localhost:4873"
-PACKAGES=(utils ai natives-darwin-arm64 natives-darwin-x64 natives-linux-arm64 natives-linux-x64 natives-win32-x64 natives tui stats agent coding-agent sayknow-cli)
+PACKAGES=(utils ai natives-darwin-arm64 natives-darwin-x64 natives-linux-arm64 natives-linux-x64 natives-win32-x64 natives tui stats agent bridge-client coding-agent sayknow-cli)
 
 # Build version maps from local workspaces and the root catalog.
 jq '.workspaces.catalog // {}' /repo/package.json > /tmp/catalog-versions.json

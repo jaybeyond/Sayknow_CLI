@@ -6,6 +6,7 @@ import type { Args } from "../cli/args";
 import { tmuxRuntimeSessionPath } from "./session-layout";
 import { SKC_COORDINATOR_SESSION_ID_ENV, SKC_COORDINATOR_SESSION_STATE_FILE_ENV } from "./session-state-sidecar";
 import {
+	buildSkcTmuxExactOptionTarget,
 	buildSkcTmuxExactSessionTarget,
 	buildSkcTmuxProfileCommands,
 	buildSkcTmuxSessionName,
@@ -457,7 +458,7 @@ function captureCreatedSessionIdentity(
 			"display-message",
 			"-p",
 			"-t",
-			buildSkcTmuxExactSessionTarget(plan.sessionName, { env: options.env }),
+			buildSkcTmuxExactOptionTarget(plan.sessionName, { env: options.env }),
 			"#{session_id}\t#{pid}\t#{session_created}",
 		],
 		{ ...options, stdout: "pipe" },
