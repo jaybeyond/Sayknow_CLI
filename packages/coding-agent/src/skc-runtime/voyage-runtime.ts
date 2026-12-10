@@ -3598,7 +3598,49 @@ function validateCompleteCheckpointTargetGoal(goal: VoyageGoal): void {
 		`Cannot checkpoint ${goal.id} as complete while its durable goals.json status is ${goal.status}; only active or retryable failed goals can be completed.`,
 	);
 }
+function sameFrozenVerificationBoundary(
+	left: VoyageVerificationBoundary,
+	right: VoyageVerificationBoundary,
+): boolean {
+	return (
+		left.boundaryId === right.boundaryId &&
+		left.generation === right.generation &&
+		left.contractHash === right.contractHash &&
+		left.scopeHash === right.scopeHash &&
+		left.baseline.sourceHash === right.baseline.sourceHash
+	);
+}
 
+async function assertLockedCompleteCheckpointBoundary(input: {
+	cwd: string;
+	sessionId: string;
+	expected: VoyageVerificationBoundary;
+}): Promise<void> {
+	const lockedPlan = await readVoyagePlan(input.cwd, input.sessionId);
+	const lockedBoundary = lockedPlan?.verificationBoundary;
+	if (!lockedBoundary || !sameFrozenVerificationBoundary(input.expected, lockedBoundary))
+		throw new Error("Voyage verification boundary identity or generation changed before completion commit");
+
+	const scope = parseVerificationScope(lockedBoundary.scope);
+	if (
+		lockedBoundary.contractHash !== voyageTerminalProofContractHash() ||
+		hashVerificationScope(scope) !== lockedBoundary.scopeHash ||
+		hashVoyageBoundarySnapshot(lockedBoundary.baseline) !== lockedBoundary.baseline.sourceHash
+	) {
+		throw new Error("Voyage verification boundary has invalid frozen identity");
+	}
+	const binding = await assertCwdMatchesRepositoryBinding(input.cwd, lockedBoundary.repositoryBinding);
+	if (
+		binding.worktreeRoot !== lockedBoundary.repositoryBinding.worktreeRoot ||
+		binding.commonDir !== lockedBoundary.repositoryBinding.commonDir ||
+		!binding.commonDir
+	) {
+		throw new Error("Voyage verification boundary repository identity changed");
+	}
+	const snapshot = await captureVoyageBoundarySnapshot(binding.worktreeRoot, lockedBoundary);
+	if (snapshot.sourceHash !== lockedBoundary.baseline.sourceHash)
+		throw new Error("Voyage verification boundary source changed after terminal proof; re-run verification before completing");
+}
 export async function checkpointVoyageGoal(input: {
 	cwd: string;
 	goalId: string;
@@ -3816,6 +3858,13 @@ export async function checkpointVoyageGoal(input: {
 	if (input.status === "complete") goal.completedAt = now;
 	plan.updatedAt = now;
 	await withVoyagePlanOwnership(input.cwd, sessionId, async () => {
+		if (input.status === "complete" && plan.verificationBoundary) {
+			await assertLockedCompleteCheckpointBoundary({
+				cwd: input.cwd,
+				sessionId,
+				expected: plan.verificationBoundary,
+			});
+		}
 		await assertVoyageAdoptionPublished(input.cwd, sessionId);
 		await assertVoyageGoalNotFenced(input.cwd, sessionId, goal.id);
 		await writePlan(input.cwd, plan, sessionId, { lockHeld: true });

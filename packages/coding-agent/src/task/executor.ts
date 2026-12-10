@@ -2263,6 +2263,23 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 			}
 		}
 	}
+	// Finalize terminal state before publishing Voyage evidence. A wall-clock
+	// timeout always wins even if a yield landed while tearing the session down.
+	if (runtimeLimitExceeded && exitCode === 0) {
+		exitCode = 1;
+	}
+	const wasAborted =
+		runtimeLimitExceeded || abortedViaYield || (!hasYield && (done.aborted || signal?.aborted || false));
+	const finalAbortReason = wasAborted
+		? runtimeLimitExceeded
+			? resolveAbortReasonText()
+			: abortedViaYield
+				? yieldAbortReason
+				: (done.abortReason ?? (signal?.aborted ? resolveSignalAbortReason() : resolveAbortReasonText()))
+		: undefined;
+	const terminalStatus = paused ? "paused" : wasAborted ? "aborted" : exitCode === 0 ? "completed" : "failed";
+	progress.status = terminalStatus;
+	scheduleProgress(true);
 	if (options.voyageProofIntent) {
 		try {
 			if (options.parentSessionId !== options.voyageProofIntent.tuple.sessionId) {
@@ -2279,7 +2296,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 						"utf8",
 					),
 				},
-				process: { exitCode, terminal: exitCode === 0 ? "success" : "failure" },
+				process: { exitCode, terminal: terminalStatus === "completed" ? "success" : "failure" },
 				semantic,
 			});
 			if (publication.status === "conflicted")
@@ -2289,28 +2306,11 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 			stderr = `${stderr}${stderr ? "\n" : ""}Voyage proof publication failed: ${message}`;
 			exitCode = 1;
 			paused = false;
+			progress.status = "failed";
+			scheduleProgress(true);
 		}
 	}
 
-	// Update final progress. A wall-clock timeout always wins: if the runtime
-	// limit fired we report aborted/failed regardless of whether a yield landed
-	// while we were tearing the session down. The yield data is still surfaced
-	// to the caller via `progress.extractedToolData`, but the exit status must
-	// reflect the timeout so on-call doesn't mistake a stuck run for success.
-	if (runtimeLimitExceeded && exitCode === 0) {
-		exitCode = 1;
-	}
-	const wasAborted =
-		runtimeLimitExceeded || abortedViaYield || (!hasYield && (done.aborted || signal?.aborted || false));
-	const finalAbortReason = wasAborted
-		? runtimeLimitExceeded
-			? resolveAbortReasonText()
-			: abortedViaYield
-				? yieldAbortReason
-				: (done.abortReason ?? (signal?.aborted ? resolveSignalAbortReason() : resolveAbortReasonText()))
-		: undefined;
-	progress.status = paused ? "paused" : wasAborted ? "aborted" : exitCode === 0 ? "completed" : "failed";
-	scheduleProgress(true);
 
 	if (retryStartedAt !== undefined) {
 		const duration = boundedDuration(retryStartedAt);

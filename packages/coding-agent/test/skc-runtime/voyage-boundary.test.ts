@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createHash } from "node:crypto";
 import {
 	assertCommittedScopeCoverage,
 	assertVerificationScopeGoals,
@@ -19,6 +20,7 @@ import {
 	captureVoyageBoundarySnapshot,
 	type VoyageBoundarySnapshot,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-change-set";
+import { VoyageProofStore, type VoyageProofIntentV1 } from "@sayknow-cli/coding-agent/task/voyage-proof-store";
 import {
 	createVoyagePlan,
 	createVoyageVerificationDispatch,
@@ -51,6 +53,22 @@ function snapshot(records: VoyageBoundarySnapshot["records"], sourceHash: string
 		committedPaths: [],
 		sourceHash,
 	};
+}
+async function publishPassingTerminalProof(cwd: string, sessionId: string, intent: VoyageProofIntentV1): Promise<void> {
+	const semantic =
+		intent.tuple.laneRole === "criticReview"
+			? { reviewOutcome: { verdict: "OKAY", findingKeys: [] } }
+			: { qaOutcome: { passed: true, failedCheckKeys: [] } };
+	const output = new TextEncoder().encode(JSON.stringify(semantic));
+	const metadata = new TextEncoder().encode(
+		JSON.stringify({ exitCode: 0, outputSha256: createHash("sha256").update(output).digest("hex") }),
+	);
+	await VoyageProofStore.open({ cwd, sessionId }).publishAttempt({
+		intent,
+		output: { output, metadata },
+		process: { exitCode: 0, terminal: "success" },
+		semantic,
+	});
 }
 
 describe("Voyage verification boundary foundation", () => {
@@ -410,6 +428,15 @@ describe("Voyage verification boundary foundation", () => {
 			expect(
 				(await readVoyageLedger(cwd, sessionId)).filter(row => row.event === "boundary_revalidated"),
 			).toHaveLength(1);
+			await publishPassingTerminalProof(cwd, sessionId, refrozenReview!.intent);
+			await publishPassingTerminalProof(cwd, sessionId, refrozenQa!.intent);
+			await Bun.write(path.join(cwd, "tracked"), "changed after terminal proof");
+			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
+				state: "source_stale",
+				paths: ["tracked"],
+			});
+			expect((await readVoyagePlan(cwd, sessionId))?.verificationBoundary?.generation).toBe(2);
+			await Bun.write(path.join(cwd, "tracked"), "in scope");
 			await Bun.write(path.join(cwd, "untracked"), "outside scope");
 			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
 				state: "modified_after_baseline",
