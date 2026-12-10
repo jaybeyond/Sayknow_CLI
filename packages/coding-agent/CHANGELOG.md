@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Blueprint reviewers record the exact plan they reviewed so a resumed pass can reuse matching verdicts without repeating the review.
+- Voyage chooses a shared validation boundary when creating related goals, keeping targeted checks on each change and full review at the final batch member.
+
 ## [0.8.8] - 2026-12-09
 
 ### Fixed
