@@ -37,6 +37,10 @@
 ### Fixed
 
 - Retry the saved Codex or Claude primary once startup providers finish loading, without silently switching to another model. If the primary is still unavailable, keep the session open for manual selection.
+### Fixed
+
+- Include the bridge client in npm installs so `skc` and `skc --tmux` can start.
+- Use a window-qualified session target to avoid crashing tmux 3.2a during startup.
 
 ## [0.8.4] - 2026-12-02
 
