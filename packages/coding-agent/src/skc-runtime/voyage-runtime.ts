@@ -245,7 +245,7 @@ export interface VoyageVerificationBoundary {
 	scopeHash: string;
 	baseline: VoyageBoundarySnapshot;
 	initialInventory: BoundaryInventory;
-	generation: 1;
+	generation: number;
 }
 
 export interface VoyagePlan {
@@ -1737,8 +1737,10 @@ export async function inspectVoyageVerificationBoundary(
 			baseline.baseOid !== boundary.baseOid ||
 			baseline.objectFormat !== boundary.objectFormat ||
 			baseline.runStartHeadOid !== boundary.runStartHeadOid ||
-			baseline.headOid !== boundary.runStartHeadOid ||
-			boundary.headOid !== boundary.runStartHeadOid ||
+			!Number.isSafeInteger(boundary.generation) ||
+			boundary.generation < 1 ||
+			baseline.headOid !== boundary.headOid ||
+			(boundary.generation === 1 && boundary.headOid !== boundary.runStartHeadOid) ||
 			!Array.isArray(baseline.records) ||
 			!Array.isArray(baseline.changedPaths) ||
 			!Array.isArray(baseline.committedPaths) ||
@@ -1848,6 +1850,68 @@ function verificationClaimForIntent(intent: VoyageProofIntentV1): VoyageVerifica
 	};
 }
 
+async function refreezeVoyageVerificationBoundary(input: {
+	cwd: string;
+	sessionId: string;
+	plan: VoyagePlan;
+	boundary: VoyageVerificationBoundary;
+}): Promise<VoyageVerificationBoundary> {
+	const current = await captureVoyageBoundarySnapshot(
+		input.boundary.repositoryBinding.worktreeRoot,
+		input.boundary,
+	);
+	assertCommittedScopeCoverage(input.boundary.scope, current);
+	const classification = classifyBoundarySnapshot(
+		input.boundary.scope,
+		input.boundary.baseline,
+		current,
+		input.boundary.initialInventory,
+	);
+	if (current.sourceHash === input.boundary.baseline.sourceHash) return input.boundary;
+	if (classification.state !== "source_stale") {
+		throw new VoyageBoundaryAdmissionError(
+			classification.state === "initial_out_of_scope"
+				? "verification_scope_requires_human_rescope"
+				: "verification_scope_conflict",
+		);
+	}
+
+	const previousGeneration = input.boundary.generation;
+	const boundary: VoyageVerificationBoundary = {
+		...input.boundary,
+		headOid: current.headOid,
+		baseline: current,
+		generation: previousGeneration + 1,
+	};
+	input.plan.verificationBoundary = boundary;
+	input.plan.updatedAt = new Date().toISOString();
+	await writePlan(input.cwd, input.plan, input.sessionId, { lockHeld: true });
+	await appendLedger(
+		input.cwd,
+		{
+			event: "boundary_stale",
+			boundaryId: boundary.boundaryId,
+			generation: previousGeneration,
+			sourceHash: input.boundary.baseline.sourceHash,
+			reason: "declared_scope_source_changed",
+		},
+		input.sessionId,
+	);
+	await appendLedger(
+		input.cwd,
+		{
+			event: "boundary_revalidated",
+			boundaryId: boundary.boundaryId,
+			generation: boundary.generation,
+			sourceHash: current.sourceHash,
+			scopeHash: boundary.scopeHash,
+			contractHash: boundary.contractHash,
+		},
+		input.sessionId,
+	);
+	return boundary;
+}
+
 async function issueVoyageVerificationIntents(input: {
 	cwd: string;
 	sessionId: string;
@@ -1855,7 +1919,7 @@ async function issueVoyageVerificationIntents(input: {
 }): Promise<Record<"criticReview" | "executorQa", VoyageProofIntentV1> | undefined> {
 	return await withVoyagePlanOwnership(input.cwd, input.sessionId, async () => {
 		const plan = await readVoyagePlan(input.cwd, input.sessionId);
-		const boundary = plan?.verificationBoundary;
+		let boundary = plan?.verificationBoundary;
 		if (!plan || !boundary || plan.skcGoalMode !== "aggregate") return undefined;
 		if (
 			boundary.repositoryBinding.worktreeRoot !== input.repositoryBinding.worktreeRoot ||
@@ -1863,10 +1927,13 @@ async function issueVoyageVerificationIntents(input: {
 		) {
 			throw new VoyageBoundaryAdmissionError("repository_binding_mismatch");
 		}
-		const snapshot = await captureVoyageBoundarySnapshot(boundary.repositoryBinding.worktreeRoot, boundary);
-		if (hashVoyageBoundarySnapshot(snapshot) !== boundary.baseline.sourceHash) {
-			throw new VoyageBoundaryAdmissionError("boundary_snapshot_changed");
-		}
+		boundary = await refreezeVoyageVerificationBoundary({
+			cwd: input.cwd,
+			sessionId: input.sessionId,
+			plan,
+			boundary,
+		});
+		const snapshot = boundary.baseline;
 
 		const ledger = await readVoyageLedger(input.cwd, input.sessionId);
 		const prior = ledger.filter(

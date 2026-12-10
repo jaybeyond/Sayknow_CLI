@@ -387,14 +387,41 @@ describe("Voyage verification boundary foundation", () => {
 				state: "source_stale",
 				paths: ["tracked"],
 			});
+			const refrozenReview = await dispatch().claim(claimInput);
+			const refrozenQa = await dispatch().claim(claimInput);
+			expect(refrozenReview?.intent.tuple.laneRole).toBe("criticReview");
+			expect(refrozenQa?.intent.tuple.laneRole).toBe("executorQa");
+			expect(refrozenReview?.intent.tuple.generation).toBe("2");
+			expect(refrozenQa?.intent.tuple.generation).toBe("2");
+			expect(refrozenReview?.intent.sourceHash).not.toBe(firstClaim?.intent.sourceHash);
+			expect(refrozenQa?.intent.sourceHash).toBe(refrozenReview?.intent.sourceHash);
+			expect(await dispatch().claim(claimInput)).toBeUndefined();
+			const refrozenPlan = await readVoyagePlan(cwd, sessionId);
+			expect(refrozenPlan?.verificationBoundary).toMatchObject({
+				generation: 2,
+				baseline: { sourceHash: refrozenReview?.intent.sourceHash },
+				initialInventory: plan.verificationBoundary?.initialInventory,
+			});
+			expect(
+				(await readVoyageLedger(cwd, sessionId)).filter(
+					row => row.event === "boundary_verification_intents_issued",
+				),
+			).toHaveLength(2);
+			expect(
+				(await readVoyageLedger(cwd, sessionId)).filter(row => row.event === "boundary_revalidated"),
+			).toHaveLength(1);
 			await Bun.write(path.join(cwd, "untracked"), "outside scope");
 			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
 				state: "modified_after_baseline",
 				paths: ["untracked"],
 			});
-			expect(await readVoyageLedger(cwd, sessionId)).toEqual(before);
+			await expect(dispatch().claim(claimInput)).rejects.toThrow("verification_scope_conflict");
+			expect(await readVoyageLedger(cwd, sessionId)).not.toEqual(before);
 			expect(await readVoyagePlan(cwd, sessionId)).toMatchObject({
-				verificationBoundary: plan.verificationBoundary,
+				verificationBoundary: {
+					generation: 2,
+					initialInventory: plan.verificationBoundary?.initialInventory,
+				},
 			});
 			const goalsPath = getVoyagePaths(cwd, sessionId).goalsPath;
 			const persisted = await Bun.file(goalsPath).json();
