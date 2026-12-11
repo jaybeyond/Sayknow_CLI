@@ -1,9 +1,10 @@
+import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildDocsIndexOutput, checkLivePublicVersionSync, checkPublicVersionSync } from "./check-public-version-sync";
-import { canonicalJsonBytes, createExpectedEvidence, createFinalEvidence, expectedEvidenceSha256, PUBLIC_PACKAGE_DEFINITIONS } from "./release-evidence";
+import { buildDocsIndexOutput, checkLivePublicVersionSync, checkPublicVersionSync, parsePublicVersionSyncCli } from "./check-public-version-sync";
+import { canonicalJsonBytes, createExpectedEvidence, createFinalEvidence, expectedEvidenceSha256, packageEvidenceFromTarball, PUBLIC_PACKAGE_DEFINITIONS } from "./release-evidence";
 
 const tempRoots: string[] = [];
 
@@ -101,23 +102,34 @@ function releaseState(version = "1.2.3", changelogPath = "packages/coding-agent/
 	)}\n`;
 }
 
-function productionEvidence(sourceCommit = SOURCE_SHA): { expected: string; final: string } {
+function tarballForManifest(manifest: string): Buffer {
+	const payload = Buffer.from(manifest);
+	const header = Buffer.alloc(512);
+	header.write("package/package.json");
+	header.write("0000644\0", 100);
+	header.write("0000000\0", 108);
+	header.write("0000000\0", 116);
+	header.write(payload.length.toString(8).padStart(11, "0") + "\0", 124);
+	header.write("00000000000\0", 136);
+	header.fill(0x20, 148, 156);
+	header[156] = "0".charCodeAt(0);
+	header.write("ustar\0", 257);
+	header.write("00", 263);
+	const checksum = header.reduce((sum, byte) => sum + byte, 0);
+	header.write(checksum.toString(8).padStart(6, "0") + "\0 ", 148);
+	return gzipSync(Buffer.concat([header, payload, Buffer.alloc((512 - (payload.length % 512)) % 512 + 1024)]));
+}
 
-	const tarballSha512 = "c".repeat(128);
+function productionEvidence(sourceCommit = SOURCE_SHA): { expected: string; final: string; tarballs: Record<string, Buffer> } {
+	const tarballs: Record<string, Buffer> = {};
 	const expected = createExpectedEvidence({
 		sourceCommit,
 		releaseVersion: "1.2.3",
-		packages: PUBLIC_PACKAGE_DEFINITIONS.map(definition => ({
-			dir: definition.dir,
-			name: definition.name,
-			version: "1.2.3",
-			tarball_sha512: tarballSha512,
-			expected_sri: `sha512-${Buffer.from(tarballSha512, "hex").toString("base64")}`,
-			manifest_sha256: "d".repeat(64),
-			unpacked_size: 0,
-			file_count: 0,
-			internal_dependencies: {},
-		})),
+		packages: PUBLIC_PACKAGE_DEFINITIONS.map(definition => {
+			const tarball = tarballForManifest(`${JSON.stringify({ name: definition.name, version: "1.2.3" })}\n`);
+			tarballs[definition.name] = tarball;
+			return packageEvidenceFromTarball(definition, tarball);
+		}),
 	});
 	const final = createFinalEvidence(
 		expected,
@@ -132,6 +144,7 @@ function productionEvidence(sourceCommit = SOURCE_SHA): { expected: string; fina
 	return {
 		expected: canonicalJsonBytes(expected).toString("utf8"),
 		final: canonicalJsonBytes(final).toString("utf8"),
+		tarballs,
 	};
 }
 
@@ -140,12 +153,25 @@ function liveResponses(
 	state: string,
 	evidence = productionEvidence(),
 ): Record<string, MockFetchResponse> {
+	const registryEvidence = productionEvidence();
+	const final = JSON.parse(registryEvidence.final) as { packages: Array<{ name: string; version: string; expected_sri: string }> };
+	const registryResponses: Record<string, MockFetchResponse> = {};
+	for (const record of final.packages) {
+		const encodedName = encodeURIComponent(record.name);
+		const tarballUrl = `https://registry.npmjs.org/${encodedName}/-/${encodeURIComponent(record.name)}-${record.version}.tgz`;
+		registryResponses[`https://registry.npmjs.org/${encodedName}`] = {
+			"dist-tags": { latest: record.version },
+			versions: { [record.version]: { dist: { integrity: record.expected_sri, tarball: tarballUrl } } },
+		};
+		registryResponses[tarballUrl] = new Response(registryEvidence.tarballs[record.name]);
+	}
 	return {
 		[LATEST_RELEASE_API]: release,
 		[TAG_API]: { object: { sha: SOURCE_SHA, type: "commit" } },
 		[EXPECTED_ASSET_URL]: evidence.expected,
 		[FINAL_ASSET_URL]: evidence.final,
 		[RELEASE_STATE_URL]: state,
+		...registryResponses,
 	};
 }
 
@@ -215,6 +241,33 @@ describe("public docs/site/version sync guard", () => {
 		const responses = liveResponses(stableRelease(), releaseState());
 
 		await expect(checkLivePublicVersionSync("unused", mockFetch(responses), 50)).resolves.toEqual([]);
+	});
+	test("a consistent earlier public release cannot verify a new release", async () => {
+		const responses = liveResponses(stableRelease(), releaseState());
+		const violations = await checkLivePublicVersionSync("unused", mockFetch(responses), 50, {
+			tag: "sayknow-v9.9.9", commit: "f".repeat(40),
+		});
+		expect(violations).toEqual([{ path: LATEST_RELEASE_API, message: "Public release does not match the requested release tag and commit." }]);
+	});
+	test("public validator CLI accepts only the explicit live mode", () => {
+		expect(parsePublicVersionSyncCli([])).toEqual({ live: false });
+		expect(parsePublicVersionSyncCli(["--live"])).toEqual({ live: true });
+		expect(() => parsePublicVersionSyncCli(["--live", "extra"])).toThrow("Usage:");
+	});
+
+	test("live check rejects an npm latest tag that is not the finalized release version", async () => {
+		const record = PUBLIC_PACKAGE_DEFINITIONS[0]!;
+		const responses = liveResponses(stableRelease(), releaseState());
+		responses[`https://registry.npmjs.org/${encodeURIComponent(record.name)}`] = {
+			"dist-tags": { latest: "1.2.4" },
+			versions: {},
+		};
+
+		const violations = await checkLivePublicVersionSync("unused", mockFetch(responses), 50);
+		expect(violations).toContainEqual({
+			path: `https://registry.npmjs.org/${encodeURIComponent(record.name)}`,
+			message: `${record.name}@1.2.3: npm latest is 1.2.4, not the release version.`,
+		});
 	});
 	test("live check accepts the fork's sayknow-v release tag as a stable release", async () => {
 		const forkTag = "sayknow-v1.2.3";
@@ -313,12 +366,12 @@ describe("public docs/site/version sync guard", () => {
 		]);
 	});
 
-	test("live check sends bounded timeout signals to every remote request", async () => {
+	test("live check sends bounded timeout signals to every release and 14-package registry request", async () => {
 		const signals: AbortSignal[] = [];
 		const responses = liveResponses(stableRelease(), releaseState());
 
 		await expect(checkLivePublicVersionSync("unused", mockFetch(responses, signals), 50)).resolves.toEqual([]);
-		expect(signals).toHaveLength(5);
+		expect(signals).toHaveLength(33);
 		for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
 	});
 

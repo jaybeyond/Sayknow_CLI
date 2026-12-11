@@ -37,6 +37,19 @@ export interface VoyageProofAttempt {
 	process: { exitCode: number; terminal: "success" | "failure" };
 	semantic: unknown;
 }
+export interface VoyageProofReservation {
+	tupleDigest: string;
+	intentDigest: string;
+	attemptId: string;
+	state: "reserved" | "start-bound" | "running" | "released" | "failed";
+	jobId?: string;
+	executionId?: string;
+	ownerPid?: number;
+}
+
+interface VoyageProofReservationRecord extends VoyageProofReservation {
+	schemaVersion: 1;
+}
 
 export interface ExecutorVoyageReceiptV1 {
 	schemaVersion: typeof SCHEMA;
@@ -187,6 +200,16 @@ async function writeNoClobber(file: string, content: Uint8Array | string): Promi
 	}
 }
 
+function isProcessAlive(pid: number): boolean {
+	if (!Number.isInteger(pid) || pid <= 0) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
 async function readJson(file: string): Promise<unknown | undefined> {
 	try {
 		return JSON.parse(await fs.readFile(file, "utf8"));
@@ -231,18 +254,164 @@ export class VoyageProofStore {
 		}
 		return { tupleDigest, intentDigest };
 	}
-
-	/** Reserve a host-issued lane before launch. A crashed launch is never automatically replayed. */
-	async claimIntent(intent: VoyageProofIntentV1): Promise<boolean> {
+	async reserveIntent(intent: VoyageProofIntentV1): Promise<VoyageProofReservation | undefined> {
 		assertIntent(intent);
 		const tupleDigest = voyageProofTupleDigest(intent.tuple);
 		const canonicalIntent = canonicalVoyageProofIntent(intent);
 		const intentDigest = sha256(canonicalIntent);
 		const issued = await readJson(path.join(this.root, "intents", `${tupleDigest}.intent.json`));
-		if (!isRecord(issued) || issued.intentDigest !== intentDigest || issued.canonicalIntent !== canonicalIntent) {
-			throw new Error("cannot claim an unissued verification intent");
-		}
-		return writeNoClobber(path.join(this.root, "claims", `${tupleDigest}.json`), JSON.stringify({ intentDigest }));
+		if (!isRecord(issued) || issued.intentDigest !== intentDigest || issued.canonicalIntent !== canonicalIntent)
+			throw new Error("cannot reserve an unissued verification intent");
+		return await this.withTupleLock(tupleDigest, async () => {
+			const file = this.reservationFile(tupleDigest);
+			const current = await this.readReservation(file);
+			// A bound owner is never reclaimed: liveness is not available at this layer.
+			if (current && current.state !== "released") return undefined;
+			const reservation: VoyageProofReservationRecord = {
+				schemaVersion: 1,
+				tupleDigest,
+				intentDigest,
+				attemptId: randomUUID(),
+				state: "reserved",
+				ownerPid: process.pid,
+			};
+			await fs.mkdir(path.dirname(file), { recursive: true });
+			await fs.writeFile(file, JSON.stringify(reservation), "utf8");
+			await this.auditReservation(reservation, "reserved");
+			return reservation;
+		});
+	}
+
+	async bindStart(reservation: VoyageProofReservation, jobId: string): Promise<boolean> {
+		if (!jobId) throw new Error("job id is required");
+		return await this.transitionReservation(reservation, current => {
+			if (current.state === "start-bound" && current.jobId === jobId) return current;
+			if (current.state !== "reserved") return undefined;
+			return { ...current, state: "start-bound", jobId };
+		});
+	}
+
+	async markRunning(reservation: VoyageProofReservation, executionId: string): Promise<boolean> {
+		if (!executionId) throw new Error("execution id is required");
+		return await this.transitionReservation(reservation, current => {
+			if (current.state === "running" && current.executionId === executionId) return current;
+			if (current.state !== "start-bound" || current.jobId !== executionId) return undefined;
+			return { ...current, state: "running", executionId };
+		});
+	}
+
+	async releasePreStart(reservation: VoyageProofReservation): Promise<boolean> {
+		return await this.transitionReservation(reservation, current => {
+			if (current.state === "released") return current;
+			if (current.state !== "reserved" && current.state !== "start-bound") return undefined;
+			return { ...current, state: "released" };
+		});
+	}
+
+	async markFailed(reservation: VoyageProofReservation): Promise<boolean> {
+		return await this.transitionReservation(reservation, current => {
+			if (current.state === "failed") return current;
+			if (current.state !== "reserved" && current.state !== "start-bound" && current.state !== "running")
+				return undefined;
+			return { ...current, state: "failed" };
+		});
+	}
+
+	async getReservationState(intent: VoyageProofIntentV1): Promise<VoyageProofReservation["state"] | undefined> {
+		const tupleDigest = voyageProofTupleDigest(intent.tuple);
+		const reservation = await this.readReservation(this.reservationFile(tupleDigest));
+		if (!reservation || reservation.intentDigest !== voyageProofIntentDigest(intent)) return undefined;
+		return reservation.state;
+	}
+
+	/** Recovery may release only an unbound reservation; bound owners fail closed. */
+	async reconcile(intent: VoyageProofIntentV1): Promise<boolean> {
+		const tupleDigest = voyageProofTupleDigest(intent.tuple);
+		const reservation = await this.readReservation(this.reservationFile(tupleDigest));
+		if (reservation?.state !== "reserved") return false;
+		return await this.releasePreStart(reservation);
+	}
+
+	/** Automatically release an unbound reservation only when its creator process is gone. */
+	async reconcileDeadOwner(intent: VoyageProofIntentV1): Promise<boolean> {
+		const tupleDigest = voyageProofTupleDigest(intent.tuple);
+		const reservation = await this.readReservation(this.reservationFile(tupleDigest));
+		if (
+			reservation?.state !== "reserved" ||
+			reservation.ownerPid === undefined ||
+			reservation.ownerPid === process.pid ||
+			isProcessAlive(reservation.ownerPid)
+		)
+			return false;
+		return await this.releasePreStart(reservation);
+	}
+
+	private reservationFile(tupleDigest: string): string {
+		return path.join(this.root, "reservations", `${tupleDigest}.json`);
+	}
+
+	private async readReservation(file: string): Promise<VoyageProofReservationRecord | undefined> {
+		const value = await readJson(file);
+		if (!value) return undefined;
+		if (
+			!isRecord(value) ||
+			value.schemaVersion !== 1 ||
+			typeof value.tupleDigest !== "string" ||
+			typeof value.intentDigest !== "string" ||
+			typeof value.attemptId !== "string" ||
+			(value.state !== "reserved" &&
+				value.state !== "start-bound" &&
+				value.state !== "running" &&
+				value.state !== "released" &&
+				value.state !== "failed") ||
+			(value.jobId !== undefined && typeof value.jobId !== "string") ||
+			(value.executionId !== undefined && typeof value.executionId !== "string") ||
+			(value.ownerPid !== undefined && typeof value.ownerPid !== "number")
+		)
+			throw new Error("invalid proof reservation");
+		return {
+			schemaVersion: 1,
+			tupleDigest: value.tupleDigest,
+			intentDigest: value.intentDigest,
+			attemptId: value.attemptId,
+			state: value.state,
+			...(value.jobId === undefined ? {} : { jobId: value.jobId }),
+			...(value.executionId === undefined ? {} : { executionId: value.executionId }),
+			...(value.ownerPid === undefined ? {} : { ownerPid: value.ownerPid }),
+		};
+	}
+
+	private async transitionReservation(
+		reservation: VoyageProofReservation,
+		transition: (current: VoyageProofReservationRecord) => VoyageProofReservationRecord | undefined,
+	): Promise<boolean> {
+		return await this.withTupleLock(reservation.tupleDigest, async () => {
+			const file = this.reservationFile(reservation.tupleDigest);
+			const current = await this.readReservation(file);
+			if (
+				!current ||
+				current.intentDigest !== reservation.intentDigest ||
+				current.attemptId !== reservation.attemptId
+			)
+				return false;
+			const next = transition(current);
+			if (!next) return false;
+			await fs.writeFile(file, JSON.stringify(next), "utf8");
+			if (next.state !== current.state) await this.auditReservation(next, next.state);
+			return true;
+		});
+	}
+
+	private async auditReservation(reservation: VoyageProofReservationRecord, event: string): Promise<void> {
+		await writeNoClobber(
+			path.join(this.root, "reservation-audit", reservation.tupleDigest, `${reservation.attemptId}-${event}.json`),
+			JSON.stringify({ schemaVersion: 1, event, reservation }),
+		);
+	}
+
+	/** Backward-compatible single-shot claim. New scheduling must use reserveIntent(). */
+	async claimIntent(intent: VoyageProofIntentV1): Promise<boolean> {
+		return (await this.reserveIntent(intent)) !== undefined;
 	}
 	async publishAttempt(attempt: VoyageProofAttempt): Promise<VoyageProofPublication> {
 		assertIntent(attempt.intent);

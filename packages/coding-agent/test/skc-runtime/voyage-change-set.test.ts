@@ -81,7 +81,9 @@ describe("voyage boundary snapshots", () => {
 			const head = await fixtureHead(root);
 
 			await fs.mkdir(path.join(root, ".skc", "_session-run", "voyage"), { recursive: true });
+			await fs.mkdir(path.join(root, ".skc", "_session-run", "locks"), { recursive: true });
 			await Bun.write(path.join(root, ".skc", "_session-run", "voyage", "goals.json"), "{}\n");
+			await Bun.write(path.join(root, ".skc", "_session-run", "locks", "voyage.lock"), "123\n");
 			await Bun.write(path.join(root, ".skc", "_session-run", ".session-activity.json"), "{}\n");
 			await Bun.write(path.join(root, ".skc", "notes.md"), "user note\n");
 			await fs.mkdir(path.join(root, "test"), { recursive: true });
@@ -107,6 +109,7 @@ describe("voyage boundary snapshots", () => {
 				]),
 			);
 			expect(snapshot.records.map(record => record.path)).not.toContain(".skc/_session-run/voyage/goals.json");
+			expect(snapshot.records.map(record => record.path)).not.toContain(".skc/_session-run/locks/voyage.lock");
 			expect(snapshot.changedPaths).not.toContain(".skc/_session-run/.session-activity.json");
 			expect(snapshot.changedPaths).toEqual(
 				expect.arrayContaining([

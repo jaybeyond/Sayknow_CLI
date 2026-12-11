@@ -275,6 +275,11 @@ export function renderVoyageStatusMarkdown(summary: {
 	nudgeRemaining?: number;
 	nudgeGoalId?: string;
 	nudgeTargetKind?: string;
+	legacyVerificationRecords?: {
+		preservedReadOnly: true;
+		requiresReverificationForCompletion: true;
+		goalIds: string[];
+	};
 }): string {
 	const goalsPath = terminalLine(summary.paths.goalsPath);
 	if (!summary.exists)
@@ -297,6 +302,12 @@ export function renderVoyageStatusMarkdown(summary: {
 		const target = summary.nudgeTargetKind ? ` target=${terminalLine(summary.nudgeTargetKind)}` : "";
 		lines.push(
 			`- nudge: ${terminalLine(summary.nudgeGoalId)} ${used}/${summary.nudgeBudget} used (${remaining} remaining)${target}`,
+		);
+	}
+	if (summary.legacyVerificationRecords && summary.legacyVerificationRecords.goalIds.length > 0) {
+		const ids = summary.legacyVerificationRecords.goalIds.map(id => terminalLine(id)).join(", ");
+		lines.push(
+			`- legacy_verification_records: ${ids} (preserved for read-only lookup; new completion judgments require re-verification)`,
 		);
 	}
 	lines.push(`- goals_path: ${goalsPath}`);

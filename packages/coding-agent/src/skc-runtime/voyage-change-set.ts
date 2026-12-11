@@ -301,7 +301,7 @@ function boundaryPath(value: string): string {
  */
 function isRuntimeOwnedUntrackedBoundaryPath(value: string): boolean {
 	return (
-		/^\.skc\/_session-[^/]+\/(?:voyage|state)(?:\/|$)/.test(value) ||
+		/^\.skc\/_session-[^/]+\/(?:voyage|state|locks)(?:\/|$)/.test(value) ||
 		/^\.skc\/_session-[^/]+\/(?:runtime\/runtime-state\.json|token-logs\/token-log\.jsonl)$/.test(value) ||
 		(/^\.skc\/_session-[^/]+\/[^/]+$/.test(value) && path.posix.basename(value) === SKC_SESSION_ACTIVITY_FILE)
 	);
@@ -452,26 +452,13 @@ export async function captureVoyageBoundarySnapshot(
 		throw new VoyageBoundaryCaptureError("context_unavailable", "Boundary capture requires a Git worktree");
 
 	const diffArgs = ["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z"];
-	const [
-		baseOid,
-		runStartHeadOid,
-		headOid,
-		headTreeOid,
-		indexOutput,
-		untrackedOutput,
-		committedPaths,
-		stagedPaths,
-		worktreePaths,
-	] = await Promise.all([
+	const [baseOid, runStartHeadOid, headOid, headTreeOid, indexOutput, untrackedOutput] = await Promise.all([
 		requiredGitText(cwd, ["rev-parse", "--verify", `${input.baseOid}^{commit}`], "base commit"),
 		requiredGitText(cwd, ["rev-parse", "--verify", `${input.runStartHeadOid}^{commit}`], "run-start commit"),
 		requiredGitText(cwd, ["rev-parse", "--verify", "HEAD^{commit}"], "HEAD commit"),
 		requiredGitText(cwd, ["rev-parse", "--verify", "HEAD^{tree}"], "HEAD tree"),
 		readBoundaryListing(cwd, ["ls-files", "-s", "-z"], "index records"),
 		readBoundaryListing(cwd, ["ls-files", "--others", "--exclude-standard", "-z"], "untracked files"),
-		readBoundaryListing(cwd, [...diffArgs, input.baseOid, input.runStartHeadOid, "--"], "committed paths"),
-		readBoundaryListing(cwd, [...diffArgs, "--cached", input.runStartHeadOid, "--"], "staged paths"),
-		readBoundaryListing(cwd, [...diffArgs, "--"], "unstaged paths"),
 	]);
 	for (const [label, oid] of [
 		["baseOid", baseOid],
@@ -481,9 +468,29 @@ export async function captureVoyageBoundarySnapshot(
 	] as const) {
 		assertFullBoundaryOid(oid, input.objectFormat, label);
 	}
-	if (baseOid !== input.baseOid || runStartHeadOid !== input.runStartHeadOid || headOid !== runStartHeadOid) {
-		throw new VoyageBoundaryCaptureError("context_unavailable", "Boundary capture moved after its admitted HEAD");
+	if (baseOid !== input.baseOid || runStartHeadOid !== input.runStartHeadOid) {
+		throw new VoyageBoundaryCaptureError("context_unavailable", "Boundary capture moved after its admitted base");
 	}
+	if (headOid !== runStartHeadOid) {
+		const ancestor = await spawnText(
+			["git", "--no-optional-locks", "merge-base", "--is-ancestor", baseOid, headOid],
+			{
+				cwd,
+				timeoutMs: 5000,
+			},
+		);
+		if (!ancestor.ok) {
+			throw new VoyageBoundaryCaptureError(
+				"context_unavailable",
+				"Boundary capture moved off its admitted integration base",
+			);
+		}
+	}
+	const [committedPaths, stagedPaths, worktreePaths] = await Promise.all([
+		readBoundaryListing(cwd, [...diffArgs, baseOid, headOid, "--"], "committed paths"),
+		readBoundaryListing(cwd, [...diffArgs, "--cached", headOid, "--"], "staged paths"),
+		readBoundaryListing(cwd, [...diffArgs, "--"], "unstaged paths"),
+	]);
 
 	const index = parseIndexRecords(indexOutput);
 	const untracked = boundaryUntrackedPaths(untrackedOutput);
@@ -512,7 +519,7 @@ export async function captureVoyageBoundarySnapshot(
 		readBoundaryListing(cwd, ["ls-files", "-s", "-z"], "index records"),
 		readBoundaryListing(cwd, ["ls-files", "--others", "--exclude-standard", "-z"], "untracked files"),
 		requiredGitText(cwd, ["rev-parse", "--verify", "HEAD^{commit}"], "HEAD commit"),
-		readBoundaryListing(cwd, [...diffArgs, "--cached", input.runStartHeadOid, "--"], "staged paths"),
+		readBoundaryListing(cwd, [...diffArgs, "--cached", headOid, "--"], "staged paths"),
 		readBoundaryListing(cwd, [...diffArgs, "--"], "unstaged paths"),
 	]);
 	if (

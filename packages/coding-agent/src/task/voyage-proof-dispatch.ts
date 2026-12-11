@@ -1,4 +1,4 @@
-import type { VoyageProofIntentV1 } from "./voyage-proof-store";
+import type { VoyageProofIntentV1, VoyageProofReservation } from "./voyage-proof-store";
 import type { ExecutorExecutionMode } from "./voyage-redteam-activation";
 
 /**
@@ -15,6 +15,7 @@ export interface VoyageVerificationDispatch {
 		cwd: string;
 		repositoryBinding: { worktreeRoot: string; commonDir: string };
 		authorization: VoyageVerificationAuthorization;
+		agent?: "critic" | "executor";
 	}): Promise<VoyageVerificationClaim | undefined>;
 }
 
@@ -29,4 +30,6 @@ export interface VoyageVerificationClaim {
 	description?: string;
 	executionMode?: ExecutorExecutionMode;
 	outputSchema: unknown;
+	/** Host-private reservation; it never enters task input, prompts, or JSONL. */
+	reservation: VoyageProofReservation;
 }

@@ -108,11 +108,30 @@ async function publishPassingTerminalProof(
 }
 
 describe("Voyage verification boundary foundation", () => {
-	it("parses only a closed canonical scope and hashes it deterministically", () => {
+	it("parses only a closed canonical scope, normalizes array order, and hashes it deterministically", () => {
 		const scope = parseVerificationScope(scopeInput);
 		expect(hashVerificationScope(scope)).toBe(
 			hashVerificationScope(parseVerificationScope(structuredClone(scopeInput))),
 		);
+		const unsorted = parseVerificationScope({
+			...scopeInput,
+			entries: [
+				{
+					role: "goal_owned",
+					goalId: "goal-a",
+					paths: ["src/b.ts", "src/a.ts"],
+					surfaces: ["ui", "runtime"],
+				},
+			],
+		});
+		expect(unsorted.entries[0]?.paths).toEqual(["src/a.ts", "src/b.ts"]);
+		expect(unsorted.entries[0]?.surfaces).toEqual(["runtime", "ui"]);
+		expect(() =>
+			parseVerificationScope({
+				...scopeInput,
+				entries: [{ role: "goal_owned", goalId: "goal-a", paths: ["src/a.ts", "src/a.ts"], surfaces: ["runtime"] }],
+			}),
+		).toThrow(VerificationScopeError);
 		expect(() => parseVerificationScope({ ...scopeInput, unexpected: true })).toThrow(VerificationScopeError);
 		expect(() => parseVerificationScope({ ...scopeInput, integrationBase: { ref: "main", oid: "abc" } })).toThrow(
 			VerificationScopeError,
@@ -592,6 +611,153 @@ describe("Voyage verification boundary foundation", () => {
 			persisted.verificationBoundary.baseline.changedPaths = [];
 			await Bun.write(goalsPath, JSON.stringify(persisted));
 			await expect(inspectVoyageVerificationBoundary(cwd, sessionId)).rejects.toThrow("persisted_boundary_invalid");
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true });
+		}
+	});
+
+	it("matches requested agent, retries failed verification lanes via new generation, and allows in-scope commits", async () => {
+		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "voyage-boundary-retry-commit-"));
+		const git = (...args: string[]) => {
+			const result = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+			if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+			return result.stdout.toString().trim();
+		};
+		try {
+			git("init", "-q", "--object-format=sha1");
+			await Bun.write(path.join(cwd, ".git/info/exclude"), "/.skc/\n");
+			await Bun.write(path.join(cwd, "tracked.ts"), "export const v = 1;\n");
+			git("add", "tracked.ts");
+			git(
+				"-c",
+				"user.name=Fixture",
+				"-c",
+				"user.email=fixture@example.test",
+				"-c",
+				"commit.gpgsign=false",
+				"commit",
+				"-qm",
+				"baseline",
+			);
+			const baseHead = git("rev-parse", "HEAD");
+			const sessionId = "retry-commit-session";
+			const plan = await createVoyagePlan({
+				cwd,
+				sessionId,
+				brief: "Verify retry and in-scope commits",
+				verificationScopeJson: JSON.stringify({
+					schemaVersion: 1,
+					objectFormat: "sha1",
+					integrationBase: { ref: "HEAD", oid: baseHead },
+					entries: [{ role: "goal_owned", goalId: "G001", paths: ["tracked.ts"], surfaces: ["runtime"] }],
+				}),
+			});
+			plan.goals[0]!.status = "active";
+			await Bun.write(getVoyagePaths(cwd, sessionId).goalsPath, JSON.stringify(plan));
+			const dispatch = createVoyageVerificationDispatch({ getSessionId: () => sessionId });
+			const binding = plan.verificationBoundary!.repositoryBinding;
+			const claimInput = {
+				cwd,
+				repositoryBinding: { worktreeRoot: binding.worktreeRoot, commonDir: binding.commonDir! },
+			};
+			const authorize = () =>
+				dispatch.authorize({
+					cwd,
+					workflow: { skill: "voyage", sessionId },
+					phase: "active",
+				});
+
+			// Requesting executor explicitly must reserve executorQa (not hijack into criticReview).
+			const qaAuth = await authorize();
+			const qaClaim = await dispatch.claim({ ...claimInput, authorization: qaAuth!, agent: "executor" });
+			expect(qaClaim?.agent).toBe("executor");
+			expect(qaClaim?.intent.tuple.laneRole).toBe("executorQa");
+
+			// Simulate execution failure on executorQa: next claim must advance generation and allow retry.
+			const store = VoyageProofStore.open({ cwd, sessionId });
+			expect(await store.bindStart(qaClaim!.reservation, "job-fail")).toBe(true);
+			expect(await store.markRunning(qaClaim!.reservation, "job-fail")).toBe(true);
+			expect(await store.markFailed(qaClaim!.reservation)).toBe(true);
+
+			const retryQaAuth = await authorize();
+			const retryQaClaim = await dispatch.claim({ ...claimInput, authorization: retryQaAuth!, agent: "executor" });
+			expect(retryQaClaim?.agent).toBe("executor");
+			expect(retryQaClaim?.intent.tuple.generation).toBe("2");
+
+			const retryCriticAuth = await authorize();
+			const retryCriticClaim = await dispatch.claim({
+				...claimInput,
+				authorization: retryCriticAuth!,
+				agent: "critic",
+			});
+			expect(retryCriticClaim?.agent).toBe("critic");
+			expect(retryCriticClaim?.intent.tuple.generation).toBe("2");
+
+			// Making an in-scope git commit during Voyage must refreeze cleanly instead of throwing.
+			await Bun.write(path.join(cwd, "tracked.ts"), "export const v = 2;\n");
+			git("add", "tracked.ts");
+			git(
+				"-c",
+				"user.name=Fixture",
+				"-c",
+				"user.email=fixture@example.test",
+				"-c",
+				"commit.gpgsign=false",
+				"commit",
+				"-qm",
+				"in-scope commit",
+			);
+			const newHead = git("rev-parse", "HEAD");
+			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
+				state: "source_stale",
+				paths: ["tracked.ts"],
+			});
+
+			const postCommitCriticAuth = await authorize();
+			const postCommitCritic = await dispatch.claim({
+				...claimInput,
+				authorization: postCommitCriticAuth!,
+				agent: "critic",
+			});
+			const postCommitQaAuth = await authorize();
+			const postCommitQa = await dispatch.claim({
+				...claimInput,
+				authorization: postCommitQaAuth!,
+				agent: "executor",
+			});
+			expect(postCommitCritic?.intent.tuple.generation).toBe("3");
+			expect(postCommitQa?.intent.tuple.generation).toBe("3");
+			const updatedPlan = await readVoyagePlan(cwd, sessionId);
+			expect(updatedPlan?.verificationBoundary?.headOid).toBe(newHead);
+			expect(updatedPlan?.verificationBoundary?.baseline.committedPaths).toEqual(["tracked.ts"]);
+
+			await publishPassingTerminalProof(
+				cwd,
+				sessionId,
+				postCommitCritic!.intent,
+				manifestFor(updatedPlan!.verificationBoundary!),
+			);
+			await publishPassingTerminalProof(
+				cwd,
+				sessionId,
+				postCommitQa!.intent,
+				manifestFor(updatedPlan!.verificationBoundary!),
+			);
+			await expect(
+				resolveVoyageTerminalProof({
+					cwd,
+					sessionId,
+					boundaryId: updatedPlan!.verificationBoundary!.boundaryId,
+					worktreeRoot: binding.worktreeRoot,
+					commonDir: binding.commonDir!,
+					generation: updatedPlan!.verificationBoundary!.generation,
+					sourceHash: updatedPlan!.verificationBoundary!.baseline.sourceHash,
+					scopeHash: updatedPlan!.verificationBoundary!.scopeHash,
+					contractHash: updatedPlan!.verificationBoundary!.contractHash,
+					ledger: await readVoyageLedger(cwd, sessionId),
+					manifest: manifestFor(updatedPlan!.verificationBoundary!),
+				}),
+			).resolves.toEqual({ ok: true });
 		} finally {
 			await fs.rm(cwd, { recursive: true, force: true });
 		}

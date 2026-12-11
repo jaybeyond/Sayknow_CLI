@@ -150,6 +150,7 @@ export async function resolveVoyageTerminalProof(input: {
 	contractHash: string;
 	ledger: readonly LedgerEvent[];
 	manifest: VoyageFrozenVerificationManifest;
+	postCheck?: () => Promise<boolean>;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
 	if (!HEX.test(input.sourceHash) || !HEX.test(input.scopeHash) || !HEX.test(input.contractHash))
 		return { ok: false, reason: "frozen verification identity is invalid" };
@@ -203,5 +204,7 @@ export async function resolveVoyageTerminalProof(input: {
 			return { ok: false, reason: `durable ${role} output or metadata is unavailable` };
 		}
 	}
+	if (input.postCheck && !(await input.postCheck()))
+		return { ok: false, reason: "source changed after terminal proof verification" };
 	return { ok: true };
 }

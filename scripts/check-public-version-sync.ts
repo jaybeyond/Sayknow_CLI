@@ -6,7 +6,15 @@ import { Glob } from "bun";
 import { isEmbeddableDoc } from "./docs-index-contract";
 import {
 	canonicalJsonBytes,
+	classifyRegistryObservation,
+	inspectPackageTarball,
 	PUBLIC_PACKAGE_DEFINITIONS,
+	sha256,
+	sha512,
+	sha512Sri,
+	type FinalPackageEvidenceRecord,
+	type FinalReleaseEvidence,
+	type PackageEvidenceRecord,
 	expectedEvidenceSha256,
 	validateExpectedEvidence,
 	validateFinalEvidence,
@@ -102,6 +110,7 @@ const MARKETING_VERSION_FILES = ["README.md", "docs/**/*.md", "packages/*/README
 const LIVE_FETCH_TIMEOUT_MS = 5_000;
 const PUBLIC_FETCH_HEADERS = { "User-Agent": "sayknow-cli-public-version-sync/2.0" };
 const PUBLIC_RELEASE_PACKAGE_NAMES = PUBLIC_PACKAGE_DEFINITIONS.map((definition) => definition.name);
+const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
 
 async function pathExists(candidate: string): Promise<boolean> {
 	try {
@@ -475,7 +484,7 @@ function validateRemoteFinalEvidence(
 		releaseVersion: string;
 		packageNames: readonly string[];
 	},
-): void {
+): FinalReleaseEvidence {
 	const expected = validateExpectedEvidence(parseEvidenceText(expectedEvidenceText, "Expected evidence"));
 	const final = validateFinalEvidence(parseEvidenceText(finalEvidenceText, "Final evidence"));
 	if (expectedEvidenceText !== canonicalJsonBytes(expected).toString("utf8")) throw new Error("Expected evidence is not canonical JSON.");
@@ -492,12 +501,62 @@ function validateRemoteFinalEvidence(
 		throw new Error("Evidence package set does not match the immutable public package contract.");
 	}
 	verifyFinalEvidence(expected, final, expectedDigest);
+	return final;
+}
+
+function registryPackageUrl(name: string): string {
+	return `${NPM_REGISTRY_ORIGIN}/${encodeURIComponent(name)}`;
+}
+
+function registryFailure(record: PackageEvidenceRecord, message: string): SyncViolation {
+	return { path: registryPackageUrl(record.name), message: `${record.name}@${record.version}: ${message}` };
+}
+
+function registryDist(value: unknown): { integrity: string; tarball: string } {
+	if (!isRecord(value) || typeof value.integrity !== "string" || typeof value.tarball !== "string" || !value.integrity.startsWith("sha512-")) {
+		throw new Error("npm registry has an invalid dist record.");
+	}
+	const tarball = new URL(value.tarball);
+	if (tarball.origin !== NPM_REGISTRY_ORIGIN || tarball.protocol !== "https:") throw new Error("npm registry tarball is outside the npm registry origin.");
+	return { integrity: value.integrity, tarball: tarball.href };
+}
+
+async function observePublicRegistryPackage(record: PackageEvidenceRecord, finalRecord: FinalPackageEvidenceRecord, fetchImpl: PublicFetch, timeoutMs: number): Promise<void> {
+	const metadataResponse = await fetchLiveResponse(fetchImpl, registryPackageUrl(record.name), timeoutMs);
+	if (!metadataResponse.ok) throw new Error(`npm registry metadata returned HTTP ${metadataResponse.status}.`);
+	const metadata = await metadataResponse.json();
+	if (!isRecord(metadata) || !isRecord(metadata["dist-tags"]) || !isRecord(metadata.versions)) throw new Error("npm registry metadata is malformed.");
+	const latestVersion = metadata["dist-tags"].latest;
+	const target = metadata.versions[record.version];
+	if (latestVersion !== record.version) throw new Error(`npm latest is ${typeof latestVersion === "string" ? latestVersion : "invalid"}, not the release version.`);
+	if (!isRecord(target)) throw new Error("npm registry does not expose the release version.");
+	const dist = registryDist(target.dist);
+	if (dist.integrity !== finalRecord.registry_sri) throw new Error("npm registry integrity differs from final evidence.");
+	const tarballResponse = await fetchLiveResponse(fetchImpl, dist.tarball, timeoutMs);
+	if (!tarballResponse.ok) throw new Error(`npm registry tarball returned HTTP ${tarballResponse.status}.`);
+	const tarball = new Uint8Array(await tarballResponse.arrayBuffer());
+	if (sha512Sri(tarball) !== dist.integrity) throw new Error("npm registry tarball SRI does not match registry metadata.");
+	const inspection = inspectPackageTarball(tarball);
+	const observation = {
+		registry_sri: dist.integrity,
+		registry_tarball_sha512: sha512(tarball),
+		registry_manifest_sha256: sha256(inspection.manifestBytes),
+		registry_internal_dependencies: inspection.manifest.internalDependencies,
+		registry_latest_version: latestVersion,
+	};
+	if (classifyRegistryObservation(record, observation) !== "skip") throw new Error("npm registry tarball conflicts with immutable expected evidence.");
+	if (
+		observation.registry_tarball_sha512 !== finalRecord.registry_tarball_sha512 ||
+		observation.registry_manifest_sha256 !== finalRecord.registry_manifest_sha256 ||
+		JSON.stringify(observation.registry_internal_dependencies) !== JSON.stringify(finalRecord.registry_internal_dependencies)
+	) throw new Error("npm registry observation differs from final evidence.");
 }
 
 export async function checkLivePublicVersionSync(
 	_repoRoot = path.join(import.meta.dir, ".."),
 	fetchImpl: PublicFetch = fetch,
 	timeoutMs = LIVE_FETCH_TIMEOUT_MS,
+	expected?: { tag: string; commit: string },
 ): Promise<SyncViolation[]> {
 	let latestReleaseResponse: Response;
 	try {
@@ -524,6 +583,9 @@ export async function checkLivePublicVersionSync(
 
 	const peeledCommit = await resolvePeeledTagCommit(release.tag_name, fetchImpl, timeoutMs);
 	if (typeof peeledCommit !== "string") return [peeledCommit];
+	if (expected && (release.tag_name !== expected.tag || peeledCommit !== expected.commit)) {
+		return [{ path: SOURCE_LATEST_RELEASE_API, message: "Public release does not match the requested release tag and commit." }];
+	}
 
 	const expectedAsset = releaseAsset(release, EXPECTED_EVIDENCE_ASSET);
 	const finalAsset = releaseAsset(release, FINAL_EVIDENCE_ASSET);
@@ -543,8 +605,9 @@ export async function checkLivePublicVersionSync(
 	if (!expectedEvidenceResponse.ok || !finalEvidenceResponse.ok) {
 		return [{ path: SOURCE_LATEST_RELEASE_API, message: "Latest stable source release package evidence assets could not be downloaded." }];
 	}
+	let finalEvidence: FinalReleaseEvidence;
 	try {
-		validateRemoteFinalEvidence(await finalEvidenceResponse.text(), await expectedEvidenceResponse.text(), {
+		finalEvidence = validateRemoteFinalEvidence(await finalEvidenceResponse.text(), await expectedEvidenceResponse.text(), {
 			sourceCommit: peeledCommit,
 			releaseVersion: tagMatch[1],
 			packageNames: PUBLIC_RELEASE_PACKAGE_NAMES,
@@ -576,13 +639,38 @@ export async function checkLivePublicVersionSync(
 		changelogPath: CANONICAL_CHANGELOG_PATH,
 		commitSha: peeledCommit,
 	});
-	return violation === undefined ? [] : [violation];
+	if (violation !== undefined) return [violation];
+	const registryViolations: SyncViolation[] = [];
+	for (const record of finalEvidence.packages) {
+		try {
+			await observePublicRegistryPackage(record, record, fetchImpl, timeoutMs);
+		} catch (error) {
+			registryViolations.push(registryFailure(record, error instanceof Error ? error.message : String(error)));
+		}
+	}
+	return registryViolations;
+}
+export function parsePublicVersionSyncCli(argv: readonly string[]): { live: boolean } {
+	if (argv.length === 0) return { live: false };
+	if (argv.length === 1 && argv[0] === "--live") return { live: true };
+	throw new Error("Usage: bun scripts/check-public-version-sync.ts [--live]");
 }
 if (import.meta.main) {
-	const live = process.argv.includes("--live");
+	let live: boolean;
+	try {
+		live = parsePublicVersionSyncCli(process.argv.slice(2)).live;
+	} catch (error) {
+		console.error(error instanceof Error ? error.message : String(error));
+		process.exit(1);
+	}
+	const tag = process.env.SKC_VERIFY_RELEASE_TAG;
+	const commit = process.env.SKC_VERIFY_RELEASE_COMMIT;
+	if ((tag !== undefined || commit !== undefined) && (!live || !tag || !commit || !/^[a-f0-9]{40}$/u.test(commit))) {
+		throw new Error("Pinned public verification requires --live, a tag, and a full release commit.");
+	}
 	const violations = [
 		...(await checkPublicVersionSync()),
-		...(live ? await checkLivePublicVersionSync() : []),
+		...(live ? await checkLivePublicVersionSync(undefined, fetch, undefined, tag && commit ? { tag, commit } : undefined) : []),
 	];
 	if (violations.length === 0) {
 		console.log("Public docs/site/version surfaces are in sync.");

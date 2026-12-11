@@ -95,10 +95,11 @@ function sortedUniqueStrings(
 	if (!Array.isArray(value) || value.length === 0)
 		throw new VerificationScopeError(`${label} must be a non-empty array`);
 	const values = value.map((item, index) => parse(item, `${label}[${index}]`));
-	if (values.some((item, index) => index > 0 && values[index - 1]! >= item)) {
-		throw new VerificationScopeError(`${label} must be sorted and unique`);
+	const unique = new Set(values);
+	if (unique.size !== values.length) {
+		throw new VerificationScopeError(`${label} must not contain duplicates`);
 	}
-	return values;
+	return [...unique].sort();
 }
 
 function fullOid(value: unknown, objectFormat: "sha1" | "sha256", label: string): string {
@@ -246,13 +247,23 @@ export function classifyBoundarySnapshot(
 	const currentRecords = new Map(current.records.map(record => [record.path, recordFingerprint(record)]));
 	const baselineChanged = new Set(baseline.changedPaths);
 	const currentChanged = new Set(current.changedPaths);
+	const baselineCommitted = new Set(baseline.committedPaths);
+	const currentCommitted = new Set(current.committedPaths);
 	const changed = [
-		...new Set([...baselineRecords.keys(), ...currentRecords.keys(), ...baselineChanged, ...currentChanged]),
+		...new Set([
+			...baselineRecords.keys(),
+			...currentRecords.keys(),
+			...baselineChanged,
+			...currentChanged,
+			...baselineCommitted,
+			...currentCommitted,
+		]),
 	]
 		.filter(
 			pathValue =>
 				baselineRecords.get(pathValue) !== currentRecords.get(pathValue) ||
-				baselineChanged.has(pathValue) !== currentChanged.has(pathValue),
+				baselineChanged.has(pathValue) !== currentChanged.has(pathValue) ||
+				baselineCommitted.has(pathValue) !== currentCommitted.has(pathValue),
 		)
 		.sort();
 	const owned = new Set(scope.entries.flatMap(entry => entry.paths));

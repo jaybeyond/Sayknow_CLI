@@ -48,6 +48,7 @@ import {
 	type TaskToolSchemaInstance,
 } from "./types";
 import type { VoyageVerificationClaim } from "./voyage-proof-dispatch";
+import { type VoyageProofIntentV1, VoyageProofStore } from "./voyage-proof-store";
 import { parseExecutorExecutionMode } from "./voyage-redteam-activation";
 
 // Import review tools for side effects (registers subagent tool handlers)
@@ -641,6 +642,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						phase: this.session.getActiveSkillPhase?.(),
 					})
 				: undefined;
+		const releaseUnstartedVoyageReservation = async (): Promise<void> => {
+			if (!voyageProofClaim) return;
+			await VoyageProofStore.open({
+				cwd: this.session.cwd,
+				sessionId: voyageProofClaim.intent.tuple.sessionId,
+			}).releasePreStart(voyageProofClaim.reservation);
+		};
 		if (voyageDispatch && voyageAuthorization) {
 			try {
 				if (!this.#sessionRepositoryBinding.commonDir) {
@@ -653,19 +661,23 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						commonDir: this.#sessionRepositoryBinding.commonDir,
 					},
 					authorization: voyageAuthorization,
+					...(params.agent === "critic" || params.agent === "executor" ? { agent: params.agent } : {}),
 				});
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				return createTaskModeError(`Voyage verification dispatch rejected before task scheduling: ${message}`);
 			}
 			if (!voyageProofClaim) {
-				return createTaskModeError("Voyage verification dispatch has no matching pending host intent.");
+				return createTaskModeError(
+					`Voyage verification dispatch has no pending host intent for agent "${params.agent}".`,
+				);
 			}
 			const { intent } = voyageProofClaim;
 			if (
 				intent.tuple.worktreeRoot !== this.#sessionRepositoryBinding.worktreeRoot ||
 				intent.tuple.commonDir !== this.#sessionRepositoryBinding.commonDir
 			) {
+				await releaseUnstartedVoyageReservation();
 				return createTaskModeError("Voyage verification intent repository binding does not match this session.");
 			}
 			params = {
@@ -682,16 +694,19 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		}
 		const validationError = validateTaskModeParams(simpleMode, params);
 		if (validationError) {
+			await releaseUnstartedVoyageReservation();
 			return createTaskModeError(validationError);
 		}
 
 		const rawTaskItems = params.tasks ?? [];
 		const taskIdValidationError = validateTaskIdsForScheduling(rawTaskItems);
 		if (taskIdValidationError) {
+			await releaseUnstartedVoyageReservation();
 			return createTaskModeError(taskIdValidationError);
 		}
 		const bindingResolution = await resolveTaskItemsWithRepositoryBindings(this.session.cwd, rawTaskItems);
 		if (bindingResolution.error) {
+			await releaseUnstartedVoyageReservation();
 			return createTaskModeError(bindingResolution.error);
 		}
 		const taskItems = bindingResolution.tasks;
@@ -701,6 +716,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		}
 		const agent = getAgent(this.#discoveredAgents, params.agent);
 		if (!agent) {
+			await releaseUnstartedVoyageReservation();
 			const available =
 				filterVisibleAgents(this.#discoveredAgents)
 					.map(a => a.name)
@@ -713,6 +729,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 
 		const disabledAgents = this.session.settings.get("task.disabledAgents") as string[];
 		if (disabledAgents.length > 0 && disabledAgents.includes(params.agent)) {
+			await releaseUnstartedVoyageReservation();
 			const enabled = filterVisibleAgents(this.#discoveredAgents)
 				.filter(a => !disabledAgents.includes(a.name))
 				.map(a => a.name);
@@ -733,11 +750,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			this.session.settings.get("task.forkContext.enabled"),
 		);
 		if (forkContextValidationError) {
+			await releaseUnstartedVoyageReservation();
 			return createTaskModeError(forkContextValidationError);
 		}
 
 		const batchGateDecision = evaluateSpawnGate({ childCount: taskItems.length, plan: params.spawnPlan });
 		if (batchGateDecision.outcome === "rejected") {
+			await releaseUnstartedVoyageReservation();
 			return {
 				content: [
 					{
@@ -751,6 +770,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 
 		const manager = AsyncJobManager.instance();
 		if (!manager) {
+			await releaseUnstartedVoyageReservation();
 			return {
 				content: [{ type: "text", text: "Subagent background execution is unavailable in this session." }],
 				details: { projectAgentsDir: null, results: [], totalDurationMs: 0 },
@@ -939,15 +959,26 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 					? null
 					: path.join(batchArtifactsDir ?? externalTaskSessionsDir!, `${uniqueId}.jsonl`);
 				const queueEnteredAt = performance.now();
+				const reservation = voyageProofClaim?.reservation;
+				const proofStore = reservation
+					? VoyageProofStore.open({ cwd: this.session.cwd, sessionId: voyageProofClaim!.intent.tuple.sessionId })
+					: undefined;
+				const startBarrier = reservation ? Promise.withResolvers<void>() : undefined;
 				const jobId = manager.register(
 					"task",
 					label,
 					async ({ signal: runSignal, reportProgress, jobId }) => {
+						if (startBarrier) {
+							await startBarrier.promise;
+							if (!(await proofStore!.markRunning(reservation!, jobId)))
+								throw new Error("Voyage proof reservation fence rejected execution");
+						}
 						const startedAt = Date.now();
 						const progress = progressByTaskId.get(taskItem.id);
 						await semaphore.acquire();
 						if (runSignal.aborted) {
 							semaphore.release();
+							if (reservation) await proofStore!.markFailed(reservation);
 							if (progress) {
 								progress.status = "aborted";
 							}
@@ -1001,6 +1032,16 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 									: undefined;
 								progress.retryState = undefined;
 							}
+							if (
+								reservation &&
+								(!singleResult ||
+									singleResult.paused ||
+									singleResult.aborted ||
+									singleResult.exitCode !== 0 ||
+									singleResult.status !== "completed")
+							) {
+								await proofStore!.markFailed(reservation);
+							}
 							completedJobs += 1;
 							if (singleResult && ((singleResult.aborted ?? false) || singleResult.exitCode !== 0)) {
 								failedJobs += 1;
@@ -1027,6 +1068,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 							}
 							return finalText;
 						} catch (error) {
+							if (reservation) {
+								try {
+									await proofStore!.markFailed(reservation);
+								} catch {
+									// Preserve original execution failure.
+								}
+							}
 							if (progress) {
 								progress.status = "failed";
 								progress.durationMs = Math.max(0, Date.now() - startedAt);
@@ -1075,6 +1123,18 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						},
 					},
 				);
+				if (reservation) {
+					try {
+						if (signal?.aborted || !(await proofStore!.bindStart(reservation, jobId)))
+							throw new Error("Voyage proof reservation bind failed");
+						startBarrier!.resolve();
+					} catch (error) {
+						startBarrier!.reject(error);
+						manager.cancel(jobId);
+						await proofStore!.releasePreStart(reservation);
+						throw error;
+					}
+				}
 				startedJobs.push({ jobId, taskId: taskItem.id });
 				if (typeof manager.registerResumeDescriptor === "function") {
 					manager.registerResumeDescriptor(
@@ -1105,6 +1165,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 					});
 				}
 			} catch (error) {
+				await releaseUnstartedVoyageReservation();
 				const message =
 					error instanceof OwnerSubagentShutdownError
 						? error.message
@@ -1184,7 +1245,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			sessionFiles?: ReadonlyMap<string, string | null>;
 			queueEnteredAt?: ReadonlyMap<string, number>;
 			executionId?: string;
-			voyageProofIntent?: import("./voyage-proof-store").VoyageProofIntentV1;
+			voyageProofIntent?: VoyageProofIntentV1;
 			voyageOutputSchema?: unknown;
 			/**
 			 * Set for per-child async runs: the spawnPlan is carried for gate

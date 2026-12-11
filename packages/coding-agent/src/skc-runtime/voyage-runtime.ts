@@ -8,7 +8,12 @@ import type {
 	VoyageVerificationClaim,
 	VoyageVerificationDispatch,
 } from "../task/voyage-proof-dispatch";
-import { type VoyageProofIntentV1, VoyageProofStore, voyageProofIntentDigest } from "../task/voyage-proof-store";
+import {
+	type VoyageProofIntentV1,
+	type VoyageProofReservation,
+	VoyageProofStore,
+	voyageProofIntentDigest,
+} from "../task/voyage-proof-store";
 import { renderCliWriteReceipt } from "./cli-write-receipt";
 import { DEFAULT_VOYAGE_OBJECTIVE } from "./goal-mode-request";
 import {
@@ -35,6 +40,12 @@ import {
 	hashVoyageBoundarySnapshot,
 	type VoyageBoundarySnapshot,
 } from "./voyage-change-set";
+import {
+	readVoyageCompletionAdmission,
+	sameVoyageCompletionAdmission,
+	type VoyageCompletionAdmissionReference,
+	writeVoyageCompletionAdmission,
+} from "./voyage-completion-admission";
 import {
 	normalizeQualityGateInput,
 	normalizeReviewFindingKey,
@@ -294,6 +305,7 @@ export interface VoyageCompletionVerification {
 		requiredGoalSetHashBeforeCheckpoint: string;
 	};
 	checkpointLedgerEventId: string;
+	admission?: VoyageCompletionAdmissionReference;
 	validationBatch?:
 		| {
 				schemaVersion: 1;
@@ -388,6 +400,11 @@ export interface VoyageStatusSummary {
 	nudgeGoalId?: string;
 	nudgeTargetKind?: VoyageNudgeTargetKind;
 	pipelineOverlap?: JsonObject;
+	legacyVerificationRecords?: {
+		preservedReadOnly: true;
+		requiresReverificationForCompletion: true;
+		goalIds: string[];
+	};
 }
 
 export interface VoyageCommandResult {
@@ -1556,6 +1573,11 @@ export async function getVoyageStatus(cwd: string, sessionId?: string | null): P
 			nudgeTargetKind: nudgeTarget.targetKind,
 		};
 	}
+	const legacyGoalIds = plan.goals
+		.filter(
+			goal => goal.status === "complete" && goal.completionVerification && !goal.completionVerification.admission,
+		)
+		.map(goal => goal.id);
 	return {
 		exists: true,
 		status,
@@ -1565,6 +1587,15 @@ export async function getVoyageStatus(cwd: string, sessionId?: string | null): P
 		counts,
 		goals: plan.goals,
 		...nudgeFields,
+		...(legacyGoalIds.length > 0
+			? {
+					legacyVerificationRecords: {
+						preservedReadOnly: true as const,
+						requiresReverificationForCompletion: true as const,
+						goalIds: legacyGoalIds,
+					},
+				}
+			: {}),
 		...(overlap
 			? {
 					pipelineOverlap: {
@@ -1847,9 +1878,21 @@ export function createVoyageVerificationDispatch(input: {
 			) {
 				throw new VoyageBoundaryAdmissionError("verification_intents_invalid");
 			}
-			for (const role of ["criticReview", "executorQa"] as const) {
-				if (await store.claimIntent(issued[role]))
-					return verificationClaimForIntent(issued[role], frozenVerificationManifest(claimedBoundary));
+			const candidateRoles: readonly ("criticReview" | "executorQa")[] =
+				claimInput.agent === "critic"
+					? ["criticReview"]
+					: claimInput.agent === "executor"
+						? ["executorQa"]
+						: ["criticReview", "executorQa"];
+			for (const role of candidateRoles) {
+				await store.reconcileDeadOwner(issued[role]);
+				const reservation = await store.reserveIntent(issued[role]);
+				if (reservation)
+					return verificationClaimForIntent(
+						issued[role],
+						frozenVerificationManifest(claimedBoundary),
+						reservation,
+					);
 			}
 			return undefined;
 		},
@@ -1873,11 +1916,13 @@ function frozenVerificationManifest(boundary: VoyageVerificationBoundary): Voyag
 function verificationClaimForIntent(
 	intent: VoyageProofIntentV1,
 	manifest: VoyageFrozenVerificationManifest,
+	reservation: VoyageProofReservation,
 ): VoyageVerificationClaim {
 	const manifestDigest = frozenVerificationManifestDigest(manifest);
 	if (intent.tuple.laneRole === "criticReview") {
 		return {
 			intent,
+			reservation,
 			agent: "critic",
 			assignment: `Perform an ordinary defensive source review of the host-frozen repository manifest below. Do not modify files or state. Return only the closed review outcome bound to that manifest through yield: { manifestDigest: "${manifestDigest}", reviewOutcome: { verdict: "OKAY" | "ITERATE" | "REJECT" | "BLOCKED", findingKeys: string[] } }. Manifest: ${JSON.stringify(manifest)}.`,
 			description: "Ordinary defensive source review",
@@ -1902,6 +1947,7 @@ function verificationClaimForIntent(
 	}
 	return {
 		intent,
+		reservation,
 		agent: "executor",
 		assignment: `Run only ordinary regression tests needed to assess the host-frozen repository manifest below. Do not modify files or state, and do not run attack-mode or offensive workflows. Return only the closed QA outcome bound to that manifest through yield: { manifestDigest: "${manifestDigest}", qaOutcome: { passed: boolean, failedCheckKeys: string[] } }. Manifest: ${JSON.stringify(manifest)}.`,
 		description: "Ordinary defensive regression-test lane",
@@ -1941,10 +1987,12 @@ async function refreezeVoyageVerificationBoundary(input: {
 	);
 	if (current.sourceHash === input.boundary.baseline.sourceHash) return input.boundary;
 	if (classification.state !== "source_stale") {
+		const pathList =
+			"paths" in classification && classification.paths.length > 0 ? `: ${classification.paths.join(", ")}` : "";
 		throw new VoyageBoundaryAdmissionError(
 			classification.state === "initial_out_of_scope"
-				? "verification_scope_requires_human_rescope"
-				: "verification_scope_conflict",
+				? `verification_scope_requires_human_rescope${pathList}`
+				: `verification_scope_conflict${pathList}`,
 		);
 	}
 
@@ -2005,14 +2053,15 @@ async function issueVoyageVerificationIntents(input: {
 			plan,
 			boundary,
 		});
-		const snapshot = boundary.baseline;
+		const activeBoundary = boundary;
+		const snapshot = activeBoundary.baseline;
 
 		const ledger = await readVoyageLedger(input.cwd, input.sessionId);
 		const prior = ledger.filter(
 			event =>
 				event.event === "boundary_verification_intents_issued" &&
-				event.boundaryId === boundary.boundaryId &&
-				event.generation === boundary.generation,
+				event.boundaryId === activeBoundary.boundaryId &&
+				event.generation === activeBoundary.generation,
 		);
 		if (prior.length > 1) throw new VoyageBoundaryAdmissionError("verification_intents_ambiguous");
 		if (prior.length === 1) {
@@ -2047,7 +2096,51 @@ async function issueVoyageVerificationIntents(input: {
 			) {
 				throw new VoyageBoundaryAdmissionError("verification_intents_invalid");
 			}
-			return { criticReview: critic.intent, executorQa: qa.intent };
+			const existingStore = VoyageProofStore.open({ cwd: input.cwd, sessionId: input.sessionId });
+			let generationFailed = false;
+			for (const saved of [critic.intent, qa.intent]) {
+				const resolved = await existingStore.resolve(saved);
+				if (resolved.ok) {
+					if (
+						resolved.receipt.process.terminal !== "success" ||
+						resolved.receipt.process.exitCode !== 0 ||
+						resolved.receipt.semanticDigest !== saved.semanticContractDigest
+					) {
+						generationFailed = true;
+						break;
+					}
+				} else if (resolved.code === "conflicted") {
+					generationFailed = true;
+					break;
+				} else if ((await existingStore.getReservationState(saved)) === "failed") {
+					generationFailed = true;
+					break;
+				}
+			}
+			if (!generationFailed) {
+				return { criticReview: critic.intent, executorQa: qa.intent };
+			}
+			const previousGeneration = boundary.generation;
+			boundary = {
+				...boundary,
+				generation: previousGeneration + 1,
+			};
+			plan.verificationBoundary = boundary;
+			plan.updatedAt = new Date().toISOString();
+			await writePlan(input.cwd, plan, input.sessionId, { lockHeld: true });
+			await appendLedger(
+				input.cwd,
+				{
+					event: "boundary_revalidated",
+					boundaryId: boundary.boundaryId,
+					generation: boundary.generation,
+					sourceHash: snapshot.sourceHash,
+					scopeHash: boundary.scopeHash,
+					contractHash: boundary.contractHash,
+					reason: "previous_verification_failed",
+				},
+				input.sessionId,
+			);
 		}
 
 		const manifestDigest = frozenVerificationManifestDigest(frozenVerificationManifest(boundary));
@@ -3713,6 +3806,63 @@ async function assertLockedCompleteCheckpointBoundary(input: {
 			"Voyage verification boundary source changed after terminal proof; re-run verification before completing",
 		);
 }
+export async function isVoyageCompletionAdmissionFresh(input: {
+	cwd: string;
+	sessionId: string;
+	goal: VoyageGoal;
+	ledger: readonly VoyageLedgerEvent[];
+	boundary?: VoyageVerificationBoundary;
+}): Promise<boolean> {
+	const receipt = input.goal.completionVerification;
+	if (!receipt?.admission) return false;
+	const admission = await readVoyageCompletionAdmission(input.cwd, input.sessionId, input.goal.id);
+	if (!admission || admission.goalId !== input.goal.id || !sameVoyageCompletionAdmission(admission, receipt.admission))
+		return false;
+	if (input.boundary) {
+		if (admission.sourceSnapshotHash !== input.boundary.baseline.sourceHash) return false;
+		try {
+			const binding = await assertCwdMatchesRepositoryBinding(input.cwd, input.boundary.repositoryBinding);
+			const snapshot = await captureVoyageBoundarySnapshot(binding.worktreeRoot, input.boundary);
+			if (snapshot.sourceHash !== admission.sourceSnapshotHash) return false;
+		} catch {
+			return false;
+		}
+	}
+	return input.ledger.some(
+		event =>
+			event.eventId === receipt.checkpointLedgerEventId &&
+			event.event === "goal_checkpointed" &&
+			event.goalId === input.goal.id &&
+			event.status === "complete" &&
+			(event.completionVerification as VoyageCompletionVerification | undefined)?.admission?.admissionId ===
+				receipt.admission!.admissionId,
+	);
+}
+async function repairVoyageCompletionAdmission(input: {
+	cwd: string;
+	sessionId: string;
+	goal: VoyageGoal;
+	ledger: readonly VoyageLedgerEvent[];
+}): Promise<void> {
+	const receipt = input.goal.completionVerification;
+	if (!receipt?.admission || (await isVoyageCompletionAdmissionFresh(input))) return;
+	const admission = await readVoyageCompletionAdmission(input.cwd, input.sessionId, input.goal.id);
+	if (!admission || admission.goalId !== input.goal.id || !sameVoyageCompletionAdmission(admission, receipt.admission))
+		return;
+	const payload = admission.payload;
+	if (
+		payload.eventId !== receipt.checkpointLedgerEventId ||
+		payload.goalId !== input.goal.id ||
+		payload.status !== "complete" ||
+		(payload.completionVerification as VoyageCompletionVerification | undefined)?.receiptId !== receipt.receiptId
+	)
+		return;
+	await appendLedger(input.cwd, {
+		...payload,
+		completionVerification: receipt,
+		event: "goal_checkpointed",
+	});
+}
 export async function checkpointVoyageGoal(input: {
 	cwd: string;
 	goalId: string;
@@ -3755,6 +3905,9 @@ export async function checkpointVoyageGoal(input: {
 			contractHash: boundary.contractHash,
 			ledger: await readVoyageLedger(input.cwd, sessionId),
 			manifest: frozenVerificationManifest(boundary),
+			postCheck: async () =>
+				(await captureVoyageBoundarySnapshot(binding.worktreeRoot, boundary)).sourceHash ===
+				boundary.baseline.sourceHash,
 		});
 		if (!proof.ok) throw new Error(`Voyage verification boundary cannot complete: ${proof.reason}`);
 	}
@@ -3764,6 +3917,12 @@ export async function checkpointVoyageGoal(input: {
 	await assertVoyageGoalNotFenced(input.cwd, sessionId, goal.id);
 	const evidence = input.evidence.trim();
 	if (!evidence) throw new Error("checkpoint evidence is required");
+	await repairVoyageCompletionAdmission({
+		cwd: input.cwd,
+		sessionId,
+		goal,
+		ledger: await readVoyageLedger(input.cwd, sessionId),
+	});
 	const ledgerBefore = await readVoyageLedger(input.cwd);
 	const matchingIdempotentEvents = ledgerBefore.filter(
 		event =>
@@ -3931,15 +4090,66 @@ export async function checkpointVoyageGoal(input: {
 	if (input.status === "complete") goal.completedAt = now;
 	plan.updatedAt = now;
 	await withVoyagePlanOwnership(input.cwd, sessionId, async () => {
+		const lockedPlan = await readVoyagePlan(input.cwd, sessionId);
+		if (!lockedPlan || lockedPlan.state_revision !== plan.state_revision)
+			throw new Error("Voyage plan changed before completion commit; re-run completion verification");
 		if (input.status === "complete" && plan.verificationBoundary) {
 			await assertLockedCompleteCheckpointBoundary({
 				cwd: input.cwd,
 				sessionId,
 				expected: plan.verificationBoundary,
 			});
+			const binding = await assertCwdMatchesRepositoryBinding(
+				input.cwd,
+				plan.verificationBoundary.repositoryBinding,
+			);
+			const proof = await resolveVoyageTerminalProof({
+				cwd: input.cwd,
+				sessionId,
+				boundaryId: plan.verificationBoundary.boundaryId,
+				worktreeRoot: binding.worktreeRoot,
+				commonDir: binding.commonDir!,
+				generation: plan.verificationBoundary.generation,
+				sourceHash: plan.verificationBoundary.baseline.sourceHash,
+				scopeHash: plan.verificationBoundary.scopeHash,
+				contractHash: plan.verificationBoundary.contractHash,
+				ledger: await readVoyageLedger(input.cwd, sessionId),
+				manifest: frozenVerificationManifest(plan.verificationBoundary),
+				postCheck: async () =>
+					(await captureVoyageBoundarySnapshot(binding.worktreeRoot, plan.verificationBoundary!)).sourceHash ===
+					plan.verificationBoundary!.baseline.sourceHash,
+			});
+			if (!proof.ok) throw new Error(`Voyage verification boundary cannot complete: ${proof.reason}`);
 		}
 		await assertVoyageAdoptionPublished(input.cwd, sessionId);
 		await assertVoyageGoalNotFenced(input.cwd, sessionId, goal.id);
+		if (input.status === "complete" && goal.completionVerification) {
+			const payload = {
+				eventId: pendingCheckpointEventId,
+				goalId: goal.id,
+				status: input.status,
+				evidence,
+				qualityGateJson,
+				completionVerification: goal.completionVerification,
+			};
+			const admission = await writeVoyageCompletionAdmission({
+				cwd: input.cwd,
+				sessionId,
+				goalId: goal.id,
+				stateRevision: typeof plan.state_revision === "number" ? plan.state_revision : 0,
+				sourceSnapshotHash:
+					plan.verificationBoundary?.baseline.sourceHash ??
+					hashStructuredValue({ plan: plan.goals, ledger: ledgerBefore }),
+				input: { goalId: input.goalId, status: input.status, evidence, qualityGateJson },
+				payload,
+			});
+			goal.completionVerification.admission = {
+				admissionId: admission.admissionId,
+				inputDigest: admission.inputDigest,
+				payloadDigest: admission.payloadDigest,
+				sourceSnapshotHash: admission.sourceSnapshotHash,
+			};
+		}
 		await writePlan(input.cwd, plan, sessionId, { lockHeld: true });
 		const persistedPlan = await readVoyagePlan(input.cwd, sessionId);
 		if (persistedPlan?.state_revision !== undefined) plan.state_revision = persistedPlan.state_revision;

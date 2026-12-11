@@ -14,6 +14,8 @@ import {
 	checkpointVoyageGoal,
 	createVoyagePlan as createVoyagePlanForLegacyFixture,
 	hashStructuredValue,
+	isVoyageCompletionAdmissionFresh,
+	readVoyageLedger,
 	readVoyagePlan,
 	startNextVoyageGoal,
 	type VoyageCompletionVerification,
@@ -21,6 +23,7 @@ import {
 	type VoyageLedgerEvent,
 	type VoyagePlan,
 } from "@sayknow-cli/coding-agent/skc-runtime/voyage-runtime";
+import { $ } from "bun";
 
 const TEST_SESSION_ID = "voyage-durable-completion-release-test-session";
 const tempRoots: string[] = [];
@@ -321,7 +324,103 @@ describe("voyage durable completion release state", () => {
 		expect(diagnostic.state).toBe("active_verified_complete");
 		expect(isReleaseAllowed(diagnostic.state)).toBe(true);
 	});
+	it("rejects scoped final completion when its admission WAL is missing", async () => {
+		const root = await tempDir();
+		await createTwoGoalPlan(root);
+		await completeGoal(root, "G001");
+		await completeGoal(root, "G002");
+		const plan = await readVoyagePlan(root, TEST_SESSION_ID);
+		if (!plan) throw new Error("missing plan");
+		await $`git init -q -b main`.cwd(root).quiet();
+		await Bun.write(path.join(root, "tracked.txt"), "baseline\n");
+		await $`git add tracked.txt`.cwd(root).quiet();
+		await $`git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm baseline`.cwd(root).quiet();
+		const base = (await $`git rev-parse HEAD`.cwd(root).text()).trim();
+		const scoped = await createVoyagePlanForLegacyFixture({
+			cwd: root,
+			sessionId: `${TEST_SESSION_ID}-scope`,
+			brief: "Verify the tracked text",
+			verificationScopeJson: JSON.stringify({
+				schemaVersion: 1,
+				objectFormat: "sha1",
+				integrationBase: { ref: "main", oid: base },
+				entries: [{ role: "goal_owned", goalId: "G001", paths: ["tracked.txt"], surfaces: ["runtime"] }],
+			}),
+		});
+		if (!scoped.verificationBoundary) throw new Error("missing test verification boundary");
+		plan.verificationBoundary = scoped.verificationBoundary;
+		await fs.writeFile(
+			path.join(sessionVoyageDir(root, TEST_SESSION_ID), "goals.json"),
+			`${JSON.stringify(plan, null, 2)}\n`,
+		);
+		await fs.rm(path.join(sessionVoyageDir(root, TEST_SESSION_ID), "completion-admission.json"));
 
+		const diagnostic = await verifyVoyageDurableCompletionState({ cwd: root, sessionId: TEST_SESSION_ID });
+
+		expect(diagnostic.state).toBe("active_missing_final_receipt");
+		expect(diagnostic.message).toContain("completion admission is missing");
+		expect(isReleaseAllowed(diagnostic.state)).toBe(false);
+	});
+
+	it("binds each completed goal and ledger checkpoint to an exact admission WAL without overwriting prior goals", async () => {
+		const root = await tempDir();
+		await createTwoGoalPlan(root);
+		await completeGoal(root, "G001");
+		await completeGoal(root, "G002");
+		const plan = await readVoyagePlan(root, TEST_SESSION_ID);
+		if (!plan) throw new Error("missing plan");
+		const firstGoal = plan.goals.find(item => item.id === "G001");
+		const secondGoal = plan.goals.find(item => item.id === "G002");
+		if (!firstGoal || !secondGoal) throw new Error("missing goals");
+		const ledger = await readVoyageLedger(root, TEST_SESSION_ID);
+		expect(firstGoal.completionVerification?.admission).toBeDefined();
+		expect(secondGoal.completionVerification?.admission).toBeDefined();
+		expect(
+			await isVoyageCompletionAdmissionFresh({
+				cwd: root,
+				sessionId: TEST_SESSION_ID,
+				goal: firstGoal,
+				ledger,
+			}),
+		).toBe(true);
+		expect(
+			await isVoyageCompletionAdmissionFresh({
+				cwd: root,
+				sessionId: TEST_SESSION_ID,
+				goal: secondGoal,
+				ledger,
+			}),
+		).toBe(true);
+		firstGoal.completionVerification!.admission!.payloadDigest = "0".repeat(64);
+		expect(
+			await isVoyageCompletionAdmissionFresh({
+				cwd: root,
+				sessionId: TEST_SESSION_ID,
+				goal: firstGoal,
+				ledger,
+			}),
+		).toBe(false);
+	});
+
+	it("preserves legacy records read-only while requiring re-verification for durable completion release", async () => {
+		const root = await tempDir();
+		await createTwoGoalPlan(root);
+		await completeGoal(root, "G001");
+		await completeGoal(root, "G002");
+		const goalsPath = path.join(sessionVoyageDir(root, TEST_SESSION_ID), "goals.json");
+		const plan = await readVoyagePlan(root, TEST_SESSION_ID);
+		if (!plan) throw new Error("missing plan");
+		for (const goal of plan.goals) {
+			if (goal.completionVerification) delete goal.completionVerification.admission;
+		}
+		await fs.writeFile(goalsPath, `${JSON.stringify(plan, null, 2)}\n`);
+		await fs.rm(path.join(sessionVoyageDir(root, TEST_SESSION_ID), "completion-admission.json"));
+
+		const diagnostic = await verifyVoyageDurableCompletionState({ cwd: root, sessionId: TEST_SESSION_ID });
+
+		expect(diagnostic.message).toContain("legacy verification record");
+		expect(isReleaseAllowed(diagnostic.state)).toBe(false);
+	});
 	it("blocks per-story mode when a required story lacks a valid per-goal receipt", async () => {
 		const root = await tempDir();
 		await createTwoGoalPlan(root, "per-story");

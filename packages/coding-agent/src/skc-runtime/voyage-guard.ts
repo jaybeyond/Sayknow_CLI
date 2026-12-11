@@ -14,6 +14,7 @@ import {
 import {
 	getVoyagePaths,
 	getVoyageRunCompletionState,
+	isVoyageCompletionAdmissionFresh,
 	readVoyageLedger,
 	readVoyagePlan,
 	recordVoyageNudgeIfBudgetRemaining,
@@ -506,6 +507,30 @@ export async function readVoyageVerificationState(input: {
 		receiptKind: receiptTarget.receiptKind,
 	});
 	if (receiptDiagnostic.state !== "active_verified_complete") return receiptDiagnostic;
+	const sessionId = input.sessionId?.trim() || process.env.SKC_SESSION_ID?.trim();
+	if (!receiptTarget.goal.completionVerification?.admission) {
+		return {
+			state: "active_stale_receipt",
+			message: `Voyage ${receiptTarget.goal.id} has a legacy verification record preserved for read-only lookup; re-run completion verification before completing.`,
+			goalId: receiptTarget.goal.id,
+		};
+	}
+	if (
+		!sessionId ||
+		!(await isVoyageCompletionAdmissionFresh({
+			cwd: input.cwd,
+			sessionId,
+			goal: receiptTarget.goal,
+			ledger,
+			boundary: receiptTarget.receiptKind === "final-aggregate" ? plan.verificationBoundary : undefined,
+		}))
+	) {
+		return {
+			state: "active_stale_receipt",
+			message: `Voyage ${receiptTarget.goal.id} ${receiptTarget.receiptKind === "final-aggregate" ? "final aggregate " : ""}completion admission is missing, stale, or source-mismatched.`,
+			goalId: receiptTarget.goal.id,
+		};
+	}
 	if (runState.incompleteGoals.length > 0) {
 		return {
 			state: "active_missing_final_receipt",
@@ -586,6 +611,27 @@ export async function verifyVoyageDurableCompletionState(input: {
 				receiptKind: "per-goal",
 			});
 			if (diagnostic.state !== "active_verified_complete") return diagnostic;
+			if (!goal.completionVerification?.admission) {
+				return {
+					state: "active_stale_receipt",
+					message: `Voyage ${goal.id} has a legacy verification record preserved for read-only lookup; re-run completion verification before completing.`,
+					goalId: goal.id,
+				};
+			}
+			if (
+				!(await isVoyageCompletionAdmissionFresh({
+					cwd: input.cwd,
+					sessionId,
+					goal,
+					ledger,
+				}))
+			) {
+				return {
+					state: "active_stale_receipt",
+					message: `Voyage ${goal.id} completion admission is missing, stale, or source-mismatched.`,
+					goalId: goal.id,
+				};
+			}
 		}
 		return {
 			state: "active_verified_complete",
@@ -745,6 +791,32 @@ export async function isVoyageAskBlocked(
 			goalsPath: paths.goalsPath,
 			ledgerPath: paths.ledgerPath,
 			goalIds: diagnostic.goalId ? [diagnostic.goalId] : undefined,
+		});
+	}
+	if (!finalReceiptGoal.completionVerification?.admission) {
+		return activeAskDiagnostic({
+			reason: `Voyage ${finalReceiptGoal.id} has a legacy verification record preserved for read-only lookup; re-run completion verification before completing.`,
+			source: "durable_state",
+			goalsPath: paths.goalsPath,
+			ledgerPath: paths.ledgerPath,
+			goalIds: [finalReceiptGoal.id],
+		});
+	}
+	if (
+		!(await isVoyageCompletionAdmissionFresh({
+			cwd,
+			sessionId,
+			goal: finalReceiptGoal,
+			ledger,
+			boundary: plan.verificationBoundary,
+		}))
+	) {
+		return activeAskDiagnostic({
+			reason: `Voyage ${finalReceiptGoal.id} final aggregate completion admission is missing, stale, or source-mismatched.`,
+			source: "durable_state",
+			goalsPath: paths.goalsPath,
+			ledgerPath: paths.ledgerPath,
+			goalIds: [finalReceiptGoal.id],
 		});
 	}
 	return inactiveAskDiagnostic({

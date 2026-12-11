@@ -10,13 +10,14 @@
 - Voyage chooses a shared validation boundary when creating related goals, keeping targeted checks on each change and full review at the final batch member.
 - Local `/login` can open Google Antigravity (ACP) from the official macOS Homebrew CLI installation without configuring a wrapper or server path.
 - Active subagents appear below the transcript without moving input focus. From `Ctrl+S`, press `s` to observe the selected running subagent in a read-only tmux split.
-- New aggregate Voyage runs pin the Git verification scope. Terminal review and QA results are tied to the frozen source; a source change invalidates those results.
+- New aggregate Voyage runs pin the Git verification scope. Terminal review and QA results are tied to the frozen source; a source change invalidates those results. Existing legacy Voyage verification records are preserved for read-only inspection while new completion judgments require re-verification.
 
 ### Fixed
 
 - Include the bridge client in npm installs so `skc` and `skc --tmux` can start.
 - Use a window-qualified session target to avoid crashing tmux 3.2a during startup.
 - Preserve long answers in native terminal scrollback on first paint and resize.
+- Allow in-scope Git commits during Voyage runs, match terminal verification claims to the requested agent, and recover failed or orphaned proof reservations via generation retry.
 
 ## [0.8.8] - 2026-12-09
 
