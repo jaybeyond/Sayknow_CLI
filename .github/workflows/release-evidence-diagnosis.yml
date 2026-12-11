@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: ea2f077cffba90ef65979b6357150b56eb97a0c2
+          ref: 0faf017de60883b0af85dc00d09b9982e515c43c
           persist-credentials: false
       - name: Wait for platform build evidence
         env:
@@ -20,8 +20,8 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in {1..90}; do
-            receipt=$(gh run view 48627381056 --repo "$GITHUB_REPOSITORY" --json headSha,event,status,conclusion)
-            jq -e '.headSha == "ea2f077cffba90ef65979b6357150b56eb97a0c2" and .event == "workflow_dispatch"' <<< "$receipt"
+            receipt=$(gh run view 48724043799 --repo "$GITHUB_REPOSITORY" --json headSha,event,status,conclusion)
+            jq -e '.headSha == "0faf017de60883b0af85dc00d09b9982e515c43c" and .event == "workflow_dispatch"' <<< "$receipt"
             if jq -e '.status == "completed"' <<< "$receipt"; then
               jq -e '.conclusion == "success"' <<< "$receipt"
               exit 0
@@ -42,18 +42,18 @@ jobs:
           path: packages/natives/native
           merge-multiple: true
           github-token: ${{ github.token }}
-          run-id: '48627381056'
+          run-id: '48724043799'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: skc-binary-*
           path: release-binaries
           merge-multiple: true
           github-token: ${{ github.token }}
-          run-id: '48627381056'
+          run-id: '48724043799'
       - name: Reproduce evidence without publishing
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = ea2f077cffba90ef65979b6357150b56eb97a0c2
+          test "$(git rev-parse HEAD)" = 0faf017de60883b0af85dc00d09b9982e515c43c
           bun scripts/release-binaries-manifest.ts --bin-dir release-binaries --tag sayknow-v0.8.9
           bun scripts/ci-release-publish.ts --prepare-evidence --evidence-dir "$RUNNER_TEMP/release-evidence"
           cp release-binaries/sayknow-release-binaries.sha256 "$RUNNER_TEMP/release-evidence/"
