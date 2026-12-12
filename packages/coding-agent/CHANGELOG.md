@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.10] - 2026-12-12
+
 ### Added
 
 - `bash` supports an optional `notify_after` (seconds) parameter for background jobs to send a one-shot "still running" progress notification without killing the process, auto-cancelling if the command finishes earlier.
