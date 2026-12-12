@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- Native `antigravity-acp` provider integration inside SKC's main TUI (`packages/coding-agent/src/antigravity/acp-runtime.ts`): `/login google` (and `/login antigravity-acp`) signs in through the official `antigravity-cli acp` server without suspending the TUI or dropping into a separate `agy>` shell, discovers and registers live account models (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, etc.) and thinking levels in `ModelRegistry`, switches the active SKC model immediately, caches non-secret provider metadata for zero-subprocess startup hydration, and supports `/logout google` / `/logout antigravity-acp`.
+- Interactive TUI permission selection (`Allow` / `Decline`), inline completed tool activity lines (`↳ Antigravity · <title>`), automatic zero-token session title sync from ACP `session_info_update`, SKC `/plan` mode synchronization, and mid-session conversation handoff when switching into `antigravity-acp`.
+
+### Fixed
+
+- Exclude `antigravity-acp` models from background forced-tool session title generation in `title-generator.ts` so background title requests do not contend with or reset the live ACP session.
+
 ## [0.8.12] - 2026-12-12
 
 ### Fixed

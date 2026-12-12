@@ -26,6 +26,7 @@ import { resolveMemoryBackend } from "../memory-backend";
 import { DynamicBorder } from "../modes/components/dynamic-border";
 import {
 	ANTIGRAVITY_LOGIN_ALIASES,
+	ANTIGRAVITY_LOGIN_ID,
 	RETIRED_GOOGLE_LOGIN_PROVIDER_IDS,
 	RETIRED_GOOGLE_LOGIN_WARNING,
 } from "../modes/components/oauth-selector";
@@ -1660,7 +1661,12 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 		inlineHint: "[provider]",
 		allowArgs: true,
 		handleTui: (command, runtime) => {
-			const providerId = command.args.trim() || undefined;
+			const rawArg = command.args.trim();
+			const providerId = rawArg
+				? ANTIGRAVITY_LOGIN_ALIASES.has(rawArg)
+					? ANTIGRAVITY_LOGIN_ID
+					: rawArg
+				: undefined;
 			void runtime.ctx.showOAuthSelector("logout", providerId);
 			runtime.ctx.editor.setText("");
 		},

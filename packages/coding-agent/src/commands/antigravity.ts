@@ -10,11 +10,21 @@ import {
 import { sanitizeText } from "@sayknow-cli/utils";
 import { Command, Flags } from "@sayknow-cli/utils/cli";
 import { APP_NAME, getAgentDir, VERSION } from "@sayknow-cli/utils/dirs";
+import {
+	buildAntigravitySpawnEnv,
+	getAntigravityPersonalDir,
+	isLocalAntigravityTerminal,
+	readAntigravityTierName,
+	selectAntigravityConfigByCategory,
+	validateAntigravityLoginServer,
+	withInstalledAntigravityCli,
+} from "../antigravity/acp-runtime";
+
+export { isLocalAntigravityTerminal, validateAntigravityLoginServer, withInstalledAntigravityCli };
 
 const AUTH_METHOD = "oauth-personal";
 const REQUEST_TIMEOUT_MS = 30_000;
 const SIGN_IN_TIMEOUT_MS = 300_000;
-const HOMEBREW_CASK_ROOTS = ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"] as const;
 
 async function withDeadline<T>(request: Promise<T>, timeout: number): Promise<T> {
 	const expired = Promise.withResolvers<never>();
@@ -33,19 +43,12 @@ function display(text: string): string {
 		.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu, "");
 }
 
-function selectConfigByCategory(options: SessionConfigOption[], category: string) {
-	const selector = options.find(option => option.category === category && option.type === "select");
-	if (selector?.type !== "select") return undefined;
-	const entries = selector.options.flatMap(option => ("options" in option ? option.options : [option]));
-	return { selector, entries };
-}
-
 function modelSelector(options: SessionConfigOption[]) {
-	return selectConfigByCategory(options, "model");
+	return selectAntigravityConfigByCategory(options, "model");
 }
 
 function thinkingSelector(options: SessionConfigOption[]) {
-	return selectConfigByCategory(options, "thought_level");
+	return selectAntigravityConfigByCategory(options, "thought_level");
 }
 
 function formatAntigravitySessionHeader(options: SessionConfigOption[]): string {
@@ -59,146 +62,6 @@ function formatAntigravitySessionHeader(options: SessionConfigOption[]): string 
 		? "/models, /model <id>, /thinking <level>, /exit"
 		: "/models, /model <id>, /exit";
 	return `Antigravity session${summary}. ${commands}\n`;
-}
-
-function readAuthenticatedTierName(result: unknown): string | undefined {
-	if (!result || typeof result !== "object") return undefined;
-	const meta = (result as { _meta?: unknown })._meta;
-	if (!meta || typeof meta !== "object") return undefined;
-	const antigravity = (meta as { antigravity?: unknown }).antigravity;
-	if (!antigravity || typeof antigravity !== "object") return undefined;
-	const tier = (antigravity as { tier?: unknown }).tier;
-	if (!tier || typeof tier !== "object") return undefined;
-	const name = (tier as { name?: unknown }).name;
-	return typeof name === "string" && name.trim().length > 0 ? display(name.trim()).slice(0, 80) : undefined;
-}
-
-export function isLocalAntigravityTerminal(): boolean {
-	return (
-		!!process.stdin.isTTY &&
-		!!process.stdout.isTTY &&
-		!process.env.SSH_CONNECTION &&
-		!process.env.SSH_TTY &&
-		!process.env.SKC_OCTO_WORKER &&
-		!process.env.SKC_OCTO_INTERNAL_WORKER
-	);
-}
-
-export async function validateAntigravityLoginServer(server: string, workspace: string): Promise<string> {
-	const reject = () => new Error("Antigravity ACP requires a trusted absolute server path outside the workspace.");
-	if (!path.isAbsolute(server) || typeof process.getuid !== "function") throw reject();
-	const executable = path.resolve(server);
-	const uid = process.getuid();
-	try {
-		let root = await fs.realpath(workspace);
-		const isWithin = (parent: string) => {
-			const relative = path.relative(parent, executable);
-			return (
-				relative === "" ||
-				(!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
-			);
-		};
-		if (isWithin(root)) throw reject();
-		// A launch from a subdirectory must not trust another path in the worktree.
-		for (; ; root = path.dirname(root)) {
-			if (
-				await fs.lstat(path.join(root, ".git")).then(
-					() => true,
-					(error: NodeJS.ErrnoException) => {
-						if (error.code === "ENOENT") return false;
-						throw error;
-					},
-				)
-			) {
-				if (isWithin(root)) throw reject();
-				break;
-			}
-			if (path.dirname(root) === root) break;
-		}
-		for (let current = executable; ; current = path.dirname(current)) {
-			const stats = await fs.lstat(current);
-			if ((stats.uid !== 0 && stats.uid !== uid) || (stats.mode & 0o022) !== 0) throw reject();
-			if (current === executable ? !stats.isFile() : !stats.isDirectory()) throw reject();
-			if (path.dirname(current) === current) break;
-		}
-		await fs.access(executable, fs.constants.X_OK);
-		if ((await fs.realpath(executable)) !== executable) throw reject();
-		return executable;
-	} catch {
-		throw reject();
-	}
-}
-async function findHomebrewAntigravityCli(caskRoots: readonly string[]): Promise<string | undefined> {
-	for (const caskRoot of caskRoots) {
-		const caskDirectory = path.join(caskRoot, "antigravity-cli");
-		let versions: string[];
-		try {
-			versions = await fs.readdir(caskDirectory);
-		} catch {
-			continue;
-		}
-		for (const version of versions.sort().reverse()) {
-			const executable = path.join(caskDirectory, version, "antigravity");
-			try {
-				const stats = await fs.lstat(executable);
-				if (stats.isFile() && !stats.isSymbolicLink()) return executable;
-			} catch {
-				// Try the next installed version.
-			}
-		}
-	}
-	return undefined;
-}
-
-async function verifyStagedAntigravityCli(executable: string): Promise<boolean> {
-	const verification = Bun.spawn(
-		[
-			"/usr/bin/codesign",
-			"--verify",
-			"--strict",
-			"-R",
-			'=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV" and identifier "cli"',
-			executable,
-		],
-		{ stdout: "ignore", stderr: "ignore" },
-	);
-	return (await verification.exited) === 0;
-}
-
-/**
- * Finds the Homebrew cask executable, stages it in a private SKC-owned directory,
- * and removes that directory after `use` settles.
- */
-export async function withInstalledAntigravityCli<T>(
-	workspace: string,
-	use: (server: string) => Promise<T>,
-	caskRoots: readonly string[] = HOMEBREW_CASK_ROOTS,
-): Promise<T | undefined> {
-	if (process.platform !== "darwin") return undefined;
-	const source = await findHomebrewAntigravityCli(caskRoots);
-	if (!source) return undefined;
-
-	let staging: string | undefined;
-	let ready = false;
-	try {
-		const stagingRoot = path.join(getAgentDir(), "antigravity-cli");
-		await fs.mkdir(stagingRoot, { recursive: true, mode: 0o700 });
-		await fs.chmod(stagingRoot, 0o700);
-		staging = await fs.mkdtemp(`${await fs.realpath(stagingRoot)}${path.sep}`);
-		await fs.chmod(staging, 0o700);
-		const executable = path.join(staging, "cli");
-		await fs.copyFile(source, executable);
-		await fs.chmod(executable, 0o700);
-		if (!(await verifyStagedAntigravityCli(executable))) return undefined;
-		const trusted = await validateAntigravityLoginServer(executable, workspace);
-		ready = true;
-		return await use(trusted);
-	} catch (error) {
-		if (ready) throw error;
-		return undefined;
-	} finally {
-		if (staging) await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
-	}
 }
 
 export default class Antigravity extends Command {
@@ -233,24 +96,8 @@ export async function runAntigravity(
 	if (!options?.embedded && !(await fs.stat(executable)).isFile()) {
 		throw new Error("Antigravity ACP server must be a regular file.");
 	}
-	const geminiHome = path.resolve(getAgentDir(), "antigravity-personal");
-	const env: Record<string, string> = { GEMINI_HOME: geminiHome };
-	for (const key of [
-		"HOME",
-		"USERPROFILE",
-		"SystemRoot",
-		"TEMP",
-		"TMP",
-		"TMPDIR",
-		"LANG",
-		"DISPLAY",
-		"WAYLAND_DISPLAY",
-		"XDG_RUNTIME_DIR",
-		"DBUS_SESSION_BUS_ADDRESS",
-	]) {
-		const value = process.env[key];
-		if (value) env[key] = value;
-	}
+	const geminiHome = getAntigravityPersonalDir(getAgentDir());
+	const env = buildAntigravitySpawnEnv(geminiHome);
 	await fs.mkdir(geminiHome, { recursive: true, mode: 0o700 });
 	const cwd = process.cwd();
 	if (options?.embedded) executable = await validateAntigravityLoginServer(executable, cwd);
@@ -346,7 +193,7 @@ export async function runAntigravity(
 			process.stdout.write("Complete Google sign-in in the browser opened by Antigravity.\n");
 			const authResult = await withDeadline(connection.authenticate({ methodId: AUTH_METHOD }), SIGN_IN_TIMEOUT_MS);
 			if (interrupted || terminalClosed) return;
-			const tierName = readAuthenticatedTierName(authResult);
+			const tierName = readAntigravityTierName(authResult);
 			if (tierName) process.stdout.write(`Signed in (${tierName}).\n`);
 			stage = "open session";
 			const session = await withDeadline(connection.newSession({ cwd, mcpServers: [] }), REQUEST_TIMEOUT_MS);

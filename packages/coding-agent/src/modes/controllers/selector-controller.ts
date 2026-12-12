@@ -6,11 +6,12 @@ import type { Component, OverlayHandle, SlashCommand } from "@sayknow-cli/tui";
 import { Input, isPetMode, Loader, Spacer, Text } from "@sayknow-cli/tui";
 import { getAgentDbPath, getProjectDir, logger, VERSION } from "@sayknow-cli/utils";
 import {
+	ANTIGRAVITY_ACP_PROVIDER_ID,
+	AntigravityLoginError,
+	getAntigravityAcpRuntime,
 	isLocalAntigravityTerminal,
-	runAntigravity,
-	validateAntigravityLoginServer,
-	withInstalledAntigravityCli,
-} from "../../commands/antigravity";
+	registerAntigravityAcpProvider,
+} from "../../antigravity/acp-runtime";
 import type { AppKeybinding } from "../../config/keybindings";
 import {
 	activateModelProfile,
@@ -806,6 +807,7 @@ export class SelectorController {
 		const trimmed = text.trim();
 		if (trimmed === "/login") {
 			if (this.ctx.oauthManualInput.hasPending()) return;
+			this.ctx.editor.setText("");
 			return this.#showOAuthSelector(
 				"login",
 				undefined,
@@ -817,7 +819,10 @@ export class SelectorController {
 			).then(() => true);
 		}
 		const match = /^\/login\s+(\S+)$/.exec(trimmed);
-		if (match && ANTIGRAVITY_LOGIN_ALIASES.has(match[1]!)) return this.#handleAntigravityLogin().then(() => true);
+		if (match && ANTIGRAVITY_LOGIN_ALIASES.has(match[1]!)) {
+			this.ctx.editor.setText("");
+			return this.#handleAntigravityLogin().then(() => true);
+		}
 	}
 
 	async #handleAntigravityLogin(): Promise<void> {
@@ -835,42 +840,115 @@ export class SelectorController {
 			return;
 		}
 		this.#activeAntigravityLogin = true;
-		let suspended = false;
-		let failure: string | undefined;
+		const abort = new AbortController();
+		const originalOnEscape = this.ctx.editor.onEscape;
+		this.ctx.editor.onEscape = () => {
+			abort.abort(new Error("Login cancelled"));
+		};
+		this.ctx.showStatus("Signing in to Google Antigravity (ACP)… (Esc to cancel)");
 		try {
-			const launch = async (server: string, launchArgs: readonly string[]) => {
-				if (busy()) {
-					this.ctx.showWarning("Wait for the current operation to finish before starting Antigravity ACP.");
-					return false;
+			const runtime = getAntigravityAcpRuntime();
+			const result = await runtime.login({
+				cwd: process.cwd(),
+				agentDir: this.ctx.settings.getAgentDir(),
+				serverOverride: this.#antigravityServer,
+				signal: abort.signal,
+				onStatus: message => {
+					this.ctx.showStatus(message);
+					this.ctx.ui.requestRender();
+				},
+			});
+			const { state } = result;
+			registerAntigravityAcpProvider(this.ctx.session.modelRegistry, state, runtime);
+			const targetModel =
+				this.ctx.session.modelRegistry.find(ANTIGRAVITY_ACP_PROVIDER_ID, state.defaultModelId) ??
+				this.ctx.session.modelRegistry.getAll().find(model => model.provider === ANTIGRAVITY_ACP_PROVIDER_ID);
+			if (targetModel) {
+				const defaultThinking = targetModel.thinking?.defaultLevel;
+				await this.ctx.session.setModel(targetModel, "default", {
+					cause: "user-selection",
+					thinkingLevel: defaultThinking,
+				});
+				if (defaultThinking) {
+					this.ctx.session.setThinkingLevel(defaultThinking);
 				}
-				this.ctx.ui.stop();
-				suspended = true;
-				await runAntigravity(server, { embedded: true, launchArgs });
-				return true;
-			};
-			const started = this.#antigravityServer
-				? await launch(await validateAntigravityLoginServer(this.#antigravityServer, process.cwd()), [])
-				: await withInstalledAntigravityCli(process.cwd(), server => launch(server, ["acp"]));
-			if (started === undefined) {
-				this.ctx.showWarning(
-					process.platform === "darwin"
-						? "Install the official Antigravity CLI with `brew install --cask antigravity-cli`, then retry /login."
-						: "Antigravity CLI auto-discovery is available on macOS. Set SKC_ANTIGRAVITY_ACP_SERVER to a trusted server path.",
+				const selectorValue = formatModelSelectorValue(
+					`${targetModel.provider}/${targetModel.id}`,
+					defaultThinking,
+				);
+				materializeActiveModelProfileAssignment({
+					session: this.ctx.session,
+					settings: this.ctx.settings,
+					role: "default",
+					selector: selectorValue,
+				});
+				if (this.ctx.settings.canWriteDurableConfig()) {
+					this.ctx.settings.setModelRole("default", selectorValue);
+				}
+				this.ctx.statusLine.invalidate();
+				this.ctx.updateEditorBorderColor();
+				await this.ctx.notifyConfigChanged?.();
+			}
+			const tierSuffix = state.tierName ? ` (${state.tierName})` : "";
+			this.ctx.chatContainer.addChild(new Spacer(1));
+			this.ctx.chatContainer.addChild(
+				new Text(theme.fg("success", `${theme.status.success} Signed in to Google Antigravity${tierSuffix}`), 1, 0),
+			);
+			if (targetModel) {
+				const thinkingSuffix = this.ctx.session.thinkingLevel
+					? ` (thinking: ${this.ctx.session.thinkingLevel})`
+					: "";
+				this.ctx.chatContainer.addChild(
+					new Text(
+						theme.fg(
+							"dim",
+							`Active model: ${targetModel.provider}/${targetModel.id}${thinkingSuffix} — use /model or /thinking to switch.`,
+						),
+						1,
+						0,
+					),
 				);
 			}
-		} catch {
-			failure = suspended
-				? "Antigravity ACP did not complete. Check the official server and try again."
-				: "Antigravity ACP server path was rejected. Set SKC_ANTIGRAVITY_ACP_SERVER to a trusted installation outside this workspace.";
-		} finally {
-			this.#activeAntigravityLogin = false;
-			if (suspended) {
-				this.ctx.ui.start();
-				this.ctx.ui.setFocus(this.ctx.editor);
-				this.ctx.ui.requestRender(true);
+			this.ctx.ui.setFocus(this.ctx.editor);
+			this.ctx.ui.requestRender(true);
+		} catch (error) {
+			if (abort.signal.aborted || (error instanceof AntigravityLoginError && error.reason === "cancelled")) {
+				this.ctx.showStatus("Login cancelled for antigravity-acp");
+			} else if (
+				error instanceof AntigravityLoginError &&
+				(error.reason === "server-missing" || error.reason === "server-rejected")
+			) {
+				this.ctx.showWarning(error.message);
+			} else {
+				this.ctx.showWarning("Antigravity ACP did not complete. Check the official server and try again.");
 			}
+		} finally {
+			this.ctx.editor.onEscape = originalOnEscape;
+			this.#activeAntigravityLogin = false;
+			this.ctx.ui.setFocus(this.ctx.editor);
+			this.ctx.ui.requestRender();
 		}
-		if (failure) this.ctx.showWarning(failure);
+	}
+
+	async #handleAntigravityLogout(): Promise<void> {
+		try {
+			const runtime = getAntigravityAcpRuntime();
+			await runtime.logout(this.ctx.settings.getAgentDir());
+			this.ctx.session.modelRegistry.unregisterRuntimeProvider(ANTIGRAVITY_ACP_PROVIDER_ID);
+			this.ctx.statusLine.invalidate();
+			this.ctx.updateEditorBorderColor();
+			this.ctx.chatContainer.addChild(new Spacer(1));
+			this.ctx.chatContainer.addChild(
+				new Text(
+					theme.fg("success", `${theme.status.success} Successfully logged out of Google Antigravity (ACP)`),
+					1,
+					0,
+				),
+			);
+			this.ctx.ui.requestRender();
+		} catch (error: unknown) {
+			this.ctx.showError(`Logout failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
 	}
 
 	async #refreshOAuthProviderAuthState(): Promise<void> {
@@ -2588,6 +2666,10 @@ export class SelectorController {
 				this.ctx.showWarning(RETIRED_GOOGLE_LOGIN_WARNING);
 				return;
 			}
+			if (mode === "logout" && providerId === ANTIGRAVITY_LOGIN_ID) {
+				await this.#handleAntigravityLogout();
+				return;
+			}
 			const oauthProvider = getOAuthProviders().find(provider => provider.id === providerId);
 			if (!oauthProvider && !this.ctx.session.modelRegistry.getModelProfiles().has(providerId)) {
 				this.ctx.showError(`Unknown OAuth provider: ${providerId}`);
@@ -2607,7 +2689,8 @@ export class SelectorController {
 			const loggedInProviders = oauthProviders.filter(provider =>
 				this.ctx.session.modelRegistry.authStorage.hasAuth(provider.id),
 			);
-			if (loggedInProviders.length === 0) {
+			const hasAntigravityAuth = this.ctx.session.modelRegistry.authStorage.hasAuth(ANTIGRAVITY_LOGIN_ID);
+			if (loggedInProviders.length === 0 && !hasAntigravityAuth) {
 				this.ctx.showStatus("No OAuth providers logged in. Use /login first.");
 				return;
 			}
@@ -2738,12 +2821,20 @@ export class SelectorController {
 				this.ctx.session.modelRegistry.authStorage,
 				async (selectedProviderId: string) => {
 					const isAntigravity = selectedProviderId === ANTIGRAVITY_LOGIN_ID;
-					if (isAntigravity && (!offerAntigravityLogin || !this.ctx.ui.isDispatchingTerminalInputTo(selector)))
+					if (
+						isAntigravity &&
+						mode === "login" &&
+						(!offerAntigravityLogin || !this.ctx.ui.isDispatchingTerminalInputTo(selector))
+					)
 						return;
 					selector.stopValidation();
 					done();
 					if (isAntigravity) {
-						await this.#handleAntigravityLogin();
+						if (mode === "login") {
+							await this.#handleAntigravityLogin();
+						} else {
+							await this.#handleAntigravityLogout();
+						}
 						return;
 					}
 					if (mode === "login") {

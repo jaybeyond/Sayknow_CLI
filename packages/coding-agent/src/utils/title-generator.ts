@@ -6,6 +6,7 @@ import * as path from "node:path";
 import type { AgentMessage } from "@sayknow-cli/agent-core";
 import { type Api, type AssistantMessage, completeSimple, type Model, type Tool } from "@sayknow-cli/ai";
 import { logger, prompt, redactCrashSecrets } from "@sayknow-cli/utils";
+import { ANTIGRAVITY_ACP_API } from "../antigravity/acp-runtime";
 import type { ModelRegistry } from "../config/model-registry";
 import { resolveRoleSelection } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
@@ -102,13 +103,13 @@ const setTitleTool: Tool = {
 };
 
 function getTitleModel(registry: ModelRegistry, settings: Settings, currentModel?: Model<Api>): Model<Api> | undefined {
-	const availableModels = registry.getAvailable();
+	const availableModels = registry.getAvailable().filter(model => model.api !== ANTIGRAVITY_ACP_API);
 	if (availableModels.length === 0) return undefined;
 
 	const titleModel = resolveRoleSelection(["default"], settings, availableModels, registry)?.model;
-	if (titleModel) return titleModel;
+	if (titleModel && titleModel.api !== ANTIGRAVITY_ACP_API) return titleModel;
 
-	if (currentModel) return currentModel;
+	if (currentModel && currentModel.api !== ANTIGRAVITY_ACP_API) return currentModel;
 
 	return undefined;
 }

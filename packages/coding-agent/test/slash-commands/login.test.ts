@@ -212,6 +212,21 @@ describe("interactive provider/model auth slash wiring", () => {
 		expect(harness.getSelectorProvider()).toBe("kagi");
 	});
 
+	it.each([
+		"google",
+		"antigravity",
+		"antigravity-acp",
+	])("routes /logout %s to antigravity-acp interactive logout", async alias => {
+		const manualInput = new OAuthManualInputManager();
+		const harness = createRuntimeHarness(manualInput);
+
+		const handled = await executeBuiltinSlashCommand(`/logout ${alias}`, harness.runtime);
+
+		expect(handled).toBe(true);
+		expect(harness.getSelectorMode()).toBe("logout");
+		expect(harness.getSelectorProvider()).toBe("antigravity-acp");
+	});
+
 	it("opens the model selector for /model in TUI", async () => {
 		let modelSelectorShown = false;
 		let editorText: string | undefined;

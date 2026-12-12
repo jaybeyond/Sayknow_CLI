@@ -2928,6 +2928,21 @@ export class ModelRegistry {
 	}
 
 	/**
+	 * Remove a dynamically registered runtime provider (without requiring an extension sourceId).
+	 */
+	unregisterRuntimeProvider(providerName: string): void {
+		const previousSourceId = this.#runtimeProviderSourceByName.get(providerName);
+		if (previousSourceId) {
+			this.#runtimeProvidersBySource.get(previousSourceId)?.delete(providerName);
+			this.#runtimeProviderSourceByName.delete(providerName);
+		}
+		this.#clearRuntimeProviderState(providerName);
+		this.#lastStaticLoadMtime = null;
+		this.#reloadStaticModels();
+		this.#rebuildCanonicalIndex();
+	}
+
+	/**
 	 * Remove custom API/OAuth registrations for a specific extension source.
 	 */
 	clearSourceRegistrations(sourceId: string): void {

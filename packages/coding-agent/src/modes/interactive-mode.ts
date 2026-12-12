@@ -13,12 +13,19 @@ import {
 	matchesKey,
 	onImageProtocolChanged,
 	ProcessTerminal,
+	replaceTabs,
 	Spacer,
 	Text,
+	TruncatedText,
 	TUI,
 } from "@sayknow-cli/tui";
 import { APP_NAME, adjustHsv, getProjectDir, logger, postmortem } from "@sayknow-cli/utils";
 import chalk from "chalk";
+import {
+	disposeAntigravityAcpRuntime,
+	formatAntigravityPermissionTitle,
+	getAntigravityAcpRuntime,
+} from "../antigravity/acp-runtime";
 import { AsyncJobManager } from "../async";
 import {
 	type AppKeybinding,
@@ -827,6 +834,76 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.#inputController.setupKeyHandlers();
 		this.#inputController.setupEditorSubmitHandler(text => this.#selectorController.handleLocalLoginCommand(text));
+		getAntigravityAcpRuntime().setUiHooks({
+			onPermissionRequest: async (request, signal) => {
+				if (signal?.aborted || request.options.length === 0) {
+					return { outcome: { outcome: "cancelled" } };
+				}
+				const optionMap = new Map<string, string>();
+				const labels: string[] = [];
+				let hasRejectOption = false;
+				for (const option of request.options) {
+					if (option.kind === "reject_once" || option.kind === "reject_always") {
+						hasRejectOption = true;
+					}
+					const baseLabel = (option.name || option.kind || option.optionId).replaceAll("\t", " ").trim();
+					let label = baseLabel || option.optionId;
+					let suffix = 2;
+					while (optionMap.has(label)) {
+						label = `${baseLabel} (${suffix})`;
+						suffix += 1;
+					}
+					optionMap.set(label, option.optionId);
+					labels.push(label);
+				}
+				if (!hasRejectOption) {
+					let declineLabel = "Decline";
+					let suffix = 2;
+					while (optionMap.has(declineLabel)) {
+						declineLabel = `Decline (${suffix})`;
+						suffix += 1;
+					}
+					labels.push(declineLabel);
+				}
+				const title = formatAntigravityPermissionTitle(request);
+				const chosen = await this.showHookSelector(title, labels, { signal });
+				if (!chosen) {
+					return { outcome: { outcome: "cancelled" } };
+				}
+				const optionId = optionMap.get(chosen);
+				return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
+			},
+			onProgress: status => {
+				if (this.session.isStreaming) {
+					this.setWorkingMessage(status);
+				}
+			},
+			onToolActivity: activity => {
+				const icon =
+					activity.status === "failed"
+						? theme.fg("error", theme.status.error)
+						: theme.fg("success", theme.status.success);
+				const line = `${theme.fg("dim", `  ↳ Antigravity · ${replaceTabs(activity.title)}`)} ${icon}`;
+				this.chatContainer.addChild(new TruncatedText(line, 0, 0));
+				this.ui.requestRender();
+			},
+			onSessionTitle: title => {
+				const sessionId = this.sessionManager.getSessionId();
+				void this.sessionManager
+					.setSessionName(title, "auto")
+					.then(applied => {
+						if (!applied || this.sessionManager.getSessionId() !== sessionId) return;
+						const name = this.sessionManager.getSessionName();
+						if (name) {
+							setSessionTerminalTitle(name, this.sessionManager.getCwd());
+						}
+						this.statusLine.invalidate();
+						this.updateEditorBorderColor();
+					})
+					.catch(() => {});
+			},
+			getDesiredMode: () => (this.planModeController.enabled ? "plan" : "default"),
+		});
 		this.editor.onViewportPageScroll = direction => {
 			this.ui.scrollViewportPages(direction);
 		};
@@ -1471,6 +1548,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#eventBusUnsubscribers = [];
 		this.#tasksAggregator?.dispose();
 		this.#selectorController.closeSubagentSplit();
+		getAntigravityAcpRuntime().setUiHooks(undefined);
 		this.#observerRegistry.dispose();
 		this.#eventController.dispose();
 		this.statusLine.dispose();
@@ -1516,6 +1594,8 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		// Emit shutdown event to hooks
 		this.session.setSdkPlanModeHandler(null);
+		getAntigravityAcpRuntime().setUiHooks(undefined);
+		await disposeAntigravityAcpRuntime();
 		await this.session.dispose();
 
 		if (this.isInitialized) {

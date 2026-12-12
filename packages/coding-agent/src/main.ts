@@ -22,6 +22,7 @@ import {
 	VERSION,
 } from "@sayknow-cli/utils";
 import chalk from "chalk";
+import { hydrateAntigravityAcpProvider } from "./antigravity/acp-runtime";
 import { selectAppendSystemPromptFile } from "./cli/append-system-prompt";
 import type { Args } from "./cli/args";
 import { processFileArguments } from "./cli/file-processor";
@@ -1260,6 +1261,7 @@ export async function runRootCommand(
 	// Create AuthStorage and ModelRegistry upfront
 	const authStorage = await logger.time("discoverModels", deps.discoverAuthStorage ?? discoverAuthStorage);
 	const modelRegistry = new ModelRegistry(authStorage);
+	await hydrateAntigravityAcpProvider(modelRegistry, { cwd: getProjectDir() });
 
 	if (parsedArgs.version) {
 		process.stdout.write(`${VERSION}\n`);

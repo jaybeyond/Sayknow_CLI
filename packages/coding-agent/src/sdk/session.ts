@@ -28,6 +28,7 @@ import {
 } from "@sayknow-cli/ai/providers/openai-codex-responses";
 import type { Component } from "@sayknow-cli/tui";
 import { $flag, getAgentDir, getProjectDir, logger, postmortem, prompt, Snowflake } from "@sayknow-cli/utils";
+import { ANTIGRAVITY_ACP_PROVIDER_ID, hydrateAntigravityAcpProvider } from "../antigravity/acp-runtime";
 import {
 	createAppendOnlyContextManager,
 	providerSupportsAppendOnlyAuto,
@@ -1102,6 +1103,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			throw new Error("Scoped memory requires the ambient memory backend to be disabled");
 		}
 		modelRegistry.applyConfiguredModelBindings(settings);
+		if (!isCanonicalSubSession && !modelRegistry.authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)) {
+			await hydrateAntigravityAcpProvider(modelRegistry, { cwd, agentDir });
+		}
 		// Multi-account order comes from settings (the env var still overrides it); apply it
 		// before the first model-availability probe picks an account for this session.
 		applyCredentialRankingModeSetting(authStorage, settings);

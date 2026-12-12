@@ -103,6 +103,9 @@ export class OAuthSelectorComponent extends Container {
 		this.#allProviders = providers.filter(
 			provider => !RETIRED_GOOGLE_LOGIN_PROVIDER_IDS.has(provider.id) || this.#authStorage.hasAuth(provider.id),
 		);
+		if (this.#authStorage.hasAuth(ANTIGRAVITY_LOGIN_ID)) {
+			this.#allProviders = [ANTIGRAVITY_LOGIN_ENTRY, ...this.#allProviders];
+		}
 	}
 
 	#startValidation(): void {
@@ -222,7 +225,12 @@ export class OAuthSelectorComponent extends Container {
 			if (!provider) continue;
 			const isSelected = i === this.#selectedIndex;
 			const isAvailable = provider.available;
-			const statusIndicator = provider.id === ANTIGRAVITY_LOGIN_ID ? "" : this.#getStatusIndicator(provider.id);
+			const statusIndicator =
+				provider.id === ANTIGRAVITY_LOGIN_ID
+					? this.#authStorage.hasAuth(ANTIGRAVITY_LOGIN_ID)
+						? theme.fg("success", ` ${theme.status.success} logged in`)
+						: ""
+					: this.#getStatusIndicator(provider.id);
 
 			let line = "";
 			if (isSelected) {

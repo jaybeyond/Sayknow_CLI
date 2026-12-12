@@ -223,7 +223,7 @@ for (const denied of [false, true]) {
 
 for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 	test.skipIf(process.platform === "win32")(
-		`local ACP login via ${entry} returns to the existing TUI`,
+		`local ACP login via ${entry} stays inside SKC TUI`,
 		async () => {
 			const dir = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-test-"));
 			try {
@@ -273,7 +273,7 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 					},
 				);
 				const waitFor = async (text: string) => {
-					for (let n = 0; n < 240; n++) {
+					for (let n = 0; n < 320; n++) {
 						const index = output.indexOf(text, cursor);
 						if (index >= 0) {
 							cursor = index + text.length;
@@ -291,6 +291,7 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 				};
 				try {
 					await waitFor("/changelog");
+					await Bun.sleep(500);
 					if (entry === "remote") {
 						await submit("/login antigravity-acp");
 						await waitFor("Antigravity ACP login is available only from the local interactive editor.");
@@ -314,31 +315,38 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 						expect(output).not.toContain("private-oauth-token");
 						return;
 					}
-					await waitFor("agy> ");
-					await submit("/models");
-					await waitFor("  gemini-4-hydrogen");
-					await submit("/model gemini-4-hydrogen");
-					await waitFor("Selected gemini-4-hydrogen");
-					await submit("/thinking");
-					await waitFor("* high");
-					await submit("/thinking xhigh");
-					await waitFor("Selected thinking: xhigh");
+					await waitFor("Signed in to Google Antigravity");
+					await waitFor("Active model: antigravity-acp/default");
+					expect(output).not.toContain("agy> ");
+
+					await submit("/model antigravity-acp/gemini-4-hydrogen");
+					await waitFor("Default model set to antigravity-acp/gemini-4-hydrogen");
+					await waitFor("⬢ Hydrogen");
 					await submit("Hello");
+					await waitFor("Antigravity permission: shell");
+					await waitFor("Decline");
+					proc.terminal?.write("\x1b[B");
+					await Bun.sleep(40);
+					proc.terminal?.write("\r");
 					await waitFor("Hydrogen response");
-					await waitFor("agy> ");
+
 					if (entry === "direct") {
+						await waitFor("⌃P");
 						await submit("Wait");
-						await waitFor("waiting for cancellation");
-						proc.terminal?.write("\x03");
-					} else {
-						await submit("/exit");
-					}
-					await Bun.sleep(450);
-					await submit("/login");
-					await waitFor("Google Antigravity (ACP)");
-					if (entry === "direct") {
+						await waitFor("Working…");
+						await Bun.sleep(200);
+						proc.terminal?.write("\x1b");
+						for (let n = 0; n < 120; n++) {
+							if (await Bun.file(path.join(dir, "cancelled")).exists()) break;
+							await Bun.sleep(25);
+						}
 						expect(await Bun.file(path.join(dir, "cancelled")).text()).toBe("test");
+					} else {
+						await waitFor("⌃P");
+						await submit("/logout google");
+						await waitFor("Successfully logged out of Google Antigravity (ACP)");
 					}
+					expect(output).not.toContain("agy> ");
 				} finally {
 					if (proc.exitCode === null) proc.kill("SIGKILL");
 					await proc.exited;
@@ -348,6 +356,6 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 				await fs.rm(dir, { recursive: true, force: true });
 			}
 		},
-		16000,
+		20000,
 	);
 }
