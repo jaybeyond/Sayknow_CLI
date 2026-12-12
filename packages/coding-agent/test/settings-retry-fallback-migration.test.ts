@@ -31,6 +31,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	vi.restoreAllMocks();
 	resetSettingsForTest();
 	await fs.rm(root, { recursive: true, force: true });
 });
@@ -161,15 +162,19 @@ describe("retry.fallbackChains migration", () => {
 
 	test("warns once for unmigratable entries while suppressing all legacy keys", async () => {
 		const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
-		await writeGlobal({
-			modelRoles: { default: "global/head" },
-			retry: { fallbackChains: { default: [123] } },
-		});
+		try {
+			await writeGlobal({
+				modelRoles: { default: "global/head" },
+				retry: { fallbackChains: { default: [123] } },
+			});
 
-		const settings = await Settings.init({ agentDir: root, cwd: root });
-		expect(settings.getModelRole("default")).toBe("global/head");
-		expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not be migrated"));
-		expect((await readGlobal()).retry).toBeUndefined();
+			const settings = await Settings.init({ agentDir: root, cwd: root });
+			expect(settings.getModelRole("default")).toBe("global/head");
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not be migrated"));
+			expect((await readGlobal()).retry).toBeUndefined();
+		} finally {
+			warn.mockRestore();
+		}
 	});
 
 	test("does not rewrite a config from a newer schema version", async () => {
