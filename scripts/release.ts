@@ -619,8 +619,8 @@ async function cmdRelease(version: string): Promise<void> {
 
 	// 4. Regenerate lockfiles
 	console.log("Regenerating lockfiles...");
-	await $`rm -f bun.lock`;
 	await $`bun install`;
+	await $`bun install --frozen-lockfile`;
 	// `cargo update --workspace` bumps only the workspace-member versions in
 	// Cargo.lock to match the freshly bumped Cargo.toml, keeping every resolved
 	// registry dependency exactly as tested. This intentionally does NOT do a
