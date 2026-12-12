@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.12] - 2026-12-12
+
 ### Fixed
 
 - Restore `logger.warn` spy in `settings-retry-fallback-migration.test.ts` so `sonar-mutation-guard.test.ts` does not observe leaked warning calls across 16-way CI test shards (`sayknow-v0.8.11` failed CI before publish; re-released as `0.8.12`).
