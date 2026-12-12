@@ -291,7 +291,6 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 				};
 				try {
 					await waitFor("/changelog");
-					await Bun.sleep(500);
 					if (entry === "remote") {
 						await submit("/login antigravity-acp");
 						await waitFor("Antigravity ACP login is available only from the local interactive editor.");
@@ -330,8 +329,9 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 					proc.terminal?.write("\r");
 					await waitFor("Hydrogen response");
 
+					const paletteHint = process.platform === "darwin" ? "⌃P" : "Ctrl+P";
 					if (entry === "direct") {
-						await waitFor("⌃P");
+						await waitFor(paletteHint);
 						await submit("Wait");
 						await waitFor("Working…");
 						await Bun.sleep(200);
@@ -342,7 +342,7 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 						}
 						expect(await Bun.file(path.join(dir, "cancelled")).text()).toBe("test");
 					} else {
-						await waitFor("⌃P");
+						await waitFor(paletteHint);
 						await submit("/logout google");
 						await waitFor("Successfully logged out of Google Antigravity (ACP)");
 					}

@@ -407,6 +407,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	retryCountdownTimer?: NodeJS.Timeout;
 	unsubscribe?: () => void;
 	onInputCallback?: (input: SubmittedUserInput) => void;
+	#hasEnteredInputLoop = false;
+	#earlyStartupSubmissions: SubmittedUserInput[] = [];
 	optimisticUserMessageSignature: string | undefined = undefined;
 	locallySubmittedUserSignatures: Set<string> = new Set();
 	optimisticInjectedSignatures: Map<string, number> = new Map();
@@ -1111,9 +1113,28 @@ export class InteractiveMode implements InteractiveModeContext {
 		}));
 	}
 
+	deliverOrQueueStartupInput(createSubmission: () => SubmittedUserInput): boolean {
+		if (this.onInputCallback) {
+			const submission = createSubmission();
+			this.onInputCallback(submission);
+			return true;
+		}
+		if (!this.#hasEnteredInputLoop) {
+			const submission = createSubmission();
+			this.#earlyStartupSubmissions.push(submission);
+			return true;
+		}
+		return false;
+	}
+
 	async getUserInput(): Promise<SubmittedUserInput> {
+		this.#hasEnteredInputLoop = true;
 		if (this.session.getGoalModeState()?.mode === "exiting") {
 			await this.#goalModeController.beforeGetUserInput();
+		}
+		const early = this.#earlyStartupSubmissions.shift();
+		if (early) {
+			return early;
 		}
 		const { promise, resolve } = Promise.withResolvers<SubmittedUserInput>();
 		this.onInputCallback = input => {

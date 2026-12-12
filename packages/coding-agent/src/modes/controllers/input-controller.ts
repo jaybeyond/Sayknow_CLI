@@ -1081,9 +1081,14 @@ export class InputController {
 
 		this.maybeGenerateSessionTitle(text);
 
-		if (this.ctx.onInputCallback) {
+		const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
+		if (typeof this.ctx.deliverOrQueueStartupInput === "function") {
+			this.ctx.deliverOrQueueStartupInput(() => {
+				this.#clearPendingImagesIfOwnedBy(pendingImages, composer);
+				return this.ctx.startPendingSubmission({ text, images }, composer);
+			});
+		} else if (this.ctx.onInputCallback) {
 			// Include any pending images from clipboard paste
-			const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
 			this.#clearPendingImagesIfOwnedBy(pendingImages, composer);
 
 			// Render user message immediately, then let session events catch up

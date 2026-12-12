@@ -141,6 +141,12 @@ export interface InteractiveModeContext {
 	retryCountdownTimer?: NodeJS.Timeout;
 	unsubscribe?: () => void;
 	onInputCallback?: (input: SubmittedUserInput) => void;
+	/**
+	 * Delivers a normal user submission to the active input loop, or buffers it
+	 * when submitted during interactive startup before `getUserInput()` is first
+	 * entered so early user prompts are never dropped on slow machines.
+	 */
+	deliverOrQueueStartupInput?(createSubmission: () => SubmittedUserInput): boolean;
 	optimisticUserMessageSignature: string | undefined;
 	locallySubmittedUserSignatures: Set<string>;
 	optimisticInjectedSignatures: Map<string, number>;
