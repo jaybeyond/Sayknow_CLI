@@ -163,6 +163,10 @@ For a security review or audit, a vulnerability check, or a fix for a security i
 
 The skill is an SKC-authored entry (`scripts/ui-skill-overlays/security-review.entry.md`) over five source-review methodology documents vendored from [usestrix/strix](https://github.com/usestrix/strix) (Apache-2.0). Its scope rules are part of the contract: review only code the user owns or is authorized to assess, stay read-only unless a fix was requested, and never send test input to a system the user did not ask to test. The Strix runtime and its live-testing playbooks are deliberately not bundled; see that directory's `NOTICE.md` before adding to it.
 
+## Engineering craft
+
+SKC embeds four on-demand engineering craft skills (`wish`, `text-debt`, `gardener`, `seven-layers`) compiled into `packages/coding-agent/src/defaults/skc/craft-skills`; users do not install them. They are not a fifth public workflow — the four workflows remain `sonar`, `blueprint`, `voyage`, and `octo`. See `packages/coding-agent/src/defaults/skc/craft-skills/NOTICE.md` for attribution and exclusions (no vendored third-party plugin corpora or organization-private operational rules).
+
 ## Commands and verification
 
 - Never commit unless explicitly asked.

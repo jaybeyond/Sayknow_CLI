@@ -134,7 +134,13 @@ import type {
 	NotificationsEditorOperations,
 	PreparedTelegramConfiguration,
 } from "../components/notifications-settings-editor";
-import { ANTIGRAVITY_LOGIN_ID, OAuthSelectorComponent } from "../components/oauth-selector";
+import {
+	ANTIGRAVITY_LOGIN_ALIASES,
+	ANTIGRAVITY_LOGIN_ID,
+	OAuthSelectorComponent,
+	RETIRED_GOOGLE_LOGIN_PROVIDER_IDS,
+	RETIRED_GOOGLE_LOGIN_WARNING,
+} from "../components/oauth-selector";
 import { isPetAvailable } from "../components/pet-capability";
 import { PetSelectorComponent } from "../components/pet-selector";
 import {
@@ -167,15 +173,7 @@ import type { TasksAggregator } from "../tasks-aggregator";
 import { TmuxSubagentObserver } from "../tmux-subagent-observer";
 import type { TranscriptItemRegistry } from "../transcript-item-registry";
 
-const CALLBACK_SERVER_PROVIDERS = new Set<string>([
-	"anthropic",
-	"openai-codex",
-	"gitlab-duo",
-	"google-gemini-cli",
-	"google-antigravity",
-	"xai",
-	"grok-build",
-]);
+const CALLBACK_SERVER_PROVIDERS = new Set<string>(["anthropic", "openai-codex", "gitlab-duo", "xai", "grok-build"]);
 
 const MANUAL_LOGIN_TIP = "Tip: You can complete pairing with /login <redirect URL>.";
 
@@ -805,7 +803,8 @@ export class SelectorController {
 
 	handleLocalLoginCommand(text: string): Promise<boolean> | undefined {
 		if (!this.ctx.ui.isDispatchingTerminalInputTo(this.ctx.editor) || !isLocalAntigravityTerminal()) return;
-		if (text === "/login") {
+		const trimmed = text.trim();
+		if (trimmed === "/login") {
 			if (this.ctx.oauthManualInput.hasPending()) return;
 			return this.#showOAuthSelector(
 				"login",
@@ -817,7 +816,8 @@ export class SelectorController {
 				true,
 			).then(() => true);
 		}
-		if (/^\/login\s+antigravity-acp$/.test(text)) return this.#handleAntigravityLogin().then(() => true);
+		const match = /^\/login\s+(\S+)$/.exec(trimmed);
+		if (match && ANTIGRAVITY_LOGIN_ALIASES.has(match[1]!)) return this.#handleAntigravityLogin().then(() => true);
 	}
 
 	async #handleAntigravityLogin(): Promise<void> {
@@ -2584,6 +2584,10 @@ export class SelectorController {
 		offerAntigravityLogin: boolean,
 	): Promise<void> {
 		if (providerId) {
+			if (mode === "login" && RETIRED_GOOGLE_LOGIN_PROVIDER_IDS.has(providerId)) {
+				this.ctx.showWarning(RETIRED_GOOGLE_LOGIN_WARNING);
+				return;
+			}
 			const oauthProvider = getOAuthProviders().find(provider => provider.id === providerId);
 			if (!oauthProvider && !this.ctx.session.modelRegistry.getModelProfiles().has(providerId)) {
 				this.ctx.showError(`Unknown OAuth provider: ${providerId}`);

@@ -9,6 +9,7 @@ import { DEFAULT_DISABLED_EXTENSIONS, DEFAULT_SKILL_DISCOVERY_SETTINGS } from ".
 import type { PromptTriager } from "../decisions/prompt-triage";
 import { sessionLogsDir } from "../skc-runtime/session-layout";
 import { trustedCoordinatorEnv } from "../skc-runtime/sidecar-bootstrap-env";
+import { buildCraftSkillActivationContext } from "./craft-skill-keywords";
 import { routeNativePrompt } from "./native-prompt-routing";
 import { buildSecuritySkillActivationContext } from "./security-skill-keywords";
 import {
@@ -318,6 +319,7 @@ async function dispatchSkcNativeSkillHookInner(
 		// lookup cannot abort the turn without it.
 		const uiSkillContext = buildUiSkillActivationContext(prompt);
 		const securitySkillContext = buildSecuritySkillActivationContext(prompt);
+		const craftSkillContext = buildCraftSkillActivationContext(prompt);
 		let externalUiContext: string | null = null;
 		try {
 			externalUiContext = await buildExternalUiSkillContext({
@@ -412,6 +414,7 @@ async function dispatchSkcNativeSkillHookInner(
 			uiSkillContext ?? semanticUiContext,
 			externalUiContext,
 			securitySkillContext,
+			craftSkillContext,
 			recoveryContext,
 			classifyQuestionOnlyPrompt(prompt),
 		]

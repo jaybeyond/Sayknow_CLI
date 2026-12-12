@@ -282,6 +282,7 @@ import { expandSlashCommand, type FileSlashCommand } from "../extensibility/slas
 import { GoalRuntime } from "../goals/runtime";
 import type { Goal, GoalModeState } from "../goals/state";
 import type { HindsightSessionState } from "../hindsight/state";
+import { buildCraftSkillActivationContext } from "../hooks/craft-skill-keywords";
 import { buildSecuritySkillActivationContext } from "../hooks/security-skill-keywords";
 import {
 	buildSkillStopOutput,
@@ -482,7 +483,7 @@ import { getEntriesForInternalRead, getSessionContextForInternalRead } from "./s
 
 import { ToolChoiceQueue } from "./tool-choice-queue";
 import { pruneSupersededMaintenanceReminders, pruneSupersededVolatileProjectContext } from "./volatile-context-pruning";
-import { YieldQueue } from "./yield-queue";
+import { IDLE_ASYNC_DRAIN_CAP_MS, resolveIdleAsyncCoalesceDelayMs, YieldQueue } from "./yield-queue";
 
 /** Session-specific events that extend the core AgentEvent */
 export type AutoCompactionContinuationSkipReason = "auto_continue_disabled_non_resumable_tail";
@@ -2738,11 +2739,24 @@ export class AgentSession {
 				}
 			},
 			scheduleIdleFlush: run => {
+				const manager = AsyncJobManager.instance();
+				const hasAsyncResult = this.yieldQueue.has("async-result");
+				const delayMs = manager
+					? resolveIdleAsyncCoalesceDelayMs({
+							hasAsyncResult,
+							queuedDeliveries: manager.getDeliveryState().queued,
+							otherRunningNonMonitorJobs: manager.getRunningJobs().filter(job => !job.metadata?.monitor).length,
+						})
+					: 1;
 				this.#schedulePostPromptTask(
 					async () => {
+						const activeManager = AsyncJobManager.instance();
+						if (activeManager && this.yieldQueue.has("async-result") && activeManager.hasPendingDeliveries()) {
+							await activeManager.drainDeliveries({ timeoutMs: IDLE_ASYNC_DRAIN_CAP_MS });
+						}
 						await run();
 					},
-					{ delayMs: 1 },
+					{ delayMs },
 				);
 			},
 		});
@@ -8367,6 +8381,7 @@ export class AgentSession {
 				!options?.synthetic && !hasPendingUserDirective ? this.#createEagerTodoPrelude(expandedText) : undefined;
 			const uiSkillPrelude = options?.synthetic ? undefined : this.#createUiSkillPrelude(expandedText);
 			const securitySkillPrelude = options?.synthetic ? undefined : this.#createSecuritySkillPrelude(expandedText);
+			const craftSkillPrelude = options?.synthetic ? undefined : this.#createCraftSkillPrelude(expandedText);
 			const languagePrelude = options?.synthetic
 				? undefined
 				: this.#createResponseLanguagePrelude(expandedText, claimsGenuineUserIntent);
@@ -8398,11 +8413,12 @@ export class AgentSession {
 				await this.#promptWithMessage(message, expandedText, {
 					...options,
 					prependMessages:
-						eagerTodoPrelude || uiSkillPrelude || securitySkillPrelude || languagePrelude
+						eagerTodoPrelude || uiSkillPrelude || securitySkillPrelude || craftSkillPrelude || languagePrelude
 							? [
 									...(languagePrelude ? [languagePrelude] : []),
 									...(uiSkillPrelude ? [uiSkillPrelude] : []),
 									...(securitySkillPrelude ? [securitySkillPrelude] : []),
+									...(craftSkillPrelude ? [craftSkillPrelude] : []),
 									...(eagerTodoPrelude ? [eagerTodoPrelude.message] : []),
 								]
 							: undefined,
@@ -12815,6 +12831,20 @@ export class AgentSession {
 		const directive = buildSecuritySkillActivationContext(promptText);
 		if (!directive) return undefined;
 		logger.debug("agent-session: bundled security skill matched", { promptChars: promptText.length });
+		return {
+			role: "developer",
+			content: [{ type: "text", text: `<system-reminder>\n${directive}\n</system-reminder>` }],
+			attribution: "agent",
+			timestamp: Date.now(),
+		};
+	}
+
+	/** Same reminder shape as the UI/security skills, for bundled engineering craft skills. */
+	#createCraftSkillPrelude(promptText: string): AgentMessage | undefined {
+		if (this.#planModeState?.enabled) return undefined;
+		const directive = buildCraftSkillActivationContext(promptText);
+		if (!directive) return undefined;
+		logger.debug("agent-session: bundled craft skill matched", { promptChars: promptText.length });
 		return {
 			role: "developer",
 			content: [{ type: "text", text: `<system-reminder>\n${directive}\n</system-reminder>` }],

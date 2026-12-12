@@ -68,4 +68,30 @@ describe("maintenance custom-message pruning", () => {
 		expect(after).toMatchObject({ type: "custom_message", content: "[superseded volatile context pruned]" });
 		expect((after as typeof canonical).evictedContent).toBeUndefined();
 	});
+
+	it("is idempotent on already-pruned volatile context and singleton reminders", () => {
+		const volatileEntries = [
+			custom("v1", "volatile-project-context", "x".repeat(200)),
+			custom("v2", "volatile-project-context", "latest tree"),
+		];
+		const firstVolatile = pruneSupersededVolatileProjectContext(volatileEntries);
+		expect(firstVolatile.changed.map(entry => entry.id)).toEqual(["v1"]);
+		expect(firstVolatile.bytesSaved).toBe(200 - Buffer.byteLength("[superseded volatile context pruned]", "utf-8"));
+
+		const secondVolatile = pruneSupersededVolatileProjectContext(volatileEntries);
+		expect(secondVolatile.changed).toEqual([]);
+		expect(secondVolatile.bytesSaved).toBe(0);
+
+		const reminderEntries = [
+			custom("r1", "todo-write-error-reminder", "y".repeat(160)),
+			custom("r2", "todo-write-error-reminder", "latest reminder"),
+		];
+		const firstReminder = pruneSupersededMaintenanceReminders(reminderEntries);
+		expect(firstReminder.changed.map(entry => entry.id)).toEqual(["r1"]);
+		expect(firstReminder.bytesSaved).toBe(160 - Buffer.byteLength("[superseded volatile context pruned]", "utf-8"));
+
+		const secondReminder = pruneSupersededMaintenanceReminders(reminderEntries);
+		expect(secondReminder.changed).toEqual([]);
+		expect(secondReminder.bytesSaved).toBe(0);
+	});
 });

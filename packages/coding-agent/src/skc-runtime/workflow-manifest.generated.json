@@ -1624,6 +1624,42 @@
       },
       {
         "appliesToVerbs": [
+          "create-goals"
+        ],
+        "name": "scope-paths-json",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "create-goals"
+        ],
+        "name": "scope-surfaces-json",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "create-goals"
+        ],
+        "name": "integration-base-ref",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "expand-scope"
+        ],
+        "name": "paths-json",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
+          "expand-scope"
+        ],
+        "name": "surfaces-json",
+        "type": "string"
+      },
+      {
+        "appliesToVerbs": [
           "complete-goals"
         ],
         "name": "retry-failed",
@@ -1632,7 +1668,8 @@
       {
         "appliesToVerbs": [
           "checkpoint",
-          "record-review-blockers"
+          "record-review-blockers",
+          "expand-scope"
         ],
         "name": "goal-id",
         "required": true,
@@ -1659,6 +1696,7 @@
         "appliesToVerbs": [
           "checkpoint",
           "record-review-blockers",
+          "expand-scope",
           "steer",
           "classify-blocker",
           "record-critic-verdict",
@@ -1953,10 +1991,12 @@
           "status",
           "create-goals",
           "validate-boundary",
+          "expand-scope",
           "complete-goals",
           "review",
           "checkpoint",
           "record-review-blockers",
+          "expand-scope",
           "steer",
           "classify-blocker",
           "record-critic-verdict",
@@ -2027,6 +2067,10 @@
       },
       {
         "name": "validate-boundary",
+        "surface": "command-positional"
+      },
+      {
+        "name": "expand-scope",
         "surface": "command-positional"
       },
       {

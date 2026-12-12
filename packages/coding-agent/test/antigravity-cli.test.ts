@@ -12,8 +12,12 @@ import * as readline from 'node:readline';
 const lines = readline.createInterface({ input: process.stdin });
 const send = o => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\\n');
 let model = 'default';
+let thinking = 'high';
 let authenticated = false;
-const config = () => [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default' }, { group: 'gemini', name: 'Gemini', options: [{ value: 'gemini-4-hydrogen', name: 'Hydrogen' }] }] }];
+const config = () => [
+  { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default' }, { group: 'gemini', name: 'Gemini', options: [{ value: 'gemini-4-hydrogen', name: 'Hydrogen' }] }] },
+  { id: 'thought_level', name: 'Thinking Level', category: 'thought_level', type: 'select', currentValue: thinking, options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }] },
+];
 for await (const line of lines) {
   const r = JSON.parse(line);
   let result;
@@ -30,8 +34,14 @@ for await (const line of lines) {
       if (!authenticated || JSON.stringify(r.params.mcpServers) !== '[]' || Object.keys(r.params).some(k => k !== 'cwd' && k !== 'mcpServers')) process.exit(4);
       result = {sessionId:'test',configOptions:config()}; break;
     case 'session/set_config_option':
-      if (r.params.value !== 'gemini-4-hydrogen' || r.params.configId !== 'model') process.exit(5);
-      model = r.params.value; result = {configOptions:config()}; break;
+      if (r.params.configId === 'model') {
+        if (r.params.value !== 'gemini-4-hydrogen') process.exit(5);
+        model = r.params.value; result = {configOptions:config()}; break;
+      }
+      if (r.params.configId === 'thought_level') {
+        thinking = r.params.value; result = {configOptions:config()}; break;
+      }
+      process.exit(5);
     case 'session/prompt':
       if (model !== 'gemini-4-hydrogen') process.exit(6);
       if (r.params.prompt[0].text === 'Wait') {
@@ -92,6 +102,22 @@ test.skipIf(process.platform !== "darwin")("rejects unsigned cask executables an
 	}
 });
 test.skipIf(process.platform !== "darwin")("stages and launches a discovered official Cask executable", async () => {
+	let hasInstalledCask = false;
+	for (const root of ["/opt/homebrew/Caskroom/antigravity-cli", "/usr/local/Caskroom/antigravity-cli"]) {
+		try {
+			const entries = await fs.readdir(root);
+			for (const version of entries) {
+				const stats = await fs.lstat(path.join(root, version, "antigravity")).catch(() => undefined);
+				if (stats?.isFile() && !stats.isSymbolicLink()) {
+					hasInstalledCask = true;
+					break;
+				}
+			}
+		} catch {
+			// Cask root absent on this machine.
+		}
+		if (hasInstalledCask) break;
+	}
 	const workspace = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-workspace-"));
 	try {
 		let staged: string | undefined;
@@ -101,7 +127,10 @@ test.skipIf(process.platform !== "darwin")("stages and launches a discovered off
 			expect(await validateAntigravityLoginServer(server, workspace)).toBe(server);
 			return "launched";
 		});
-		if (result === undefined) return;
+		if (!hasInstalledCask) {
+			expect(result).toBeUndefined();
+			return;
+		}
 		expect(result).toBe("launched");
 		expect(staged).toBeDefined();
 		expect(await Bun.file(staged!).exists()).toBe(false);
@@ -274,6 +303,8 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 					await submit(entry === "menu" ? "/login" : "/login antigravity-acp");
 					if (entry === "menu") {
 						await waitFor("Google Antigravity (ACP)");
+						expect(output).not.toContain("Google Cloud Code Assist (Gemini CLI)");
+						expect(output).not.toContain("Antigravity (Gemini 3");
 						proc.terminal?.write("\r");
 					}
 					if (entry === "denied" || entry === "crash") {
@@ -288,6 +319,10 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 					await waitFor("  gemini-4-hydrogen");
 					await submit("/model gemini-4-hydrogen");
 					await waitFor("Selected gemini-4-hydrogen");
+					await submit("/thinking");
+					await waitFor("* high");
+					await submit("/thinking xhigh");
+					await waitFor("Selected thinking: xhigh");
 					await submit("Hello");
 					await waitFor("Hydrogen response");
 					await waitFor("agy> ");

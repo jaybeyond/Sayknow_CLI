@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@sayknow-cli/agent-core";
 import { logger, prompt } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
-import { AsyncJobManager, isBackgroundJobSupportEnabled } from "../async";
+import { type AsyncJob, AsyncJobManager, isBackgroundJobSupportEnabled } from "../async";
 import cronDescription from "../prompts/tools/cron.md" with { type: "text" };
 import type { ToolSession } from "./index";
 import { ToolError } from "./tool-errors";
@@ -45,6 +45,12 @@ const cronSchema = z
 				"(op=create) true to fire on every match of the cron expression (recurring, auto-expires after 7 days); false to fire once at the next match and then self-delete.",
 			),
 		id: z.string().optional().describe("(op=delete, required) The 8-character job ID returned by op=create."),
+		cancel_on_job_id: z
+			.string()
+			.optional()
+			.describe(
+				"(op=create, optional) Background job ID (async bash, monitor, or subagent). If that job finishes before this schedule fires, the cron task auto-cancels without triggering a turn.",
+			),
 	})
 	.strict();
 
@@ -62,6 +68,7 @@ export interface CronJobSnapshot {
 	firing?: boolean;
 	humanSchedule: string;
 	ownerId?: string;
+	cancelOnJobId?: string;
 }
 
 export interface CronListJobDetails {
@@ -70,6 +77,7 @@ export interface CronListJobDetails {
 	recurring: boolean;
 	prompt: string;
 	humanSchedule: string;
+	cancelOnJobId?: string;
 }
 
 export interface CronToolDetails {
@@ -78,6 +86,7 @@ export interface CronToolDetails {
 	cron_expression?: string;
 	recurring?: boolean;
 	nextFireAt?: number;
+	cancelOnJobId?: string;
 	jobs?: CronListJobDetails[];
 	deleted?: boolean;
 }
@@ -439,6 +448,7 @@ function toCronListJobDetails(snapshot: CronJobSnapshot): CronListJobDetails {
 		recurring: snapshot.recurring,
 		prompt: snapshot.prompt,
 		humanSchedule: snapshot.humanSchedule,
+		...(snapshot.cancelOnJobId ? { cancelOnJobId: snapshot.cancelOnJobId } : {}),
 	};
 }
 
@@ -512,6 +522,13 @@ function fireRecord(ownerId: string | undefined, state: OwnerScheduleState, id: 
 	if (record.snapshot.expiresAt !== undefined && Date.now() >= record.snapshot.expiresAt) {
 		deleteRecord(ownerId, id);
 		return;
+	}
+	if (record.snapshot.cancelOnJobId) {
+		const watchedJob = AsyncJobManager.instance()?.getJob(record.snapshot.cancelOnJobId);
+		if (watchedJob?.status !== "running") {
+			deleteRecord(ownerId, id);
+			return;
+		}
 	}
 	record.snapshot.firing = true;
 	notifyCronChange();
@@ -620,6 +637,30 @@ export class CronTool implements AgentTool<typeof cronSchema, CronToolDetails> {
 		}
 		ensureOwnerCleanup(ownerId, manager, state);
 
+		const cancelOnJobId = params.cancel_on_job_id?.trim() || undefined;
+		let watchedJob: AsyncJob | undefined;
+		if (cancelOnJobId) {
+			watchedJob = manager.getJob(cancelOnJobId);
+			if (!watchedJob || (ownerId && watchedJob.ownerId !== ownerId)) {
+				throw new ToolError(`Background job not found: ${cancelOnJobId}`);
+			}
+			if (watchedJob.status !== "running") {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `Cron task not scheduled: watched job ${watchedJob.id} is already ${watchedJob.status}.`,
+						},
+					],
+					details: {
+						op: "create",
+						cancelOnJobId: watchedJob.id,
+						deleted: true,
+					},
+				};
+			}
+		}
+
 		const id = generateCronId(new Set(state.jobs.keys()));
 		const now = Date.now();
 		const recurring = params.recurring ?? true;
@@ -632,9 +673,15 @@ export class CronTool implements AgentTool<typeof cronSchema, CronToolDetails> {
 			expiresAt: recurring ? now + CRON_RECURRING_MAX_AGE_MS : undefined,
 			humanSchedule: humanizeCronExpression(params.cron_expression.trim()),
 			ownerId,
+			...(cancelOnJobId ? { cancelOnJobId } : {}),
 		};
 		const record: CronScheduleRecord = { snapshot, session: this.session, disposed: false };
 		state.jobs.set(id, record);
+		if (watchedJob) {
+			void watchedJob.promise.finally(() => {
+				if (!record.disposed) deleteRecord(ownerId, id);
+			});
+		}
 		scheduleExpiry(ownerId, record);
 		scheduleRecord(ownerId, state, record);
 
@@ -643,16 +690,19 @@ export class CronTool implements AgentTool<typeof cronSchema, CronToolDetails> {
 			ownerId,
 			cron: snapshot.cron_expression,
 			nextFireAt: snapshot.nextFireAt,
+			cancelOnJobId,
 		});
 
+		const suffix = cancelOnJobId ? ` [auto-cancels when ${cancelOnJobId} finishes]` : "";
 		return {
-			content: [{ type: "text", text: `Scheduled ${id} (${snapshot.humanSchedule})` }],
+			content: [{ type: "text", text: `Scheduled ${id} (${snapshot.humanSchedule})${suffix}` }],
 			details: {
 				op: "create",
 				id,
 				cron_expression: snapshot.cron_expression,
 				recurring: snapshot.recurring,
 				nextFireAt: snapshot.nextFireAt,
+				...(cancelOnJobId ? { cancelOnJobId } : {}),
 			},
 		};
 	}

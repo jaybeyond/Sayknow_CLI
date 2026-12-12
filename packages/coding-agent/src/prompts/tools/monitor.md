@@ -1,8 +1,8 @@
-Start a background monitor that streams events from a long-running script. Each stdout line is captured; persistent notifications are latest-biased and coalesced within the same event-loop turn, while terminal completion flushes the newest pending line. Events arrive on their own schedule and are not replies from the user, even if one lands while you're waiting for the user to answer a question.
+Start a background monitor that streams events from a long-running script. Each stdout line is captured; persistent notifications suppress identical consecutive lines and coalesce rapid bursts (throttled over a short cooldown window), while terminal completion flushes the newest pending line. Events arrive on their own schedule and are not replies from the user, even if one lands while you're waiting for the user to answer a question.
 
 Pick by how many notifications you need:
-- **One** ("tell me when the server is ready / the build finishes") → use `bash` with `async: true`. That returns a single completion notification when the command exits.
-- **Many ongoing events** (logs, polling, file watching) → use `monitor`. The script keeps running and new stdout is captured; persistent notifications are coalesced so ordinary log traffic does not create one model turn per line.
+- **One** ("tell me when the server is ready / the build finishes / CI completes") → use `bash` with `async: true` and an appropriate `timeout`, then end your turn so waiting costs zero tokens.
+- **Many ongoing events** (logs, polling, file watching) → use `monitor`. Write scripts that print only meaningful state transitions (not periodic identical heartbeats or redraw spinners) so routine traffic does not trigger unnecessary model turns.
 
 `monitor` uses the same permission rules as `bash`. To stop a monitor, cancel its background task via `job` with the returned `task_id`, or end the session.
 

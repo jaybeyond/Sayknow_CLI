@@ -23,6 +23,7 @@ import {
 import {
 	createVoyagePlan,
 	createVoyageVerificationDispatch,
+	expandVoyageVerificationScope,
 	getVoyagePaths,
 	inspectVoyageVerificationBoundary,
 	readVoyageLedger,
@@ -758,6 +759,233 @@ describe("Voyage verification boundary foundation", () => {
 					manifest: manifestFor(updatedPlan!.verificationBoundary!),
 				}),
 			).resolves.toEqual({ ok: true });
+
+			// Legitimate new file enters scope mid-run -> expand-scope adds it additively,
+			// preserves the frozen baseline so fresh review/QA is still required, and audits in ledger.
+			await Bun.write(path.join(cwd, "added.ts"), "export const added = true;\n");
+			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
+				state: "modified_after_baseline",
+				paths: ["added.ts"],
+			});
+			const expanded = await expandVoyageVerificationScope({
+				cwd,
+				sessionId,
+				goalId: "G001",
+				pathsJson: JSON.stringify(["added.ts"]),
+				surfacesJson: JSON.stringify(["cli"]),
+				evidence: "New helper module added during implementation",
+			});
+			expect(expanded.addedPaths).toEqual(["added.ts"]);
+			expect(expanded.addedSurfaces).toEqual(["cli"]);
+			expect(expanded.generation).toBe(4);
+			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
+				state: "source_stale",
+				paths: ["added.ts"],
+			});
+			const ledgerAfterExpand = await readVoyageLedger(cwd, sessionId);
+			expect(ledgerAfterExpand.at(-1)).toMatchObject({
+				event: "boundary_scope_expanded",
+				goalId: "G001",
+				generation: 4,
+				addedPaths: ["added.ts"],
+				addedSurfaces: ["cli"],
+			});
+
+			// Shorthand --scope-paths-json auto-resolves objectFormat and integrationBase from Git.
+			const shorthandSingle = await createVoyagePlan({
+				cwd,
+				sessionId: "shorthand-single-session",
+				brief: "Single goal shorthand",
+				scopePathsJson: JSON.stringify(["tracked.ts"]),
+			});
+			expect(shorthandSingle.verificationBoundary?.scope.entries).toEqual([
+				{ role: "goal_owned", goalId: "G001", paths: ["tracked.ts"], surfaces: ["runtime"] },
+			]);
+			const shorthandMulti = await createVoyagePlan({
+				cwd,
+				sessionId: "shorthand-multi-session",
+				brief: "@goal: First\nDo first.\n@goal: Second\nDo second.",
+				scopePathsJson: JSON.stringify({ G001: ["tracked.ts"], G002: ["added.ts"] }),
+				scopeSurfacesJson: JSON.stringify(["runtime", "cli"]),
+			});
+			expect(shorthandMulti.verificationBoundary?.scope.entries).toEqual([
+				{ role: "goal_owned", goalId: "G001", paths: ["tracked.ts"], surfaces: ["cli", "runtime"] },
+				{ role: "goal_owned", goalId: "G002", paths: ["added.ts"], surfaces: ["cli", "runtime"] },
+			]);
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true });
+		}
+	});
+
+	it("preserves modified_after_baseline for unrelated out-of-scope edits across expand-scope", async () => {
+		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "skc-voyage-expand-preserve-"));
+		const sessionId = "expand-preserve-session";
+		const git = (...args: string[]) => {
+			const res = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+			if (res.exitCode !== 0) throw new Error(res.stderr.toString("utf8"));
+			return res.stdout.toString("utf8").trim();
+		};
+		try {
+			git("init", "-b", "main");
+			git("config", "user.name", "Test");
+			git("config", "user.email", "test@example.com");
+			await Bun.write(path.join(cwd, "owned.ts"), "export const owned = 1;\n");
+			await Bun.write(path.join(cwd, "extra.ts"), "export const extra = 1;\n");
+			await Bun.write(path.join(cwd, "unrelated.ts"), "export const unrelated = 1;\n");
+			git("add", ".");
+			git("commit", "-m", "initial");
+
+			await createVoyagePlan({
+				cwd,
+				sessionId,
+				brief: "Preserve out-of-scope classification",
+				scopePathsJson: JSON.stringify(["owned.ts"]),
+			});
+
+			// Modify an unrelated out-of-scope file after baseline.
+			await Bun.write(path.join(cwd, "unrelated.ts"), "export const unrelated = 2;\n");
+			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
+				state: "modified_after_baseline",
+				paths: ["unrelated.ts"],
+			});
+
+			// Expanding scope to an unrelated path must NOT reclassify unrelated.ts as initial_out_of_scope.
+			await expandVoyageVerificationScope({
+				cwd,
+				sessionId,
+				goalId: "G001",
+				pathsJson: JSON.stringify(["extra.ts"]),
+				evidence: "Add extra.ts to G001",
+			});
+
+			expect(await inspectVoyageVerificationBoundary(cwd, sessionId)).toEqual({
+				state: "modified_after_baseline",
+				paths: ["unrelated.ts"],
+			});
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true });
+		}
+	});
+
+	it("rejects expand-scope on completed goals and completed Voyage plans without bumping generation", async () => {
+		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "skc-voyage-expand-complete-"));
+		const sessionId = "expand-complete-session";
+		const git = (...args: string[]) => {
+			const res = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+			if (res.exitCode !== 0) throw new Error(res.stderr.toString("utf8"));
+			return res.stdout.toString("utf8").trim();
+		};
+		try {
+			git("init", "-b", "main");
+			git("config", "user.name", "Test");
+			git("config", "user.email", "test@example.com");
+			await Bun.write(path.join(cwd, "a.ts"), "export const a = 1;\n");
+			await Bun.write(path.join(cwd, "b.ts"), "export const b = 1;\n");
+			await Bun.write(path.join(cwd, "c.ts"), "export const c = 1;\n");
+			git("add", ".");
+			git("commit", "-m", "initial");
+
+			await createVoyagePlan({
+				cwd,
+				sessionId,
+				brief: "@goal: First\nWork on a.\n@goal: Second\nWork on b.",
+				scopePathsJson: JSON.stringify({ G001: ["a.ts"], G002: ["b.ts"] }),
+			});
+
+			// Mark G001 complete while G002 stays pending.
+			const goalsPath = path.join(cwd, ".skc", `_session-${sessionId}`, "voyage", "goals.json");
+			const plan = JSON.parse(await Bun.file(goalsPath).text()) as {
+				goals: Array<{ id: string; status: string }>;
+				verificationBoundary: { generation: number };
+			};
+			plan.goals[0]!.status = "complete";
+			await Bun.write(goalsPath, `${JSON.stringify(plan, null, 2)}\n`);
+
+			await expect(
+				expandVoyageVerificationScope({
+					cwd,
+					sessionId,
+					goalId: "G001",
+					pathsJson: JSON.stringify(["c.ts"]),
+					evidence: "Attempt to expand already completed goal",
+				}),
+			).rejects.toThrow(/Cannot expand verification scope for complete goal: G001/);
+			expect((await readVoyagePlan(cwd, sessionId))?.verificationBoundary?.generation).toBe(1);
+
+			// Mark all goals complete -> plan-level expansion also fails closed.
+			plan.goals[1]!.status = "complete";
+			await Bun.write(goalsPath, `${JSON.stringify(plan, null, 2)}\n`);
+			await expect(
+				expandVoyageVerificationScope({
+					cwd,
+					sessionId,
+					goalId: "G002",
+					pathsJson: JSON.stringify(["c.ts"]),
+					evidence: "Attempt to expand completed plan",
+				}),
+			).rejects.toThrow(/Cannot expand verification scope on a completed Voyage plan/);
+			expect((await readVoyagePlan(cwd, sessionId))?.verificationBoundary?.generation).toBe(1);
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true });
+		}
+	});
+
+	it("recognizes paths across multiple goal_owned scope entries belonging to the same goal", async () => {
+		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "skc-voyage-expand-multi-entry-"));
+		const sessionId = "expand-multi-entry-session";
+		const git = (...args: string[]) => {
+			const res = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+			if (res.exitCode !== 0) throw new Error(res.stderr.toString("utf8"));
+			return res.stdout.toString("utf8").trim();
+		};
+		try {
+			git("init", "-b", "main");
+			git("config", "user.name", "Test");
+			git("config", "user.email", "test@example.com");
+			await Bun.write(path.join(cwd, "a.ts"), "export const a = 1;\n");
+			await Bun.write(path.join(cwd, "b.ts"), "export const b = 1;\n");
+			await Bun.write(path.join(cwd, "c.ts"), "export const c = 1;\n");
+			git("add", ".");
+			git("commit", "-m", "initial");
+			const headOid = git("rev-parse", "HEAD");
+
+			await createVoyagePlan({
+				cwd,
+				sessionId,
+				brief: "@goal: First\nWork on a and b.\n@goal: Second\nWork on c.",
+				verificationScopeJson: JSON.stringify({
+					schemaVersion: 1,
+					objectFormat: "sha1",
+					integrationBase: { ref: "main", oid: headOid },
+					entries: [
+						{ role: "goal_owned", goalId: "G001", paths: ["a.ts"], surfaces: ["runtime"] },
+						{ role: "goal_owned", goalId: "G001", paths: ["b.ts"], surfaces: ["cli"] },
+						{ role: "goal_owned", goalId: "G002", paths: ["c.ts"], surfaces: ["runtime"] },
+					],
+				}),
+			});
+
+			// b.ts is in G001's second goal_owned entry -> must be treated as already owned (no-op), not another owner.
+			const noop = await expandVoyageVerificationScope({
+				cwd,
+				sessionId,
+				goalId: "G001",
+				pathsJson: JSON.stringify(["b.ts"]),
+				evidence: "Duplicate path already in G001 second scope entry",
+			});
+			expect(noop.addedPaths).toEqual([]);
+			expect(noop.generation).toBe(1);
+
+			// c.ts is owned by G002 -> must still be rejected for G001.
+			await expect(
+				expandVoyageVerificationScope({
+					cwd,
+					sessionId,
+					goalId: "G001",
+					pathsJson: JSON.stringify(["c.ts"]),
+					evidence: "Attempt to take G002 path",
+				}),
+			).rejects.toThrow(/path is already owned by another scope entry: c\.ts/);
 		} finally {
 			await fs.rm(cwd, { recursive: true, force: true });
 		}

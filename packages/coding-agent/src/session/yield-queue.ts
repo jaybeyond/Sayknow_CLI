@@ -1,6 +1,35 @@
 import type { AgentMessage } from "@sayknow-cli/agent-core";
 import { logger } from "@sayknow-cli/utils";
 
+/** Default immediate idle-flush delay when no sibling async completions are expected. */
+export const DEFAULT_IDLE_FLUSH_DELAY_MS = 1;
+/** Short coalescing window when sibling async jobs are still running or queued for delivery. */
+export const IDLE_ASYNC_COALESCE_DELAY_MS = 150;
+/** Max wait right before an idle flush to let in-flight sibling deliveries finish enqueueing. */
+export const IDLE_ASYNC_DRAIN_CAP_MS = 250;
+
+export interface IdleAsyncCoalesceProbe {
+	hasAsyncResult: boolean;
+	queuedDeliveries: number;
+	otherRunningNonMonitorJobs: number;
+}
+
+/**
+ * Choose how long an idle yield flush should wait so parallel background jobs
+ * that finish near-simultaneously coalesce into one batched follow-up turn.
+ *
+ * Note: during `onJobComplete` → `enqueue("async-result", ...)`, the current
+ * delivery is still in-flight, so `queuedDeliveries > 1` indicates at least one
+ * sibling completion is already queued behind it.
+ */
+export function resolveIdleAsyncCoalesceDelayMs(probe: IdleAsyncCoalesceProbe): number {
+	if (!probe.hasAsyncResult) return DEFAULT_IDLE_FLUSH_DELAY_MS;
+	if (probe.queuedDeliveries > 1 || probe.otherRunningNonMonitorJobs > 0) {
+		return IDLE_ASYNC_COALESCE_DELAY_MS;
+	}
+	return DEFAULT_IDLE_FLUSH_DELAY_MS;
+}
+
 export interface YieldDispatcher<P> {
 	/** Drop entries already delivered through another path. Called per-entry at flush time. */
 	isStale?(entry: P): boolean;

@@ -1,6 +1,7 @@
 /**
- * Handles `skc skills` for inspecting bundled workflow, UI and security skill definitions.
+ * Handles `skc skills` for inspecting bundled workflow, UI, security, and craft skill definitions.
  */
+import { getEmbeddedSkcCraftSkills } from "../defaults/skc-craft-skills";
 import { type EmbeddedDefaultSkcSkill, getEmbeddedDefaultSkcSkills } from "../defaults/skc-defaults";
 import { getEmbeddedSkcSecuritySkills } from "../defaults/skc-security-skills";
 import { getEmbeddedSkcUiSkills } from "../defaults/skc-ui-skills";
@@ -31,7 +32,12 @@ interface SkillsReadEntry extends SkillsListEntry {
 }
 
 function getBundledSkills(): Array<EmbeddedDefaultSkcSkill | Skill> {
-	return [...getEmbeddedDefaultSkcSkills(), ...getEmbeddedSkcUiSkills(), ...getEmbeddedSkcSecuritySkills()];
+	return [
+		...getEmbeddedDefaultSkcSkills(),
+		...getEmbeddedSkcUiSkills(),
+		...getEmbeddedSkcSecuritySkills(),
+		...getEmbeddedSkcCraftSkills(),
+	];
 }
 
 function getEmbeddedSkill(name: string): EmbeddedDefaultSkcSkill | Skill | undefined {
@@ -67,7 +73,7 @@ export async function runSkillsCommand(cmd: SkillsCommandArgs): Promise<void> {
 	const name = cmd.name?.trim();
 	if (!name) {
 		process.stderr.write(
-			`error: skill name is required for read (${visibleWorkflowNames}, a bundled UI skill such as emil-design-eng, or security-review)\n`,
+			`error: skill name is required for read (${visibleWorkflowNames}, a bundled UI skill such as emil-design-eng, security-review, or a bundled craft skill such as wish or text-debt)\n`,
 		);
 		process.exitCode = 1;
 		return;
@@ -76,7 +82,7 @@ export async function runSkillsCommand(cmd: SkillsCommandArgs): Promise<void> {
 	const skill = getEmbeddedSkill(name);
 	if (!skill) {
 		process.stderr.write(
-			`error: unknown embedded skill "${name}" (${visibleWorkflowNames}, a bundled UI skill such as emil-design-eng, or security-review)\n`,
+			`error: unknown embedded skill "${name}" (${visibleWorkflowNames}, a bundled UI skill such as emil-design-eng, security-review, or a bundled craft skill such as wish or text-debt)\n`,
 		);
 		process.exitCode = 1;
 		return;

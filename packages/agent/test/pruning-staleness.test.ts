@@ -700,3 +700,104 @@ describe("assistant edit argument pruning", () => {
 		expect(argumentSentinel(multiFile).reason).toBe("stale_tool_arguments");
 	});
 });
+
+describe("expanded read-only and polling staleness targets", () => {
+	it("marks repeated job poll/list/tail snapshots stale while preserving incremental since slices and distinct modes", () => {
+		const entries: SessionEntry[] = [];
+		const oldPoll = pair(entries, "j1", "job", { poll: ["job-b", "job-a"] });
+		const newPoll = pair(entries, "j2", "job", { poll: ["job-a", "job-b"] });
+		const oldList = pair(entries, "j3", "job", { list: true });
+		const newList = pair(entries, "j4", "job", { list: true });
+		const barePoll = pair(entries, "j4b", "job", {});
+		const slice1 = pair(entries, "j5", "job", { tail: ["job-a"], since: 0 });
+		const slice2 = pair(entries, "j6", "job", { tail: ["job-a"], since: 100 });
+
+		const ids = prunedIds(entries, { ...EAGER, protectTokens: 1_000_000 });
+		expect(ids).toContain(oldPoll.id);
+		expect(ids).not.toContain(newPoll.id);
+		expect(ids).toContain(oldList.id);
+		expect(ids).not.toContain(newList.id);
+		expect(ids).not.toContain(barePoll.id);
+		expect(ids).not.toContain(slice1.id);
+		expect(ids).not.toContain(slice2.id);
+
+		// A bare job({}) poll-all must not supersede an earlier job({ list: true }),
+		// and an explicit empty job({ poll: [] }) must not supersede an earlier bare job({}).
+		const listVsBare: SessionEntry[] = [];
+		const onlyList = pair(listVsBare, "lb1", "job", { list: true });
+		const onlyBare = pair(listVsBare, "lb2", "job", {});
+		const emptyPoll = pair(listVsBare, "lb3", "job", { poll: [] });
+		const listVsBareIds = prunedIds(listVsBare, { ...EAGER, protectTokens: 1_000_000 });
+		expect(listVsBareIds).not.toContain(onlyList.id);
+		expect(listVsBareIds).not.toContain(onlyBare.id);
+		expect(listVsBareIds).not.toContain(emptyPoll.id);
+	});
+
+	it("does not let a plain job list prune an earlier job list+tail snapshot", () => {
+		const entries: SessionEntry[] = [];
+		const listWithTail = pair(entries, "j1", "job", { list: true, tail: ["job-a"] });
+		const plainList = pair(entries, "j2", "job", { list: true });
+
+		const ids = prunedIds(entries, { ...EAGER, protectTokens: 1_000_000 });
+		expect(ids).not.toContain(listWithTail.id);
+		expect(ids).not.toContain(plainList.id);
+
+		// A later list+tail for the same target does supersede the earlier one.
+		const newerListWithTail = pair(entries, "j3", "job", { list: true, tail: ["job-a"] });
+		const idsAfterRepeat = prunedIds(entries, { ...EAGER, protectTokens: 1_000_000 });
+		expect(idsAfterRepeat).toContain(listWithTail.id);
+		expect(idsAfterRepeat).not.toContain(newerListWithTail.id);
+	});
+
+	it("marks repeated subagent list/inspect and find snapshots stale while preserving await", () => {
+		const entries: SessionEntry[] = [];
+		const oldInspect = pair(entries, "s1", "subagent", { action: "inspect", ids: ["a2", "a1"] });
+		const newInspect = pair(entries, "s2", "subagent", { action: "inspect", ids: ["a1", "a2"] });
+		const firstAwait = pair(entries, "s3", "subagent", { action: "await", ids: ["a1"] });
+		const secondAwait = pair(entries, "s4", "subagent", { action: "await", ids: ["a1"] });
+		const oldFind = pair(entries, "f1", "find", { paths: ["packages/**/*.ts"] });
+		const newFind = pair(entries, "f2", "find", { paths: ["packages/**/*.ts"] });
+
+		const ids = prunedIds(entries, { ...EAGER, protectTokens: 1_000_000 });
+		expect(ids).toContain(oldInspect.id);
+		expect(ids).not.toContain(newInspect.id);
+		expect(ids).not.toContain(firstAwait.id);
+		expect(ids).not.toContain(secondAwait.id);
+		expect(ids).toContain(oldFind.id);
+		expect(ids).not.toContain(newFind.id);
+
+		// Different find timeouts must not supersede each other.
+		const findTimeoutEntries: SessionEntry[] = [];
+		const findShort = pair(findTimeoutEntries, "ft1", "find", { paths: ["packages/**/*.ts"], timeout: 1 });
+		const findLong = pair(findTimeoutEntries, "ft2", "find", { paths: ["packages/**/*.ts"], timeout: 30 });
+		const findTimeoutIds = prunedIds(findTimeoutEntries, { ...EAGER, protectTokens: 1_000_000 });
+		expect(findTimeoutIds).not.toContain(findShort.id);
+		expect(findTimeoutIds).not.toContain(findLong.id);
+	});
+
+	it("marks repeated verification and status bash checks stale while excluding redirections and differing env", () => {
+		const entries: SessionEntry[] = [];
+		const oldCheck = pair(entries, "b1", "bash", { command: "bun run check:ts" });
+		const newCheck = pair(entries, "b2", "bash", { command: "bun run check:ts" });
+		const oldGh = pair(entries, "b3", "bash", { command: "gh run view 12345" });
+		const newGh = pair(entries, "b4", "bash", { command: "gh run view 12345" });
+		const redirect1 = pair(entries, "b5", "bash", { command: "git diff > out.patch" });
+		const redirect2 = pair(entries, "b6", "bash", { command: "git diff > out.patch" });
+		const envA = pair(entries, "b7", "bash", { command: "bun test", env: { NODE_ENV: "test", FOO: "1" } });
+		const envB = pair(entries, "b8", "bash", { command: "bun test", env: { NODE_ENV: "test", FOO: "2" } });
+		const envSameOrder1 = pair(entries, "b9", "bash", { command: "bun test", env: { A: "1", B: "2" } });
+		const envSameOrder2 = pair(entries, "b10", "bash", { command: "bun test", env: { B: "2", A: "1" } });
+
+		const ids = prunedIds(entries, { ...EAGER, protectTokens: 1_000_000 });
+		expect(ids).toContain(oldCheck.id);
+		expect(ids).not.toContain(newCheck.id);
+		expect(ids).toContain(oldGh.id);
+		expect(ids).not.toContain(newGh.id);
+		expect(ids).not.toContain(redirect1.id);
+		expect(ids).not.toContain(redirect2.id);
+		expect(ids).not.toContain(envA.id);
+		expect(ids).not.toContain(envB.id);
+		expect(ids).toContain(envSameOrder1.id);
+		expect(ids).not.toContain(envSameOrder2.id);
+	});
+});

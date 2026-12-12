@@ -11,7 +11,7 @@ import type { ToolSession } from "./index";
 import { replaceTabs } from "./render-utils";
 import { ToolError } from "./tool-errors";
 
-const DEFAULT_AWAIT_TIMEOUT_MS = 30_000;
+const DEFAULT_AWAIT_TIMEOUT_MS = 120_000;
 const MAX_AWAIT_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_LIST_LIMIT = 10;
 const MAX_LIST_LIMIT = 50;

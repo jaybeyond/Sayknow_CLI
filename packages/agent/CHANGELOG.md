@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Expand compaction staleness pruning (`pruneToolOutputs`) to recognize superseded `job` snapshots (excluding incremental `since` slices and `cancel`), `subagent` `list`/`inspect` snapshots, identical `find` calls, and read-only/verification `bash` checks (`bun/npm/pnpm/yarn check|lint|typecheck`, `git diff`, `cargo check|test|clippy`, `pytest`, `go test`, `gh run/pr`, `skc octo/voyage status`).
+
 ## [0.8.9] - 2026-12-10
 
 ## [0.7.22] - 2026-11-12

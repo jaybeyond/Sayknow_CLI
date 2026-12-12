@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+### Added
+
+- `bash` supports an optional `notify_after` (seconds) parameter for background jobs to send a one-shot "still running" progress notification without killing the process, auto-cancelling if the command finishes earlier.
+- `cron` (`op: "create"`) supports an optional `cancel_on_job_id` parameter to auto-cancel a scheduled check with zero turns if the watched background job finishes first.
+- `job` supports `since` (incremental byte-offset cursor for `tail`) and `max_chars` (bounded output tail cap).
+- `skc voyage create-goals` supports `--scope-paths-json` (with optional `--scope-surfaces-json` and `--integration-base-ref`) to auto-resolve Git object format and base OID while keeping path ownership explicit.
+- `skc voyage expand-scope` allows strictly additive, ledger-audited scope expansion (`boundary_scope_expanded`) on active goals while preserving the original frozen baseline and bumping generation so fresh terminal verification is required when legitimate new files enter scope mid-run.
+- Bundle four on-demand engineering craft skills (`wish`, `text-debt`, `gardener`, `seven-layers`) under `packages/coding-agent/src/defaults/skc/craft-skills` with narrow prompt keyword routing, CLI inspection (`skc skills list`/`read`), and refined always-on determinism-before-prose doctrine in `system-prompt.md` (keeping the four public workflows unchanged).
+
+### Changed
+
+- Async job completion previews and `job` completed-output snapshots bound large outputs to head + tail (first 1,000 + last 3,000 characters) so final CI/build/test outcomes are visible without an extra artifact-read turn.
+- `subagent` (`action: "await"`) default timeout increased from 30s to 120s to avoid repetitive 30-second wake-up loops during normal subagent runs.
+- Persistent `monitor` streams suppress consecutive identical lines and coalesce rapid bursts over a 2-second cooldown window while preserving complete captured output and flushing the final line on exit.
+- `todo_write` task lookup falls back to a unique whitespace-normalized match when exact matching fails.
+- Tool guidance for `bash`, `job`, `monitor`, `subagent`, and `octo` directs long waits to use single completion delivery, `notify_after`, or change-only `monitor` streams instead of short polling loops.
+- Idle async result delivery in `YieldQueue` coalesces sibling background completions finishing within a short window (150ms, with up to 250ms delivery drain) into a single follow-up turn while keeping single-job wakeups immediate.
+- Consolidate Google login in `/login` to **Google Antigravity (ACP)** only, retiring the legacy `google-gemini-cli` and `google-antigravity` entries from `/login` while keeping `/logout` able to clear previously stored credentials.
+- Update the bundled `security-review` skill's upstream `usestrix/strix` methodology from `1.7.1` (`685bbc8`) to `1.8.0` (`eb4e683`), bringing in Strix 1.8.0's strengthened `fix_verification.md` (coverage inventory, caller impact classification, unverified outside-repo claim rules, executed check gate, guard inspection, and operator pre-merge checklist) and mapping `code_locations`/`fix_pr_body` in the SKC overlay while keeping all SKC scope rules and existing red-team functionality intact.
+
+### Fixed
+
+- Make `pruneSupersededVolatileProjectContext` and `pruneSupersededMaintenanceReminders` idempotent on already-pruned entries so repeated maintenance checks do not trigger redundant session rewrites, mode-context re-injection (prompt-cache busting), or Codex session resets.
+- Implement real timeout waiting and optional `after_event_id` cursor support in `awaitSkcOctoEvent` (`skc octo api await-event`) instead of ignoring `timeout_ms`.
+- Forward explicit `sessionId` consistently through `checkpointVoyageGoal`, `checkpointAndContinueVoyageGoal`, `steer`, `recordVoyageReviewBlockers`, and `recordVoyageBlockerClassification` so multi-session Voyage operations stay isolated.
+- Fix macOS Homebrew Antigravity CLI signature verification in `withInstalledAntigravityCli` by prefixing the `codesign -R` inline requirement string with `=` so official `antigravity-cli` installations are discovered instead of failing with `invalid requirement specification`.
+
 ## [0.8.9] - 2026-12-10
 
 ### Changed

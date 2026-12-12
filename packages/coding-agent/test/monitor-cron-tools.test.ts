@@ -237,10 +237,54 @@ describe("MonitorTool", () => {
 		await manager.waitForAll();
 		await Promise.resolve();
 
-		expect(steered.length).toBeLessThanOrEqual(3);
+		expect(steered).toHaveLength(1);
 		expect(steered.at(-1)?.content).toContain("same");
 		const slice = manager.readOutputSince(result.details.taskId, 0, { ownerId: "0-Test" });
 		expect(slice?.text.match(/same\n/g)).toHaveLength(20);
+	});
+
+	it("persistent monitor suppresses repeated identical lines across intervals and flushes final state on exit", async () => {
+		const steered: Array<{ customType: string; content: string; details?: unknown }> = [];
+		const session = createSession(settings, { steered });
+		const tool = MonitorTool.createIf(session)!;
+		await tool.execute("call", {
+			command:
+				"printf 'in_progress\\n'; sleep 0.05; printf 'in_progress\\n'; sleep 0.05; printf 'in_progress\\n'; printf 'completed\\n'",
+			kind: "poll",
+			description: "ci status",
+			persistent: true,
+		});
+		await manager.waitForAll();
+		await Promise.resolve();
+
+		expect(steered).toHaveLength(2);
+		expect(steered[0]?.content).toContain("in_progress");
+		expect(steered[1]?.content).toContain("completed");
+	});
+
+	it("persistent monitor flushes trailing duplicate suppression count on process exit", async () => {
+		const steered: Array<{ customType: string; content: string; details?: unknown }> = [];
+		const session = createSession(settings, { steered });
+		const tool = MonitorTool.createIf(session)!;
+		const result = expectText(
+			await tool.execute("call", {
+				command: "printf 'same\\n'; sleep 0.05; printf 'same\\n'",
+				kind: "poll",
+				description: "trailing duplicate exit",
+				persistent: true,
+			}),
+		);
+		await manager.waitForAll();
+		await Promise.resolve();
+
+		const slice = manager.readOutputSince(result.details.taskId, 0, { ownerId: "0-Test" });
+		expect(slice?.text.match(/same\n/g)).toHaveLength(2);
+		const totalCoalesced = steered.reduce(
+			(sum, entry) => sum + ((entry.details as { coalescedCount?: number } | undefined)?.coalescedCount ?? 0),
+			0,
+		);
+		expect(totalCoalesced).toBeGreaterThanOrEqual(1);
+		expect(steered.at(-1)?.content).toContain("same");
 	});
 
 	it("persistent monitor preserves latest state when cap is full", async () => {
@@ -583,6 +627,53 @@ describe("Cron tools", () => {
 		expect(expectText(await list.execute("call", {})).details.jobs).toHaveLength(1);
 		manager.runOwnerCleanups({ ownerId: "0-Test" });
 		expect(expectText(await list.execute("call", {})).details.jobs).toHaveLength(0);
+	});
+
+	it("auto-cancels cron schedule when watched cancel_on_job_id finishes first", async () => {
+		const steered: Array<{ customType: string; content: string; details?: unknown }> = [];
+		const session = createSession(settings, { steered });
+		const tool = CronTool.createIf(session)!;
+		const finishJob = Promise.withResolvers<void>();
+		const watchedJobId = manager.register(
+			"bash",
+			"long-ci-wait",
+			async () => {
+				await finishJob.promise;
+				return "done";
+			},
+			{ ownerId: "0-Test" },
+		);
+
+		const created = expectText(
+			await tool.execute("call-create", {
+				op: "create",
+				cron_expression: "*/5 * * * *",
+				prompt: "check CI status",
+				recurring: false,
+				cancel_on_job_id: watchedJobId,
+			}),
+		);
+		expect(created.text).toContain(`auto-cancels when ${watchedJobId} finishes`);
+		expect(created.details.cancelOnJobId).toBe(watchedJobId);
+
+		finishJob.resolve();
+		await manager.waitForAll();
+		await Promise.resolve();
+
+		const listed = expectText(await tool.execute("call-list", { op: "list" }));
+		expect(listed.details.jobs).toEqual([]);
+		expect(steered).toHaveLength(0);
+
+		const skipped = expectText(
+			await tool.execute("call-create-after", {
+				op: "create",
+				cron_expression: "*/5 * * * *",
+				prompt: "too late",
+				cancel_on_job_id: watchedJobId,
+			}),
+		);
+		expect(skipped.text).toContain("already completed");
+		expect(skipped.details.deleted).toBe(true);
 	});
 });
 

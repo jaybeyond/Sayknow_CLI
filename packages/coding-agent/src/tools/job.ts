@@ -27,7 +27,86 @@ const jobSchema = z.object({
 	cancel: z.array(z.string()).optional().describe("job ids to cancel"),
 	list: z.boolean().optional().describe("snapshot all jobs"),
 	tail: z.array(z.string()).optional().describe("job ids whose retained output should be shown without waiting"),
+	since: z
+		.number()
+		.int()
+		.min(0)
+		.optional()
+		.describe("byte offset cursor from a previous tail call so only new output is returned"),
+	max_chars: z
+		.number()
+		.int()
+		.min(200)
+		.max(50_000)
+		.optional()
+		.describe("maximum characters returned per job in tail output (default 8000)"),
 });
+
+const JOB_TAIL_DEFAULT_MAX_CHARS = 8_000;
+const JOB_COMPLETED_INLINE_MAX_CHARS = 12_000;
+const JOB_COMPLETED_HEAD_CHARS = 1_000;
+const JOB_COMPLETED_TAIL_CHARS = 3_000;
+
+function safeSliceStart(text: string, maxChars: number): string {
+	if (text.length <= maxChars) return text;
+	let end = maxChars;
+	if (end > 0) {
+		const code = text.charCodeAt(end - 1);
+		if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+	}
+	return text.slice(0, end);
+}
+
+function safeSliceEndIndex(text: string, maxChars: number): number {
+	if (text.length <= maxChars) return 0;
+	let start = text.length - maxChars;
+	if (start > 0 && start < text.length) {
+		const code = text.charCodeAt(start);
+		if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+	}
+	return start;
+}
+
+function formatBoundedCompletedResult(text: string): string {
+	if (text.length <= JOB_COMPLETED_INLINE_MAX_CHARS) return text;
+	const head = safeSliceStart(text, JOB_COMPLETED_HEAD_CHARS);
+	const tailStart = safeSliceEndIndex(text, JOB_COMPLETED_TAIL_CHARS);
+	const tail = text.slice(tailStart);
+	const omitted = Math.max(0, text.length - head.length - tail.length);
+	return `${head}\n\n[... ${omitted.toLocaleString()} characters omitted ...]\n\n${tail}`;
+}
+
+function formatBoundedTailText(
+	text: string,
+	maxChars: number,
+): { text: string; truncated: boolean; omittedBytes: number } {
+	if (text.length <= maxChars) return { text, truncated: false, omittedBytes: 0 };
+	const buildBanner = (omitted: number, keptLen: number) =>
+		`[... ${omitted.toLocaleString()} earlier characters omitted; showing last ${keptLen.toLocaleString()} characters]\n`;
+	let start = safeSliceEndIndex(text, maxChars);
+	for (let i = 0; i < 4; i += 1) {
+		const keptLen = text.length - start;
+		const banner = buildBanner(start, keptLen);
+		if (banner.length + keptLen <= maxChars) {
+			const omittedPrefix = text.slice(0, start);
+			return {
+				text: `${banner}${text.slice(start)}`,
+				truncated: true,
+				omittedBytes: Buffer.byteLength(omittedPrefix, "utf8"),
+			};
+		}
+		const nextKeptBudget = Math.max(0, maxChars - banner.length);
+		start = safeSliceEndIndex(text, nextKeptBudget);
+	}
+	const kept = text.slice(start);
+	const banner = buildBanner(start, kept.length);
+	const omittedPrefix = text.slice(0, start);
+	return {
+		text: safeSliceStart(`${banner}${kept}`, maxChars),
+		truncated: true,
+		omittedBytes: Buffer.byteLength(omittedPrefix, "utf8"),
+	};
+}
 
 type JobParams = z.infer<typeof jobSchema>;
 
@@ -113,26 +192,26 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 		const ownerId = this.session.getAgentId?.() ?? undefined;
 		const ownerFilter = ownerId ? { ownerId } : undefined;
 
+		const tailOptions = { since: params.since, maxChars: params.max_chars };
+
 		// `list` is a read-only snapshot mode. Replaces the legacy `jobs://` URL.
 		if (params.list) {
 			if (params.cancel?.length || params.poll?.length) {
 				throw new ToolError("`list` cannot be combined with `poll` or `cancel`.");
 			}
-			return this.#buildResult(
-				manager,
-				manager.getAllJobs(ownerFilter),
-				[],
-				this.#readOutputTails(manager, params.tail, ownerFilter),
-			);
+			const outputTails = this.#readOutputTails(manager, params.tail, ownerFilter, tailOptions);
+			return this.#buildResult(manager, manager.getAllJobs(ownerFilter), [], outputTails, {
+				omitCompletedResultForIds: new Set(outputTails.map(tail => tail.id)),
+				sinceRequested: params.since !== undefined,
+			});
 		}
 
 		if (params.tail?.length && !params.poll?.length && !params.cancel?.length) {
-			return this.#buildResult(
-				manager,
-				this.#visibleJobs(manager, params.tail, ownerId),
-				[],
-				this.#readOutputTails(manager, params.tail, ownerFilter),
-			);
+			const outputTails = this.#readOutputTails(manager, params.tail, ownerFilter, tailOptions);
+			return this.#buildResult(manager, this.#visibleJobs(manager, params.tail, ownerId), [], outputTails, {
+				omitCompletedResultForIds: new Set(outputTails.map(tail => tail.id)),
+				sinceRequested: params.since !== undefined,
+			});
 		}
 
 		const cancelIds = params.cancel ?? [];
@@ -179,7 +258,7 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 				manager,
 				cancelledJobs,
 				cancelOutcomes,
-				this.#readOutputTails(manager, params.tail, ownerFilter),
+				this.#readOutputTails(manager, params.tail, ownerFilter, tailOptions),
 			);
 		}
 
@@ -197,7 +276,7 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 					manager,
 					cancelledJobs,
 					cancelOutcomes,
-					this.#readOutputTails(manager, params.tail, ownerFilter),
+					this.#readOutputTails(manager, params.tail, ownerFilter, tailOptions),
 				);
 			}
 			const message = requestedPollIds?.length
@@ -217,7 +296,7 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 				manager,
 				[...cancelledJobs, ...jobsToWatch],
 				cancelOutcomes,
-				this.#readOutputTails(manager, params.tail, ownerFilter),
+				this.#readOutputTails(manager, params.tail, ownerFilter, tailOptions),
 			);
 		}
 
@@ -275,7 +354,7 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 			manager,
 			allTrackedJobs,
 			cancelOutcomes,
-			this.#readOutputTails(manager, params.tail, ownerFilter),
+			this.#readOutputTails(manager, params.tail, ownerFilter, tailOptions),
 		);
 	}
 
@@ -288,19 +367,23 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 		manager: AsyncJobManager,
 		ids: string[] | undefined,
 		ownerFilter: { ownerId: string } | undefined,
+		options?: { since?: number; maxChars?: number },
 	): JobOutputTail[] {
 		if (!ids?.length) return [];
+		const offset = Math.max(0, Math.floor(options?.since ?? 0));
+		const maxChars = Math.min(50_000, Math.max(200, Math.floor(options?.maxChars ?? JOB_TAIL_DEFAULT_MAX_CHARS)));
 		const out: JobOutputTail[] = [];
 		for (const id of Array.from(new Set(ids.map(value => value.trim()).filter(Boolean)))) {
-			const slice = manager.readOutputSince(id, 0, ownerFilter);
+			const slice = manager.readOutputSince(id, offset, ownerFilter);
 			if (!slice) continue;
+			const bounded = formatBoundedTailText(slice.text, maxChars);
 			out.push({
 				id: slice.jobId,
 				status: slice.status,
-				text: slice.text,
-				startOffset: slice.startOffset,
+				text: bounded.text,
+				startOffset: slice.startOffset + bounded.omittedBytes,
 				nextOffset: slice.nextOffset,
-				truncated: slice.truncated,
+				truncated: slice.truncated || bounded.truncated,
 			});
 		}
 		return out;
@@ -358,6 +441,7 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 		}[],
 		cancelOutcomes: CancelOutcome[],
 		outputTails: JobOutputTail[] = [],
+		options?: { omitCompletedResultForIds?: ReadonlySet<string>; sinceRequested?: boolean },
 	): AgentToolResult<JobToolDetails> {
 		// Deduplicate by id (cancelled jobs may also appear in the watched set).
 		const seen = new Set<string>();
@@ -368,7 +452,11 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 		});
 		const jobResults = this.#snapshotJobs(uniqueJobs);
 
-		manager.acknowledgeDeliveries(jobResults.filter(j => j.status !== "running").map(j => j.id));
+		manager.acknowledgeDeliveries(
+			jobResults
+				.filter(j => j.status !== "running" && !options?.omitCompletedResultForIds?.has(j.id))
+				.map(j => j.id),
+		);
 
 		const completed = jobResults.filter(j => j.status !== "running");
 		const running = jobResults.filter(j => j.status === "running");
@@ -386,8 +474,8 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 			for (const j of completed) {
 				lines.push(`### ${j.id} [${j.type}] — ${j.status}`);
 				lines.push(`Label: ${j.label}`);
-				if (j.resultText) {
-					lines.push("```", j.resultText, "```");
+				if (j.resultText && !options?.omitCompletedResultForIds?.has(j.id)) {
+					lines.push("```", formatBoundedCompletedResult(j.resultText), "```");
 				}
 				if (j.errorText) {
 					lines.push(`Error: ${j.errorText}`);
@@ -408,7 +496,11 @@ export class JobTool implements AgentTool<typeof jobSchema, JobToolDetails> {
 			for (const tail of outputTails) {
 				lines.push(`### ${tail.id} — ${tail.status}`);
 				if (tail.truncated) lines.push(`(showing retained tail from byte ${tail.startOffset})`);
-				lines.push("```", tail.text || "(no retained output yet)", "```", `cursor: ${tail.nextOffset}`, "");
+				const emptyLabel =
+					options?.sinceRequested && tail.nextOffset > 0
+						? `(no new output since byte ${tail.nextOffset})`
+						: "(no retained output yet)";
+				lines.push("```", tail.text || emptyLabel, "```", `cursor: ${tail.nextOffset}`, "");
 			}
 		}
 

@@ -10,7 +10,7 @@ A security review fails in two directions: it reports a pile of "potential" issu
 
 ## What this bundled copy carries
 
-SKC adapts the source-review methodology of [usestrix/strix](https://github.com/usestrix/strix) (Apache-2.0, commit `685bbc8`, Strix 1.7.1). Five documents are appended inline at the end of this document: read `<name>.md` as the `## Appendix: <name>.md` section.
+SKC adapts the source-review methodology of [usestrix/strix](https://github.com/usestrix/strix) (Apache-2.0, commit `eb4e683`, Strix 1.8.0). Five documents are appended inline at the end of this document: read `<name>.md` as the `## Appendix: <name>.md` section.
 
 | Appendix | Use it for |
 | --- | --- |
@@ -47,7 +47,8 @@ The appendices were written for Strix's own tools. Read them this way:
 | "file a report", `create_vulnerability_report` | One entry under `Findings` in the report below |
 | `agent_finish(open_items=[...])`, "carry it up" | The `Open proof gaps` section |
 | `confidence`, `confidence_rationale`, `counterevidence`, `severity_change_conditions`, `remediation_steps`, `fix_verification` | The fields of the same name in a finding |
-| `fix_before` / `fix_after`, `start_line` / `end_line` | The edit you make with the `edit` tool, or the diff you propose when the user asked for review only |
+| `code_locations`, `fix_before` / `fix_after`, `start_line` / `end_line` | The edit you make with the `edit` tool, or the diff you propose when the user asked for review only |
+| `fix_pr_body` | The summary and "Before you merge" notes in your fix response or pull request description |
 | "PoC", "dynamic proof", "the sandbox" | A local reproduction as defined under Scope and authorization |
 | CVSS vector fields | Optional. State the vector only when you worked it out; never invent a score |
 

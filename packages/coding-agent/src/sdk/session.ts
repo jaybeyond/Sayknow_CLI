@@ -55,6 +55,7 @@ import { Settings, type SkillsSettings } from "../config/settings";
 import { CursorExecHandlers } from "../cursor";
 import type { BashRestrictionProfile } from "../tools/bash-allowed-prefixes";
 import "../discovery";
+import { withEmbeddedSkcCraftSkills } from "../defaults/skc-craft-skills";
 import { getEmbeddedDefaultSkcSkills } from "../defaults/skc-defaults";
 import { BUNDLED_GROK_BUILD_EXTENSION_ID, getBundledGrokBuildExtensionFactory } from "../defaults/skc-grok-cli";
 import { withEmbeddedSkcSecuritySkills } from "../defaults/skc-security-skills";
@@ -934,7 +935,7 @@ function withEmbeddedDefaultSkcSkills(skills: Skill[], disabledExtensions: reado
 		if (disabled.has(`skill:${defaultSkill.name}`)) continue;
 		if (!byName.has(defaultSkill.name)) byName.set(defaultSkill.name, defaultSkill);
 	}
-	return withEmbeddedSkcSecuritySkills(withEmbeddedSkcUiSkills([...byName.values()]));
+	return withEmbeddedSkcCraftSkills(withEmbeddedSkcSecuritySkills(withEmbeddedSkcUiSkills([...byName.values()])));
 }
 
 export function resolveIntentTracingEnabled(

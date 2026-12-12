@@ -2,7 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { AgentMessage } from "@sayknow-cli/agent-core";
 import { type AsyncJob, AsyncJobManager } from "@sayknow-cli/coding-agent/async";
 import type { CustomMessage } from "@sayknow-cli/coding-agent/session/messages";
-import { YieldQueue } from "@sayknow-cli/coding-agent/session/yield-queue";
+import {
+	DEFAULT_IDLE_FLUSH_DELAY_MS,
+	IDLE_ASYNC_COALESCE_DELAY_MS,
+	resolveIdleAsyncCoalesceDelayMs,
+	YieldQueue,
+} from "@sayknow-cli/coding-agent/session/yield-queue";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { JobTool } from "@sayknow-cli/coding-agent/tools/job";
 
@@ -169,5 +174,109 @@ describe("async result yield queue delivery", () => {
 		expect(harness.prompts).toHaveLength(1);
 		expect(harness.prompts[0]).toHaveLength(1);
 		expect(asyncDetails(harness.prompts[0]![0]!).jobs.map(job => job.jobId)).toEqual([jobId]);
+	});
+
+	test("resolveIdleAsyncCoalesceDelayMs coalesces only when sibling async work is active or queued", () => {
+		expect(
+			resolveIdleAsyncCoalesceDelayMs({
+				hasAsyncResult: false,
+				queuedDeliveries: 3,
+				otherRunningNonMonitorJobs: 2,
+			}),
+		).toBe(DEFAULT_IDLE_FLUSH_DELAY_MS);
+
+		expect(
+			resolveIdleAsyncCoalesceDelayMs({
+				hasAsyncResult: true,
+				queuedDeliveries: 1,
+				otherRunningNonMonitorJobs: 0,
+			}),
+		).toBe(DEFAULT_IDLE_FLUSH_DELAY_MS);
+
+		expect(
+			resolveIdleAsyncCoalesceDelayMs({
+				hasAsyncResult: true,
+				queuedDeliveries: 2,
+				otherRunningNonMonitorJobs: 0,
+			}),
+		).toBe(IDLE_ASYNC_COALESCE_DELAY_MS);
+
+		expect(
+			resolveIdleAsyncCoalesceDelayMs({
+				hasAsyncResult: true,
+				queuedDeliveries: 1,
+				otherRunningNonMonitorJobs: 1,
+			}),
+		).toBe(IDLE_ASYNC_COALESCE_DELAY_MS);
+	});
+
+	test("parallel idle completions finishing within the coalesce window merge into one prompt turn", async () => {
+		const prompts: AgentMessage[][] = [];
+		const timers: NodeJS.Timeout[] = [];
+		let manager!: AsyncJobManager;
+		const queue = new YieldQueue({
+			isStreaming: () => false,
+			injectStreaming: () => {},
+			injectIdle: async messages => {
+				prompts.push(messages);
+			},
+			scheduleIdleFlush: run => {
+				const delayMs = resolveIdleAsyncCoalesceDelayMs({
+					hasAsyncResult: queue.has("async-result"),
+					queuedDeliveries: manager.getDeliveryState().queued,
+					otherRunningNonMonitorJobs: manager.getRunningJobs().filter(job => !job.metadata?.monitor).length,
+				});
+				timers.push(
+					setTimeout(() => {
+						void (async () => {
+							if (queue.has("async-result") && manager.hasPendingDeliveries()) {
+								await manager.drainDeliveries({ timeoutMs: 250 });
+							}
+							await run();
+						})();
+					}, delayMs),
+				);
+			},
+		});
+		queue.register<AsyncEntry>("async-result", {
+			isStale: entry => manager.isDeliverySuppressed(entry.jobId),
+			build: buildAsyncMessage,
+		});
+		manager = new AsyncJobManager({
+			onJobComplete: async (jobId, result, job) => {
+				// Simulate async spill formatting delay that previously outran the 1ms flush.
+				await Bun.sleep(15);
+				if (manager.isDeliverySuppressed(jobId)) return;
+				queue.enqueue<AsyncEntry>("async-result", {
+					jobId,
+					result,
+					job,
+					durationMs: job ? Math.max(0, Date.now() - job.startTime) : undefined,
+				});
+			},
+		});
+		AsyncJobManager.setInstance(manager);
+
+		try {
+			const jobA = manager.register("task", "worker-a", async () => {
+				await Bun.sleep(10);
+				return "done a";
+			});
+			const jobB = manager.register("task", "worker-b", async () => {
+				await Bun.sleep(40);
+				return "done b";
+			});
+
+			await waitUntil(() => prompts.length > 0, "Timed out waiting for coalesced idle prompt");
+			await Bun.sleep(60);
+
+			expect(prompts).toHaveLength(1);
+			const deliveredIds = asyncDetails(prompts[0]![0]!)
+				.jobs.map(job => job.jobId)
+				.sort();
+			expect(deliveredIds).toEqual([jobA, jobB].sort());
+		} finally {
+			for (const timer of timers) clearTimeout(timer);
+		}
 	});
 });

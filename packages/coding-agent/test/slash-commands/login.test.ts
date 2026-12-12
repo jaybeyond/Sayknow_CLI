@@ -1,7 +1,17 @@
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
+import {
+	OAuthSelectorComponent,
+	RETIRED_GOOGLE_LOGIN_WARNING,
+} from "@sayknow-cli/coding-agent/modes/components/oauth-selector";
 import { OAuthManualInputManager } from "@sayknow-cli/coding-agent/modes/oauth-manual-input";
+import { initTheme } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import type { InteractiveModeContext } from "@sayknow-cli/coding-agent/modes/types";
+import type { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { executeBuiltinSlashCommand } from "@sayknow-cli/coding-agent/slash-commands/builtin-registry";
+
+beforeAll(async () => {
+	await initTheme();
+});
 
 type RuntimeHarness = {
 	runtime: { ctx: InteractiveModeContext; handleBackgroundCommand: () => void };
@@ -109,6 +119,84 @@ describe("/login slash command", () => {
 		expect(handled).toBe(true);
 		expect(harness.getSelectorMode()).toBeUndefined();
 		expect(harness.getWarning()).toBe("No OAuth login is waiting for a manual callback.");
+	});
+
+	it.each([
+		"google-antigravity",
+		"google-gemini-cli",
+	])("redirects retired legacy Google login %s to Antigravity ACP", async providerId => {
+		const manualInput = new OAuthManualInputManager();
+		const harness = createRuntimeHarness(manualInput);
+
+		const handled = await executeBuiltinSlashCommand(`/login ${providerId}`, harness.runtime);
+
+		expect(handled).toBe(true);
+		expect(harness.getSelectorMode()).toBeUndefined();
+		expect(harness.getWarning()).toBe(RETIRED_GOOGLE_LOGIN_WARNING);
+	});
+
+	it.each([
+		"antigravity-acp",
+		"antigravity",
+		"google",
+	])("guards non-local /login %s with local-terminal Antigravity ACP warning", async alias => {
+		const manualInput = new OAuthManualInputManager();
+		const harness = createRuntimeHarness(manualInput);
+
+		const handled = await executeBuiltinSlashCommand(`/login ${alias}`, harness.runtime);
+
+		expect(handled).toBe(true);
+		expect(harness.getSelectorMode()).toBeUndefined();
+		expect(harness.getWarning()).toBe("Antigravity ACP login is available only from the local interactive editor.");
+	});
+
+	it("keeps only Google Antigravity (ACP) in login selector while preserving stored legacy logout", async () => {
+		const stored = new Set<string>(["google-antigravity"]);
+		const authStorage = {
+			hasAuth: (id: string) => stored.has(id),
+			getGeneration: () => 1,
+		} as unknown as AuthStorage;
+
+		const collectAllPages = (selector: OAuthSelectorComponent): string => {
+			const pages: string[] = [];
+			for (let step = 0; step < 12; step += 1) {
+				pages.push(selector.render(120).join("\n"));
+				selector.handleInput("\x1b[6~"); // PageDown
+			}
+			return pages.join("\n");
+		};
+
+		const loginSelector = new OAuthSelectorComponent(
+			"login",
+			authStorage,
+			() => {},
+			() => {},
+			{ offerAntigravityLogin: true },
+		);
+		try {
+			const allLoginText = collectAllPages(loginSelector);
+			expect(allLoginText).toContain("Google Antigravity (ACP)");
+			expect(allLoginText).not.toContain("Google Cloud Code Assist (Gemini CLI)");
+			expect(allLoginText).not.toContain("Antigravity (Gemini 3");
+		} finally {
+			loginSelector.dispose();
+		}
+
+		const logoutSelector = new OAuthSelectorComponent(
+			"logout",
+			authStorage,
+			() => {},
+			() => {},
+			{ validateAuth: async id => stored.has(id) },
+		);
+		try {
+			await Bun.sleep(20);
+			const allLogoutText = collectAllPages(logoutSelector);
+			expect(allLogoutText).toContain("Antigravity (Gemini 3, Claude, GPT-OSS)");
+			expect(allLogoutText).not.toContain("Google Cloud Code Assist (Gemini CLI)");
+		} finally {
+			logoutSelector.dispose();
+		}
 	});
 });
 

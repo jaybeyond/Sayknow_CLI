@@ -261,4 +261,41 @@ describe("TodoWriteTool note robustness", () => {
 		const markdown = phasesToMarkdown(phasesWithRawNotes([{ item: "x" }]));
 		expect(markdown).toContain('  > {"item":"x"}');
 	});
+
+	it("matches tasks via unique whitespace-normalized fallback without matching ambiguous tasks", async () => {
+		const tool = new TodoWriteTool(
+			createSession([
+				{
+					name: "Work",
+					tasks: [
+						{ content: "Apply  fix\tnow", status: "in_progress" },
+						{ content: "Dup task", status: "pending" },
+						{ content: "Dup  task", status: "pending" },
+					],
+				},
+			]),
+		);
+
+		const ok = await tool.execute("call-norm", {
+			ops: [{ op: "done", task: "  Apply fix now  " }],
+		});
+		expect(ok.isError).toBeUndefined();
+		expect(ok.details?.phases[0]?.tasks[0]?.status).toBe("completed");
+
+		const ambiguous = await tool.execute("call-ambig", {
+			ops: [{ op: "done", task: "   Dup   task   " }],
+		});
+		expect(ambiguous.isError).toBe(true);
+
+		// append duplicate check must reject normalized duplicates regardless of whether 1 or 2 variants exist.
+		const dupOne = await tool.execute("call-append-dup-1", {
+			ops: [{ op: "append", phase: "Work", items: ["  Apply fix now "] }],
+		});
+		expect(dupOne.isError).toBe(true);
+
+		const dupTwo = await tool.execute("call-append-dup-2", {
+			ops: [{ op: "append", phase: "Work", items: ["Dup   task"] }],
+		});
+		expect(dupTwo.isError).toBe(true);
+	});
 });

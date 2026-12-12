@@ -36,10 +36,11 @@ describe("async completion result formatting", () => {
 		const save = vi.spyOn(sessionManager, "saveArtifact");
 		const inline = "i".repeat(12_000);
 		expect(await formatAsyncResultForFollowUp(sessionManager, inline)).toBe(inline);
-		const denied = await formatAsyncResultForFollowUp(sessionManager, "d".repeat(12_001), false);
-		expect(denied).toBe(
-			`${"d".repeat(4_000)}\n\n[Output truncated. Showing first ${(4_000).toLocaleString()} characters.]`,
-		);
+		const denied = await formatAsyncResultForFollowUp(sessionManager, `HEAD-${"d".repeat(12_000)}-TAIL`, false);
+		expect(denied).toStartWith(`HEAD-${"d".repeat(995)}`);
+		expect(denied).toContain("-TAIL\n\n[Output truncated. Showing first 1,000 and last 3,000 characters.]");
+		expect(denied).toContain("8,010 characters omitted");
+		expect(denied.length).toBeLessThan(4_300);
 		expect(save).not.toHaveBeenCalled();
 	});
 
@@ -49,12 +50,13 @@ describe("async completion result formatting", () => {
 			const save = vi.spyOn(sessionManager, "saveArtifact");
 			if (refusal === "unavailable") save.mockResolvedValue(undefined);
 			else save.mockRejectedValue(new Error("private storage failure /secret/path"));
-			const result = "p".repeat(12_001);
+			const result = `START-${"p".repeat(12_000)}-FINAL_CONCLUSION`;
 			const formatted = await formatAsyncResultForFollowUp(sessionManager, result);
 			expect(save).toHaveBeenCalledWith(result, "async");
-			expect(formatted).toStartWith("p".repeat(4_000));
+			expect(formatted).toStartWith(`START-${"p".repeat(994)}`);
+			expect(formatted).toContain("-FINAL_CONCLUSION");
 			expect(formatted).toContain("storage unavailable");
-			expect(formatted.length).toBeLessThan(4_300);
+			expect(formatted.length).toBeLessThan(4_400);
 			expect(formatted).not.toContain("artifact://");
 			expect(formatted).not.toContain("private storage failure");
 			expect(formatted).not.toContain("/secret/path");
@@ -67,8 +69,9 @@ describe("async completion result formatting", () => {
 		vi.spyOn(logger, "warn").mockImplementation(() => {
 			throw new Error("diagnostic failure");
 		});
-		const formatted = await formatAsyncResultForFollowUp(sessionManager, "p".repeat(12_001));
-		expect(formatted).toStartWith("p".repeat(4_000));
+		const formatted = await formatAsyncResultForFollowUp(sessionManager, `START-${"p".repeat(12_000)}-END`);
+		expect(formatted).toStartWith(`START-${"p".repeat(994)}`);
+		expect(formatted).toContain("-END");
 		expect(formatted).toContain("storage unavailable");
 		expect(formatted).not.toContain("artifact://");
 	});

@@ -192,9 +192,30 @@ Do not run `shutdown` while the worker is actively writing updates unless user e
 
 ### Active leader monitoring rule
 
-While an octo is running, keep checking live octo state until terminal completion.
+While an octo is running, keep checking live octo state until terminal completion without burning repeated LLM polling turns.
 
-Minimum acceptable loop:
+Preferred low-token pattern: start a single `monitor` tool call that polls `skc octo monitor <octo-name>` in the shell, prints one compact summary line only when phase/task counts/integration state change, and exits once the octo reaches a terminal or awaiting-integration state (`complete`, `failed`, `cancelled`, `awaiting_integration`):
+
+```bash
+prev=""; while :; do
+  if ! out=$(skc octo monitor <octo-name>); then
+    printf 'octo monitor failed\n'
+    break
+  fi
+  sig=$(printf '%s\n' "$out" | grep -E '^- (phase|tasks|workers|integrations): ' | tr -s '[:space:]' ' ')
+  if [ "$sig" != "$prev" ]; then
+    printf '%s\n' "$sig"
+    prev="$sig"
+  fi
+  phase=$(printf '%s\n' "$out" | sed -n 's/^- phase: //p')
+  case "$phase" in
+    complete|failed|cancelled|awaiting_integration) break ;;
+  esac
+  sleep 30
+done
+```
+
+Fallback (only when `monitor` is unavailable):
 
 ```bash
 sleep 30 && skc octo monitor <octo-name>

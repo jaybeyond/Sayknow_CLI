@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
+import { BUNDLED_SKC_CRAFT_SKILL_NAMES } from "@sayknow-cli/coding-agent/defaults/skc-craft-skills";
 import { DEFAULT_SKC_DEFINITION_NAMES } from "@sayknow-cli/coding-agent/defaults/skc-defaults";
 import { BUNDLED_SKC_SECURITY_SKILL_NAMES } from "@sayknow-cli/coding-agent/defaults/skc-security-skills";
 import { BUNDLED_SKC_UI_SKILL_NAMES } from "@sayknow-cli/coding-agent/defaults/skc-ui-skills";
@@ -85,6 +86,7 @@ Loaded via symbolic link.
 			...DEFAULT_SKC_DEFINITION_NAMES,
 			...BUNDLED_SKC_UI_SKILL_NAMES,
 			...BUNDLED_SKC_SECURITY_SKILL_NAMES,
+			...BUNDLED_SKC_CRAFT_SKILL_NAMES,
 		].sort();
 
 		expect(session.skills.map(skill => skill.name).sort()).toEqual(expected);
@@ -221,7 +223,12 @@ Loaded via symbolic link.
 		});
 
 		expect(session.skills.map(skill => skill.name).sort()).toEqual(
-			[...DEFAULT_SKC_DEFINITION_NAMES, ...BUNDLED_SKC_UI_SKILL_NAMES, ...BUNDLED_SKC_SECURITY_SKILL_NAMES].sort(),
+			[
+				...DEFAULT_SKC_DEFINITION_NAMES,
+				...BUNDLED_SKC_UI_SKILL_NAMES,
+				...BUNDLED_SKC_SECURITY_SKILL_NAMES,
+				...BUNDLED_SKC_CRAFT_SKILL_NAMES,
+			].sort(),
 		);
 		expect(session.skillWarnings).toEqual([]);
 	});
@@ -247,7 +254,11 @@ Loaded via symbolic link.
 		for (const name of DEFAULT_SKC_DEFINITION_NAMES) {
 			expect(session.skills.some(skill => skill.name === name)).toBe(true);
 		}
-		for (const name of [...BUNDLED_SKC_UI_SKILL_NAMES, ...BUNDLED_SKC_SECURITY_SKILL_NAMES]) {
+		for (const name of [
+			...BUNDLED_SKC_UI_SKILL_NAMES,
+			...BUNDLED_SKC_SECURITY_SKILL_NAMES,
+			...BUNDLED_SKC_CRAFT_SKILL_NAMES,
+		]) {
 			expect(session.skills.some(skill => skill.name === name)).toBe(true);
 		}
 		expect(session.skillWarnings).toEqual([]);

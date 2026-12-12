@@ -7,6 +7,10 @@ import {
 	SKC_MODEL_ASSIGNMENT_TARGETS,
 } from "@sayknow-cli/coding-agent/config/model-registry";
 import {
+	BUNDLED_SKC_CRAFT_SKILL_NAMES,
+	getEmbeddedSkcCraftSkills,
+} from "@sayknow-cli/coding-agent/defaults/skc-craft-skills";
+import {
 	DEFAULT_SKC_DEFINITION_NAMES,
 	getDefaultSkcDefinitions,
 	getEmbeddedDefaultSkcSkillFragments,
@@ -164,6 +168,25 @@ describe("default SKC definitions", () => {
 			.filter(definition => definition.kind === "skill")
 			.map(definition => definition.name as string);
 		expect(workflowNames).not.toContain("security-review");
+	});
+
+	it("bundles the engineering craft skills separately from the workflows, UI skills, and security skills", () => {
+		const craftSkills = getEmbeddedSkcCraftSkills();
+		expect(craftSkills.map(skill => skill.name)).toEqual([...BUNDLED_SKC_CRAFT_SKILL_NAMES]);
+		for (const name of BUNDLED_SKC_CRAFT_SKILL_NAMES) {
+			const skill = craftSkills.find(item => item.name === name);
+			expect(skill?.source).toBe("bundled:craft");
+			expect(skill?.filePath).toBe(`embedded:skc/craft-skills/${name}/SKILL.md`);
+			expect(skill?.content).toContain("It is not a workflow skill and does not use `skc state`.");
+			expect(getEmbeddedSkcUiSkills().some(item => item.name === name)).toBe(false);
+			expect(getEmbeddedSkcSecuritySkills().some(item => item.name === name)).toBe(false);
+		}
+		const workflowNames = getDefaultSkcDefinitions()
+			.filter(definition => definition.kind === "skill")
+			.map(definition => definition.name as string);
+		for (const name of BUNDLED_SKC_CRAFT_SKILL_NAMES) {
+			expect(workflowNames).not.toContain(name);
+		}
 	});
 
 	it("exposes sonar fragments only through the parent-scoped fragment accessor", () => {
@@ -651,13 +674,15 @@ Project executor override body.
 		expect(routing).toContain("Read the selected example's source before implementing");
 		expect(routing).toContain("Security review work");
 		expect(routing).toContain("MUST invoke the bundled `security-review` skill");
+		expect(routing).toContain("Engineering craft passes");
+		expect(routing).toContain("invoke the matching bundled craft skill on demand");
 		expect(routing).toContain("read the full skill text and follow it exactly");
 		expect(routing).toContain(
 			"Before explicit execution approval, planning and interview workflows NEVER edit product source",
 		);
 		expect(routing).toContain("{{#if runtimeSkillDiscovery}}");
 		expect(routing).toContain("call `skill_discovery` once with one or two domain words");
-		expect(routing.split("\n").filter(line => line.startsWith("-"))).toHaveLength(13);
+		expect(routing.split("\n").filter(line => line.startsWith("-"))).toHaveLength(14);
 		expect(decomposition).toMatch(/skip it for one-step or obvious two-step fixes/i);
 	});
 
@@ -1014,6 +1039,7 @@ describe("bundled skills CLI", () => {
 			"voyage",
 			...BUNDLED_SKC_UI_SKILL_NAMES,
 			...BUNDLED_SKC_SECURITY_SKILL_NAMES,
+			...BUNDLED_SKC_CRAFT_SKILL_NAMES,
 		].sort();
 		expect(parsed.skills.map(skill => skill.name).sort()).toEqual(expected);
 		const workflows = parsed.skills.filter(skill => skill.path.startsWith("embedded:skc/skills/"));
@@ -1026,6 +1052,9 @@ describe("bundled skills CLI", () => {
 		).toBe(true);
 		expect(parsed.skills.find(skill => skill.name === "security-review")?.path).toBe(
 			"embedded:skc/security-skills/security-review/SKILL.md",
+		);
+		expect(parsed.skills.find(skill => skill.name === "text-debt")?.path).toBe(
+			"embedded:skc/craft-skills/text-debt/SKILL.md",
 		);
 		expect(parsed.skills.some(skill => skill.name === "auto-research-greenfield")).toBe(false);
 		expect(parsed.skills.some(skill => skill.name === "auto-answer-uncertain")).toBe(false);

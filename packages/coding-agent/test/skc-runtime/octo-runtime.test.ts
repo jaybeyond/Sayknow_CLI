@@ -26,6 +26,7 @@ import {
 	translateSkcWorkerLaunchArgsForCli,
 } from "../../src/skc-runtime/octo-runtime";
 import { octoStateRoot, sessionReportsDir } from "../../src/skc-runtime/session-layout";
+import { renderOctoStatusMarkdown } from "../../src/skc-runtime/state-renderer";
 import { RETIRED_WORKFLOW_IDS } from "../fixtures/retired-workflow-ids";
 
 const RETIRED_OCTO = RETIRED_WORKFLOW_IDS.octo;
@@ -2092,8 +2093,34 @@ describe("native skc octo runtime", () => {
 		const awaited = (await executeSkcOctoApiOperation("await-event", { octo_name: "api-octo" }, cleanupRoot, {
 			PATH: "",
 			SKC_SESSION_ID: TEST_SESSION_ID,
-		})) as { status: string };
+		})) as { status: string; event?: { event_id: string; type: string } };
 		expect(awaited.status).toBe("event");
+		expect(awaited.event?.type).toBe("custom");
+
+		const timedOut = (await executeSkcOctoApiOperation(
+			"await-event",
+			{ octo_name: "api-octo", timeout_ms: 80, after_event_id: awaited.event?.event_id },
+			cleanupRoot,
+			{ PATH: "", SKC_SESSION_ID: TEST_SESSION_ID },
+		)) as { status: string };
+		expect(timedOut.status).toBe("timeout");
+
+		const waitingForNext = executeSkcOctoApiOperation(
+			"await-event",
+			{ octo_name: "api-octo", timeout_ms: 1_500, after_event_id: awaited.event?.event_id },
+			cleanupRoot,
+			{ PATH: "", SKC_SESSION_ID: TEST_SESSION_ID },
+		) as Promise<{ status: string; event?: { event_id: string; type: string } }>;
+		await Bun.sleep(60);
+		await executeSkcOctoApiOperation(
+			"append-event",
+			{ octo_name: "api-octo", type: "worker_done", worker: "worker-1" },
+			cleanupRoot,
+			{ PATH: "", SKC_SESSION_ID: TEST_SESSION_ID },
+		);
+		const arrived = await waitingForNext;
+		expect(arrived.status).toBe("event");
+		expect(arrived.event?.type).toBe("worker_done");
 		await executeSkcOctoApiOperation(
 			"write-monitor-snapshot",
 			{ octo_name: "api-octo", snapshot: { ok: true } },
@@ -2730,5 +2757,79 @@ describe("native skc octo runtime", () => {
 		for (const disallowedGitStrategy of ['"-X"', '"--strategy-option"', "-X theirs", "-X ours"]) {
 			expect(runtimeSource).not.toContain(disallowedGitStrategy);
 		}
+	});
+
+	it("octo SKILL.md monitor loop matches rendered - phase: terminal states, ignores notification-only churn, and exits on CLI failure", async () => {
+		const skillText = await Bun.file(
+			path.join(import.meta.dir, "../../src/defaults/skc/skills/octo/SKILL.md"),
+		).text();
+		expect(skillText).toContain("if ! out=$(skc octo monitor <octo-name>); then");
+		expect(skillText).toContain("grep -E '^- (phase|tasks|workers|integrations): '");
+		expect(skillText).toContain("phase=$(printf '%s\\n' \"$out\" | sed -n 's/^- phase: //p')");
+		expect(skillText).toContain("complete|failed|cancelled|awaiting_integration) break ;;");
+
+		const computeSig = (rendered: string) => {
+			const proc = Bun.spawnSync(
+				[
+					"sh",
+					"-c",
+					`out="$1"; printf '%s\\n' "$out" | grep -E '^- (phase|tasks|workers|integrations): ' | tr -s '[:space:]' ' '`,
+					"--",
+					rendered,
+				],
+				{ stdout: "pipe", stderr: "pipe" },
+			);
+			return proc.stdout.toString("utf8");
+		};
+		const snap1 = renderOctoStatusMarkdown({
+			octo_name: "phase-check-octo",
+			phase: "running",
+			tmux_target: "main:0",
+			state_dir: "/tmp/state",
+			task_total: 1,
+			task_counts: { in_progress: 1 },
+			workers: [{ id: "worker-1", status: "working" }],
+			notification_summary: { total: 1, replay_eligible: 0, by_state: { sent: 1 } },
+		});
+		const snap2 = renderOctoStatusMarkdown({
+			octo_name: "phase-check-octo",
+			phase: "running",
+			tmux_target: "main:0",
+			state_dir: "/tmp/state",
+			task_total: 1,
+			task_counts: { in_progress: 1 },
+			workers: [{ id: "worker-1", status: "working" }],
+			notification_summary: { total: 9, replay_eligible: 2, by_state: { sent: 9 } },
+		});
+		expect(computeSig(snap1)).toBe(computeSig(snap2));
+
+		const checkPhaseExit = (phase: "complete" | "failed" | "cancelled" | "awaiting_integration" | "running") => {
+			const rendered = renderOctoStatusMarkdown({
+				octo_name: "phase-check-octo",
+				phase,
+				tmux_target: "main:0",
+				state_dir: "/tmp/state",
+				task_total: 1,
+				task_counts: { completed: 1 },
+				workers: [{ id: "worker-1", status: "done" }],
+			});
+			const proc = Bun.spawnSync(
+				[
+					"sh",
+					"-c",
+					`out="$1"; phase=$(printf '%s\\n' "$out" | sed -n 's/^- phase: //p'); case "$phase" in complete|failed|cancelled|awaiting_integration) exit 0 ;; *) exit 1 ;; esac`,
+					"--",
+					rendered,
+				],
+				{ stdout: "pipe", stderr: "pipe" },
+			);
+			return proc.exitCode === 0;
+		};
+
+		expect(checkPhaseExit("complete")).toBe(true);
+		expect(checkPhaseExit("failed")).toBe(true);
+		expect(checkPhaseExit("cancelled")).toBe(true);
+		expect(checkPhaseExit("awaiting_integration")).toBe(true);
+		expect(checkPhaseExit("running")).toBe(false);
 	});
 });

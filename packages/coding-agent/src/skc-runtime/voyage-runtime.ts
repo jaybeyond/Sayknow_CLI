@@ -1808,6 +1808,183 @@ export async function inspectVoyageVerificationBoundary(
 	const snapshot = await captureVoyageBoundarySnapshot(binding.worktreeRoot, boundary);
 	return classifyBoundarySnapshot(scope, baseline, snapshot, inventory);
 }
+
+function parseNonEmptyJsonStringArray(raw: string, label: string): string[] {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		throw new VoyageBoundaryAdmissionError(`${label} must be valid JSON`);
+	}
+	if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some(item => typeof item !== "string" || !item.trim())) {
+		throw new VoyageBoundaryAdmissionError(`${label} must be a non-empty JSON array of non-empty strings`);
+	}
+	return [...new Set(parsed.map(item => item.trim()))].sort();
+}
+
+/**
+ * Strictly additive scope expansion for an active scoped Voyage run.
+ * Existing owned paths, integrationBase, and frozen baseline stay immutable so
+ * post-baseline unrelated edits remain classified as `modified_after_baseline`;
+ * adding new paths or surfaces bumps the verification boundary generation and
+ * refreshes `initialInventory` against the original baseline so fresh terminal
+ * review and QA are required before completion.
+ */
+export async function expandVoyageVerificationScope(input: {
+	cwd: string;
+	goalId: string;
+	pathsJson: string;
+	surfacesJson?: string;
+	evidence: string;
+	sessionId?: string | null;
+}): Promise<{
+	plan: VoyagePlan;
+	goalId: string;
+	addedPaths: string[];
+	addedSurfaces: string[];
+	generation: number;
+	scopeHash: string;
+}> {
+	const evidence = input.evidence.trim();
+	if (!evidence) throw new VoyageBoundaryAdmissionError("expand-scope requires non-empty --evidence");
+	const goalId = input.goalId.trim();
+	if (!goalId) throw new VoyageBoundaryAdmissionError("expand-scope requires --goal-id");
+	const requestedPaths = parseNonEmptyJsonStringArray(input.pathsJson, "--paths-json");
+	const requestedSurfaces =
+		input.surfacesJson !== undefined ? parseNonEmptyJsonStringArray(input.surfacesJson, "--surfaces-json") : [];
+	const sessionId =
+		input.sessionId?.trim() ||
+		resolveSkcSessionForWrite(input.cwd, { envSessionId: process.env.SKC_SESSION_ID }).skcSessionId;
+
+	return await withVoyagePlanOwnership(input.cwd, sessionId, async () => {
+		const plan = await readVoyagePlan(input.cwd, sessionId);
+		if (!plan) throw new Error("No Voyage plan found. Run `skc voyage create-goals --brief ...` first.");
+		const boundary = plan.verificationBoundary;
+		if (!boundary) throw new VoyageBoundaryAdmissionError("verification_boundary_unbound");
+		if (plan.goals.length > 0 && plan.goals.every(goal => TERMINAL_OR_SKIPPED_STATUSES.has(goal.status))) {
+			throw new VoyageBoundaryAdmissionError("Cannot expand verification scope on a completed Voyage plan");
+		}
+		const targetGoal = plan.goals.find(goal => goal.id === goalId);
+		if (!targetGoal) throw new VoyageBoundaryAdmissionError(`Unknown verification scope goal: ${goalId}`);
+		if (TERMINAL_OR_SKIPPED_STATUSES.has(targetGoal.status)) {
+			throw new VoyageBoundaryAdmissionError(
+				`Cannot expand verification scope for ${targetGoal.status} goal: ${goalId}`,
+			);
+		}
+
+		const currentScope = parseVerificationScope(boundary.scope);
+		const nextEntries = currentScope.entries.map(entry => ({
+			...entry,
+			paths: [...entry.paths],
+			surfaces: [...entry.surfaces],
+		}));
+		const sameGoalEntries = nextEntries.filter(entry => entry.role === "goal_owned" && entry.goalId === goalId);
+		const sameGoalEntrySet = new Set(sameGoalEntries);
+		const ownedByOther = new Set<string>();
+		for (const entry of nextEntries) {
+			if (sameGoalEntrySet.has(entry)) continue;
+			for (const p of entry.paths) ownedByOther.add(p);
+		}
+		for (const p of requestedPaths) {
+			if (ownedByOther.has(p)) {
+				throw new VoyageBoundaryAdmissionError(`path is already owned by another scope entry: ${p}`);
+			}
+		}
+
+		let addedPaths: string[];
+		let addedSurfaces: string[];
+		const primaryGoalEntry = sameGoalEntries[0];
+		if (primaryGoalEntry && primaryGoalEntry.role === "goal_owned") {
+			const existingPaths = new Set(sameGoalEntries.flatMap(entry => entry.paths));
+			const existingSurfaces = new Set(sameGoalEntries.flatMap(entry => entry.surfaces));
+			addedPaths = requestedPaths.filter(p => !existingPaths.has(p));
+			addedSurfaces = requestedSurfaces.filter(s => !existingSurfaces.has(s));
+			primaryGoalEntry.paths = [...new Set([...primaryGoalEntry.paths, ...addedPaths])].sort();
+			primaryGoalEntry.surfaces = [...new Set([...primaryGoalEntry.surfaces, ...addedSurfaces])].sort();
+		} else {
+			if (requestedSurfaces.length === 0) {
+				throw new VoyageBoundaryAdmissionError(
+					`Goal ${goalId} has no goal_owned scope entry yet; supply --surfaces-json when creating one`,
+				);
+			}
+			addedPaths = [...requestedPaths];
+			addedSurfaces = [...requestedSurfaces];
+			nextEntries.push({
+				role: "goal_owned",
+				goalId,
+				paths: addedPaths,
+				surfaces: addedSurfaces,
+			});
+		}
+
+		const nextScope = parseVerificationScope({
+			schemaVersion: currentScope.schemaVersion,
+			objectFormat: currentScope.objectFormat,
+			integrationBase: currentScope.integrationBase,
+			entries: nextEntries,
+		});
+		assertVerificationScopeGoals(nextScope, new Set(plan.goals.map(goal => goal.id)));
+		const nextScopeHash = hashVerificationScope(nextScope);
+
+		if (addedPaths.length === 0 && addedSurfaces.length === 0) {
+			return {
+				plan,
+				goalId,
+				addedPaths: [],
+				addedSurfaces: [],
+				generation: boundary.generation,
+				scopeHash: boundary.scopeHash,
+			};
+		}
+
+		const binding = await assertCwdMatchesRepositoryBinding(input.cwd, boundary.repositoryBinding);
+		if (
+			binding.worktreeRoot !== boundary.repositoryBinding.worktreeRoot ||
+			binding.commonDir !== boundary.repositoryBinding.commonDir
+		) {
+			throw new VoyageBoundaryAdmissionError("repository_binding_mismatch");
+		}
+		assertCommittedScopeCoverage(nextScope, boundary.baseline);
+
+		const previousGeneration = boundary.generation;
+		const previousScopeHash = boundary.scopeHash;
+		const updatedBoundary: VoyageVerificationBoundary = {
+			...boundary,
+			scope: nextScope,
+			scopeHash: nextScopeHash,
+			initialInventory: inventoryInitialExcludedEdits(nextScope, boundary.baseline),
+			generation: previousGeneration + 1,
+		};
+		plan.verificationBoundary = updatedBoundary;
+		plan.updatedAt = new Date().toISOString();
+		await writePlan(input.cwd, plan, sessionId, { lockHeld: true });
+		await appendLedger(
+			input.cwd,
+			{
+				event: "boundary_scope_expanded",
+				boundaryId: updatedBoundary.boundaryId,
+				goalId,
+				previousGeneration,
+				generation: updatedBoundary.generation,
+				previousScopeHash,
+				scopeHash: updatedBoundary.scopeHash,
+				sourceHash: boundary.baseline.sourceHash,
+				addedPaths,
+				addedSurfaces,
+				evidence,
+			},
+			sessionId,
+		);
+		return {
+			plan,
+			goalId,
+			addedPaths,
+			addedSurfaces,
+			generation: updatedBoundary.generation,
+			scopeHash: updatedBoundary.scopeHash,
+		};
+	});
+}
 /**
  * Creates the host-only dispatch bridge for the two ordinary defensive
  * verification lanes. Task input never selects an intent, role, path, or task
@@ -2190,6 +2367,74 @@ async function issueVoyageVerificationIntents(input: {
 	});
 }
 
+export async function buildVerificationScopeJsonFromPaths(input: {
+	cwd: string;
+	goalIds: readonly string[];
+	scopePathsJson: string;
+	scopeSurfacesJson?: string;
+	integrationBaseRef?: string;
+}): Promise<string> {
+	let parsedPaths: unknown;
+	try {
+		parsedPaths = JSON.parse(input.scopePathsJson);
+	} catch {
+		throw new VoyageBoundaryAdmissionError("--scope-paths-json must be valid JSON");
+	}
+	const defaultSurfaces =
+		input.scopeSurfacesJson !== undefined
+			? parseNonEmptyJsonStringArray(input.scopeSurfacesJson, "--scope-surfaces-json")
+			: ["runtime"];
+	let entries: Array<{ role: "goal_owned"; goalId: string; paths: string[]; surfaces: string[] }>;
+	if (Array.isArray(parsedPaths)) {
+		if (input.goalIds.length !== 1) {
+			throw new VoyageBoundaryAdmissionError(
+				"--scope-paths-json array form requires a single goal; for multi-goal plans pass a JSON object mapping goalId to paths array",
+			);
+		}
+		const paths = parseNonEmptyJsonStringArray(input.scopePathsJson, "--scope-paths-json");
+		entries = [{ role: "goal_owned", goalId: input.goalIds[0]!, paths, surfaces: defaultSurfaces }];
+	} else if (parsedPaths && typeof parsedPaths === "object") {
+		const record = parsedPaths as Record<string, unknown>;
+		entries = Object.entries(record).map(([goalId, rawPaths]) => ({
+			role: "goal_owned" as const,
+			goalId,
+			paths: parseNonEmptyJsonStringArray(JSON.stringify(rawPaths), `--scope-paths-json[${goalId}]`),
+			surfaces: defaultSurfaces,
+		}));
+		if (entries.length === 0) {
+			throw new VoyageBoundaryAdmissionError("--scope-paths-json object must map at least one goalId to paths");
+		}
+	} else {
+		throw new VoyageBoundaryAdmissionError(
+			"--scope-paths-json must be a JSON array of paths or an object mapping goalId to path arrays",
+		);
+	}
+
+	const objectFormatResult = await spawnText(["git", "--no-optional-locks", "rev-parse", "--show-object-format"], {
+		cwd: input.cwd,
+		timeoutMs: 5000,
+	});
+	const objectFormat = objectFormatResult.stdout.trim();
+	if (!objectFormatResult.ok || (objectFormat !== "sha1" && objectFormat !== "sha256")) {
+		throw new VoyageBoundaryAdmissionError("context_unavailable");
+	}
+	const baseRef = input.integrationBaseRef?.trim() || "HEAD";
+	const oidResult = await spawnText(
+		["git", "--no-optional-locks", "rev-parse", "--verify", "--end-of-options", `${baseRef}^{commit}`],
+		{ cwd: input.cwd, timeoutMs: 5000 },
+	);
+	const baseOid = oidResult.stdout.trim();
+	if (!oidResult.ok || !baseOid) {
+		throw new VoyageBoundaryAdmissionError(`Unable to resolve --integration-base-ref: ${baseRef}`);
+	}
+	return JSON.stringify({
+		schemaVersion: 1,
+		objectFormat,
+		integrationBase: { ref: baseRef, oid: baseOid },
+		entries,
+	});
+}
+
 export async function createVoyagePlan(input: {
 	cwd: string;
 	brief: string;
@@ -2200,6 +2445,9 @@ export async function createVoyagePlan(input: {
 	validationBatches?: VoyageValidationBatchInput[];
 	validationBatchJson?: string;
 	verificationScopeJson?: string;
+	scopePathsJson?: string;
+	scopeSurfacesJson?: string;
+	integrationBaseRef?: string;
 }): Promise<VoyagePlan> {
 	const brief = input.brief.trim();
 	if (!brief) throw new Error("Voyage brief is required");
@@ -2246,12 +2494,27 @@ export async function createVoyagePlan(input: {
 		input.skcGoalMode === "per-story" ||
 		validationBatches.length > 0 ||
 		goals.some(goal => goal.pipelineMetadata?.eligible);
-	if (input.verificationScopeJson !== undefined && boundaryExcludedMode) {
+	if (input.verificationScopeJson !== undefined && input.scopePathsJson !== undefined) {
+		throw new VoyageBoundaryAdmissionError("--verification-scope-json and --scope-paths-json are mutually exclusive");
+	}
+	const hasExplicitScope = input.verificationScopeJson !== undefined || input.scopePathsJson !== undefined;
+	if (hasExplicitScope && boundaryExcludedMode) {
 		throw new VoyageBoundaryAdmissionError("verification_scope_excluded_mode");
 	}
-	if (input.verificationScopeJson === undefined && !boundaryExcludedMode) {
+	if (!hasExplicitScope && !boundaryExcludedMode) {
 		throw new VoyageBoundaryAdmissionError("verification_scope_required");
 	}
+	const resolvedVerificationScopeJson =
+		input.verificationScopeJson ??
+		(input.scopePathsJson !== undefined
+			? await buildVerificationScopeJsonFromPaths({
+					cwd: input.cwd,
+					goalIds: goals.map(goal => goal.id),
+					scopePathsJson: input.scopePathsJson,
+					scopeSurfacesJson: input.scopeSurfacesJson,
+					integrationBaseRef: input.integrationBaseRef,
+				})
+			: undefined);
 	const repositoryBinding = await captureRepositoryBinding(input.cwd, {
 		displayPath: input.cwd,
 	});
@@ -2273,7 +2536,7 @@ export async function createVoyagePlan(input: {
 		if (await readVoyagePlan(input.cwd, sessionId)) {
 			throw new VoyageBoundaryAdmissionError("verification_boundary_requires_new_run");
 		}
-		if (input.verificationScopeJson === undefined) {
+		if (resolvedVerificationScopeJson === undefined) {
 			const plan = createPlan();
 			await writePlan(input.cwd, plan, sessionId, { lockHeld: true });
 			await appendLedger(input.cwd, { event: "plan_created", goalIds: plan.goals.map(goal => goal.id) }, sessionId);
@@ -2282,7 +2545,7 @@ export async function createVoyagePlan(input: {
 		const boundary = await admitVoyageVerificationBoundary({
 			cwd: input.cwd,
 			goals,
-			verificationScopeJson: input.verificationScopeJson,
+			verificationScopeJson: resolvedVerificationScopeJson,
 		});
 		const plan = createPlan(boundary);
 		await writePlan(input.cwd, plan, sessionId, { lockHeld: true });
@@ -3870,8 +4133,9 @@ export async function checkpointVoyageGoal(input: {
 	evidence: string;
 	qualityGateJson?: string;
 	onLegacyKeys?: (keys: readonly string[]) => void;
+	sessionId?: string | null;
 }): Promise<VoyagePlan> {
-	const sessionId = await resolveVoyageOwnershipSession(input.cwd, null);
+	const sessionId = await resolveVoyageOwnershipSession(input.cwd, input.sessionId ?? null);
 	const plan = await readVoyagePlan(input.cwd, sessionId);
 	if (!plan) throw new Error("No Voyage plan found. Run `skc voyage create-goals --brief ...` first.");
 	if (input.status === "complete" && plan.verificationBoundary) {
@@ -3923,7 +4187,7 @@ export async function checkpointVoyageGoal(input: {
 		goal,
 		ledger: await readVoyageLedger(input.cwd, sessionId),
 	});
-	const ledgerBefore = await readVoyageLedger(input.cwd);
+	const ledgerBefore = await readVoyageLedger(input.cwd, sessionId);
 	const matchingIdempotentEvents = ledgerBefore.filter(
 		event =>
 			event.event === "goal_checkpointed" &&
@@ -4153,15 +4417,19 @@ export async function checkpointVoyageGoal(input: {
 		await writePlan(input.cwd, plan, sessionId, { lockHeld: true });
 		const persistedPlan = await readVoyagePlan(input.cwd, sessionId);
 		if (persistedPlan?.state_revision !== undefined) plan.state_revision = persistedPlan.state_revision;
-		await appendLedger(input.cwd, {
-			eventId: pendingCheckpointEventId,
-			event: "goal_checkpointed",
-			goalId: goal.id,
-			status: input.status,
-			evidence,
-			qualityGateJson,
-			completionVerification: goal.completionVerification,
-		});
+		await appendLedger(
+			input.cwd,
+			{
+				eventId: pendingCheckpointEventId,
+				event: "goal_checkpointed",
+				goalId: goal.id,
+				status: input.status,
+				evidence,
+				qualityGateJson,
+				completionVerification: goal.completionVerification,
+			},
+			sessionId,
+		);
 	});
 	return plan;
 }
@@ -4183,6 +4451,7 @@ export async function checkpointAndContinueVoyageGoal(input: {
 	qualityGateJson?: string;
 	advanceNext?: boolean;
 	retryFailed?: boolean;
+	sessionId?: string | null;
 }): Promise<VoyageCheckpointContinuation> {
 	const legacyKeys: string[] = [];
 	let plan = await checkpointVoyageGoal({ ...input, onLegacyKeys: keys => legacyKeys.push(...keys) });
@@ -4192,7 +4461,11 @@ export async function checkpointAndContinueVoyageGoal(input: {
 	if (input.status === "complete" && input.advanceNext === true) {
 		const beforeAdvance = getVoyageRunCompletionState(plan, { retryFailed: input.retryFailed });
 		if (beforeAdvance.nextGoal && beforeAdvance.nextGoal.status !== "active") {
-			const started = await startNextVoyageGoal({ cwd: input.cwd, retryFailed: input.retryFailed });
+			const started = await startNextVoyageGoal({
+				cwd: input.cwd,
+				retryFailed: input.retryFailed,
+				sessionId: input.sessionId,
+			});
 			plan = started.plan;
 			const afterAdvance = getVoyageRunCompletionState(plan, { retryFailed: input.retryFailed });
 			return {
@@ -4310,16 +4583,21 @@ async function appendSteeringRejected(input: {
 	evidence?: string;
 	rationale?: string;
 	payload?: JsonObject;
+	sessionId?: string | null;
 }): Promise<void> {
-	await appendLedger(input.cwd, {
-		event: "steering_rejected",
-		kind: input.kind,
-		goalId: input.goalId?.trim() || undefined,
-		reason: input.reason,
-		evidence: input.evidence?.trim() || undefined,
-		rationale: input.rationale?.trim() || undefined,
-		payload: input.payload,
-	});
+	await appendLedger(
+		input.cwd,
+		{
+			event: "steering_rejected",
+			kind: input.kind,
+			goalId: input.goalId?.trim() || undefined,
+			reason: input.reason,
+			evidence: input.evidence?.trim() || undefined,
+			rationale: input.rationale?.trim() || undefined,
+			payload: input.payload,
+		},
+		input.sessionId,
+	);
 }
 
 function steeringPayloadSummary(args: readonly string[]): JsonObject {
@@ -4344,6 +4622,7 @@ async function addVoyageSubgoalToPlan(input: {
 	objective: string;
 	evidence: string;
 	rationale: string;
+	sessionId?: string | null;
 }): Promise<{ plan: VoyagePlan; goalId: string }> {
 	const kind = "add_subgoal";
 	const title = requireSteeringText(input.title, "title", kind);
@@ -4366,14 +4645,18 @@ async function addVoyageSubgoalToPlan(input: {
 		pipelineMetadata: legacyPipelineMetadata(nextId),
 	});
 	input.plan.updatedAt = now;
-	await writePlan(input.cwd, input.plan);
-	await appendLedger(input.cwd, {
-		event: "steering_accepted",
-		kind,
-		goalId: nextId,
-		evidence,
-		rationale,
-	});
+	await writePlan(input.cwd, input.plan, input.sessionId);
+	await appendLedger(
+		input.cwd,
+		{
+			event: "steering_accepted",
+			kind,
+			goalId: nextId,
+			evidence,
+			rationale,
+		},
+		input.sessionId,
+	);
 	return { plan: input.plan, goalId: nextId };
 }
 
@@ -4383,8 +4666,9 @@ export async function addVoyageSubgoal(input: {
 	objective: string;
 	evidence: string;
 	rationale: string;
+	sessionId?: string | null;
 }): Promise<VoyagePlan> {
-	const plan = await readVoyagePlan(input.cwd);
+	const plan = await readVoyagePlan(input.cwd, input.sessionId);
 	if (!plan) throw new Error("No Voyage plan found. Run `skc voyage create-goals --brief ...` first.");
 	return (await addVoyageSubgoalToPlan({ ...input, plan })).plan;
 }
@@ -4396,6 +4680,7 @@ async function splitVoyageSubgoal(input: {
 	replacementsJson: string;
 	evidence: string;
 	rationale: string;
+	sessionId?: string | null;
 }): Promise<{ plan: VoyagePlan; goalId: string; replacementGoalIds: string[] }> {
 	const kind = "split_subgoal";
 	const { evidence, rationale } = requireSteeringEvidence({
@@ -4405,7 +4690,7 @@ async function splitVoyageSubgoal(input: {
 	});
 	const target = findGoalOrThrow(input.plan, input.goalId, kind);
 	requireGoalStatus(target, ["pending"], kind);
-	const ledger = await readVoyageLedger(input.cwd);
+	const ledger = await readVoyageLedger(input.cwd, input.sessionId);
 	requireValidationBatchSteeringAllowed(input.plan, target, kind, ledger);
 	const replacements = parseReplacementSpecs(input.replacementsJson, kind);
 	const now = new Date().toISOString();
@@ -4431,15 +4716,19 @@ async function splitVoyageSubgoal(input: {
 	const targetIndex = input.plan.goals.findIndex(goal => goal.id === target.id);
 	input.plan.goals.splice(targetIndex + 1, 0, ...replacementGoals);
 	input.plan.updatedAt = now;
-	await writePlan(input.cwd, input.plan);
-	await appendLedger(input.cwd, {
-		event: "steering_accepted",
-		kind,
-		goalId: target.id,
-		replacementGoalIds,
-		evidence,
-		rationale,
-	});
+	await writePlan(input.cwd, input.plan, input.sessionId);
+	await appendLedger(
+		input.cwd,
+		{
+			event: "steering_accepted",
+			kind,
+			goalId: target.id,
+			replacementGoalIds,
+			evidence,
+			rationale,
+		},
+		input.sessionId,
+	);
 	return { plan: input.plan, goalId: target.id, replacementGoalIds };
 }
 
@@ -4449,6 +4738,7 @@ async function reorderPendingVoyageGoals(input: {
 	orderJson: string;
 	evidence: string;
 	rationale: string;
+	sessionId?: string | null;
 }): Promise<{ plan: VoyagePlan; pendingGoalIds: string[] }> {
 	const kind = "reorder_pending";
 	const { evidence, rationale } = requireSteeringEvidence({
@@ -4474,15 +4764,19 @@ async function reorderPendingVoyageGoals(input: {
 		goal.status === "pending" ? pendingById.get(remaining.shift()!)! : goal,
 	);
 	input.plan.updatedAt = new Date().toISOString();
-	await writePlan(input.cwd, input.plan);
-	await appendLedger(input.cwd, {
-		event: "steering_accepted",
-		kind,
-		previousPendingGoalIds: pendingGoalIds,
-		pendingGoalIds: requestedOrder,
-		evidence,
-		rationale,
-	});
+	await writePlan(input.cwd, input.plan, input.sessionId);
+	await appendLedger(
+		input.cwd,
+		{
+			event: "steering_accepted",
+			kind,
+			previousPendingGoalIds: pendingGoalIds,
+			pendingGoalIds: requestedOrder,
+			evidence,
+			rationale,
+		},
+		input.sessionId,
+	);
 	return { plan: input.plan, pendingGoalIds: requestedOrder };
 }
 
@@ -4494,6 +4788,7 @@ async function revisePendingVoyageWording(input: {
 	objective?: string;
 	evidence: string;
 	rationale: string;
+	sessionId?: string | null;
 }): Promise<{ plan: VoyagePlan; goalId: string; changedFields: string[] }> {
 	const kind = "revise_pending_wording";
 	const { evidence, rationale } = requireSteeringEvidence({
@@ -4503,7 +4798,7 @@ async function revisePendingVoyageWording(input: {
 	});
 	const goal = findGoalOrThrow(input.plan, input.goalId, kind);
 	requireGoalStatus(goal, ["pending"], kind);
-	const ledger = await readVoyageLedger(input.cwd);
+	const ledger = await readVoyageLedger(input.cwd, input.sessionId);
 	requireValidationBatchSteeringAllowed(input.plan, goal, kind, ledger);
 	const title = input.title === undefined ? undefined : input.title.trim();
 	const objective = input.objective === undefined ? undefined : input.objective.trim();
@@ -4527,15 +4822,19 @@ async function revisePendingVoyageWording(input: {
 	invalidatePipelineMetadata(goal, "revised_pending_wording", now);
 	clearValidationBatchForBatch(input.plan, goal.validationBatch);
 	input.plan.updatedAt = now;
-	await writePlan(input.cwd, input.plan);
-	await appendLedger(input.cwd, {
-		event: "steering_accepted",
-		kind,
-		goalId: goal.id,
-		changedFields,
-		evidence,
-		rationale,
-	});
+	await writePlan(input.cwd, input.plan, input.sessionId);
+	await appendLedger(
+		input.cwd,
+		{
+			event: "steering_accepted",
+			kind,
+			goalId: goal.id,
+			changedFields,
+			evidence,
+			rationale,
+		},
+		input.sessionId,
+	);
 	return { plan: input.plan, goalId: goal.id, changedFields };
 }
 
@@ -4544,6 +4843,7 @@ async function annotateVoyageLedger(input: {
 	plan: VoyagePlan;
 	evidence: string;
 	rationale: string;
+	sessionId?: string | null;
 }): Promise<{ plan: VoyagePlan }> {
 	const kind = "annotate_ledger";
 	const { evidence, rationale } = requireSteeringEvidence({
@@ -4551,7 +4851,7 @@ async function annotateVoyageLedger(input: {
 		evidence: input.evidence,
 		rationale: input.rationale,
 	});
-	await appendLedger(input.cwd, { event: "steering_accepted", kind, evidence, rationale });
+	await appendLedger(input.cwd, { event: "steering_accepted", kind, evidence, rationale }, input.sessionId);
 	return { plan: input.plan };
 }
 
@@ -4561,6 +4861,7 @@ async function markBlockedVoyageSuperseded(input: {
 	goalId: string;
 	evidence: string;
 	rationale: string;
+	sessionId?: string | null;
 }): Promise<{ plan: VoyagePlan; goalId: string }> {
 	const kind = "mark_blocked_superseded";
 	const { evidence, rationale } = requireSteeringEvidence({
@@ -4570,7 +4871,7 @@ async function markBlockedVoyageSuperseded(input: {
 	});
 	const goal = findGoalOrThrow(input.plan, input.goalId, kind);
 	requireGoalStatus(goal, ["blocked", "review_blocked"], kind);
-	const ledger = await readVoyageLedger(input.cwd);
+	const ledger = await readVoyageLedger(input.cwd, input.sessionId);
 	requireValidationBatchSteeringAllowed(input.plan, goal, kind, ledger);
 	const remainingRequiredGoals = requiredVoyageGoals(input.plan).filter(item => item.id !== goal.id);
 	if (remainingRequiredGoals.length === 0) {
@@ -4583,15 +4884,19 @@ async function markBlockedVoyageSuperseded(input: {
 	goal.steering = { kind, evidence, rationale, noReplacementRequired: true };
 	clearValidationBatchForBatch(input.plan, goal.validationBatch);
 	input.plan.updatedAt = now;
-	await writePlan(input.cwd, input.plan);
-	await appendLedger(input.cwd, {
-		event: "steering_accepted",
-		kind,
-		goalId: goal.id,
-		noReplacementRequired: true,
-		evidence,
-		rationale,
-	});
+	await writePlan(input.cwd, input.plan, input.sessionId);
+	await appendLedger(
+		input.cwd,
+		{
+			event: "steering_accepted",
+			kind,
+			goalId: goal.id,
+			noReplacementRequired: true,
+			evidence,
+			rationale,
+		},
+		input.sessionId,
+	);
 	return { plan: input.plan, goalId: goal.id };
 }
 
@@ -4601,6 +4906,7 @@ export async function recordVoyageReviewBlockers(input: {
 	title: string;
 	objective: string;
 	evidence: string;
+	sessionId?: string | null;
 }): Promise<VoyagePlan> {
 	const objective = input.objective.trim();
 	if (!objective) throw new Error("record-review-blockers --objective is required");
@@ -4609,8 +4915,9 @@ export async function recordVoyageReviewBlockers(input: {
 		goalId: input.goalId,
 		status: "review_blocked",
 		evidence: input.evidence,
+		sessionId: input.sessionId,
 	});
-	const persistedPlan = await readVoyagePlan(input.cwd);
+	const persistedPlan = await readVoyagePlan(input.cwd, input.sessionId);
 	if (persistedPlan?.state_revision !== undefined) plan.state_revision = persistedPlan.state_revision;
 	const now = new Date().toISOString();
 	const nextId = `G${String(plan.goals.length + 1).padStart(3, "0")}`;
@@ -4624,8 +4931,12 @@ export async function recordVoyageReviewBlockers(input: {
 		steering: { kind: "review_blocker", blockedGoalId: input.goalId },
 	});
 	plan.updatedAt = now;
-	await writePlan(input.cwd, plan);
-	await appendLedger(input.cwd, { event: "review_blockers_recorded", goalId: input.goalId, blockerGoalId: nextId });
+	await writePlan(input.cwd, plan, input.sessionId);
+	await appendLedger(
+		input.cwd,
+		{ event: "review_blockers_recorded", goalId: input.goalId, blockerGoalId: nextId },
+		input.sessionId,
+	);
 	return plan;
 }
 
@@ -4642,18 +4953,23 @@ export async function recordVoyageBlockerClassification(input: {
 	classification: VoyageBlockerClassification;
 	evidence: string;
 	goalId?: string;
+	sessionId?: string | null;
 }): Promise<VoyageLedgerEvent> {
 	const evidence = input.evidence.trim();
 	if (!evidence) throw new Error("classify-blocker --evidence is required");
 	if (input.classification !== "human_blocked" && input.classification !== "resolvable") {
 		throw new Error('classify-blocker --classification must be "human_blocked" or "resolvable"');
 	}
-	return appendLedger(input.cwd, {
-		event: "blocker_classified",
-		classification: input.classification,
-		...(input.goalId?.trim() ? { goalId: input.goalId.trim() } : {}),
-		evidence,
-	});
+	return appendLedger(
+		input.cwd,
+		{
+			event: "blocker_classified",
+			classification: input.classification,
+			...(input.goalId?.trim() ? { goalId: input.goalId.trim() } : {}),
+			evidence,
+		},
+		input.sessionId,
+	);
 }
 
 export async function recordVoyageCriticVerdict(input: {
@@ -5341,6 +5657,7 @@ function renderVoyageHelp(args: readonly string[]): string | null {
 		"  status",
 		"  create-goals",
 		"  validate-boundary",
+		"  expand-scope",
 		"  complete-goals",
 		"  checkpoint",
 		"  review",
@@ -5534,9 +5851,14 @@ function renderCheckpointContinuation(
 	return lines.join("\n");
 }
 
-async function executeVoyageSteeringCommand(args: readonly string[], cwd: string): Promise<SteeringCommandResult> {
+async function executeVoyageSteeringCommand(
+	args: readonly string[],
+	cwd: string,
+	sessionId?: string | null,
+): Promise<SteeringCommandResult> {
+	const resolvedSessionId = sessionId ?? currentVoyageSessionId(cwd);
 	const kind = parseNativeSteeringKind(flagValue(args, "--kind"));
-	const plan = await readVoyagePlan(cwd);
+	const plan = await readVoyagePlan(cwd, resolvedSessionId);
 	if (!plan) throw new Error("No Voyage plan found. Run `skc voyage create-goals --brief ...` first.");
 	const evidence = flagValue(args, "--evidence") ?? "";
 	const rationale = flagValue(args, "--rationale") ?? "";
@@ -5550,6 +5872,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 					objective: flagValue(args, "--objective") ?? "",
 					evidence,
 					rationale,
+					sessionId: resolvedSessionId,
 				});
 				return {
 					kind,
@@ -5558,7 +5881,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 						ok: true,
 						kind,
 						goal_id: result.goalId,
-						goals_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath,
+						goals_path: getVoyagePaths(cwd, resolvedSessionId).goalsPath,
 					},
 				};
 			}
@@ -5570,6 +5893,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 					replacementsJson: flagValue(args, "--replacements-json") ?? "",
 					evidence,
 					rationale,
+					sessionId: resolvedSessionId,
 				});
 				return {
 					kind,
@@ -5579,7 +5903,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 						kind,
 						goal_id: result.goalId,
 						replacement_goal_ids: result.replacementGoalIds,
-						goals_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath,
+						goals_path: getVoyagePaths(cwd, resolvedSessionId).goalsPath,
 					},
 				};
 			}
@@ -5590,6 +5914,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 					orderJson: flagValue(args, "--order-json") ?? "",
 					evidence,
 					rationale,
+					sessionId: resolvedSessionId,
 				});
 				return {
 					kind,
@@ -5598,7 +5923,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 						ok: true,
 						kind,
 						pending_goal_ids: result.pendingGoalIds,
-						goals_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath,
+						goals_path: getVoyagePaths(cwd, resolvedSessionId).goalsPath,
 					},
 				};
 			}
@@ -5611,6 +5936,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 					objective: flagValue(args, "--objective"),
 					evidence,
 					rationale,
+					sessionId: resolvedSessionId,
 				});
 				return {
 					kind,
@@ -5620,19 +5946,19 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 						kind,
 						goal_id: result.goalId,
 						changed_fields: result.changedFields,
-						goals_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath,
+						goals_path: getVoyagePaths(cwd, resolvedSessionId).goalsPath,
 					},
 				};
 			}
 			case "annotate_ledger": {
-				await annotateVoyageLedger({ cwd, plan, evidence, rationale });
+				await annotateVoyageLedger({ cwd, plan, evidence, rationale, sessionId: resolvedSessionId });
 				return {
 					kind,
 					message: "Accepted annotate_ledger steering.\n",
 					receipt: {
 						ok: true,
 						kind,
-						ledger_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).ledgerPath,
+						ledger_path: getVoyagePaths(cwd, resolvedSessionId).ledgerPath,
 					},
 				};
 			}
@@ -5643,6 +5969,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 					goalId: flagValue(args, "--goal-id") ?? "",
 					evidence,
 					rationale,
+					sessionId: resolvedSessionId,
 				});
 				return {
 					kind,
@@ -5652,7 +5979,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 						kind,
 						goal_id: result.goalId,
 						no_replacement_required: true,
-						goals_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath,
+						goals_path: getVoyagePaths(cwd, resolvedSessionId).goalsPath,
 					},
 				};
 			}
@@ -5667,6 +5994,7 @@ async function executeVoyageSteeringCommand(args: readonly string[], cwd: string
 			evidence,
 			rationale,
 			payload: steeringPayloadSummary(args),
+			sessionId: resolvedSessionId,
 		});
 		throw error;
 	}
@@ -5705,6 +6033,9 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 					goalMetadataJson: flagValue(args, "--goal-metadata-json"),
 					validationBatchJson: batchFlag?.value,
 					verificationScopeJson: flagValue(args, "--verification-scope-json"),
+					scopePathsJson: flagValue(args, "--scope-paths-json"),
+					scopeSurfacesJson: flagValue(args, "--scope-surfaces-json"),
+					integrationBaseRef: flagValue(args, "--integration-base-ref"),
 				});
 				return {
 					status: 0,
@@ -5738,6 +6069,38 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 								}\n`,
 				};
 			}
+			case "expand-scope": {
+				const goalId = flagValue(args, "--goal-id");
+				const pathsJson = flagValue(args, "--paths-json");
+				const surfacesJson = flagValue(args, "--surfaces-json");
+				const evidence = flagValue(args, "--evidence");
+				if (!goalId || !pathsJson || !evidence) {
+					throw new Error("expand-scope requires --goal-id, --paths-json, and --evidence");
+				}
+				const expanded = await expandVoyageVerificationScope({
+					cwd,
+					goalId,
+					pathsJson,
+					surfacesJson,
+					evidence,
+					sessionId,
+				});
+				return {
+					status: 0,
+					stdout: json
+						? renderCliWriteReceipt({
+								ok: true,
+								goal_id: expanded.goalId,
+								added_paths: expanded.addedPaths,
+								added_surfaces: expanded.addedSurfaces,
+								generation: expanded.generation,
+								scope_hash: expanded.scopeHash,
+							})
+						: expanded.addedPaths.length === 0 && expanded.addedSurfaces.length === 0
+							? `Voyage verification scope already includes all requested paths for ${expanded.goalId} (generation ${expanded.generation}).\n`
+							: `Expanded Voyage verification scope for ${expanded.goalId} (generation ${expanded.generation}): added ${expanded.addedPaths.join(", ") || "(surfaces only)"}.\n`,
+				};
+			}
 			case "complete-goals":
 				return {
 					status: 0,
@@ -5758,6 +6121,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 					evidence,
 					qualityGateJson: flagValue(args, "--quality-gate-json"),
 					advanceNext: status === "complete",
+					sessionId,
 				});
 				return {
 					status: 0,
@@ -5778,7 +6142,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 				};
 			}
 			case "steer": {
-				const result = await executeVoyageSteeringCommand(args, cwd);
+				const result = await executeVoyageSteeringCommand(args, cwd, sessionId);
 				return {
 					status: 0,
 					stdout: json ? renderCliWriteReceipt(result.receipt) : result.message,
@@ -5791,6 +6155,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 					title: flagValue(args, "--title") ?? "Resolve final code-review blockers",
 					objective: flagValue(args, "--objective") ?? "",
 					evidence: flagValue(args, "--evidence") ?? "",
+					sessionId,
 				});
 				const goal = plan.goals.at(-1);
 				return {
@@ -5799,7 +6164,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 						? renderCliWriteReceipt({
 								ok: true,
 								goal_id: goal?.id,
-								goals_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath,
+								goals_path: getVoyagePaths(cwd, sessionId).goalsPath,
 							})
 						: "Recorded review blockers.\n",
 				};
@@ -5810,6 +6175,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 					classification: (flagValue(args, "--classification") ?? "") as VoyageBlockerClassification,
 					evidence: flagValue(args, "--evidence") ?? "",
 					goalId: flagValue(args, "--goal-id"),
+					sessionId,
 				});
 				return {
 					status: 0,

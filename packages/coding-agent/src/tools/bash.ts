@@ -45,6 +45,7 @@ import {
 import { renderStatusLine } from "../tui";
 import { CachedOutputBlock } from "../tui/output-block";
 import { getSixelLineMask } from "../utils/sixel";
+import { escapeXmlAttribute } from "../utils/xml-escape";
 import type { ToolSession } from ".";
 import {
 	checkBashAllowedPrefixes,
@@ -135,6 +136,14 @@ const bashSchemaBase = z.object({
 
 const bashSchemaWithAsync = bashSchemaBase.extend({
 	async: z.boolean().describe("run in background").optional(),
+	notify_after: z
+		.number()
+		.positive()
+		.max(TOOL_TIMEOUTS.bash.max)
+		.describe(
+			"optional seconds after which to emit a one-shot 'still running' progress notification without killing the background command",
+		)
+		.optional(),
 });
 
 type BashToolSchema = typeof bashSchemaBase | typeof bashSchemaWithAsync;
@@ -146,6 +155,7 @@ export interface BashToolInput {
 	cwd?: string;
 
 	async?: boolean;
+	notify_after?: number;
 	pty?: boolean;
 }
 
@@ -460,6 +470,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		timeoutMs: number;
 		timeoutSec: number;
 		requestedTimeoutSec?: number;
+		notifyAfterSec?: number;
 		notices?: readonly string[];
 
 		resolvedEnv?: Record<string, string>;
@@ -475,6 +486,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const label = options.command.length > 120 ? `${options.command.slice(0, 117)}...` : options.command;
 		let latestText = "";
 		let backgrounded = options.startBackgrounded;
+		const ownerId = this.session.getAgentId?.() ?? undefined;
 		const runningDetails = (jobId: string): Record<string, unknown> | undefined =>
 			backgrounded ? { async: { state: "running", jobId, type: "bash" } } : undefined;
 		const completedDetails = (jobId: string): Record<string, unknown> | undefined =>
@@ -482,6 +494,76 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const failedDetails = (jobId: string): Record<string, unknown> | undefined =>
 			backgrounded ? { async: { state: "failed", jobId, type: "bash" } } : undefined;
 		const completion = Promise.withResolvers<ManagedBashJobCompletion>();
+		let notifyTimer: NodeJS.Timeout | undefined;
+		let notifyArmed = false;
+		let activeJobId: string | undefined;
+		let activeRunSignal: AbortSignal | undefined;
+		let settled = false;
+		const clearNotifyTimer = () => {
+			settled = true;
+			if (notifyTimer !== undefined) {
+				clearTimeout(notifyTimer);
+				notifyTimer = undefined;
+			}
+		};
+		const armNotifyTimer = () => {
+			if (
+				notifyArmed ||
+				settled ||
+				!backgrounded ||
+				options.notifyAfterSec === undefined ||
+				activeJobId === undefined ||
+				activeRunSignal?.aborted
+			) {
+				return;
+			}
+			notifyArmed = true;
+			const notifyAfterSec = options.notifyAfterSec;
+			const targetJobId = activeJobId;
+			const targetSignal = activeRunSignal;
+			notifyTimer = setTimeout(
+				() => {
+					notifyTimer = undefined;
+					if (!backgrounded || settled || targetSignal?.aborted) return;
+					const current = manager.getJob(targetJobId);
+					if (current?.status !== "running") return;
+					const slice = manager.readOutputSince(targetJobId, 0, ownerId ? { ownerId } : undefined);
+					const rawTail = (slice?.text || latestText || "").trim();
+					const boundedTail = rawTail.length > 1_500 ? `...\n${rawTail.slice(-1_500)}` : rawTail;
+					const contentLines = [
+						"<system-reminder>",
+						`Background bash job ${targetJobId} is still running after ${notifyAfterSec}s (process was NOT killed; timeout remains ${options.timeoutSec}s). Inspect with job({ tail: ["${targetJobId}"] }) or end your turn to keep waiting for completion.`,
+						"</system-reminder>",
+					];
+					if (boundedTail) {
+						contentLines.push("<job-progress>", escapeXmlAttribute(boundedTail), "</job-progress>");
+					}
+					const content = contentLines.join("\n");
+					const details = {
+						taskId: targetJobId,
+						kind: "bash-heartbeat",
+						notifyAfterSec,
+						stillRunning: true,
+					};
+					const sendPromise = this.session.sendCustomMessage?.(
+						{ customType: "task-notification", content, display: false, attribution: "agent", details },
+						{ triggerTurn: true, deliverAs: "followUp" },
+					);
+					if (sendPromise) {
+						void sendPromise.catch(error => {
+							logger.warn("Bash notify_after delivery failed", {
+								jobId: targetJobId,
+								error: error instanceof Error ? error.message : String(error),
+							});
+						});
+					} else {
+						this.session.steer?.({ customType: "task-notification", content, details });
+					}
+				},
+				Math.round(notifyAfterSec * 1000),
+			);
+			notifyTimer.unref?.();
+		};
 
 		const jobId = manager.register(
 			"bash",
@@ -489,6 +571,13 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			async ({ jobId, signal: runSignal, reportProgress }) => {
 				const { path: artifactPath, id: artifactId } = (await this.session.allocateOutputArtifact?.("bash")) ?? {};
 				const tailBuffer = new TailBuffer(DEFAULT_MAX_BYTES);
+				const onAbort = () => clearNotifyTimer();
+				runSignal.addEventListener("abort", onAbort, { once: true });
+				activeJobId = jobId;
+				activeRunSignal = runSignal;
+				if (backgrounded) {
+					armNotifyTimer();
+				}
 				try {
 					const result = await executeBash(options.command, {
 						cwd: options.commandCwd,
@@ -531,10 +620,13 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 					completion.resolve({ kind: "failed", error });
 					await reportProgress(message, failedDetails(jobId));
 					throw error;
+				} finally {
+					runSignal.removeEventListener("abort", onAbort);
+					clearNotifyTimer();
 				}
 			},
 			{
-				ownerId: this.session.getAgentId?.() ?? undefined,
+				ownerId,
 				onProgress: async (text, details) => {
 					latestText = text;
 					await options.onUpdate?.({
@@ -552,6 +644,9 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			getLatestText: () => latestText,
 			setBackgrounded: (nextBackgrounded: boolean) => {
 				backgrounded = nextBackgrounded;
+				if (nextBackgrounded) {
+					armNotifyTimer();
+				}
 			},
 		};
 	}
@@ -949,14 +1044,21 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			cwd,
 
 			async: asyncRequested = false,
+			notify_after: rawNotifyAfter,
 			pty = false,
 		}: BashToolInput,
 		signal?: AbortSignal,
 		onUpdate?: AgentToolUpdateCallback<BashToolDetails>,
 		ctx?: AgentToolContext,
 	): Promise<AgentToolResult<BashToolDetails>> {
-		if (asyncRequested && !this.#asyncEnabled) {
+		if ((asyncRequested || rawNotifyAfter !== undefined) && !this.#asyncEnabled) {
 			throw new ToolError("Async bash execution is disabled. Enable async.enabled to use async mode.");
+		}
+		if (
+			rawNotifyAfter !== undefined &&
+			(!Number.isFinite(rawNotifyAfter) || rawNotifyAfter <= 0 || rawNotifyAfter > TOOL_TIMEOUTS.bash.max)
+		) {
+			throw new ToolError(`notify_after must be between 1 and ${TOOL_TIMEOUTS.bash.max} seconds.`);
 		}
 		if (this.session.bashRestrictionProfile === "read-only" && pty) {
 			throw new ToolError("Read-only bash does not allow PTY mode.");
@@ -987,6 +1089,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				timeoutMs,
 				timeoutSec,
 				requestedTimeoutSec,
+				notifyAfterSec: rawNotifyAfter,
 				notices: pendingNotices,
 
 				resolvedEnv,
@@ -1023,6 +1126,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				timeoutMs,
 				timeoutSec,
 				requestedTimeoutSec,
+				notifyAfterSec: rawNotifyAfter,
 				notices: pendingNotices,
 
 				resolvedEnv,

@@ -138,7 +138,7 @@ describe("workflow-ID residue classifier", () => {
 	});
 
 	it("flags the workflow-ID literal in bundled NOTICE files", () => {
-		for (const dir of ["ui-skills", "security-skills"]) {
+		for (const dir of ["ui-skills", "security-skills", "craft-skills"]) {
 			const notice = `packages/coding-agent/src/defaults/skc/${dir}/NOTICE.md`;
 			expect(buckets(notice, `remain \`${UG}\`, and \`${TM}\`.`)).toEqual(["id", "team-workflow-id"]);
 		}

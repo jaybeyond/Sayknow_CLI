@@ -33,11 +33,44 @@ function display(text: string): string {
 		.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu, "");
 }
 
-function modelSelector(options: SessionConfigOption[]) {
-	const selector = options.find(option => option.category === "model" && option.type === "select");
+function selectConfigByCategory(options: SessionConfigOption[], category: string) {
+	const selector = options.find(option => option.category === category && option.type === "select");
 	if (selector?.type !== "select") return undefined;
 	const entries = selector.options.flatMap(option => ("options" in option ? option.options : [option]));
 	return { selector, entries };
+}
+
+function modelSelector(options: SessionConfigOption[]) {
+	return selectConfigByCategory(options, "model");
+}
+
+function thinkingSelector(options: SessionConfigOption[]) {
+	return selectConfigByCategory(options, "thought_level");
+}
+
+function formatAntigravitySessionHeader(options: SessionConfigOption[]): string {
+	const model = modelSelector(options)?.selector.currentValue;
+	const thinking = thinkingSelector(options)?.selector.currentValue;
+	const parts: string[] = [];
+	if (model) parts.push(display(model).slice(0, 120));
+	if (thinking) parts.push(`thinking: ${display(thinking).slice(0, 40)}`);
+	const summary = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+	const commands = thinkingSelector(options)
+		? "/models, /model <id>, /thinking <level>, /exit"
+		: "/models, /model <id>, /exit";
+	return `Antigravity session${summary}. ${commands}\n`;
+}
+
+function readAuthenticatedTierName(result: unknown): string | undefined {
+	if (!result || typeof result !== "object") return undefined;
+	const meta = (result as { _meta?: unknown })._meta;
+	if (!meta || typeof meta !== "object") return undefined;
+	const antigravity = (meta as { antigravity?: unknown }).antigravity;
+	if (!antigravity || typeof antigravity !== "object") return undefined;
+	const tier = (antigravity as { tier?: unknown }).tier;
+	if (!tier || typeof tier !== "object") return undefined;
+	const name = (tier as { name?: unknown }).name;
+	return typeof name === "string" && name.trim().length > 0 ? display(name.trim()).slice(0, 80) : undefined;
 }
 
 export function isLocalAntigravityTerminal(): boolean {
@@ -124,7 +157,7 @@ async function verifyStagedAntigravityCli(executable: string): Promise<boolean> 
 			"--verify",
 			"--strict",
 			"-R",
-			'anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV" and identifier "cli"',
+			'=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV" and identifier "cli"',
 			executable,
 		],
 		{ stdout: "ignore", stderr: "ignore" },
@@ -311,14 +344,16 @@ export async function runAntigravity(
 			}
 			stage = "complete Google sign-in";
 			process.stdout.write("Complete Google sign-in in the browser opened by Antigravity.\n");
-			await withDeadline(connection.authenticate({ methodId: AUTH_METHOD }), SIGN_IN_TIMEOUT_MS);
+			const authResult = await withDeadline(connection.authenticate({ methodId: AUTH_METHOD }), SIGN_IN_TIMEOUT_MS);
 			if (interrupted || terminalClosed) return;
+			const tierName = readAuthenticatedTierName(authResult);
+			if (tierName) process.stdout.write(`Signed in (${tierName}).\n`);
 			stage = "open session";
 			const session = await withDeadline(connection.newSession({ cwd, mcpServers: [] }), REQUEST_TIMEOUT_MS);
 			if (interrupted || terminalClosed) return;
 			sessionId = session.sessionId;
 			config = session.configOptions ?? [];
-			process.stdout.write("Antigravity session. /models, /model <id>, /exit\n");
+			process.stdout.write(formatAntigravitySessionHeader(config));
 			terminal.setPrompt("agy> ");
 			terminal.prompt();
 			for await (const line of terminal) {
@@ -326,6 +361,7 @@ export async function runAntigravity(
 				const input = line.trim();
 				if (input === "/exit") break;
 				const models = modelSelector(config);
+				const thinking = thinkingSelector(config);
 				if (input === "/models") {
 					process.stdout.write(
 						models
@@ -351,6 +387,32 @@ export async function runAntigravity(
 						if (modelSelector(config)?.selector.currentValue !== value)
 							throw new Error("Antigravity did not confirm model selection.");
 						process.stdout.write(`Selected ${display(value).slice(0, 160)}\n`);
+					}
+				} else if (input === "/thinking") {
+					process.stdout.write(
+						thinking
+							? `${thinking.entries.map(entry => `${entry.value === thinking.selector.currentValue ? "* " : "  "}${display(entry.value).slice(0, 80)}`).join("\n")}\n`
+							: "Antigravity did not report thinking levels for this session.\n",
+					);
+				} else if (input.startsWith("/thinking ")) {
+					const value = input.slice(10).trim();
+					if (!thinking?.entries.some(entry => entry.value === value)) {
+						process.stdout.write("Thinking level not offered for this session. Run /thinking to see options.\n");
+					} else {
+						stage = "select thinking level";
+						const response = await withDeadline(
+							connection.setSessionConfigOption({
+								sessionId,
+								configId: thinking.selector.id,
+								value,
+							}),
+							REQUEST_TIMEOUT_MS,
+						);
+						if (interrupted || terminalClosed) return;
+						config = response.configOptions;
+						if (thinkingSelector(config)?.selector.currentValue !== value)
+							throw new Error("Antigravity did not confirm thinking level selection.");
+						process.stdout.write(`Selected thinking: ${display(value).slice(0, 80)}\n`);
 					}
 				} else if (input) {
 					stage = "prompt";

@@ -54,6 +54,7 @@ const MONITOR_LABEL_MAX = 120;
 const MAX_PENDING_MONITOR_NOTIFICATIONS = 3;
 const MONITOR_NOTIFICATION_LINE_MAX_BYTES = 16 * 1024;
 const MONITOR_NOTIFICATION_LINE_MAX_LINES = 20;
+const PERSISTENT_COALESCE_INTERVAL_MS = 2_000;
 // Monitor jobs run through the Bash pipeline, which clamps explicit timeouts to
 // the Bash ceiling. The schema stays aligned with the upstream parity fixture, so
 // the ceiling is enforced here: reject instead of silently running a shorter job.
@@ -143,8 +144,11 @@ export class MonitorTool implements AgentTool<typeof monitorSchema, MonitorToolD
 		let currentJobId = "";
 		let sequence = 0;
 		let latestLine: string | undefined;
+		let lastDeliveredLine: string | undefined;
+		let lastDeliveredAtMs = 0;
 		let coalescedCount = 0;
 		let flushScheduled = false;
+		let flushTimer: NodeJS.Timeout | undefined;
 		// Count of notification *sends* (not live queue depth): once it exceeds the
 		// cap, each new send first purges older queued notifications for this task,
 		// keeping the queue bounded and latest-biased.
@@ -152,26 +156,50 @@ export class MonitorTool implements AgentTool<typeof monitorSchema, MonitorToolD
 		const isMonitorMessage = (message: { customType?: string; details?: unknown }) =>
 			message.customType === "task-notification" &&
 			(message.details as { taskId?: string } | undefined)?.taskId === currentJobId;
-		const flushLatest = () => {
-			if (!persistent || latestLine === undefined) return;
+		const clearFlushTimer = () => {
+			if (flushTimer !== undefined) {
+				clearTimeout(flushTimer);
+				flushTimer = undefined;
+			}
+		};
+		const flushLatest = (forceFinal = false) => {
+			clearFlushTimer();
+			if (!persistent) return;
+			if (latestLine === undefined) {
+				if (!forceFinal || coalescedCount === 0 || lastDeliveredLine === undefined) return;
+				const count = coalescedCount;
+				coalescedCount = 0;
+				flushScheduled = false;
+				sequence += 1;
+				lastDeliveredAtMs = Date.now();
+				sendNotification(lastDeliveredLine, currentJobId, count);
+				return;
+			}
 			const line = latestLine;
 			const count = coalescedCount;
 			latestLine = undefined;
 			coalescedCount = 0;
 			flushScheduled = false;
+			if (line === lastDeliveredLine && count === 0 && !forceFinal) return;
+			lastDeliveredLine = line;
+			lastDeliveredAtMs = Date.now();
 			sendNotification(line, currentJobId, count);
 		};
 		const closeMonitor = (mode: "purge" | "flush") => {
+			clearFlushTimer();
 			// "flush" (natural process exit): deliver the newest pending line so the
 			// final state is never lost, then stop. "purge" (explicit cancel / registry
 			// eviction): drop the queued backlog. Non-persistent monitors keep their one
 			// notification, so they never purge.
 			if (mode === "flush") {
-				flushLatest();
+				flushLatest(true);
 				controller.closed = true;
 				return;
 			}
 			controller.closed = true;
+			latestLine = undefined;
+			coalescedCount = 0;
+			flushScheduled = false;
 			if (!persistent) return;
 			return this.session.purgeQueuedCustomMessages?.(isMonitorMessage);
 		};
@@ -227,12 +255,22 @@ export class MonitorTool implements AgentTool<typeof monitorSchema, MonitorToolD
 			}
 		};
 		const schedulePersistentNotification = (line: string) => {
+			if (line === lastDeliveredLine && latestLine === undefined) {
+				coalescedCount += 1;
+				return;
+			}
 			latestLine = line;
 			sequence += 1;
 			coalescedCount += flushScheduled ? 1 : 0;
 			if (flushScheduled) return;
 			flushScheduled = true;
-			queueMicrotask(flushLatest);
+			const elapsed = lastDeliveredAtMs > 0 ? Date.now() - lastDeliveredAtMs : PERSISTENT_COALESCE_INTERVAL_MS;
+			const remainingMs = PERSISTENT_COALESCE_INTERVAL_MS - elapsed;
+			if (remainingMs <= 0) {
+				queueMicrotask(flushLatest);
+			} else {
+				flushTimer = setTimeout(flushLatest, remainingMs);
+			}
 		};
 		const monitorJob = await bash.startMonitorJob(
 			{ command: params.command, timeout: params.timeout },

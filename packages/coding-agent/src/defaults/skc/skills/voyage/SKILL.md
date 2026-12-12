@@ -30,10 +30,12 @@ Use these `skc voyage` commands:
 ```sh
 skc voyage status
 skc voyage status --json
+skc voyage create-goals --brief "<brief>" --scope-paths-json '["path/to/file.ts"]'
 skc voyage create-goals --brief "<brief>" --verification-scope-json '<verified-scope-json>'
 skc voyage create-goals --brief-file <path> --verification-scope-json '<verified-scope-json>'
 skc voyage validate-boundary
 skc voyage validate-boundary --json
+skc voyage expand-scope --goal-id <id> --paths-json '["path/to/file.ts"]' [--surfaces-json '["surface"]'] --evidence "<reason>"
 skc voyage complete-goals
 skc voyage complete-goals --retry-failed
 skc voyage checkpoint --goal-id <id> --status complete --evidence "<evidence>" --quality-gate-json <quality-gate-json-or-path>
@@ -104,7 +106,7 @@ goal({"op":"resume"})
    - `cat <brief> | skc voyage create-goals --from-stdin --verification-scope-json '<verified-scope-json>'`
    - `skc voyage create-goals --brief-file <path> --batch-json '[{"schemaVersion":1,"batchId":"VB001","memberIds":["G001","G002","G003"],"finalGoalId":"G003"}]'` when separate aggregate goals share one validation boundary (excluded mode; no scope)
    - `skc voyage create-goals --skc-goal-mode per-story --brief "<brief>"` only when one SKC goal context per story is explicitly preferred (excluded mode; no scope)
-4. `skc voyage validate-boundary` is read-only diagnostics for the persisted boundary; it writes no state, ledger, or workflow reconciliation and cannot repair, rebase, or start verification lanes. It prints `Voyage verification boundary: unbound` when no boundary is persisted; `--json` emits the diagnostic report. It accepts only `--json`; any other argument fails with `validate-boundary accepts only --json (received <arguments>)`. A malformed persisted boundary fails with `persisted_boundary_invalid`.
+4. `skc voyage validate-boundary` is read-only diagnostics for the persisted boundary; it writes no state, ledger, or workflow reconciliation and cannot repair, rebase, or start verification lanes. It prints `Voyage verification boundary: unbound` when no boundary is persisted; `--json` emits the diagnostic report. It accepts only `--json`; any other argument fails with `validate-boundary accepts only --json (received <arguments>)`. A malformed persisted boundary fails with `persisted_boundary_invalid`. When legitimate new product files enter scope mid-run for an active (non-completed) goal, use `skc voyage expand-scope --goal-id <id> --paths-json '<json-array>' --evidence "<reason>"` to add them strictly additively, preserve the original frozen baseline (so unrelated post-baseline edits stay `modified_after_baseline`), bump the generation so fresh terminal review and QA are required, and audit the change in `ledger.jsonl`.
 5. Inspect `.skc/_session-{sessionid}/voyage/goals.json` and refine if needed.
 
 ## Complete goals

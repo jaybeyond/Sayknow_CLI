@@ -58,7 +58,9 @@ Use it only for sanctioned SKC workflow CLI persistence or state read/write/cont
 # Timeout and async
 
 - `timeout` (seconds) caps the **wall-clock duration** of the command. When it elapses the process is killed and the call returns with a timeout annotation. Range: `1`–`3600`s; default `300`s.
-- `async: true` only defers **reporting** of the result — it does NOT disable, extend, or detach the timeout. A daemon started with `async: true` is still killed when `timeout` elapses, regardless of how long the agent waits before reading the result.
+- `notify_after` (seconds, with `async: true`) sends a one-shot "still running" progress notification after that duration **without killing the process**, and auto-cancels if the command exits earlier. Use it for long CI/builds (`timeout: 3600, notify_after: 600`) instead of polling `job`.
+- `async: true` only defers **reporting** of the result — it does NOT disable, extend, or detach the timeout. A daemon or long CI wait started with `async: true` is still killed when `timeout` elapses, regardless of how long the agent waits before reading the result.
+- For long CI waits, release builds, or test suites (>5 min): pass an explicit `timeout` (e.g. `1800`–`3600`) with `async: true`, end your turn without polling `job`, and let the single completion follow-up wake you. Avoid noisy screen-redrawing watchers (like raw `gh run watch`) when only the final result matters; emit status changes or the final conclusion only.
 - For long-running daemons (dev servers, watchers): either pass an explicit large `timeout` (up to `3600`), or fully detach the process from this shell using `nohup …  &` / `setsid … &` / `disown` so it survives independent of the bash call's lifecycle.
 {{/if}}
 

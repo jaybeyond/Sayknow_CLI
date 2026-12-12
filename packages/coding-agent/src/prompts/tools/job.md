@@ -12,12 +12,14 @@ Use to inspect what's running.
 ## `tail: [id, …]`
 Show the retained output buffer for one or more background jobs without waiting.
 - Use this to reopen/tail a backgrounded long-running bash/tool output after folding it away.
-- Output is bounded by the manager retention window; stale cursors may report that only the retained tail is available.
+- Pass `since: <cursor>` (using the `cursor:` byte offset returned by a prior `tail` call) to read only incremental new output instead of re-reading from byte 0.
+- Output is bounded by both the manager retention window and `max_chars` (default `8000`, showing the tail); stale cursors may report that only the retained tail is available.
 - Prefer `tail` over polling when you only need to peek at progress, so the conversation can continue without flooding the TUI.
 
 ## `poll: [id, …]`
 Block until the specified jobs finish or the wait window (~30 s, not configurable) elapses.
-- Use when you are genuinely blocked on a result and have no other work to do.
+- **Do NOT loop `poll` to wait for long-running CI, builds, or tests.** Background jobs (`bash` with `async: true`) automatically deliver a single completion follow-up when they exit — end your turn instead so waiting costs zero tokens.
+- Reserve `poll` for brief (<30 s) same-turn synchronization when a job is about to finish.
 - Returns the current snapshot when the timer elapses; running jobs remain running.
 - Completed jobs include their final output in the returned snapshot.
 

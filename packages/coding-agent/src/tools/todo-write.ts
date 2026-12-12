@@ -75,12 +75,37 @@ type TodoOpEntryValue = TodoWriteParams["ops"][number];
 // State helpers
 // =============================================================================
 
+function normalizeTaskWhitespace(value: string): string {
+	return value.trim().replace(/\s+/g, " ");
+}
+
 function findTaskByContent(phases: TodoPhase[], content: string): { task: TodoItem; phase: TodoPhase } | undefined {
 	for (const phase of phases) {
 		const task = phase.tasks.find(t => t.content === content);
 		if (task) return { task, phase };
 	}
-	return undefined;
+	const normalized = normalizeTaskWhitespace(content);
+	if (!normalized) return undefined;
+	let matched: { task: TodoItem; phase: TodoPhase } | undefined;
+	for (const phase of phases) {
+		for (const task of phase.tasks) {
+			if (normalizeTaskWhitespace(task.content) !== normalized) continue;
+			if (matched) return undefined; // Ambiguous normalized match: fail closed.
+			matched = { task, phase };
+		}
+	}
+	return matched;
+}
+
+function hasDuplicateTaskContent(phases: TodoPhase[], content: string): boolean {
+	const normalized = normalizeTaskWhitespace(content);
+	for (const phase of phases) {
+		for (const task of phase.tasks) {
+			if (task.content === content) return true;
+			if (normalized && normalizeTaskWhitespace(task.content) === normalized) return true;
+		}
+	}
+	return false;
 }
 
 function findPhaseByName(phases: TodoPhase[], name: string): TodoPhase | undefined {
@@ -213,7 +238,7 @@ function appendItems(phases: TodoPhase[], entry: TodoOpEntryValue, errors: strin
 	}
 
 	for (const content of entry.items) {
-		if (findTaskByContent(phases, content)) {
+		if (hasDuplicateTaskContent(phases, content)) {
 			errors.push(`Task "${content}" already exists`);
 			return phases;
 		}

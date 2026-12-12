@@ -1,6 +1,7 @@
 import type { CustomMessageEntry, SessionEntry } from "./session-manager";
 
 const SUPERSEDED_VOLATILE_CONTEXT_NOTICE = "[superseded volatile context pruned]";
+const SUPERSEDED_VOLATILE_CONTEXT_NOTICE_BYTES = Buffer.byteLength(SUPERSEDED_VOLATILE_CONTEXT_NOTICE, "utf-8");
 
 /**
  * Custom messages whose producer maintains one current singleton state:
@@ -37,9 +38,9 @@ export function pruneSupersededVolatileProjectContext(entries: readonly SessionE
 			typeof entry.content === "string"
 				? entry.content
 				: entry.content.map(block => (block.type === "text" ? block.text : "")).join("\n");
-		if (!content) return;
+		if (!content || content === SUPERSEDED_VOLATILE_CONTEXT_NOTICE) return;
 		entry.content = SUPERSEDED_VOLATILE_CONTEXT_NOTICE;
-		bytesSaved += Buffer.byteLength(content, "utf-8");
+		bytesSaved += Math.max(0, Buffer.byteLength(content, "utf-8") - SUPERSEDED_VOLATILE_CONTEXT_NOTICE_BYTES);
 		changed.push(entry as CustomMessageEntry);
 	});
 	return { changed, bytesSaved };
@@ -69,9 +70,9 @@ export function pruneSupersededMaintenanceReminders(entries: readonly SessionEnt
 			typeof entry.content === "string"
 				? entry.content
 				: entry.content.map(block => (block.type === "text" ? block.text : "")).join("\n");
-		if (!text) return;
+		if (!text || text === SUPERSEDED_VOLATILE_CONTEXT_NOTICE) return;
 		entry.content = SUPERSEDED_VOLATILE_CONTEXT_NOTICE;
-		bytesSaved += Buffer.byteLength(text, "utf-8");
+		bytesSaved += Math.max(0, Buffer.byteLength(text, "utf-8") - SUPERSEDED_VOLATILE_CONTEXT_NOTICE_BYTES);
 		changed.push(entry);
 	});
 	return { changed, bytesSaved };

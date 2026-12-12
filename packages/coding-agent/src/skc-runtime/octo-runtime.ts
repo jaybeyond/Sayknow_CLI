@@ -4090,13 +4090,43 @@ export async function appendSkcOctoEvent(
 }
 export async function awaitSkcOctoEvent(
 	octoName: string,
-	_timeoutMs = 0,
+	timeoutMs = 0,
 	cwd = process.cwd(),
 	env: NodeJS.ProcessEnv = process.env,
+	options?: { afterEventId?: string; pollIntervalMs?: number },
 ): Promise<{ status: "event" | "timeout"; event?: SkcOctoEvent }> {
-	const events = await readSkcOctoEvents(octoName, cwd, env);
-	const event = events.at(-1);
-	return event ? { status: "event", event } : { status: "timeout" };
+	const boundedTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : 0;
+	const afterEventId = options?.afterEventId?.trim() || undefined;
+	const initialEvents = await readSkcOctoEvents(octoName, cwd, env);
+	if (afterEventId) {
+		const afterIdx = initialEvents.findIndex(item => item.event_id === afterEventId);
+		if (afterIdx >= 0 && afterIdx + 1 < initialEvents.length) {
+			return { status: "event", event: initialEvents[afterIdx + 1] };
+		}
+		if (boundedTimeoutMs <= 0) return { status: "timeout" };
+	} else if (boundedTimeoutMs <= 0) {
+		const event = initialEvents.at(-1);
+		return event ? { status: "event", event } : { status: "timeout" };
+	}
+
+	const pollIntervalMs = Math.max(25, Math.min(1_000, Math.floor(options?.pollIntervalMs ?? 200)));
+	const baselineCount = initialEvents.length;
+	const deadline = Date.now() + boundedTimeoutMs;
+	while (Date.now() < deadline) {
+		const remainingMs = deadline - Date.now();
+		await Bun.sleep(Math.min(pollIntervalMs, Math.max(1, remainingMs)));
+		const events = await readSkcOctoEvents(octoName, cwd, env);
+		if (afterEventId) {
+			const afterIdx = events.findIndex(item => item.event_id === afterEventId);
+			if (afterIdx >= 0 && afterIdx + 1 < events.length) {
+				return { status: "event", event: events[afterIdx + 1] };
+			}
+		}
+		if (events.length > baselineCount) {
+			return { status: "event", event: events[baselineCount] };
+		}
+	}
+	return { status: "timeout" };
 }
 export async function writeSkcMonitorSnapshot(
 	octoName: string,
@@ -4414,8 +4444,13 @@ export async function executeSkcOctoApiOperation(
 			return { events: await readSkcOctoEvents(octoName, cwd, env) };
 		case "read-traces":
 			return { traces: await readSkcOctoTraces(octoName, cwd, env) };
-		case "await-event":
-			return awaitSkcOctoEvent(octoName, Number(input.timeout_ms ?? 0), cwd, env);
+		case "await-event": {
+			const afterEventId =
+				typeof input.after_event_id === "string" && input.after_event_id.trim().length > 0
+					? input.after_event_id.trim()
+					: undefined;
+			return awaitSkcOctoEvent(octoName, Number(input.timeout_ms ?? 0), cwd, env, { afterEventId });
+		}
 		case "write-monitor-snapshot":
 			return writeSkcMonitorSnapshot(octoName, input.snapshot ?? {}, cwd, env);
 		case "read-monitor-snapshot":

@@ -24,7 +24,11 @@ import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../
 import { td } from "../i18n";
 import { resolveMemoryBackend } from "../memory-backend";
 import { DynamicBorder } from "../modes/components/dynamic-border";
-import { ANTIGRAVITY_LOGIN_ID } from "../modes/components/oauth-selector";
+import {
+	ANTIGRAVITY_LOGIN_ALIASES,
+	RETIRED_GOOGLE_LOGIN_PROVIDER_IDS,
+	RETIRED_GOOGLE_LOGIN_WARNING,
+} from "../modes/components/oauth-selector";
 import { theme } from "../modes/theme/theme";
 import {
 	type ComposerSubmissionOptions,
@@ -1597,8 +1601,13 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 		handleTui: (command, runtime) => {
 			const manualInput = runtime.ctx.oauthManualInput;
 			const args = command.args.trim();
-			if (args === ANTIGRAVITY_LOGIN_ID) {
+			if (ANTIGRAVITY_LOGIN_ALIASES.has(args)) {
 				runtime.ctx.showWarning("Antigravity ACP login is available only from the local interactive editor.");
+				runtime.ctx.editor.setText("");
+				return;
+			}
+			if (RETIRED_GOOGLE_LOGIN_PROVIDER_IDS.has(args)) {
+				runtime.ctx.showWarning(RETIRED_GOOGLE_LOGIN_WARNING);
 				runtime.ctx.editor.setText("");
 				return;
 			}

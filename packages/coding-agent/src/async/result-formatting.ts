@@ -3,7 +3,8 @@ import type { SessionManager } from "../session/session-manager";
 import { DEFAULT_ARTIFACT_MAX_BYTES, truncateHeadBytes } from "../session/streaming-output";
 
 const ASYNC_INLINE_RESULT_MAX_CHARS = 12_000;
-const ASYNC_PREVIEW_MAX_CHARS = 4_000;
+const ASYNC_PREVIEW_HEAD_CHARS = 1_000;
+const ASYNC_PREVIEW_TAIL_CHARS = 3_000;
 
 export async function formatAsyncResultForFollowUp(
 	sessionManager: SessionManager,
@@ -11,7 +12,10 @@ export async function formatAsyncResultForFollowUp(
 	allowArtifact = true,
 ): Promise<string> {
 	if (result.length <= ASYNC_INLINE_RESULT_MAX_CHARS) return result;
-	const preview = `${result.slice(0, ASYNC_PREVIEW_MAX_CHARS)}\n\n[Output truncated. Showing first ${ASYNC_PREVIEW_MAX_CHARS.toLocaleString()} characters.]`;
+	const omittedChars = result.length - ASYNC_PREVIEW_HEAD_CHARS - ASYNC_PREVIEW_TAIL_CHARS;
+	const head = result.slice(0, ASYNC_PREVIEW_HEAD_CHARS);
+	const tail = result.slice(-ASYNC_PREVIEW_TAIL_CHARS);
+	const preview = `${head}\n\n[... ${omittedChars.toLocaleString()} characters omitted ...]\n\n${tail}\n\n[Output truncated. Showing first ${ASYNC_PREVIEW_HEAD_CHARS.toLocaleString()} and last ${ASYNC_PREVIEW_TAIL_CHARS.toLocaleString()} characters.]`;
 	// Denied owned deliveries must not leave unreferenced output artifacts.
 	if (!allowArtifact) return preview;
 	try {

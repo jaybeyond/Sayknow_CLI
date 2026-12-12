@@ -14,7 +14,8 @@ Inspect selected subagents by `ids`; omit `ids` to inspect current running subag
 
 ## `action: "await"`
 Wait for selected subagents by `ids`; omit `ids` to wait for current running subagents.
-- Always set `timeout_ms` when the result is not immediately required forever.
+- Detached subagents deliver completion follow-ups automatically when they finish. Only call `await` when you genuinely need the result inside the current turn; if you have no other work and want zero wait tokens, end your turn instead of looping `await`.
+- Default `timeout_ms` is `120000` (2 minutes); pass an explicit larger `timeout_ms` (e.g. `180000`–`300000`) for longer subagent runs instead of repeating short 30 s polls.
 - Await timeout only bounds this tool call's wait; it does not stop the subagent and is not a failure reason.
 - On timeout, inspect progress and keep doing independent work. Never cancel just because an await timed out; cancel only if the subagent has actually failed, gone off-track, or become unrecoverably wrong.
 - Completed results are receipt-first by default: bounded preview plus `agent://<id>` output ref when available, not full retained output.

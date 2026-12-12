@@ -4,7 +4,7 @@ Cron is not a silent polling primitive. Every firing starts an agent turn, and h
 
 Use a single `op` field to select the operation:
 
-- `op: "create"` accepts a standard 5-field `cron_expression` in your local timezone, the `prompt` to run, and `recurring` (whether the job recurs or fires once). It returns an 8-character job id you can pass to `op: "delete"`. Each session can hold up to 50 scheduled tasks. Recurring tasks auto-expire 7 days after creation; one-shot tasks self-delete after firing.
+- `op: "create"` accepts a standard 5-field `cron_expression` in your local timezone, the `prompt` to run, `recurring` (whether the job recurs or fires once), and an optional `cancel_on_job_id` (a running async bash, monitor, or subagent job ID; if that job finishes first, the cron task auto-cancels with zero wasted turns). It returns an 8-character job id you can pass to `op: "delete"`. Each session can hold up to 50 scheduled tasks. Recurring tasks auto-expire 7 days after creation; one-shot tasks self-delete after firing.
 - `op: "list"` enumerates every scheduled task in the session.
 - `op: "delete"` cancels a task by `id`.
 

@@ -11,7 +11,19 @@ import { DynamicBorder } from "./dynamic-border";
 
 const OAUTH_SELECTOR_MAX_VISIBLE = 10;
 export const ANTIGRAVITY_LOGIN_ID = "antigravity-acp";
+export const ANTIGRAVITY_LOGIN_ALIASES: ReadonlySet<string> = new Set([ANTIGRAVITY_LOGIN_ID, "antigravity", "google"]);
 const ANTIGRAVITY_LOGIN_ENTRY = { id: ANTIGRAVITY_LOGIN_ID, name: "Google Antigravity (ACP)", available: true };
+/**
+ * Legacy Google OAuth login entries replaced by `Google Antigravity (ACP)`.
+ * Hidden from `/login` so only one Google login path is offered, while `/logout`
+ * still surfaces previously stored credentials so existing users can clear them.
+ */
+export const RETIRED_GOOGLE_LOGIN_PROVIDER_IDS: ReadonlySet<string> = new Set([
+	"google-gemini-cli",
+	"google-antigravity",
+]);
+export const RETIRED_GOOGLE_LOGIN_WARNING =
+	"Legacy Google OAuth login is retired. Use Google Antigravity (ACP) from /login (or /login antigravity-acp).";
 /**
  * Component that renders an OAuth provider selector.
  */
@@ -83,7 +95,14 @@ export class OAuthSelectorComponent extends Container {
 		super.dispose();
 	}
 	#loadProviders(): void {
-		this.#allProviders = getOAuthProviders();
+		const providers = getOAuthProviders();
+		if (this.#mode === "login") {
+			this.#allProviders = providers.filter(provider => !RETIRED_GOOGLE_LOGIN_PROVIDER_IDS.has(provider.id));
+			return;
+		}
+		this.#allProviders = providers.filter(
+			provider => !RETIRED_GOOGLE_LOGIN_PROVIDER_IDS.has(provider.id) || this.#authStorage.hasAuth(provider.id),
+		);
 	}
 
 	#startValidation(): void {

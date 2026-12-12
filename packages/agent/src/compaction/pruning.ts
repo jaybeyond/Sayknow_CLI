@@ -350,15 +350,37 @@ function readSupersedesRead(
  * differently-shaped search complements earlier output, it does not replace it.
  */
 const IDEMPOTENT_BASH_COMMAND =
-	/^(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?(?:test|build)\b|git\s+status\b|cargo\s+build\b|(?:make|just)\s+build\b)/;
+	/^(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?(?:test|build|check(?:[:\w-]*)?|lint|typecheck)\b|git\s+(?:status|diff)\b|cargo\s+(?:build|check|test|clippy)\b|(?:make|just)\s+(?:build|test|check)\b|(?:pytest|go\s+test|vitest)\b|gh\s+(?:run\s+(?:view|list)|pr\s+(?:view|checks|status|list))\b|skc\s+(?:octo\s+(?:status|list)|voyage\s+status)\b)/;
+
+function normalizedEnvEntries(value: unknown): [string, string][] | undefined | null {
+	if (value === undefined) return undefined;
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const entries: [string, string][] = [];
+	for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+		if (typeof v !== "string") return null;
+		entries.push([k, v]);
+	}
+	entries.sort(([a], [b]) => a.localeCompare(b));
+	return entries;
+}
 
 function normalizedIdempotentBashCommand(call: ToolCall): string | undefined {
 	if (call.name !== "bash") return undefined;
+	if (call.arguments.async === true || call.arguments.pty === true || call.arguments.notify_after !== undefined) {
+		return undefined;
+	}
 	const command = call.arguments.command;
 	if (typeof command !== "string") return undefined;
 	const normalized = command.trim().replace(/\s+/g, " ");
-	if (/[;&|]/.test(normalized) || !IDEMPOTENT_BASH_COMMAND.test(normalized)) return undefined;
-	return JSON.stringify([normalized, typeof call.arguments.cwd === "string" ? call.arguments.cwd : undefined]);
+	if (/[;&|<>]/.test(normalized) || !IDEMPOTENT_BASH_COMMAND.test(normalized)) return undefined;
+	const env = normalizedEnvEntries(call.arguments.env);
+	if (env === null) return undefined;
+	return JSON.stringify([normalized, typeof call.arguments.cwd === "string" ? call.arguments.cwd : undefined, env]);
+}
+
+function normalizedStringList(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	return value.filter((item): item is string => typeof item === "string" && item.length > 0);
 }
 
 function toolTargetKey(call: ToolCall): string | undefined {
@@ -366,6 +388,61 @@ function toolTargetKey(call: ToolCall): string | undefined {
 	if (path !== undefined) return JSON.stringify([call.name, "path", path]);
 	const command = normalizedIdempotentBashCommand(call);
 	if (command !== undefined) return JSON.stringify([call.name, "command", command]);
+	if (call.name === "job") {
+		const cancel = normalizedStringList(call.arguments.cancel);
+		if (cancel.length > 0) return undefined;
+		if (call.arguments.since !== undefined) return undefined;
+		const hasExplicitPoll = call.arguments.poll !== undefined;
+		const poll = normalizedStringList(call.arguments.poll);
+		const tail = normalizedStringList(call.arguments.tail);
+		const maxChars = typeof call.arguments.max_chars === "number" ? call.arguments.max_chars : null;
+		if (call.arguments.list === true) {
+			if (hasExplicitPoll && poll.length > 0) return undefined;
+			if (tail.length > 0) {
+				return JSON.stringify(["job", "list+tail", [...tail].sort(), maxChars]);
+			}
+			return JSON.stringify(["job", "list"]);
+		}
+		if (!hasExplicitPoll && tail.length === 0) {
+			return JSON.stringify(["job", "poll_all"]);
+		}
+		if (hasExplicitPoll && poll.length === 0 && tail.length === 0) {
+			return JSON.stringify(["job", "poll_empty"]);
+		}
+		if (poll.length > 0 && tail.length === 0) {
+			return JSON.stringify(["job", "poll", [...poll].sort()]);
+		}
+		if (tail.length > 0 && (!hasExplicitPoll || poll.length === 0)) {
+			return JSON.stringify(["job", "tail", [...tail].sort(), maxChars]);
+		}
+		return undefined;
+	}
+	if (call.name === "subagent") {
+		const action = call.arguments.action;
+		const verbosity = typeof call.arguments.verbosity === "string" ? call.arguments.verbosity : "receipt";
+		if (action === "list") {
+			const limit = typeof call.arguments.limit === "number" ? call.arguments.limit : null;
+			return JSON.stringify(["subagent", "list", limit, verbosity]);
+		}
+		if (action === "inspect") {
+			const ids = normalizedStringList(call.arguments.ids);
+			const singleId =
+				typeof call.arguments.id === "string" && call.arguments.id.length > 0 ? [call.arguments.id] : [];
+			const targets = (ids.length > 0 ? ids : singleId).sort();
+			if (targets.length === 0) return undefined;
+			return JSON.stringify(["subagent", "inspect", targets, verbosity]);
+		}
+		return undefined;
+	}
+	if (call.name === "find") {
+		const paths = normalizedStringList(call.arguments.paths);
+		if (paths.length === 0) return undefined;
+		const hidden = call.arguments.hidden !== false;
+		const gitignore = call.arguments.gitignore !== false;
+		const limit = typeof call.arguments.limit === "number" ? call.arguments.limit : null;
+		const timeout = typeof call.arguments.timeout === "number" ? call.arguments.timeout : null;
+		return JSON.stringify(["find", [...paths].sort(), hidden, gitignore, limit, timeout]);
+	}
 	const pattern = call.arguments.pattern;
 	if (typeof pattern === "string" && pattern.length > 0) {
 		const paths = call.arguments.paths;
