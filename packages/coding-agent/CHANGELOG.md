@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.11] - 2026-12-12
+
 ### Fixed
 
 - Update `scripts/release.ts` to refresh `bun.lock` in place and verify `bun install --frozen-lockfile` before tagging, re-releasing the `0.8.10` changes as `0.8.11` (`sayknow-v0.8.10` failed in CI before npm publish).
