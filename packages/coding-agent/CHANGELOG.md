@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.13] - 2026-12-12
+
 ### Added
 
 - Native `antigravity-acp` provider integration inside SKC's main TUI (`packages/coding-agent/src/antigravity/acp-runtime.ts`): `/login google` (and `/login antigravity-acp`) signs in through the official `antigravity-cli acp` server without suspending the TUI or dropping into a separate `agy>` shell, discovers and registers live account models (`gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, etc.) and thinking levels in `ModelRegistry`, switches the active SKC model immediately, caches non-secret provider metadata for zero-subprocess startup hydration, and supports `/logout google` / `/logout antigravity-acp`.
