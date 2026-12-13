@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.14] - 2026-12-13
+
 ### Fixed
 
 - Pass a sanitized `PATH` (external absolute directories outside the workspace/git root only) and `SHELL` to the SKC-integrated `antigravity-acp` runtime while continuing to block provider API key env vars (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`) and relative/workspace `PATH` entries, fixing shell command execution (`git`, `bun`, etc.) inside SKC TUI.
