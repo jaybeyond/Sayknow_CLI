@@ -7,13 +7,15 @@ import { validateAntigravityLoginServer, withInstalledAntigravityCli } from "../
 
 const cli = path.resolve(import.meta.dir, "../src/cli.ts");
 
-const fixture = (bun: string) => `#!${bun}
+const fixture = (bun: string, options?: { allowSanitizedPath?: boolean }) => `#!${bun}
+import * as path from 'node:path';
 import * as readline from 'node:readline';
 const lines = readline.createInterface({ input: process.stdin });
 const send = o => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\\n');
 let model = 'default';
 let thinking = 'high';
 let authenticated = false;
+const allowSanitizedPath = ${options?.allowSanitizedPath === true ? "true" : "false"};
 const config = () => [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default' }, { group: 'gemini', name: 'Gemini', options: [{ value: 'gemini-4-hydrogen', name: 'Hydrogen' }] }] },
   { id: 'thought_level', name: 'Thinking Level', category: 'thought_level', type: 'select', currentValue: thinking, options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }] },
@@ -22,9 +24,14 @@ for await (const line of lines) {
   const r = JSON.parse(line);
   let result;
   switch (r.method) {
-    case 'initialize':
-      if (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_APPLICATION_CREDENTIALS || process.env.PATH || Object.keys(r.params.clientCapabilities).length) process.exit(2);
+    case 'initialize': {
+      const pathEntries = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+      const invalidPath = allowSanitizedPath
+        ? pathEntries.length === 0 || pathEntries.some(entry => !path.isAbsolute(entry))
+        : Boolean(process.env.PATH);
+      if (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_APPLICATION_CREDENTIALS || invalidPath || Object.keys(r.params.clientCapabilities).length) process.exit(2);
       result = {protocolVersion:1,authMethods:[{id:'gemini-api-key',name:'API key'},{id:'oauth-personal',name:'Personal'}]}; break;
+    }
     case 'authenticate':
       if (r.params.methodId !== 'oauth-personal') process.exit(3);
       if (await Bun.file('./crash').exists()) process.exit(23);
@@ -232,7 +239,7 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 				const home = path.join(dir, "home");
 				await fs.mkdir(cwd);
 				await fs.mkdir(home);
-				await Bun.write(server, fixture(process.execPath));
+				await Bun.write(server, fixture(process.execPath, { allowSanitizedPath: true }));
 				await fs.chmod(server, 0o700);
 				if (entry === "denied") await Bun.write(path.join(dir, "deny"), "deny");
 				if (entry === "crash") await Bun.write(path.join(dir, "crash"), "crash");

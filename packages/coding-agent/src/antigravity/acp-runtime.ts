@@ -403,7 +403,67 @@ export function getAntigravityStatePath(agentDir: string = getAgentDir()): strin
 	return path.join(getAntigravityPersonalDir(agentDir), STATE_FILE_NAME);
 }
 
-export function buildAntigravitySpawnEnv(geminiHome: string): Record<string, string> {
+function isPathWithin(parent: string, candidate: string): boolean {
+	const relative = path.relative(parent, candidate);
+	return relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`));
+}
+
+async function resolveWorkspaceBoundaryRoots(workspace: string): Promise<string[]> {
+	const roots: string[] = [];
+	let root: string;
+	try {
+		root = await fs.realpath(workspace);
+	} catch {
+		root = path.resolve(workspace);
+	}
+	roots.push(root);
+	for (let current = root; ; current = path.dirname(current)) {
+		const hasGit = await fs.lstat(path.join(current, ".git")).then(
+			() => true,
+			() => false,
+		);
+		if (hasGit) {
+			if (!roots.includes(current)) roots.push(current);
+			break;
+		}
+		if (path.dirname(current) === current) break;
+	}
+	return roots;
+}
+
+const DEFAULT_POSIX_FALLBACK_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
+export function sanitizeAntigravityPath(
+	rawPath: string | undefined,
+	excludedRoots: readonly string[] = [],
+): string | undefined {
+	const resolvedExclusions = excludedRoots.map(root => path.resolve(root));
+	const seen = new Set<string>();
+	const safeEntries: string[] = [];
+	for (const rawEntry of (rawPath ?? "").split(path.delimiter)) {
+		const trimmed = rawEntry.trim();
+		if (!trimmed || !path.isAbsolute(trimmed)) continue;
+		const resolved = path.resolve(trimmed);
+		if (resolvedExclusions.some(root => isPathWithin(root, resolved))) continue;
+		if (seen.has(resolved)) continue;
+		seen.add(resolved);
+		safeEntries.push(resolved);
+	}
+	if (safeEntries.length > 0) return safeEntries.join(path.delimiter);
+	return process.platform === "win32" ? undefined : DEFAULT_POSIX_FALLBACK_PATH;
+}
+
+export interface AntigravitySpawnEnvOptions {
+	includeShellEnv?: boolean;
+	excludedPathRoots?: readonly string[];
+	rawPath?: string;
+	rawShell?: string;
+}
+
+export function buildAntigravitySpawnEnv(
+	geminiHome: string,
+	options?: AntigravitySpawnEnvOptions,
+): Record<string, string> {
 	const env: Record<string, string> = { GEMINI_HOME: geminiHome };
 	for (const key of [
 		"HOME",
@@ -420,6 +480,22 @@ export function buildAntigravitySpawnEnv(geminiHome: string): Record<string, str
 	]) {
 		const value = process.env[key];
 		if (value) env[key] = value;
+	}
+	if (options?.includeShellEnv) {
+		for (const key of ["LC_ALL", "LC_CTYPE", "TERM", "USER", "LOGNAME"]) {
+			const value = process.env[key];
+			if (value) env[key] = value;
+		}
+		const excludedRoots = options.excludedPathRoots ?? [];
+		const sanitizedPath = sanitizeAntigravityPath(options.rawPath ?? process.env.PATH, excludedRoots);
+		if (sanitizedPath) env.PATH = sanitizedPath;
+		const rawShell = (options.rawShell ?? process.env.SHELL)?.trim();
+		if (rawShell && path.isAbsolute(rawShell)) {
+			const resolvedShell = path.resolve(rawShell);
+			if (!excludedRoots.some(root => isPathWithin(path.resolve(root), resolvedShell))) {
+				env.SHELL = resolvedShell;
+			}
+		}
 	}
 	return env;
 }
@@ -888,7 +964,11 @@ export class AntigravityAcpRuntime {
 		await fs.mkdir(geminiHome, { recursive: true, mode: 0o700 });
 		await fs.chmod(geminiHome, 0o700).catch(() => {});
 
-		const env = buildAntigravitySpawnEnv(geminiHome);
+		const excludedPathRoots = await resolveWorkspaceBoundaryRoots(params.cwd);
+		const env = buildAntigravitySpawnEnv(geminiHome, {
+			includeShellEnv: true,
+			excludedPathRoots,
+		});
 		const child = Bun.spawn(
 			[resolved.server, ...resolved.launchArgs, ...(process.platform === "linux" ? ["--uid="] : [])],
 			{

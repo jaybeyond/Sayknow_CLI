@@ -8,9 +8,11 @@ import {
 	ANTIGRAVITY_ACP_PROVIDER_ID,
 	AntigravityAcpRuntime,
 	type AntigravityToolActivity,
+	buildAntigravitySpawnEnv,
 	hydrateAntigravityAcpProvider,
 	readAntigravityCachedState,
 	registerAntigravityAcpProvider,
+	sanitizeAntigravityPath,
 	writeAntigravityCachedState,
 } from "@sayknow-cli/coding-agent/antigravity/acp-runtime";
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
@@ -228,6 +230,47 @@ afterEach(async () => {
 });
 
 describe("AntigravityAcpRuntime SKC provider integration", () => {
+	test("sanitizes PATH and SHELL to external absolute entries while stripping provider API keys", () => {
+		const workspace = "/tmp/skc-sample-workspace";
+		const rawPath = [
+			".",
+			"./node_modules/.bin",
+			workspace,
+			`${workspace}/bin`,
+			"/opt/homebrew/bin",
+			"/usr/bin",
+			"/opt/homebrew/bin",
+			"/bin",
+		].join(path.delimiter);
+
+		const sanitized = sanitizeAntigravityPath(rawPath, [workspace]);
+		expect(sanitized).toBe(["/opt/homebrew/bin", "/usr/bin", "/bin"].join(path.delimiter));
+
+		const env = buildAntigravitySpawnEnv("/tmp/gemini-home", {
+			includeShellEnv: true,
+			excludedPathRoots: [workspace],
+			rawPath,
+			rawShell: "/bin/zsh",
+		});
+		expect(env.GEMINI_HOME).toBe("/tmp/gemini-home");
+		expect(env.PATH).toBe(["/opt/homebrew/bin", "/usr/bin", "/bin"].join(path.delimiter));
+		expect(env.SHELL).toBe("/bin/zsh");
+		expect(env.GEMINI_API_KEY).toBeUndefined();
+		expect(env.GOOGLE_API_KEY).toBeUndefined();
+		expect(env.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
+
+		const workspaceShellEnv = buildAntigravitySpawnEnv("/tmp/gemini-home", {
+			includeShellEnv: true,
+			excludedPathRoots: [workspace],
+			rawPath: "",
+			rawShell: `${workspace}/fake-sh`,
+		});
+		expect(workspaceShellEnv.SHELL).toBeUndefined();
+		if (process.platform !== "win32") {
+			expect(workspaceShellEnv.PATH).toBe("/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+		}
+	});
+
 	test("hydrates cached state without spawning and unregisters cleanly", async () => {
 		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-agy-hydrate-"));
 		try {
