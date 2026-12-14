@@ -244,6 +244,9 @@ describe("automatic frontend UI skill routing", () => {
 		expect(detectUiSkillKeywords("fix the ai ticket importer")).toEqual([]);
 		expect(detectUiSkillKeywords("remove AI slop from backend logs")).toEqual([]);
 		expect(leadSkill("use antislop-ui on the checkout page")).toBe("antislop-ui");
+		expect(leadSkill("use gemini-frontend-design for this web app")).toBe("gemini-frontend-design");
+		expect(leadSkill("make an explainer video and render an mp4 with givemotion")).toBe("givemotion");
+		expect(leadSkill("제품 홍보 영상 만들어줘")).toBe("givemotion");
 	});
 
 	it("bundles unslop and the antislop design skills without upstream install steps", () => {

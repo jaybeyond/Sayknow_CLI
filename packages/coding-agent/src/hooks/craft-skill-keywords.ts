@@ -75,6 +75,20 @@ const CRAFT_SKILL_PATTERNS: ReadonlyArray<{ skill: BundledSkcCraftSkillName; pat
 			"i",
 		),
 	},
+	{
+		skill: "deep-research",
+		pattern: new RegExp(
+			[
+				// en
+				"\\bdeep[- ]research\\b",
+				"\\bmulti-agent\\s+research\\b",
+				// ko
+				"딥\\s*리서치",
+				"심층\\s*(리서치|조사)",
+			].join("|"),
+			"i",
+		),
+	},
 ];
 
 /** Match a prompt to a bundled craft skill, or return null for ordinary work. */

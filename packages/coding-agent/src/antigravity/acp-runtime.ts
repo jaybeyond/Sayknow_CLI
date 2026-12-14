@@ -1,9 +1,11 @@
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
 	ClientSideConnection,
 	type ContentBlock,
 	type InitializeResponse,
+	type McpServer,
 	ndJsonStream,
 	PROTOCOL_VERSION,
 	type PromptResponse,
@@ -30,6 +32,17 @@ import { AssistantMessageEventStream } from "@sayknow-cli/ai/utils/event-stream"
 import { logger, postmortem, sanitizeText } from "@sayknow-cli/utils";
 import { APP_NAME, getAgentDir, VERSION } from "@sayknow-cli/utils/dirs";
 import type { ModelRegistry } from "../config/model-registry";
+import {
+	AntigravityMcpBridge,
+	type AntigravitySessionBridge,
+	listBridgedToolNames,
+	READ_INTERNAL_URL_TOOL_NAME,
+	SKC_ANTIGRAVITY_MCP_SERVER_NAME,
+} from "./mcp-bridge";
+
+import type { AntigravityPermissionReviewer } from "./permission-reviewer";
+
+export type { AntigravityPermissionReviewer, AntigravitySessionBridge };
 
 export const ANTIGRAVITY_ACP_PROVIDER_ID = "antigravity-acp";
 export const ANTIGRAVITY_ACP_API = "antigravity-acp";
@@ -42,7 +55,7 @@ const SIGN_IN_TIMEOUT_MS = 300_000;
 const CANCEL_GRACE_MS = 500;
 const DEFAULT_CONTEXT_WINDOW = 1_048_576;
 const DEFAULT_MAX_TOKENS = 65_536;
-const MAX_SYSTEM_PROMPT_APPEND_CHARS = 16_000;
+const MAX_SYSTEM_PROMPT_APPEND_CHARS = 48_000;
 const MAX_HANDOFF_TRANSCRIPT_CHARS = 24_000;
 const STATE_FILE_NAME = "skc-provider-state.json";
 const HOMEBREW_CASK_ROOTS = ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"] as const;
@@ -102,6 +115,8 @@ export type AntigravityToolActivityHandler = (activity: AntigravityToolActivity)
 export type AntigravitySessionTitleHandler = (title: string) => void;
 export type AntigravityDesiredModeProvider = () => "default" | "plan";
 
+export type AntigravityPermissionPolicy = "prompt" | "yolo" | "read-only";
+
 export interface AntigravityRuntimeHooks {
 	onPermissionRequest?: AntigravityPermissionHandler;
 	onProgress?: AntigravityProgressHandler;
@@ -158,6 +173,10 @@ interface LiveConnection {
 	readonly supportsSystemPromptAppend: boolean;
 	readonly supportsImagePrompt: boolean;
 	readonly supportsLogout: boolean;
+	readonly supportsHttpMcp: boolean;
+	readonly launchedWithSkipPermissions: boolean;
+	bridgeAttached: boolean;
+	bridgedToolsSignature?: string;
 	sessionId: string;
 	configOptions: SessionConfigOption[];
 	tierName?: string;
@@ -235,6 +254,13 @@ function readSupportsLogout(hello: InitializeResponse): boolean {
 	return Boolean(caps?.auth && typeof caps.auth === "object" && "logout" in caps.auth && caps.auth.logout);
 }
 
+function readSupportsHttpMcp(hello: InitializeResponse): boolean {
+	const caps = hello.agentCapabilities as
+		| { mcpCapabilities?: { http?: unknown }; mcp_capabilities?: { http?: unknown } }
+		| undefined;
+	return caps?.mcpCapabilities?.http === true || caps?.mcp_capabilities?.http === true;
+}
+
 export function isLocalAntigravityTerminal(): boolean {
 	return (
 		!!process.stdin.isTTY &&
@@ -250,11 +276,30 @@ export function isAntigravityWorkerSession(): boolean {
 	return Boolean(process.env.SKC_OCTO_WORKER || process.env.SKC_OCTO_INTERNAL_WORKER);
 }
 
+async function validateTrustedExecutablePath(server: string): Promise<string> {
+	const reject = () => new Error("Antigravity ACP requires a trusted absolute server path.");
+	if (!path.isAbsolute(server) || typeof process.getuid !== "function") throw reject();
+	const executable = path.resolve(server);
+	const uid = process.getuid();
+	try {
+		for (let current = executable; ; current = path.dirname(current)) {
+			const stats = await fs.lstat(current);
+			if ((stats.uid !== 0 && stats.uid !== uid) || (stats.mode & 0o022) !== 0) throw reject();
+			if (current === executable ? !stats.isFile() : !stats.isDirectory()) throw reject();
+			if (path.dirname(current) === current) break;
+		}
+		await fs.access(executable, fs.constants.X_OK);
+		if ((await fs.realpath(executable)) !== executable) throw reject();
+		return executable;
+	} catch {
+		throw reject();
+	}
+}
+
 export async function validateAntigravityLoginServer(server: string, workspace: string): Promise<string> {
 	const reject = () => new Error("Antigravity ACP requires a trusted absolute server path outside the workspace.");
 	if (!path.isAbsolute(server) || typeof process.getuid !== "function") throw reject();
 	const executable = path.resolve(server);
-	const uid = process.getuid();
 	try {
 		let root = await fs.realpath(workspace);
 		const isWithin = (parent: string) => {
@@ -281,15 +326,7 @@ export async function validateAntigravityLoginServer(server: string, workspace: 
 			}
 			if (path.dirname(root) === root) break;
 		}
-		for (let current = executable; ; current = path.dirname(current)) {
-			const stats = await fs.lstat(current);
-			if ((stats.uid !== 0 && stats.uid !== uid) || (stats.mode & 0o022) !== 0) throw reject();
-			if (current === executable ? !stats.isFile() : !stats.isDirectory()) throw reject();
-			if (path.dirname(current) === current) break;
-		}
-		await fs.access(executable, fs.constants.X_OK);
-		if ((await fs.realpath(executable)) !== executable) throw reject();
-		return executable;
+		return await validateTrustedExecutablePath(executable);
 	} catch {
 		throw reject();
 	}
@@ -332,22 +369,23 @@ async function verifyStagedAntigravityCli(executable: string): Promise<boolean> 
 	return (await verification.exited) === 0;
 }
 
-/**
- * Finds the Homebrew cask executable on macOS, stages a verified copy in a private
- * SKC-owned directory, and returns a handle whose `cleanup()` removes the staging dir.
- */
-export async function stageInstalledAntigravityCli(
-	workspace: string,
-	caskRoots: readonly string[] = HOMEBREW_CASK_ROOTS,
-	agentDir: string = getAgentDir(),
-): Promise<StagedAntigravityServer | undefined> {
-	if (process.platform !== "darwin") return undefined;
-	const source = await findHomebrewAntigravityCli(caskRoots);
-	if (!source) return undefined;
+type StageAntigravityCliResult =
+	| { ok: true; staged: StagedAntigravityServer }
+	| {
+			ok: false;
+			reason: "unsupported-platform" | "not-installed" | "signature-invalid" | "staging-failed";
+			source?: string;
+			detail?: string;
+	  };
 
+async function stageVerifiedBinaryAtRoot(
+	source: string,
+	stagingRoot: string,
+	workspace: string,
+	requireOutsideWorkspace: boolean,
+): Promise<StageAntigravityCliResult> {
 	let staging: string | undefined;
 	try {
-		const stagingRoot = path.join(agentDir, "antigravity-cli");
 		await fs.mkdir(stagingRoot, { recursive: true, mode: 0o700 });
 		await fs.chmod(stagingRoot, 0o700);
 		staging = await fs.mkdtemp(`${await fs.realpath(stagingRoot)}${path.sep}`);
@@ -357,24 +395,111 @@ export async function stageInstalledAntigravityCli(
 		await fs.chmod(executable, 0o700);
 		if (!(await verifyStagedAntigravityCli(executable))) {
 			await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
-			return undefined;
+			return { ok: false, reason: "signature-invalid", source };
 		}
-		const trusted = await validateAntigravityLoginServer(executable, workspace);
+		const trusted = requireOutsideWorkspace
+			? await validateAntigravityLoginServer(executable, workspace)
+			: await validateTrustedExecutablePath(executable);
 		const stagingDir = staging;
 		let cleaned = false;
 		return {
-			server: trusted,
-			launchArgs: ["acp"],
-			cleanup: async () => {
-				if (cleaned) return;
-				cleaned = true;
-				await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+			ok: true,
+			staged: {
+				server: trusted,
+				launchArgs: ["acp", "--include-default-customizations=false"],
+				cleanup: async () => {
+					if (cleaned) return;
+					cleaned = true;
+					await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+				},
 			},
 		};
-	} catch {
+	} catch (error) {
 		if (staging) await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
-		return undefined;
+		return {
+			ok: false,
+			reason: "staging-failed",
+			source,
+			detail: error instanceof Error ? error.message : String(error),
+		};
 	}
+}
+
+async function hasTrustedAncestors(directory: string): Promise<boolean> {
+	if (!path.isAbsolute(directory) || typeof process.getuid !== "function") return false;
+	const uid = process.getuid();
+	try {
+		const resolved = await fs.realpath(directory);
+		for (let current = resolved; ; current = path.dirname(current)) {
+			const stats = await fs.lstat(current);
+			if ((stats.uid !== 0 && stats.uid !== uid) || (stats.mode & 0o022) !== 0 || !stats.isDirectory()) {
+				return false;
+			}
+			if (path.dirname(current) === current) break;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+export async function stageInstalledAntigravityCliDetailed(
+	workspace: string,
+	caskRoots: readonly string[] = HOMEBREW_CASK_ROOTS,
+	agentDir: string = getAgentDir(),
+): Promise<StageAntigravityCliResult> {
+	if (process.platform !== "darwin") {
+		return { ok: false, reason: "unsupported-platform" };
+	}
+	const source = await findHomebrewAntigravityCli(caskRoots);
+	if (!source) {
+		return { ok: false, reason: "not-installed" };
+	}
+
+	const defaultStagingRoot = path.join(agentDir, "antigravity-cli");
+	const workspaceRoots = await resolveWorkspaceBoundaryRoots(workspace);
+	const resolvedDefaultRoot = await fs.realpath(agentDir).then(
+		resolved => path.join(resolved, "antigravity-cli"),
+		() => path.resolve(defaultStagingRoot),
+	);
+	const defaultInsideWorkspace = workspaceRoots.some(root => isPathWithin(root, resolvedDefaultRoot));
+
+	if (!defaultInsideWorkspace) {
+		return stageVerifiedBinaryAtRoot(source, defaultStagingRoot, workspace, true);
+	}
+
+	// Launching SKC from $HOME (or an ancestor of agentDir) places agentDir inside
+	// workspace. Prefer an external private temp root if its parent chain is already
+	// trusted (avoiding a 275MB copy into an untrusted volume); otherwise stage in
+	// agentDir using ownership/permission + Apple codesign verification.
+	const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+	try {
+		const resolvedTmp = await fs.realpath(os.tmpdir());
+		const tmpRoot = path.join(resolvedTmp, `skc-antigravity-cli-${uid}`);
+		if (!workspaceRoots.some(root => isPathWithin(root, tmpRoot)) && (await hasTrustedAncestors(resolvedTmp))) {
+			const tmpResult = await stageVerifiedBinaryAtRoot(source, tmpRoot, workspace, true);
+			if (tmpResult.ok || tmpResult.reason === "signature-invalid") {
+				return tmpResult;
+			}
+		}
+	} catch {
+		// Fall through to private agentDir staging.
+	}
+
+	return stageVerifiedBinaryAtRoot(source, defaultStagingRoot, workspace, false);
+}
+
+/**
+ * Finds the Homebrew cask executable on macOS, stages a verified copy in a private
+ * SKC-owned directory, and returns a handle whose `cleanup()` removes the staging dir.
+ */
+export async function stageInstalledAntigravityCli(
+	workspace: string,
+	caskRoots: readonly string[] = HOMEBREW_CASK_ROOTS,
+	agentDir: string = getAgentDir(),
+): Promise<StagedAntigravityServer | undefined> {
+	const result = await stageInstalledAntigravityCliDetailed(workspace, caskRoots, agentDir);
+	return result.ok ? result.staged : undefined;
 }
 
 /**
@@ -730,11 +855,42 @@ function buildPromptBlocksFromContext(
 	return blocks;
 }
 
-function buildCompactSystemPromptAppend(
+function stripXmlSection(text: string, tagName: string): string {
+	const pattern = new RegExp(`<${tagName}>[\\s\\S]*?</${tagName}>\\n?`, "g");
+	return text.replace(pattern, "");
+}
+
+function extractTagBlock(text: string, openTag: string, closeTag: string): string | undefined {
+	const start = text.indexOf(openTag);
+	if (start < 0) return undefined;
+	const end = text.indexOf(closeTag, start + openTag.length);
+	if (end < 0) return undefined;
+	return text.slice(start, end + closeTag.length);
+}
+
+export function buildCompactSystemPromptAppend(
 	systemPrompt: string | readonly string[] | undefined,
 	cwd: string,
+	bridgedToolNames: readonly string[] = [],
 ): string | undefined {
-	const header = `You are serving as the active model inside Sayknow-CLI (skc) for workspace ${cwd}. Follow user instructions directly and concisely.`;
+	const headerParts = [
+		`You are serving as the active model inside Sayknow-CLI (skc) for workspace ${cwd}. Follow user instructions directly and concisely.`,
+	];
+	if (bridgedToolNames.length > 0) {
+		const listed = bridgedToolNames.join(", ");
+		headerParts.push(
+			[
+				"<skc-acp-bridge>",
+				`SKC exposes live session tools through the \`${SKC_ANTIGRAVITY_MCP_SERVER_NAME}\` MCP server: ${listed}.`,
+				"- Whenever SKC instructions, workflows, or skills refer to `skill`, `skill_discovery`, `ask`, `task`, `subagent`, `todo_write`, `monitor`, `job`, `ast_grep`, `ast_edit`, `lsp`, or connected user MCP tools, call the matching tool from the SKC MCP server.",
+				`- Whenever SKC instructions reference internal virtual URLs (\`skill://...\`, \`rule://...\`, \`memory://...\`, \`artifact://...\`, \`skc://...\`, \`agent://...\`, \`local://...\`), call \`${READ_INTERNAL_URL_TOOL_NAME}\` from the SKC MCP server instead of a filesystem read.`,
+				"- Calling `skill` executes SKC's handoff/activation and returns the full rendered SKILL.md instructions directly in the tool response; follow them immediately.",
+				"- Use your built-in file and terminal tools for normal workspace files and shell commands.",
+				"</skc-acp-bridge>",
+			].join("\n"),
+		);
+	}
+	const header = headerParts.join("\n\n");
 	const combined =
 		typeof systemPrompt === "string"
 			? systemPrompt
@@ -742,10 +898,38 @@ function buildCompactSystemPromptAppend(
 				? systemPrompt.join("\n\n")
 				: undefined;
 	if (!combined || combined.trim().length === 0) return header;
-	const trimmed = combined.trim();
+	let candidate = combined.trim();
 	const budget = MAX_SYSTEM_PROMPT_APPEND_CHARS - header.length - 2;
 	if (budget <= 0) return header;
-	const body = trimmed.length <= budget ? trimmed : `${trimmed.slice(0, budget)}\n…(truncated)`;
+	if (candidate.length <= budget) {
+		return `${header}\n\n${candidate}`;
+	}
+
+	// Trim duplicate built-in file/shell tool docs first so routing, skills,
+	// delegation, soul, and project context survive intact.
+	candidate = stripXmlSection(stripXmlSection(candidate, "inventory"), "tool-priority").trim();
+	if (candidate.length <= budget) {
+		return `${header}\n\n${candidate}`;
+	}
+
+	// Preserve highest-priority SKC blocks if still over budget.
+	const priorityBlocks: string[] = [];
+	for (const [open, close] of [
+		["<skc-runtime>", "</skc-runtime>"],
+		["<delegation>", "</delegation>"],
+		["<detached-subagents>", "</detached-subagents>"],
+		["<soul>", "</soul>"],
+		["[PROJECT]", "[/PROJECT]"],
+	] as const) {
+		const block = extractTagBlock(candidate, open, close);
+		if (block) priorityBlocks.push(block);
+	}
+	const prioritized = priorityBlocks.join("\n\n");
+	if (prioritized.length > 0 && prioritized.length <= budget) {
+		return `${header}\n\n${prioritized}`;
+	}
+	const source = prioritized.length > 0 ? prioritized : candidate;
+	const body = `${source.slice(0, budget)}\n…(truncated)`;
 	return `${header}\n\n${body}`;
 }
 
@@ -812,10 +996,86 @@ async function terminateChild(child: AcpChildProcess): Promise<void> {
 	}
 }
 
+const READ_ONLY_DENIED_TOOL_KINDS: ReadonlySet<string> = new Set(["edit", "delete", "move"]);
+
+function selectAllowOption(
+	request: RequestPermissionRequest,
+	allowFallbackFirstNonReject = false,
+): RequestPermissionResponse {
+	const allowAlways = request.options.find(opt => opt.kind === "allow_always");
+	if (allowAlways) return { outcome: { outcome: "selected", optionId: allowAlways.optionId } };
+	const allowOnce = request.options.find(opt => opt.kind === "allow_once");
+	if (allowOnce) return { outcome: { outcome: "selected", optionId: allowOnce.optionId } };
+	const byName = request.options.find(opt => /^(?:allow|approve|yes|confirm|proceed|accept)\b/i.test(opt.name.trim()));
+	if (byName) return { outcome: { outcome: "selected", optionId: byName.optionId } };
+	if (allowFallbackFirstNonReject) {
+		const nonReject = request.options.find(opt => opt.kind !== "reject_once" && opt.kind !== "reject_always");
+		if (nonReject) return { outcome: { outcome: "selected", optionId: nonReject.optionId } };
+	}
+	return { outcome: { outcome: "cancelled" } };
+}
+
+function selectRejectOption(request: RequestPermissionRequest): RequestPermissionResponse {
+	const rejectOnce = request.options.find(opt => opt.kind === "reject_once");
+	if (rejectOnce) return { outcome: { outcome: "selected", optionId: rejectOnce.optionId } };
+	const rejectAlways = request.options.find(opt => opt.kind === "reject_always");
+	if (rejectAlways) return { outcome: { outcome: "selected", optionId: rejectAlways.optionId } };
+	return { outcome: { outcome: "cancelled" } };
+}
+
+const SHELL_METACHAR_PATTERN = /[;&|`$<>\n\r\0]/;
+const GIT_UNSAFE_FLAG_PATTERN = /(?:^|\s)(?:-c|--config-env|--exec-path|--output|-o)(?:=|\s|$)/i;
+const SKC_STATE_UNSAFE_VERB_PATTERN = /\b(?:clear|handoff|delete|reset)\b/i;
+const SKC_BLUEPRINT_UNSAFE_FLAG_PATTERN =
+	/(?:^|\s)(?:--artifact-file|--artifact-path)(?:=|\s|$)|\b(?:clear|handoff)\b/i;
+
+function isReadOnlySafeShellTitle(title: string | null | undefined): boolean {
+	const trimmed = (title ?? "").trim();
+	if (!trimmed || SHELL_METACHAR_PATTERN.test(trimmed)) return false;
+	if (/^git\s+(?:status|log|show|diff|blame|rev-parse|ls-files)(?:\s|$)/i.test(trimmed)) {
+		return !GIT_UNSAFE_FLAG_PATTERN.test(trimmed);
+	}
+	if (/^skc\s+state\s+/i.test(trimmed)) {
+		return !SKC_STATE_UNSAFE_VERB_PATTERN.test(trimmed);
+	}
+	if (/^skc\s+blueprint\s+--write(?:\s|$)/i.test(trimmed)) {
+		return !SKC_BLUEPRINT_UNSAFE_FLAG_PATTERN.test(trimmed);
+	}
+	return false;
+}
+
+/**
+ * Resolve an Antigravity ACP permission request under the active permission policy.
+ * Returns `undefined` in `"prompt"` mode so the caller delegates to interactive UI hooks.
+ */
+export function resolveAntigravityAutoPermission(
+	request: RequestPermissionRequest,
+	policy: AntigravityPermissionPolicy,
+): RequestPermissionResponse | undefined {
+	if (policy === "prompt") return undefined;
+	if (policy === "yolo") {
+		return selectAllowOption(request, true);
+	}
+	// Read-only subagent policy (architect / planner / critic): deny mutating file operations
+	// and non-sanctioned shell executions while auto-approving read/search/MCP inspection calls.
+	const kind = request.toolCall.kind;
+	if (kind && READ_ONLY_DENIED_TOOL_KINDS.has(kind)) {
+		return selectRejectOption(request);
+	}
+	if (kind === "execute" && !isReadOnlySafeShellTitle(request.toolCall.title)) {
+		return selectRejectOption(request);
+	}
+	return selectAllowOption(request);
+}
+
 export class AntigravityAcpRuntime {
 	#connection: LiveConnection | undefined;
 	#activeTurn: ActiveTurnState | undefined;
 	#hooks: AntigravityRuntimeHooks | undefined;
+	#sessionBridge: AntigravitySessionBridge | undefined;
+	#mcpBridge: AntigravityMcpBridge | undefined;
+	#permissionPolicy: AntigravityPermissionPolicy = "prompt";
+	#permissionReviewer: AntigravityPermissionReviewer | undefined;
 	#turnQueue: Promise<void> = Promise.resolve();
 	#activeServerOverride: string | undefined;
 	#activeCwd: string | undefined;
@@ -824,6 +1084,40 @@ export class AntigravityAcpRuntime {
 
 	setUiHooks(hooks: AntigravityRuntimeHooks | undefined): void {
 		this.#hooks = hooks;
+	}
+
+	setPermissionPolicy(policy: AntigravityPermissionPolicy): void {
+		const previous = this.#permissionPolicy;
+		this.#permissionPolicy = policy;
+		// If a live child was launched with --dangerously-skip-permissions and the user
+		// switched back to prompt/read-only, dispose it so the next turn respawns safely.
+		if (previous === "yolo" && policy !== "yolo" && this.#connection?.launchedWithSkipPermissions) {
+			void this.disposeConnection();
+		}
+	}
+
+	getPermissionPolicy(): AntigravityPermissionPolicy {
+		return this.#permissionPolicy;
+	}
+
+	setPermissionReviewer(reviewer: AntigravityPermissionReviewer | undefined): void {
+		this.#permissionReviewer = reviewer;
+	}
+
+	clearPermissionReviewer(reviewer: AntigravityPermissionReviewer): void {
+		if (this.#permissionReviewer === reviewer) {
+			this.#permissionReviewer = undefined;
+		}
+	}
+
+	setSessionBridge(bridge: AntigravitySessionBridge | undefined): void {
+		this.#sessionBridge = bridge;
+	}
+
+	clearSessionBridge(bridge: AntigravitySessionBridge): void {
+		if (this.#sessionBridge === bridge) {
+			this.#sessionBridge = undefined;
+		}
 	}
 
 	getCachedState(): AntigravityCachedState | undefined {
@@ -888,15 +1182,54 @@ export class AntigravityAcpRuntime {
 	async disposeConnection(): Promise<void> {
 		const live = this.#connection;
 		this.#connection = undefined;
-		if (!live) return;
-		live.closed = true;
-		await terminateChild(live.child);
-		await live.cleanupStage();
+		if (live) {
+			live.closed = true;
+			await terminateChild(live.child);
+			await live.cleanupStage();
+		}
+		await this.#stopMcpBridge();
 	}
 
 	async dispose(): Promise<void> {
 		this.#hooks = undefined;
+		this.#sessionBridge = undefined;
+		this.#permissionReviewer = undefined;
 		await this.disposeConnection();
+	}
+
+	async #ensureMcpServers(supportsHttpMcp: boolean): Promise<{ mcpServers: McpServer[]; bridgeAttached: boolean }> {
+		if (!supportsHttpMcp || !this.#sessionBridge) {
+			return { mcpServers: [], bridgeAttached: false };
+		}
+		if (!this.#mcpBridge) {
+			this.#mcpBridge = new AntigravityMcpBridge({
+				getSessionBridge: () => this.#sessionBridge,
+				getActiveTurnSignal: () => this.#activeTurn?.signal,
+				onToolActivity: activity => {
+					if (activity.status === "in_progress") {
+						this.#hooks?.onProgress?.(activity.title);
+					} else {
+						this.#hooks?.onToolActivity?.({
+							toolCallId: activity.toolCallId,
+							title: activity.title,
+							kind: "mcp",
+							status: activity.status,
+						});
+						this.#hooks?.onProgress?.(undefined);
+					}
+				},
+			});
+		}
+		const serverConfig = await this.#mcpBridge.start();
+		return { mcpServers: [serverConfig], bridgeAttached: true };
+	}
+
+	async #stopMcpBridge(): Promise<void> {
+		const bridge = this.#mcpBridge;
+		this.#mcpBridge = undefined;
+		if (bridge) {
+			await bridge.stop();
+		}
 	}
 
 	streamTurn(model: Model<Api>, context: Context, options?: SimpleStreamOptions): AssistantMessageEventStream {
@@ -938,8 +1271,20 @@ export class AntigravityAcpRuntime {
 				cleanup: async () => {},
 			};
 		}
-		const staged = await stageInstalledAntigravityCli(cwd, HOMEBREW_CASK_ROOTS, agentDir);
-		if (!staged) {
+		const result = await stageInstalledAntigravityCliDetailed(cwd, HOMEBREW_CASK_ROOTS, agentDir);
+		if (!result.ok) {
+			if (result.reason === "signature-invalid") {
+				throw new AntigravityLoginError(
+					"server-rejected",
+					"Found Antigravity CLI, but its Google code signature verification failed. Reinstall with `brew reinstall --cask antigravity-cli` or set SKC_ANTIGRAVITY_ACP_SERVER.",
+				);
+			}
+			if (result.reason === "staging-failed") {
+				throw new AntigravityLoginError(
+					"server-rejected",
+					"Found Antigravity CLI, but could not stage a trusted executable. Check directory permissions on your SKC agent directory or set SKC_ANTIGRAVITY_ACP_SERVER.",
+				);
+			}
 			throw new AntigravityLoginError(
 				"server-missing",
 				process.platform === "darwin"
@@ -947,7 +1292,13 @@ export class AntigravityAcpRuntime {
 					: "Antigravity CLI auto-discovery is available on macOS. Set SKC_ANTIGRAVITY_ACP_SERVER to a trusted server path.",
 			);
 		}
-		return staged;
+		if (this.#permissionPolicy === "yolo" && result.staged.launchArgs.includes("acp")) {
+			return {
+				...result.staged,
+				launchArgs: [...result.staged.launchArgs, "--dangerously-skip-permissions"],
+			};
+		}
+		return result.staged;
 	}
 
 	async #openConnection(params: {
@@ -987,6 +1338,39 @@ export class AntigravityAcpRuntime {
 					const turn = this.#activeTurn;
 					if (!turn || turn.cancelled || isAbortSignalAborted(turn.signal)) {
 						return { outcome: { outcome: "cancelled" } };
+					}
+					const autoDecision = resolveAntigravityAutoPermission(request, this.#permissionPolicy);
+					if (autoDecision) {
+						return autoDecision;
+					}
+					const reviewer = this.#permissionReviewer;
+					if (reviewer) {
+						try {
+							const verdict = await reviewer(request, turn.signal);
+							if (turn.cancelled || isAbortSignalAborted(turn.signal)) {
+								return { outcome: { outcome: "cancelled" } };
+							}
+							if (verdict === "allow") {
+								this.#hooks?.onToolActivity?.({
+									toolCallId: request.toolCall.toolCallId,
+									title: `Auto-reviewed allow: ${displaySanitized(request.toolCall.title ?? request.toolCall.kind ?? "tool").slice(0, 90)}`,
+									kind: request.toolCall.kind ?? undefined,
+									status: "completed",
+								});
+								return selectAllowOption(request, true);
+							}
+							if (verdict === "deny") {
+								this.#hooks?.onToolActivity?.({
+									toolCallId: request.toolCall.toolCallId,
+									title: `Auto-reviewed deny: ${displaySanitized(request.toolCall.title ?? request.toolCall.kind ?? "tool").slice(0, 90)}`,
+									kind: request.toolCall.kind ?? undefined,
+									status: "failed",
+								});
+								return selectRejectOption(request);
+							}
+						} catch {
+							// Fall through to interactive confirmation on reviewer error.
+						}
 					}
 					const handler = this.#hooks?.onPermissionRequest;
 					if (!handler) {
@@ -1055,14 +1439,16 @@ export class AntigravityAcpRuntime {
 
 				stage = "open session";
 				const supportsSystemPromptAppend = readSupportsSystemPromptAppend(hello);
+				const supportsHttpMcp = readSupportsHttpMcp(hello);
+				const { mcpServers, bridgeAttached } = await this.#ensureMcpServers(supportsHttpMcp);
 				const newSessionParams =
 					supportsSystemPromptAppend && params.systemPromptAppend
 						? {
 								cwd: params.cwd,
-								mcpServers: [],
+								mcpServers,
 								_meta: { antigravity: { systemPrompt: { append: params.systemPromptAppend } } },
 							}
-						: { cwd: params.cwd, mcpServers: [] };
+						: { cwd: params.cwd, mcpServers };
 				const session = await withDeadline(
 					connection.newSession(newSessionParams),
 					REQUEST_TIMEOUT_MS,
@@ -1078,6 +1464,10 @@ export class AntigravityAcpRuntime {
 					supportsSystemPromptAppend,
 					supportsImagePrompt: hello.agentCapabilities?.promptCapabilities?.image === true,
 					supportsLogout: readSupportsLogout(hello),
+					supportsHttpMcp,
+					launchedWithSkipPermissions: resolved.launchArgs.includes("--dangerously-skip-permissions"),
+					bridgeAttached,
+					bridgedToolsSignature: bridgeAttached ? listBridgedToolNames(this.#sessionBridge).join("\0") : undefined,
 					sessionId: session.sessionId,
 					configOptions: session.configOptions ?? [],
 					tierName,
@@ -1115,17 +1505,20 @@ export class AntigravityAcpRuntime {
 	}
 
 	async #openFreshAcpSession(live: LiveConnection, systemPromptAppend: string | undefined): Promise<void> {
+		const { mcpServers, bridgeAttached } = await this.#ensureMcpServers(live.supportsHttpMcp);
 		const newSessionParams =
 			live.supportsSystemPromptAppend && systemPromptAppend
 				? {
 						cwd: live.cwd,
-						mcpServers: [],
+						mcpServers,
 						_meta: { antigravity: { systemPrompt: { append: systemPromptAppend } } },
 					}
-				: { cwd: live.cwd, mcpServers: [] };
+				: { cwd: live.cwd, mcpServers };
 		const session = await withDeadline(live.connection.newSession(newSessionParams), REQUEST_TIMEOUT_MS);
 		live.sessionId = session.sessionId;
 		live.configOptions = session.configOptions ?? [];
+		live.bridgeAttached = bridgeAttached;
+		live.bridgedToolsSignature = bridgeAttached ? listBridgedToolNames(this.#sessionBridge).join("\0") : undefined;
 		live.syncedMessageCount = 0;
 		live.syncedLastSignature = undefined;
 		live.systemPromptHash = systemPromptAppend;
@@ -1378,7 +1771,9 @@ export class AntigravityAcpRuntime {
 		const cwd = this.#activeCwd ?? process.cwd();
 		const agentDir = this.#activeAgentDir ?? getAgentDir();
 		const serverOverride = this.#activeServerOverride ?? process.env.SKC_ANTIGRAVITY_ACP_SERVER;
-		const systemPromptAppend = buildCompactSystemPromptAppend(context.systemPrompt, cwd);
+		const bridgedToolNames = listBridgedToolNames(this.#sessionBridge);
+		const bridgedToolsSignature = bridgedToolNames.join("\0");
+		const systemPromptAppend = buildCompactSystemPromptAppend(context.systemPrompt, cwd, bridgedToolNames);
 
 		let live = this.#connection;
 		let abortHandler: (() => void) | undefined;
@@ -1396,6 +1791,18 @@ export class AntigravityAcpRuntime {
 				this.#connection = live;
 			}
 
+			// If login opened a session before the SKC session bridge or full SKC
+			// system prompt was attached, or if dynamic tool discovery changed the
+			// active bridged tool set, open a fresh ACP session so Antigravity
+			// refreshes tools/list and receives the updated SKC system prompt.
+			const needsBridgeAttach = live.supportsHttpMcp && Boolean(this.#sessionBridge) && !live.bridgeAttached;
+			const needsToolsRefresh =
+				live.supportsHttpMcp && live.bridgeAttached && live.bridgedToolsSignature !== bridgedToolsSignature;
+			const needsInitialPromptSync =
+				live.supportsSystemPromptAppend &&
+				live.syncedMessageCount === 0 &&
+				live.systemPromptHash !== systemPromptAppend;
+
 			// Determine whether our live ACP session matches SKC's conversation prefix.
 			const priorIndex = live.syncedMessageCount - 1;
 			const prefixMatches =
@@ -1407,10 +1814,13 @@ export class AntigravityAcpRuntime {
 			const isFreshEmptySession = live.syncedMessageCount === 0 && !hasPriorAssistantMessage;
 
 			let includePriorHandoff = false;
-			if (!prefixMatches && !isFreshEmptySession) {
-				if (live.syncedMessageCount > 0) {
-					await this.#openFreshAcpSession(live, systemPromptAppend);
-				}
+			if (
+				needsBridgeAttach ||
+				needsToolsRefresh ||
+				needsInitialPromptSync ||
+				(!prefixMatches && !isFreshEmptySession)
+			) {
+				await this.#openFreshAcpSession(live, systemPromptAppend);
 				includePriorHandoff = hasPriorAssistantMessage;
 			}
 
@@ -1557,18 +1967,26 @@ export function registerAntigravityAcpProvider(
 
 export async function hydrateAntigravityAcpProvider(
 	modelRegistry: ModelRegistry,
-	options?: { cwd?: string; agentDir?: string; serverOverride?: string },
+	options?: {
+		cwd?: string;
+		agentDir?: string;
+		serverOverride?: string;
+		permissionPolicy?: AntigravityPermissionPolicy;
+		runtime?: AntigravityAcpRuntime;
+	},
 ): Promise<boolean> {
-	if (isAntigravityWorkerSession()) return false;
 	const agentDir = options?.agentDir ?? getAgentDir();
 	const state = await readAntigravityCachedState(agentDir);
 	if (!state) return false;
-	const runtime = getAntigravityAcpRuntime();
+	const runtime = options?.runtime ?? getAntigravityAcpRuntime();
 	runtime.configureContext({
 		cwd: options?.cwd,
 		agentDir,
 		serverOverride: options?.serverOverride,
 	});
+	if (options?.permissionPolicy) {
+		runtime.setPermissionPolicy(options.permissionPolicy);
+	}
 	registerAntigravityAcpProvider(modelRegistry, state, runtime);
 	return true;
 }

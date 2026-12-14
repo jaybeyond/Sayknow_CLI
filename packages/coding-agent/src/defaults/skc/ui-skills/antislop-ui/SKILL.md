@@ -14,8 +14,9 @@ and keep going on the user's actual task.
 In SKC, `antislop.md` (the core) is the bundled `antislop` skill. The
 design skills `antislop-ui`, `antislop-human`, `antislop-layoutmobile` and
 `antislop-copywriting` are bundled too; load them with the `skill` tool
-where a skill below says to read or load them. `antislop-code` is not
-bundled. Paths like `skills/antislop-copywriting/SKILL.md` name those skills.
+where a skill below says to read or load them. `antislop-code` and
+`antislop-pixel` are not bundled. Paths like `skills/antislop-copywriting/SKILL.md`
+name those skills.
 
 This skill's companion reference files are appended inline at the end of
 this document. Read them there; they are not separate files on disk.
@@ -30,6 +31,16 @@ this document. Read them there; they are not separate files on disk.
 - Load together with `antislop.md` whenever the task is UI or visual work. The core holds the mechanism (the purpose test, the three tiers, the Delivery Gate); this skill holds UI-specific depth.
 - Every entry has the same shape: **Tell** (the pattern), **Why** (why it reads as slop), **Fix** (what to do instead), with the governing core rule cited as R-XX.
 - The Delivery Gate in the core remains the gate. The "UI Skill Checklist" at the end of this file is the UI-specific supplement to run alongside it.
+
+## Direction before layout
+
+Direction is not optional for shippable UI. Check for `DESIGN.md` or `design.md`, or an explicit reference, before building. Linux and macOS are case-sensitive, so check both names. When both exist, `DESIGN.md` wins.
+
+- **With direction:** follow it and apply the rules in this skill as a filter. When `design.md` carries a measured `:root` CSS token block from `antislop-pixel`, use those custom properties directly for colors, typography, radii, shadows, and spacing instead of re-approximating values by eye.
+- **Without direction:** ask once whether the user has a `DESIGN.md`, a `design.md`, a reference, or none.
+  - If the user gives a reference (screenshot, live link, or recording) and wants it built, offer `antislop-pixel` once. It builds a new page or section from that reference, or extracts a `design.md` for a redesign.
+  - If the user declines `antislop-pixel` or has no reference, continue without it. The result is labelled a draft without direction under R-37, and it is not a shippable deliverable.
+- **Never force `antislop-pixel`.** It only runs when the user provides a reference and agrees to it. Reference-direct redesign of an existing site is not supported: use `design.md` first, confirm, then rebuild.
 
 ## Visual & Color
 
@@ -107,6 +118,12 @@ this document. Read them there; they are not separate files on disk.
 - **Tell:** identical size, height, icon, layout, and padding across all feature cards.
 - **Why:** uniform cards flatten the content. When every feature is a card with an icon, the features with real weight and the ones without look the same.
 - **Fix:** create variation that reflects content hierarchy, with the reason written down (R-14). Not every feature needs to be a card. The flagship feature may deserve a full-width treatment, the supporting ones a list.
+
+### Nested Boxes
+
+- **Tell:** a bordered section card containing a bordered group box, containing bordered and shadowed item cards, with each icon sitting inside its own tinted rounded square, stacking three or four visible containers for one title and one line.
+- **Why:** every container edge competes for attention and squeezes the content inside. Wrapping elements in repeated boxes is the default way to make a flat block feel "structured" without building real visual hierarchy.
+- **Fix:** flatten to one container layer per group, or let whitespace and typography do the grouping instead of borders and shadows (R-12, R-14, R-31). Keep a box only when it separates distinct interactive items or carries a stated hierarchy reason.
 
 ### Bento Grid
 
@@ -240,6 +257,12 @@ this document. Read them there; they are not separate files on disk.
 - **Why:** the visual is finished but the behavior is not. This is the difference between a mockup and a product.
 - **Fix:** every interactive element has real behavior, or it is removed (R-26). If an element genuinely cannot have a destination, ship a clear `// TODO` plus a visible "Coming soon" label, or do not ship it.
 
+### Placebo Controls
+
+- **Tell:** a control that looks wired up because it has an event handler, yet never performs the action it promises: an "Export CSV" button that only triggers an "Export started" toast, a search input whose text changes without filtering the list below it, or a sort dropdown that leaves row order unchanged.
+- **Why:** a toast or state flash hides a dead control behind fake feedback. It passes a superficial "does it have an `onClick`?" check while failing the user the moment they actually rely on it.
+- **Fix:** wire the control to perform its real action (filter the rendered rows, generate and download the file, update the sort order), or remove the control (R-26, C-2). If the action cannot exist yet, label it visibly as "Coming soon" with a `// TODO` in code instead of faking success.
+
 ### Sections That Fill a Template
 
 - **Tell:** a section exists because "every AI landing page has one", not because the content needs it.
@@ -353,8 +376,9 @@ Run these alongside the core Delivery Gate when the task is UI work. All answers
 - [ ] Is the copy free of decorative emoji scattered through headings, bullets, and buttons? (R-04)
 - [ ] Do section compositions vary according to the declared RHYTHM dial instead of repeating one template? (R-05)
 - [ ] Is the layout free of the default AI shapes: bento-grid mosaic, fake terminal window, three pricing columns, and left-edge color stripes with no meaning? (R-05, R-01)
+- [ ] Is the layout free of nested boxes (cards bordered inside bordered cards inside tinted icon boxes) where whitespace and typography could group the content cleanly? (R-12, R-14, R-31)
 - [ ] Is the space above the H1 clear of a pill badge holding a label the headline already says? (R-09)
-- [ ] Does every navigation item and interactive element have a real destination or behavior, or a visible "Coming soon" label? (R-24, R-26)
+- [ ] Does every navigation item and interactive element have a real destination or behavior (no placebo controls that only show a toast without acting), or a visible "Coming soon" label? (R-24, R-26)
 - [ ] Does motion follow the declared MOTION dial and serve a written purpose, with no endless loops? (R-19)
 - [ ] Is glass, glow, shadow, and radius used at their dose caps, not as a page-wide default? (R-10, R-11, R-12, R-13)
 - [ ] Is every colored dot and status light marking a real state, with no decorative glow or endless pulse? (R-13, R-19, R-31)

@@ -14,8 +14,9 @@ and keep going on the user's actual task.
 In SKC, `antislop.md` (the core) is the bundled `antislop` skill. The
 design skills `antislop-ui`, `antislop-human`, `antislop-layoutmobile` and
 `antislop-copywriting` are bundled too; load them with the `skill` tool
-where a skill below says to read or load them. `antislop-code` is not
-bundled. Paths like `skills/antislop-copywriting/SKILL.md` name those skills.
+where a skill below says to read or load them. `antislop-code` and
+`antislop-pixel` are not bundled. Paths like `skills/antislop-copywriting/SKILL.md`
+name those skills.
 
 
 > Anti Slop: Rules for AI Coding Agents. Mobile Layout skill

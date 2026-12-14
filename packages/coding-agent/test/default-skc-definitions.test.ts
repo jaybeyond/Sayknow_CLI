@@ -111,7 +111,7 @@ describe("default SKC definitions", () => {
 	it("bundles frontend UI skills separately from the four public workflows", () => {
 		const uiSkills = getEmbeddedSkcUiSkills();
 		expect(uiSkills.map(skill => skill.name).sort()).toEqual([...BUNDLED_SKC_UI_SKILL_NAMES].sort());
-		expect(uiSkills).toHaveLength(22);
+		expect(uiSkills).toHaveLength(24);
 		expect(uiSkills.every(skill => skill.source === "bundled:ui")).toBe(true);
 		expect(uiSkills.every(skill => skill.filePath.startsWith("embedded:skc/ui-skills/"))).toBe(true);
 		expect(uiSkills.every(skill => skill.content?.includes("SKC loads this skill automatically"))).toBe(true);

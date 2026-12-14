@@ -96,8 +96,15 @@ const SOURCE_SKILLS: Record<string, readonly string[]> = {
 	// text and NOTICE.md records the SKC changes.
 	heydamir: ["unslop"],
 	// The antislop rule system: the core filter plus its four design skills.
-	// `antislop-code` (code comment hygiene) is not design work and is left out.
+	// `antislop-code` (code comment hygiene) and `antislop-pixel` (requires local
+	// Python capture/OCR scripts) are left out.
 	miqdadbadjuber: ["antislop", "antislop-ui", "antislop-human", "antislop-layoutmobile", "antislop-copywriting"],
+	// Google Gemini DemoLab frontend design skill tuned for Gemini 4 models.
+	demolab: ["gemini-frontend-design"],
+	// Google Gemini DemoLab parallel multi-agent research skill (lives in craft-skills).
+	"demolab-research": ["deep-research"],
+	// Programmatic HTML/CSS/JS-to-MP4 motion graphics & video engine skill (MIT).
+	givemotion: ["givemotion"],
 };
 
 const DEFAULT_LAYOUT: SourceLayout = { skillsDir: "skills", license: "LICENSE" };
@@ -176,8 +183,9 @@ const SOURCE_LAYOUTS: Record<string, SourceLayout> = {
 			"In SKC, `antislop.md` (the core) is the bundled `antislop` skill. The",
 			"design skills `antislop-ui`, `antislop-human`, `antislop-layoutmobile` and",
 			"`antislop-copywriting` are bundled too; load them with the `skill` tool",
-			"where a skill below says to read or load them. `antislop-code` is not",
-			"bundled. Paths like `skills/antislop-copywriting/SKILL.md` name those skills.",
+			"where a skill below says to read or load them. `antislop-code` and",
+			"`antislop-pixel` are not bundled. Paths like `skills/antislop-copywriting/SKILL.md`",
+			"name those skills.",
 		],
 		transformEntry: (body, skillName) => {
 			if (skillName !== "antislop") return body;
@@ -186,7 +194,35 @@ const SOURCE_LAYOUTS: Record<string, SourceLayout> = {
 		},
 		extraLicenses: { "skills/antislop-ui/LICENSE-web-quality-skills": "LICENSE.addyosmani" },
 	},
+	demolab: {
+		skillsDir: "skills",
+		license: "LICENSE",
+	},
+	"demolab-research": {
+		skillsDir: "skills",
+		license: "LICENSE",
+		bundleDir: "craft-skills",
+		invocation: [
+			"SKC loads this skill automatically for matching deep research work.",
+			"Do not wait for a follow-up question. Apply the parallel research workflow",
+			"immediately and keep going on the user's actual task.",
+			"",
+			"It is not a workflow skill and does not use `skc state`.",
+		],
+	},
+	givemotion: {
+		skillsDir: "skills",
+		license: "LICENSE",
+		companion: relativePath => GIVEMOTION_CORE_REFERENCES.has(relativePath),
+	},
 };
+
+const GIVEMOTION_CORE_REFERENCES = new Set([
+	"references/api.md",
+	"references/direction.md",
+	"references/review.md",
+	"references/timeline.md",
+]);
 
 const IMPECCABLE_REFERENCES = new Set(
 	[

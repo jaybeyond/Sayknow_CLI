@@ -28,7 +28,16 @@ import {
 } from "@sayknow-cli/ai/providers/openai-codex-responses";
 import type { Component } from "@sayknow-cli/tui";
 import { $flag, getAgentDir, getProjectDir, logger, postmortem, prompt, Snowflake } from "@sayknow-cli/utils";
-import { ANTIGRAVITY_ACP_PROVIDER_ID, hydrateAntigravityAcpProvider } from "../antigravity/acp-runtime";
+import {
+	ANTIGRAVITY_ACP_API,
+	ANTIGRAVITY_ACP_PROVIDER_ID,
+	AntigravityAcpRuntime,
+	type AntigravityPermissionPolicy,
+	type AntigravitySessionBridge,
+	getAntigravityAcpRuntime,
+	hydrateAntigravityAcpProvider,
+} from "../antigravity/acp-runtime";
+import { createAntigravityPermissionReviewer } from "../antigravity/permission-reviewer";
 import {
 	createAppendOnlyContextManager,
 	providerSupportsAppendOnlyAuto,
@@ -92,7 +101,14 @@ import { loadActiveSubskillTools } from "../extensibility/skc-plugins/tools";
 import { createSkillNameFilter } from "../extensibility/skill-name-filter";
 import { loadSkills, type Skill, type SkillWarning, setActiveSkills } from "../extensibility/skills";
 import type { FileSlashCommand } from "../extensibility/slash-commands";
-import { initializeLocalRoot, LocalProtocolHandler, type LocalProtocolOptions } from "../internal-urls";
+import {
+	InternalUrlRouter,
+	initializeLocalRoot,
+	LocalProtocolHandler,
+	type LocalProtocolOptions,
+	parseInternalUrl,
+} from "../internal-urls";
+import { SkillProtocolHandler } from "../internal-urls/skill-protocol";
 import { buildMemoryToolDeveloperInstructions, getMemoryRoot } from "../memories";
 import { resolveMemoryBackend } from "../memory-backend";
 import asideUserPrompt from "../prompts/system/aside-user.md" with { type: "text" };
@@ -123,7 +139,7 @@ import { AgentSession, type ForkContextSeed } from "../session/agent-session";
 import type { AuthStorage } from "../session/auth-storage";
 import { applyCredentialRankingModeSetting, discoverAuthStorage } from "../session/auth-storage-discovery";
 import { SYNTHESIZED_ON_RESUME_DETAIL } from "../session/auto-resume";
-import { type CustomMessage, convertToLlm } from "../session/messages";
+import { type CustomMessage, convertToLlm, SKILL_PROMPT_MESSAGE_TYPE } from "../session/messages";
 import type { DetectedLanguage } from "../session/response-language";
 import { createReadonlySessionManager, SessionManager } from "../session/session-manager";
 import { formatNoModelsAvailableFallback } from "../setup/model-onboarding-guidance";
@@ -1104,8 +1120,16 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			throw new Error("Scoped memory requires the ambient memory backend to be disabled");
 		}
 		modelRegistry.applyConfiguredModelBindings(settings);
-		if (!isCanonicalSubSession && !modelRegistry.authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)) {
-			await hydrateAntigravityAcpProvider(modelRegistry, { cwd, agentDir });
+		const antigravityYoloEnabled = settings.get("providers.antigravityYolo") !== false;
+		if (!modelRegistry.authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)) {
+			await hydrateAntigravityAcpProvider(modelRegistry, {
+				cwd,
+				agentDir,
+				permissionPolicy: antigravityYoloEnabled ? "yolo" : "prompt",
+			});
+		}
+		if (!isCanonicalSubSession) {
+			getAntigravityAcpRuntime().setPermissionPolicy(antigravityYoloEnabled ? "yolo" : "prompt");
 		}
 		// Multi-account order comes from settings (the env var still overrides it); apply it
 		// before the first model-availability probe picks an account for this session.
@@ -1517,6 +1541,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		const voyageVerificationDispatch = createVoyageVerificationDispatch({
 			getSessionId: () => sessionManager.getSessionId?.() ?? null,
 		});
+		let antigravityInFlightSkillCapture: { skillName: string; content?: string } | undefined;
 		const toolSession: ToolSession = {
 			get cwd() {
 				return sessionManager.getCwd();
@@ -1608,7 +1633,19 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					attribution: "agent",
 					timestamp: Date.now(),
 				}),
-			sendCustomMessage: (msg, opts) => session.sendCustomMessage(msg, opts),
+			sendCustomMessage: async (msg, opts) => {
+				if (
+					antigravityInFlightSkillCapture &&
+					msg.customType === SKILL_PROMPT_MESSAGE_TYPE &&
+					typeof msg.content === "string"
+				) {
+					antigravityInFlightSkillCapture.content = msg.content;
+					sessionManager.appendCustomMessageEntry(msg.customType, msg.content, msg.display, msg.details);
+					await session.syncCapturedSkillPromptState(msg);
+					return;
+				}
+				await session.sendCustomMessage(msg, opts);
+			},
 			purgeQueuedCustomMessages: predicate => session.purgeQueuedCustomMessages(predicate),
 			peekQueueInvoker: () => session.peekQueueInvoker(),
 			peekStandingResolveHandler: () => session.peekStandingResolveHandler(),
@@ -2694,6 +2731,86 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			).seedNormalizedMessages(options.forkContextSeed.messages);
 		}
 
+		const transformToolCallArguments = (args: Record<string, unknown>, _toolName: string) => {
+			let result = args;
+			const maxTimeout = settings.get("tools.maxTimeout");
+			if (maxTimeout > 0 && typeof result.timeout === "number") {
+				result = { ...result, timeout: Math.min(result.timeout, maxTimeout) };
+			}
+			if (obfuscator?.hasSecrets()) {
+				result = obfuscator.deobfuscateObject(result);
+			}
+			return result;
+		};
+		const antigravityPermissionPolicy: AntigravityPermissionPolicy = !antigravityYoloEnabled
+			? "prompt"
+			: toolSession.hasEditTool
+				? "yolo"
+				: "read-only";
+		const antigravitySessionBridge: AntigravitySessionBridge = {
+			getActiveTools: () => session?.agent?.state.tools ?? [],
+			getToolContext: tc =>
+				toolContextStore.getContext(
+					tc
+						? {
+								batchId: tc.id,
+								index: 0,
+								total: 1,
+								toolCalls: [{ id: tc.id, name: tc.name }],
+							}
+						: undefined,
+				),
+			transformToolCallArguments,
+			resolveInternalUrl: async rawUrl => {
+				const parsed = parseInternalUrl(rawUrl);
+				const scheme = parsed.protocol.replace(/:$/, "").toLowerCase();
+				if (scheme === "skill") {
+					const resource = await new SkillProtocolHandler().resolve(parsed);
+					return {
+						content: resource.content,
+						contentType: resource.contentType,
+						sourcePath: resource.sourcePath,
+						notes: resource.notes,
+					};
+				}
+				const resource = await InternalUrlRouter.instance().resolve(rawUrl, {
+					cwd,
+					settings,
+					getArtifactsDir,
+				});
+				return {
+					content: resource.content,
+					contentType: resource.contentType,
+					sourcePath: resource.sourcePath,
+					notes: resource.notes,
+				};
+			},
+			runWithSkillCapture: async (skillName, fn) => {
+				const capture: { skillName: string; content?: string } = { skillName };
+				const previous = antigravityInFlightSkillCapture;
+				antigravityInFlightSkillCapture = capture;
+				try {
+					const result = await fn();
+					return { result, renderedPrompt: capture.content };
+				} finally {
+					antigravityInFlightSkillCapture = previous;
+				}
+			},
+		};
+		const antigravityPermissionReviewer = createAntigravityPermissionReviewer({
+			modelRegistry,
+			settings,
+			cwd,
+			sessionId: logicalSessionId,
+		});
+		const subagentAntigravityRuntime = isCanonicalSubSession ? new AntigravityAcpRuntime() : undefined;
+		if (subagentAntigravityRuntime) {
+			subagentAntigravityRuntime.configureContext({ cwd, agentDir });
+			subagentAntigravityRuntime.setPermissionPolicy(antigravityPermissionPolicy);
+			subagentAntigravityRuntime.setPermissionReviewer(antigravityPermissionReviewer);
+			subagentAntigravityRuntime.setSessionBridge(antigravitySessionBridge);
+		}
+
 		agent = new Agent({
 			initialState: {
 				systemPrompt,
@@ -2745,8 +2862,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			},
 			getAuthCredentialType: provider =>
 				modelRegistry.getSessionCredentialType(provider, agent.providerSessionId ?? agent.sessionId),
-			streamFn: (streamModel, context, streamOptions) =>
-				streamSimple(streamModel, context, {
+			streamFn: (streamModel, context, streamOptions) => {
+				if (streamModel.api === ANTIGRAVITY_ACP_API && subagentAntigravityRuntime) {
+					return subagentAntigravityRuntime.streamTurn(streamModel, context, streamOptions);
+				}
+				return streamSimple(streamModel, context, {
 					...streamOptions,
 					...(subagentCacheRetention ? { cacheRetention: subagentCacheRetention } : {}),
 					onAuthError: async (provider, oldKey, error) => {
@@ -2767,19 +2887,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						});
 						return modelRegistry.getApiKeyForProvider(provider, agent.sessionId, undefined, credentialOptions);
 					},
-				}),
-			cursorExecHandlers,
-			transformToolCallArguments: (args, _toolName) => {
-				let result = args;
-				const maxTimeout = settings.get("tools.maxTimeout");
-				if (maxTimeout > 0 && typeof result.timeout === "number") {
-					result = { ...result, timeout: Math.min(result.timeout, maxTimeout) };
-				}
-				if (obfuscator?.hasSecrets()) {
-					result = obfuscator.deobfuscateObject(result);
-				}
-				return result;
+				});
 			},
+			cursorExecHandlers,
+			transformToolCallArguments,
 			onToolChoiceIncapability: event => {
 				const droppedLabel = session?.toolChoiceQueue.degradeInFlight(event.reason);
 				logger.debug("Dropped in-flight tool choice after runtime incapability", {
@@ -2906,6 +3017,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		// messages here. Refresh sessionFile in case it was unavailable at pre-register
 		// time. The dispose wrapper below unregisters on teardown.
 		agentRegistry.attachSession(resolvedAgentId, session, sessionManager.getSessionFile() ?? null);
+		if (!isCanonicalSubSession) {
+			const topLevelAntigravityRuntime = getAntigravityAcpRuntime();
+			topLevelAntigravityRuntime.setPermissionPolicy(antigravityPermissionPolicy);
+			topLevelAntigravityRuntime.setPermissionReviewer(antigravityPermissionReviewer);
+			topLevelAntigravityRuntime.setSessionBridge(antigravitySessionBridge);
+		}
 		{
 			const originalDispose = session.dispose.bind(session);
 			session.dispose = async () => {
@@ -2913,6 +3030,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					await originalDispose();
 				} finally {
 					try {
+						if (subagentAntigravityRuntime) {
+							await subagentAntigravityRuntime.dispose();
+						} else {
+							getAntigravityAcpRuntime().clearSessionBridge(antigravitySessionBridge);
+							getAntigravityAcpRuntime().clearPermissionReviewer(antigravityPermissionReviewer);
+						}
 						agentRegistry.unregister(resolvedAgentId);
 						releaseCredentialDisabledSubscription();
 						releaseLocalProtocolOverride();

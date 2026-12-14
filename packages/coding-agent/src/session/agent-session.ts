@@ -187,6 +187,8 @@ import {
 	prompt,
 	Snowflake,
 } from "@sayknow-cli/utils";
+import { ANTIGRAVITY_ACP_PROVIDER_ID } from "../antigravity/acp-runtime";
+import { fetchAntigravityUsageReport } from "../antigravity/usage";
 import { createAppendOnlyContextManager, resolveAppendOnlyMode } from "../append-only-mode";
 import { type AsyncJob, type AsyncJobDeliveryState, AsyncJobManager } from "../async";
 import { reset as resetCapabilities } from "../capability";
@@ -8517,6 +8519,10 @@ export class AgentSession {
 			// interrupt the prompt turn it is visualizing. The native Stop hook still
 			// performs authoritative workflow blocking from persisted state.
 		}
+	}
+
+	async syncCapturedSkillPromptState(message: Pick<CustomMessage<unknown>, "customType" | "details">): Promise<void> {
+		await this.#syncSkillPromptActiveStateSafely(message, true);
 	}
 
 	async promptCustomMessage<T = unknown>(
@@ -18021,20 +18027,34 @@ export class AgentSession {
 
 	async fetchUsageReports(signal?: AbortSignal): Promise<UsageReport[] | null> {
 		const authStorage = this.#modelRegistry.authStorage;
-		if (!authStorage.fetchUsageReports) return null;
-		return authStorage.fetchUsageReports({
-			baseUrlResolver: provider => this.#modelRegistry.getProviderBaseUrl?.(provider),
-			signal,
-		});
+		const [storedReports, antigravityReport] = await Promise.all([
+			authStorage.fetchUsageReports
+				? authStorage.fetchUsageReports({
+						baseUrlResolver: provider => this.#modelRegistry.getProviderBaseUrl?.(provider),
+						signal,
+					})
+				: Promise.resolve(null),
+			authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)
+				? fetchAntigravityUsageReport({ signal })
+				: Promise.resolve(null),
+		]);
+		if (!antigravityReport) return storedReports;
+		return [...(storedReports ?? []), antigravityReport];
 	}
 
 	async fetchUsageReportsForControl(): Promise<UsageReport[] | null> {
 		const authStorage = this.#modelRegistry.authStorage;
-		if (!authStorage.fetchUsageReports) return null;
-		return authStorage.fetchUsageReports({
-			baseUrlResolver: provider => this.#modelRegistry.getProviderBaseUrl?.(provider),
-			logDetails: false,
-		});
+		const [storedReports, antigravityReport] = await Promise.all([
+			authStorage.fetchUsageReports
+				? authStorage.fetchUsageReports({
+						baseUrlResolver: provider => this.#modelRegistry.getProviderBaseUrl?.(provider),
+						logDetails: false,
+					})
+				: Promise.resolve(null),
+			authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID) ? fetchAntigravityUsageReport() : Promise.resolve(null),
+		]);
+		if (!antigravityReport) return storedReports;
+		return [...(storedReports ?? []), antigravityReport];
 	}
 
 	/**

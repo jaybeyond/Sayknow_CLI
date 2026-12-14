@@ -3829,6 +3829,16 @@ export const SETTINGS_SCHEMA = {
 			description: "Use Parallel extract API for URL fetching when credentials are available",
 		},
 	},
+	"providers.antigravityYolo": {
+		type: "boolean",
+		default: true,
+		ui: {
+			tab: "providers",
+			label: "Antigravity YOLO Mode",
+			description:
+				"Auto-approve Antigravity ACP tool permission prompts (matches SKC autonomous execution). Disable to prompt Allow/Deny for each Antigravity tool call.",
+		},
+	},
 	"provider.appendOnlyContext": {
 		type: "enum",
 		values: ["auto", "on", "off"] as const,

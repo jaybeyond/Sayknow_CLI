@@ -14,6 +14,8 @@ import emilDesignEngSkill from "./skc/ui-skills/emil-design-eng/SKILL.md" with {
 import findAnimationOpportunitiesSkill from "./skc/ui-skills/find-animation-opportunities/SKILL.md" with {
 	type: "text",
 };
+import geminiFrontendDesignSkill from "./skc/ui-skills/gemini-frontend-design/SKILL.md" with { type: "text" };
+import givemotionSkill from "./skc/ui-skills/givemotion/SKILL.md" with { type: "text" };
 import impeccableSkill from "./skc/ui-skills/impeccable/SKILL.md" with { type: "text" };
 import improveAnimationsSkill from "./skc/ui-skills/improve-animations/SKILL.md" with { type: "text" };
 import mobileNativeSkill from "./skc/ui-skills/mobile-native/SKILL.md" with { type: "text" };
@@ -55,6 +57,8 @@ export const BUNDLED_SKC_UI_SKILL_NAMES = [
 	"antislop-human",
 	"antislop-layoutmobile",
 	"antislop-copywriting",
+	"gemini-frontend-design",
+	"givemotion",
 ] as const;
 
 export type BundledSkcUiSkillName = (typeof BUNDLED_SKC_UI_SKILL_NAMES)[number];
@@ -115,6 +119,16 @@ const BUNDLED_UI_SKILL_SOURCES: readonly BundledUiSkillSource[] = [
 		name: "antislop-copywriting",
 		relativePath: "ui-skills/antislop-copywriting/SKILL.md",
 		content: antislopCopywritingSkill,
+	},
+	{
+		name: "gemini-frontend-design",
+		relativePath: "ui-skills/gemini-frontend-design/SKILL.md",
+		content: geminiFrontendDesignSkill,
+	},
+	{
+		name: "givemotion",
+		relativePath: "ui-skills/givemotion/SKILL.md",
+		content: givemotionSkill,
 	},
 ];
 

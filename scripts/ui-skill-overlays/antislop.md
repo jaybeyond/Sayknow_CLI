@@ -18,4 +18,4 @@ The three steps that run in both modes still apply: direction before building (R
 
 ### Updates
 
-The upstream installer and update routes do not apply: SKC ships antislop (release 3.2.32, commit `7f6a03d`), and a new SKC release updates it. Do not run `npx antislop-ai`.
+The upstream installer and update routes do not apply: SKC ships antislop (release 4.1.1, commit `823aa67`), and a new SKC release updates it. Do not run `npx antislop-ai`.

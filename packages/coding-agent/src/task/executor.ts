@@ -19,6 +19,7 @@ import { estimateMessageTokensHeuristic } from "@sayknow-cli/agent-core/compacti
 import type { AssistantMessage, Message, Model, ServiceTier } from "@sayknow-cli/ai";
 import { type JsonSchemaValidationIssue, validateJsonSchemaValue } from "@sayknow-cli/ai/utils/schema";
 import { logger, prompt, untilAborted } from "@sayknow-cli/utils";
+import { ANTIGRAVITY_ACP_PROVIDER_ID, hydrateAntigravityAcpProvider } from "../antigravity/acp-runtime";
 import { AsyncJobManager } from "../async";
 import { ModelRegistry } from "../config/model-registry";
 import { formatModelString, resolveModelOverrideWithAuthFallback } from "../config/model-resolver";
@@ -1589,6 +1590,9 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 				await awaitAbortable(modelRegistry.refresh());
 			} else {
 				logger.debug("runSubagent: reusing parent modelRegistry; skipping refresh");
+			}
+			if (!modelRegistry.authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)) {
+				await awaitAbortable(hydrateAntigravityAcpProvider(modelRegistry, { cwd: worktree ?? cwd }));
 			}
 			checkAbort();
 

@@ -1,6 +1,6 @@
 ---
 name: antislop-human
-description: "Human and accessibility skill for antislop. Contrast, keyboard, focus, states, and interaction affordances for real people. Includes the contrast checker."
+description: "Human and accessibility skill for antislop. Contrast, keyboard, focus, states, and interaction affordances for real people. Includes the contrast checker. Load with the core."
 allowed-tools: Bash(python *), Bash(python3 *), Read, Write, Edit, Glob, Grep
 ---
 # antislop-human
@@ -14,8 +14,9 @@ and keep going on the user's actual task.
 In SKC, `antislop.md` (the core) is the bundled `antislop` skill. The
 design skills `antislop-ui`, `antislop-human`, `antislop-layoutmobile` and
 `antislop-copywriting` are bundled too; load them with the `skill` tool
-where a skill below says to read or load them. `antislop-code` is not
-bundled. Paths like `skills/antislop-copywriting/SKILL.md` name those skills.
+where a skill below says to read or load them. `antislop-code` and
+`antislop-pixel` are not bundled. Paths like `skills/antislop-copywriting/SKILL.md`
+name those skills.
 
 This skill's companion reference files are appended inline at the end of
 this document. Read them there; they are not separate files on disk.
@@ -65,7 +66,9 @@ The Python checker and contrast MCP server are not bundled. Use the formula and 
 
 ### The Contrast Checker
 
-The home of the contrast checker. Three layers, from most to least convenient:
+The home of the contrast checker. Four layers, from most to least convenient:
+
+**The MCP tool.** When this skill is loaded through the Claude plugin, call the `check_contrast` tool. It takes two required arguments, `foreground` and `background`, both hex colors (for example `foreground: "#777777"`, `background: "#FFFFFF"`), and returns the ratio and the verdict for both text sizes. Only the Claude plugin ships this tool; when it is unavailable, use the script.
 
 **The script.** When a script runtime is available and the file is present, run it instead of computing by hand. The script ships in this skill's folder (`contrast-check.py`, next to this `SKILL.md`). Run it with `python3` on macOS and Linux, `python` on Windows:
 

@@ -65,6 +65,17 @@ export const UI_SKILL_KEYWORD_DEFINITIONS: readonly UiSkillKeywordDefinition[] =
 	{ skill: "antislop-layoutmobile", priority: 115, pattern: /\bantislop-layoutmobile\b/i },
 	{ skill: "antislop-copywriting", priority: 115, pattern: /\bantislop-copywriting\b/i },
 	{
+		skill: "gemini-frontend-design",
+		priority: 115,
+		pattern: /\bgemini[- ]frontend[- ]design\b|제미나이\s*프론트엔드\s*디자인/i,
+	},
+	{
+		skill: "givemotion",
+		priority: 112,
+		pattern:
+			/\bgivemotion\b|\b(motion graphics?|explainer video|promo video|launch video|title sequence|render (?:an? )?mp4|html[- ]to[- ]video|animated chart video)\b|모션\s*그래픽|(홍보|프로모|설명|쇼츠|런칭)\s*영상\s*(만들|제작|렌더)|영상\s*렌더/i,
+	},
+	{
 		// The antislop rule system, named explicitly.
 		skill: "antislop",
 		priority: 75,
@@ -359,6 +370,8 @@ export const KEYWORD_ONLY_UI_SKILLS = [
 	"antislop-human",
 	"antislop-layoutmobile",
 	"antislop-copywriting",
+	"gemini-frontend-design",
+	"givemotion",
 ] as const satisfies readonly BundledSkcUiSkillName[];
 
 /** Skills the semantic routing model may pick. */

@@ -15,7 +15,9 @@ bun scripts/build-ui-skill-bundle.ts \
   --source pbakaus=<checkout> \
   --source motionsites=<checkout> \
   --source heydamir=<checkout> \
-  --source miqdadbadjuber=<checkout>
+  --source miqdadbadjuber=<checkout> \
+  --source demolab=<checkout> \
+  --source givemotion=<checkout>
 ```
 
 Only `SKILL.md` is compiled into the binary, and a bundled skill's `baseDir`
@@ -33,7 +35,9 @@ loose companion files here expecting them to be readable at runtime.
 | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) at `613fbf8` (Impeccable 4.8.1, `.pi` build) | Apache-2.0 (`LICENSE.pbakaus`), Copyright 2025 Paul Bakaus | `impeccable` (`SKILL.md` and 17 engine-free `reference/*.md` files inlined, see exclusions). Modified by SKC: subset of references plus the overlay below |
 | [Motionsites-AI/claude-skill](https://github.com/Motionsites-AI/claude-skill) at `faa30d5` | MIT for the instructions, references and scripts (`LICENSE.motionsites`), Copyright (c) 2026 MotionSites | `motionsites-web-builder`: SKC-authored entry (`scripts/ui-skill-overlays/motionsites-web-builder.entry.md`, adapted from the upstream workflow) with `references/*.md` and `references/techniques/INDEX.md` inlined |
 | [heydamir/unslop](https://github.com/heydamir/unslop) at `620163e` | CC BY 4.0 (`LICENSE.heydamir`), by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)) | `unslop` (`SKILL.md` and `references/*.md` inlined). Modified by SKC: the overlay below, and reference image links rewritten to the pinned commit |
-| [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop) at `7f6a03d` (antislop 3.2.32) | MIT (`LICENSE.miqdadbadjuber`), Copyright (c) 2026 Miqdad Badjuber; the `antislop-ui` and `antislop-human` references adapt Addy Osmani's web-quality-skills, MIT (`LICENSE.addyosmani`) | `antislop`, `antislop-ui`, `antislop-human`, `antislop-layoutmobile`, `antislop-copywriting` (`SKILL.md` and `references/*.md` inlined). Modified by SKC: upstream update and mode sections are replaced by the overlays below |
+| [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop) at `823aa67` (antislop 4.1.1) | MIT (`LICENSE.miqdadbadjuber`), Copyright (c) 2026 Miqdad Badjuber; the `antislop-ui` and `antislop-human` references adapt Addy Osmani's web-quality-skills, MIT (`LICENSE.addyosmani`) | `antislop`, `antislop-ui`, `antislop-human`, `antislop-layoutmobile`, `antislop-copywriting` (`SKILL.md` and `references/*.md` inlined). Modified by SKC: upstream update and mode sections are replaced by the overlays below |
+| [google-gemini/demolab](https://github.com/google-gemini/demolab) at `482f4ef` | Apache-2.0 (`LICENSE.demolab`), Google Gemini | `gemini-frontend-design` (`SKILL.md`). Modified by SKC: overlay keeps `stageshow` as the mandatory design center |
+| [givemotion/givemotion](https://github.com/givemotion/givemotion) at `5d7080a` (`0.1.8`) | MIT (`LICENSE.givemotion`), Leonardo Grigorio | `givemotion` (`SKILL.md` with core `references/{api,direction,review,timeline}.md` inlined; specialized genre/technique recipes read on demand from the pinned commit) |
 
 ## SKC overlays
 
@@ -49,6 +53,8 @@ block, so a regeneration keeps them.
 | `antislop`: "SKC: how this bundled copy runs" | Keeps `stageshow` as the design center, infers the antislop mode from the request instead of asking on every prompt, and replaces the upstream update routes |
 | `antislop-human`: "SKC: the contrast checker" | Uses the bundled contrast formula or an existing local tool; the upstream script and MCP server are not bundled |
 | `impeccable`: "SKC: how this bundled copy runs" | Keeps `stageshow` as the design center, routes around the unbundled engine (`scripts/impeccable` launcher, detector, live mode, hooks), and maps every unbundled reference to the SKC skill that covers it |
+| `gemini-frontend-design`: "SKC: how this bundled copy runs" | Keeps `stageshow` as the design center and frames `gemini-frontend-design` as a Gemini-4-tuned companion craft pass |
+| `givemotion`: "SKC: how this bundled copy runs" | Documents `npx givemotion` usage, `stageshow` coordination for UI demos, and on-demand pinned-commit recipe reads |
 
 A layout `entry` replaces the upstream `SKILL.md` with an SKC-authored one while
 the companion references are still vendored. `motionsites-web-builder` uses it
@@ -73,7 +79,8 @@ skips its steps and takes upstream's own "Launcher unavailable" path.
 
 ## Deliberate exclusions
 
-- `antislop-code` (anti-slop): code comment hygiene, not design work. The antislop installer CLI, plugin manifests, `contrast-mcp.py` and the banner images are not vendored either.
+- `antislop-code` (anti-slop): code comment hygiene, not design work. `antislop-pixel` (anti-slop): requires local Python capture/OCR/Playwright helper scripts beside `SKILL.md`, which cannot run from an embedded skill. The antislop installer CLI, plugin manifests, `contrast-mcp.py` and the banner images are not vendored either.
+- `nano-banana-parallax` (google-gemini/demolab): specialized 2.5D parallax pipeline depending on Nano Banana 3 transparent image generation plus local `sharp`/Playwright scripts; not bundled as an embedded skill.
 - unslop's `scripts/`, `examples/` and reference images: an embedded skill cannot read or run them. The images and scripts are read from the pinned commit `620163e` on demand.
 - `write-swift`, `animate-expo` (emilkowalski) — not web frontend craft.
 - `appllama-usage` (Appllama) — it exists only to drive the paid Appllama MCP

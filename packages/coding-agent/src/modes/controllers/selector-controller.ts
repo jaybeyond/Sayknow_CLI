@@ -1693,6 +1693,9 @@ export class SelectorController {
 					setPreferredImageProvider(value);
 				}
 				break;
+			case "providers.antigravityYolo":
+				getAntigravityAcpRuntime().setPermissionPolicy(value === false ? "prompt" : "yolo");
+				break;
 
 			// MCP update injection - live subscribe/unsubscribe
 			case "mcp.notifications":

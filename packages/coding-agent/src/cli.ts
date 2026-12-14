@@ -65,6 +65,7 @@ export const commands: CommandEntry[] = [
 	{ name: "sonar", load: () => import("./commands/sonar").then(m => m.default) },
 	{ name: "migrate", load: () => import("./commands/migrate").then(m => m.default) },
 	{ name: "lab", load: () => import("./commands/lab").then(m => m.default) },
+	{ name: "night", load: () => import("./commands/night").then(m => m.default) },
 	{ name: "update", load: () => import("./commands/update").then(m => m.default) },
 	{ name: "antigravity", load: async () => Antigravity },
 	{ name: "read", load: () => import("./commands/read").then(m => m.default) },

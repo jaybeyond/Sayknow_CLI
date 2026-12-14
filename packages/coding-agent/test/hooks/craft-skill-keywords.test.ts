@@ -17,6 +17,9 @@ const POSITIVE_CASES: ReadonlyArray<readonly [string, BundledSkcCraftSkillName]>
 	["make this 100x faster with a real benchmark", "wish"],
 	["delete half the codebase without breaking tests", "wish"],
 	["이거 100배 빠르게 만들어줘", "wish"],
+	["run deep research on Bun vs Node HTTP server internals", "deep-research"],
+	["이 주제 딥 리서치해서 출처랑 같이 비교해줘", "deep-research"],
+	["심층 조사 부탁해", "deep-research"],
 ];
 
 describe("craft-skill-keywords", () => {

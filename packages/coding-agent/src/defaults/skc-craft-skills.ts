@@ -1,5 +1,6 @@
 import { parseFrontmatter } from "@sayknow-cli/utils";
 import type { Skill } from "../extensibility/skills";
+import deepResearchSkill from "./skc/craft-skills/deep-research/SKILL.md" with { type: "text" };
 import gardenerSkill from "./skc/craft-skills/gardener/SKILL.md" with { type: "text" };
 import sevenLayersSkill from "./skc/craft-skills/seven-layers/SKILL.md" with { type: "text" };
 import textDebtSkill from "./skc/craft-skills/text-debt/SKILL.md" with { type: "text" };
@@ -13,7 +14,13 @@ import wishSkill from "./skc/craft-skills/wish/SKILL.md" with { type: "text" };
  * Provenance and deliberate exclusions are documented in
  * `skc/craft-skills/NOTICE.md`.
  */
-export const BUNDLED_SKC_CRAFT_SKILL_NAMES = ["wish", "text-debt", "gardener", "seven-layers"] as const;
+export const BUNDLED_SKC_CRAFT_SKILL_NAMES = [
+	"wish",
+	"text-debt",
+	"gardener",
+	"seven-layers",
+	"deep-research",
+] as const;
 
 export type BundledSkcCraftSkillName = (typeof BUNDLED_SKC_CRAFT_SKILL_NAMES)[number];
 
@@ -22,6 +29,7 @@ const BUNDLED_CRAFT_SKILL_CONTENT: Record<BundledSkcCraftSkillName, string> = {
 	"text-debt": textDebtSkill,
 	gardener: gardenerSkill,
 	"seven-layers": sevenLayersSkill,
+	"deep-research": deepResearchSkill,
 };
 
 export function getEmbeddedSkcCraftSkills(): Skill[] {

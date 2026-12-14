@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- In-process authenticated Streamable HTTP MCP bridge (`packages/coding-agent/src/antigravity/mcp-bridge.ts`) for `antigravity-acp` sessions: automatically exposes live SKC tools (`skill`, `skill_discovery`, `ask`, `task`, `subagent`, `todo_write`, `monitor`, `job`, `ast_grep`, `ast_edit`, `lsp`, extensions, and connected user MCP tools), `read_internal_url` (`skill://`, `rule://`, `memory://`, `artifact://`, `skc://`, `agent://`, `local://`), and same-turn `invoke_skc_tool` / next-turn session refresh for dynamically discovered tools (`search_tool_bm25`), while inlining rendered `SKILL.md` instructions on `skill` tool execution.
+- Added `providers.antigravityYolo` setting (default `true`, configurable in `/settings`) to auto-approve Antigravity ACP tool permission prompts (`--dangerously-skip-permissions` on staged Cask launches plus runtime `requestPermission` auto-approval), an autonomous alternate-model permission reviewer fallback (`packages/coding-agent/src/antigravity/permission-reviewer.ts`) when YOLO is disabled so only irreversible high-risk actions escalate to the user, and a strict `"read-only"` permission policy for read-only subagent roles (`architect`, `planner`, `critic`).
+- Enabled isolated per-subagent `AntigravityAcpRuntime` instances and worker hydration so other main models, parallel subagents, specialty model routes, and Octo workers can execute `antigravity-acp` models concurrently without colliding with the parent session.
+- Bundled `givemotion` (`givemotion/givemotion`, `5d7080a`, MIT) into `ui-skills` for programmatic HTML/CSS/JS-to-MP4 motion graphics and explainer/promo video generation (`npx givemotion check/review/render`), with core references inlined and keyword auto-routing.
+- Added live Antigravity quota reporting (`packages/coding-agent/src/antigravity/usage.ts`, powered by `agy usage --json`) integrated into `AgentSession.fetchUsageReports()` so `/usage` and budget trackers surface real 5-hour and weekly remaining percentages and reset timestamps.
+- Added `skc night` (`status`, `ideas`, `pin`, `run`, `report`, `replay`) overnight autonomous mode (`packages/coding-agent/src/night/`): mines pinned tasks, SKC sessions, markdown checklists, source `TODO`/`FIXME` comments, and GitHub issues with secret redaction; runs unattended Self-Grill (`GRILL.md` with `Source: guess` tagging → `SPEC.md`) and Build/Verify (`NOTES.md` → `DONE.md`) inside isolated git worktrees with branch-scoped push blocking, OS wake locks (`caffeinate` / `systemd-inhibit`), periodic local git checkpoints, multi-provider quota failover and reset recovery, compressed event replay, and morning `REPORT.md` synthesis.
+- Bundled two Apache-2.0 skills from `google-gemini/demolab` (`482f4ef`): `deep-research` (parallel multi-agent primary-source research under `craft-skills`, with SKC `task`/`specialty: "research"` overlay and keyword auto-routing) and `gemini-frontend-design` (Gemini-4-tuned frontend design companion under `ui-skills`, preserving `stageshow` as design center).
+- Upgraded bundled `miqdadbadjuber/anti-slop` skills (`antislop`, `antislop-ui`, `antislop-human`, `antislop-layoutmobile`, `antislop-copywriting`) from `v3.2.32` (`7f6a03d`) to `v4.1.1` (`823aa67`).
+
+### Fixed
+
+- Fixed Homebrew Cask `antigravity-cli` staging when launching `skc` from `$HOME` (or any ancestor directory of `agentDir`), passed `--include-default-customizations=false` on staged launches, and distinguished missing CLI vs code-signature failure vs staging-path errors during `/login google`.
+- Increased the Antigravity ACP system prompt append budget to 48,000 characters with section-preserving compaction so `<skc-runtime>`, `<delegation>`, `<soul>`, and `[PROJECT]` rules are preserved instead of truncated.
+
 ## [0.9.0] - 2026-12-14
 
 ### Breaking Changes

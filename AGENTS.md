@@ -146,6 +146,8 @@ For frontend UI, web, dashboard, mobile-web, animation, visual-polish, and faux 
 | `unslop` | A screen that looks AI-generated or vibecoded: audit the signs, set a direction, fix in nine passes (CC BY 4.0; scripts and reference images read from the pinned upstream commit) |
 | `antislop` | The antislop rule filter: purpose test, R-01 to R-40, Delivery Gate; loads `antislop-ui` and `antislop-human` with it |
 | `antislop-ui` / `antislop-human` / `antislop-layoutmobile` / `antislop-copywriting` | antislop depth for visuals, accessibility and contrast, responsive reflow, and interface copy (each loads the `antislop` core) |
+| `gemini-frontend-design` | Gemini-4-tuned website/web-app layout, color, 3-size typography, and hero craft from `google-gemini/demolab` (Apache-2.0; companion under `stageshow`) |
+| `givemotion` | Programmatic HTML/CSS/JS-to-MP4 motion graphics, promos, explainers, animated charts, and vertical clips via `npx givemotion` (`givemotion/givemotion`, MIT) |
 
 Some frontend skills are routed to but deliberately **not** bundled, because their license permits using the content while forbidding redistribution of the collection. Add them to a project once with `skc setup ui-skills` (`--check` to audit, `--force` to reinstall); SKC also installs on demand mid-task when a matching prompt arrives and the skill is absent.
 
@@ -165,7 +167,7 @@ The skill is an SKC-authored entry (`scripts/ui-skill-overlays/security-review.e
 
 ## Engineering craft
 
-SKC embeds four on-demand engineering craft skills (`wish`, `text-debt`, `gardener`, `seven-layers`) compiled into `packages/coding-agent/src/defaults/skc/craft-skills`; users do not install them. They are not a fifth public workflow — the four workflows remain `sonar`, `blueprint`, `voyage`, and `octo`. See `packages/coding-agent/src/defaults/skc/craft-skills/NOTICE.md` for attribution and exclusions (no vendored third-party plugin corpora or organization-private operational rules).
+SKC embeds five on-demand engineering craft & research skills (`wish`, `text-debt`, `gardener`, `seven-layers`, `deep-research`) compiled into `packages/coding-agent/src/defaults/skc/craft-skills`; users do not install them. They are not a fifth public workflow — the four workflows remain `sonar`, `blueprint`, `voyage`, and `octo`. See `packages/coding-agent/src/defaults/skc/craft-skills/NOTICE.md` for attribution and exclusions (no vendored third-party plugin corpora or organization-private operational rules).
 
 ## Commands and verification
 

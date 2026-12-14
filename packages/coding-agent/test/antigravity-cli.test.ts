@@ -7,7 +7,10 @@ import { validateAntigravityLoginServer, withInstalledAntigravityCli } from "../
 
 const cli = path.resolve(import.meta.dir, "../src/cli.ts");
 
-const fixture = (bun: string, options?: { allowSanitizedPath?: boolean }) => `#!${bun}
+const fixture = (
+	bun: string,
+	options?: { allowSanitizedPath?: boolean; expectedPermissionOutcome?: "cancelled" | "allow" },
+) => `#!${bun}
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 const lines = readline.createInterface({ input: process.stdin });
@@ -16,6 +19,7 @@ let model = 'default';
 let thinking = 'high';
 let authenticated = false;
 const allowSanitizedPath = ${options?.allowSanitizedPath === true ? "true" : "false"};
+const expectedPermissionOutcome = ${JSON.stringify(options?.expectedPermissionOutcome ?? "cancelled")};
 const config = () => [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'default', name: 'Default' }, { group: 'gemini', name: 'Gemini', options: [{ value: 'gemini-4-hydrogen', name: 'Hydrogen' }] }] },
   { id: 'thought_level', name: 'Thinking Level', category: 'thought_level', type: 'select', currentValue: thinking, options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }, { value: 'xhigh', name: 'Extra' }] },
@@ -60,10 +64,14 @@ for await (const line of lines) {
     case 'session/cancel':
       await Bun.write('./cancelled', r.params.sessionId);
       send({id:globalThis.promptId,result:{stopReason:'cancelled'}}); continue;
-    default:
-      if (r.id !== 999 || r.result?.outcome?.outcome !== 'cancelled') process.exit(7);
+    default: {
+      const matched = expectedPermissionOutcome === 'allow'
+        ? r.result?.outcome?.outcome === 'selected' && r.result?.outcome?.optionId === 'allow'
+        : r.result?.outcome?.outcome === 'cancelled';
+      if (r.id !== 999 || !matched) process.exit(7);
       send({method:'session/update',params:{sessionId:'test',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Hydrogen response'}}}});
       send({id:globalThis.promptId,result:{stopReason:'end_turn'}}); continue;
+    }
   }
   send({id:r.id,result});
 }
@@ -237,9 +245,20 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 				const server = path.join(dir, "fake-server");
 				const cwd = path.join(dir, "workspace");
 				const home = path.join(dir, "home");
+				const agentDir = path.join(home, "agent");
 				await fs.mkdir(cwd);
-				await fs.mkdir(home);
-				await Bun.write(server, fixture(process.execPath, { allowSanitizedPath: true }));
+				await fs.mkdir(agentDir, { recursive: true });
+				const expectYoloAutoApprove = entry === "menu";
+				if (!expectYoloAutoApprove) {
+					await Bun.write(path.join(agentDir, "config.yml"), "providers:\n  antigravityYolo: false\n");
+				}
+				await Bun.write(
+					server,
+					fixture(process.execPath, {
+						allowSanitizedPath: true,
+						expectedPermissionOutcome: expectYoloAutoApprove ? "allow" : "cancelled",
+					}),
+				);
 				await fs.chmod(server, 0o700);
 				if (entry === "denied") await Bun.write(path.join(dir, "deny"), "deny");
 				if (entry === "crash") await Bun.write(path.join(dir, "crash"), "crash");
@@ -329,12 +348,17 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 					await waitFor("Default model set to antigravity-acp/gemini-4-hydrogen");
 					await waitFor("⬢ Hydrogen");
 					await submit("Hello");
-					await waitFor("Antigravity permission: shell");
-					await waitFor("Decline");
-					proc.terminal?.write("\x1b[B");
-					await Bun.sleep(40);
-					proc.terminal?.write("\r");
-					await waitFor("Hydrogen response");
+					if (expectYoloAutoApprove) {
+						await waitFor("Hydrogen response");
+						expect(output).not.toContain("Antigravity permission: shell");
+					} else {
+						await waitFor("Antigravity permission: shell");
+						await waitFor("Decline");
+						proc.terminal?.write("\x1b[B");
+						await Bun.sleep(40);
+						proc.terminal?.write("\r");
+						await waitFor("Hydrogen response");
+					}
 
 					const paletteHint = process.platform === "darwin" ? "⌃P" : "Ctrl+P";
 					if (entry === "direct") {
