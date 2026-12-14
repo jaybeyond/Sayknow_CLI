@@ -30,7 +30,7 @@ export const Shell = nativeBindings.Shell;
 
 // functions
 export const __skcNativesPublishOutcomeV1 = nativeBindings.__skcNativesPublishOutcomeV1;
-export const __skcNativesV0_9_1 = nativeBindings.__skcNativesV0_9_1;
+export const __skcNativesV0_9_2 = nativeBindings.__skcNativesV0_9_2;
 export const applyBashFixups = nativeBindings.applyBashFixups;
 export const applyOwnerOnlyFdSecurity = nativeBindings.applyOwnerOnlyFdSecurity;
 export const applyOwnerOnlyPathSecurity = nativeBindings.applyOwnerOnlyPathSecurity;

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-14
+
 ### Fixed
 
 - Guarded `modelRegistry.authStorage` and `modelRegistry.registerProvider` in `runSubprocess` before hydrating `antigravity-acp`, updated the CLI command-surface test for `skc night`, and classified `agent_session:syncCapturedSkillPromptState` as an internal exclusion in the SDK operation inventory (`sayknow-v0.9.1` failed CI before publish; re-releasing all `0.9.1` features as `0.9.2`).
