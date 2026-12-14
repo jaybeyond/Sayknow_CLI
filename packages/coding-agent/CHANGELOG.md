@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-14
+
 ### Added
 
 - In-process authenticated Streamable HTTP MCP bridge (`packages/coding-agent/src/antigravity/mcp-bridge.ts`) for `antigravity-acp` sessions: automatically exposes live SKC tools (`skill`, `skill_discovery`, `ask`, `task`, `subagent`, `todo_write`, `monitor`, `job`, `ast_grep`, `ast_edit`, `lsp`, extensions, and connected user MCP tools), `read_internal_url` (`skill://`, `rule://`, `memory://`, `artifact://`, `skc://`, `agent://`, `local://`), and same-turn `invoke_skc_tool` / next-turn session refresh for dynamically discovered tools (`search_tool_bm25`), while inlining rendered `SKILL.md` instructions on `skill` tool execution.
