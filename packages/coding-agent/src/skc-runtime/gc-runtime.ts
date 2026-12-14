@@ -380,7 +380,7 @@ export function computeExitCode(report: GcReport): number {
 function resolveGcAgentDir(env: NodeJS.ProcessEnv, snapshot: ProjectEnvSnapshot): string {
 	return (
 		trustedCoordinatorEnv("SKC_CODING_AGENT_DIR", env, snapshot) ||
-		trustedCoordinatorEnv("PI_CODING_AGENT_DIR", env, snapshot) ||
+		trustedCoordinatorEnv("SKC_CODING_AGENT_DIR", env, snapshot) ||
 		getAgentDir()
 	);
 }

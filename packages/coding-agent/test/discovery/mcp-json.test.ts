@@ -144,26 +144,26 @@ function interceptNextExactConfigRead(afterRead: () => Promise<void>): void {
 describe("standalone mcp.json env expansion", () => {
 	let tempDir = "";
 	const originalEnv = {
-		PI_OAUTH_TOKEN_URL: process.env.PI_OAUTH_TOKEN_URL,
-		PI_OAUTH_CLIENT_ID: process.env.PI_OAUTH_CLIENT_ID,
-		PI_OAUTH_CLIENT_SECRET: process.env.PI_OAUTH_CLIENT_SECRET,
-		PI_OAUTH_REDIRECT_URI: process.env.PI_OAUTH_REDIRECT_URI,
-		PI_OAUTH_CALLBACK_PATH: process.env.PI_OAUTH_CALLBACK_PATH,
-		PI_MCP_HEADER: process.env.PI_MCP_HEADER,
-		PI_MCP_URL: process.env.PI_MCP_URL,
-		PI_MCP_ENV: process.env.PI_MCP_ENV,
+		SKC_OAUTH_TOKEN_URL: process.env.SKC_OAUTH_TOKEN_URL,
+		SKC_OAUTH_CLIENT_ID: process.env.SKC_OAUTH_CLIENT_ID,
+		SKC_OAUTH_CLIENT_SECRET: process.env.SKC_OAUTH_CLIENT_SECRET,
+		SKC_OAUTH_REDIRECT_URI: process.env.SKC_OAUTH_REDIRECT_URI,
+		SKC_OAUTH_CALLBACK_PATH: process.env.SKC_OAUTH_CALLBACK_PATH,
+		SKC_MCP_HEADER: process.env.SKC_MCP_HEADER,
+		SKC_MCP_URL: process.env.SKC_MCP_URL,
+		SKC_MCP_ENV: process.env.SKC_MCP_ENV,
 	};
 
 	beforeEach(async () => {
 		tempDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "skc-mcp-json-")));
-		process.env.PI_OAUTH_TOKEN_URL = "https://provider.example/token";
-		process.env.PI_OAUTH_CLIENT_ID = "oauth-client-id";
-		process.env.PI_OAUTH_CLIENT_SECRET = "oauth-client-secret";
-		process.env.PI_OAUTH_REDIRECT_URI = "https://public.example/oauth/callback";
-		process.env.PI_OAUTH_CALLBACK_PATH = "/oauth/callback";
-		process.env.PI_MCP_HEADER = "Bearer test-token";
-		process.env.PI_MCP_URL = "https://mcp.example.com";
-		process.env.PI_MCP_ENV = "env-value";
+		process.env.SKC_OAUTH_TOKEN_URL = "https://provider.example/token";
+		process.env.SKC_OAUTH_CLIENT_ID = "oauth-client-id";
+		process.env.SKC_OAUTH_CLIENT_SECRET = "oauth-client-secret";
+		process.env.SKC_OAUTH_REDIRECT_URI = "https://public.example/oauth/callback";
+		process.env.SKC_OAUTH_CALLBACK_PATH = "/oauth/callback";
+		process.env.SKC_MCP_HEADER = "Bearer test-token";
+		process.env.SKC_MCP_URL = "https://mcp.example.com";
+		process.env.SKC_MCP_ENV = "env-value";
 	});
 
 	afterEach(async () => {
@@ -181,21 +181,21 @@ describe("standalone mcp.json env expansion", () => {
 		const config = {
 			mcpServers: {
 				figma: {
-					url: `${envPlaceholder("PI_MCP_URL")}/mcp`,
-					headers: { Authorization: envPlaceholder("PI_MCP_HEADER") },
-					env: { MCP_VALUE: envPlaceholder("PI_MCP_ENV") },
+					url: `${envPlaceholder("SKC_MCP_URL")}/mcp`,
+					headers: { Authorization: envPlaceholder("SKC_MCP_HEADER") },
+					env: { MCP_VALUE: envPlaceholder("SKC_MCP_ENV") },
 					auth: {
 						type: "oauth",
-						tokenUrl: envPlaceholder("PI_OAUTH_TOKEN_URL"),
-						clientId: envPlaceholder("PI_OAUTH_CLIENT_ID"),
-						clientSecret: envPlaceholder("PI_OAUTH_CLIENT_SECRET"),
+						tokenUrl: envPlaceholder("SKC_OAUTH_TOKEN_URL"),
+						clientId: envPlaceholder("SKC_OAUTH_CLIENT_ID"),
+						clientSecret: envPlaceholder("SKC_OAUTH_CLIENT_SECRET"),
 					},
 					oauth: {
-						clientId: envPlaceholder("PI_OAUTH_CLIENT_ID"),
-						clientSecret: envPlaceholder("PI_OAUTH_CLIENT_SECRET"),
-						redirectUri: envPlaceholder("PI_OAUTH_REDIRECT_URI"),
+						clientId: envPlaceholder("SKC_OAUTH_CLIENT_ID"),
+						clientSecret: envPlaceholder("SKC_OAUTH_CLIENT_SECRET"),
+						redirectUri: envPlaceholder("SKC_OAUTH_REDIRECT_URI"),
 						callbackPort: 4317,
-						callbackPath: envPlaceholder("PI_OAUTH_CALLBACK_PATH"),
+						callbackPath: envPlaceholder("SKC_OAUTH_CALLBACK_PATH"),
 					},
 				},
 			},
@@ -204,22 +204,22 @@ describe("standalone mcp.json env expansion", () => {
 
 		const [server] = await loadStandaloneMcpConfig(tempDir);
 		expect(server).toBeDefined();
-		expect(server?.url).toBe(`${envPlaceholder("PI_MCP_URL")}/mcp`);
+		expect(server?.url).toBe(`${envPlaceholder("SKC_MCP_URL")}/mcp`);
 		expect(server?.url).not.toContain("mcp.example.com");
 		expect(server?.headers).toEqual({ Authorization: "Bearer test-token" });
 		expect(server?.env).toEqual({ MCP_VALUE: "env-value" });
 		expect(server?.auth).toEqual({
 			type: "oauth",
-			tokenUrl: envPlaceholder("PI_OAUTH_TOKEN_URL"),
-			clientId: envPlaceholder("PI_OAUTH_CLIENT_ID"),
-			clientSecret: envPlaceholder("PI_OAUTH_CLIENT_SECRET"),
+			tokenUrl: envPlaceholder("SKC_OAUTH_TOKEN_URL"),
+			clientId: envPlaceholder("SKC_OAUTH_CLIENT_ID"),
+			clientSecret: envPlaceholder("SKC_OAUTH_CLIENT_SECRET"),
 		});
 		expect(server?.oauth).toEqual({
-			clientId: envPlaceholder("PI_OAUTH_CLIENT_ID"),
-			clientSecret: envPlaceholder("PI_OAUTH_CLIENT_SECRET"),
-			redirectUri: envPlaceholder("PI_OAUTH_REDIRECT_URI"),
+			clientId: envPlaceholder("SKC_OAUTH_CLIENT_ID"),
+			clientSecret: envPlaceholder("SKC_OAUTH_CLIENT_SECRET"),
+			redirectUri: envPlaceholder("SKC_OAUTH_REDIRECT_URI"),
 			callbackPort: 4317,
-			callbackPath: envPlaceholder("PI_OAUTH_CALLBACK_PATH"),
+			callbackPath: envPlaceholder("SKC_OAUTH_CALLBACK_PATH"),
 		});
 		expect(JSON.stringify(server)).not.toContain("oauth-client-secret");
 
@@ -242,10 +242,10 @@ describe("standalone mcp.json env expansion", () => {
 				mcpServers: {
 					slack: {
 						url: "https://slack.example.com/mcp",
-						headers: { Accept: envPlaceholder("PI_MCP_HEADER") },
+						headers: { Accept: envPlaceholder("SKC_MCP_HEADER") },
 						oauth: {
-							redirectUri: envPlaceholder("PI_OAUTH_REDIRECT_URI"),
-							callbackPath: envPlaceholder("PI_OAUTH_CALLBACK_PATH"),
+							redirectUri: envPlaceholder("SKC_OAUTH_REDIRECT_URI"),
+							callbackPath: envPlaceholder("SKC_OAUTH_CALLBACK_PATH"),
 						},
 					},
 				},
@@ -256,8 +256,8 @@ describe("standalone mcp.json env expansion", () => {
 		expect(server).toBeDefined();
 		expect(server?.headers).toEqual({ Accept: "Bearer test-token" });
 		expect(server?.oauth).toEqual({
-			redirectUri: envPlaceholder("PI_OAUTH_REDIRECT_URI"),
-			callbackPath: envPlaceholder("PI_OAUTH_CALLBACK_PATH"),
+			redirectUri: envPlaceholder("SKC_OAUTH_REDIRECT_URI"),
+			callbackPath: envPlaceholder("SKC_OAUTH_CALLBACK_PATH"),
 		});
 		expect(server?.auth).toBeUndefined();
 		expect(JSON.stringify(server?.oauth)).not.toContain("public.example");

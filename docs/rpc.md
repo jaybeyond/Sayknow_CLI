@@ -350,7 +350,7 @@ Common inner event types:
 - `tool_execution_start`, `tool_execution_update`, `tool_execution_end`
 - `auto_compaction_start`, `auto_compaction_end`
 - `auto_retry_start`, `auto_retry_end`
-- `ttsr_triggered`
+- `stream_rule_triggered`
 - `todo_reminder`
 - `todo_auto_clear`
 

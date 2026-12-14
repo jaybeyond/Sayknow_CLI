@@ -103,12 +103,12 @@ function countAbortListeners(signal: AbortSignal): { readonly count: () => numbe
 describe("python eval lifecycle red-team", () => {
 	afterEach(async () => {
 		PythonKernel.start = originalStart;
-		delete Bun.env.PI_PYTHON_SKIP_CHECK;
+		delete Bun.env.SKC_PYTHON_SKIP_CHECK;
 		await disposeAllKernelSessions();
 	});
 
 	it("coalesces five concurrent first acquires for the same new session without orphan kernels", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-lifecycle-redteam-");
 		const startup = Promise.withResolvers<void>();
 		const kernel = new FakeKernel();
@@ -140,7 +140,7 @@ describe("python eval lifecycle red-team", () => {
 
 	it("kills only the owned bash background descendant after timeout while an unrelated sibling survives", async () => {
 		if (process.platform === "win32") return;
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-lifecycle-redteam-");
 		const unrelated = Bun.spawn(["/bin/sh", "-c", "sleep 30"], { stdout: "ignore", stderr: "ignore" });
 		let childPid: number | undefined;
@@ -177,7 +177,7 @@ describe("python eval lifecycle red-team", () => {
 	});
 
 	it("settles an in-flight cell during shutdown without leaked abort listeners", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-lifecycle-redteam-");
 		const controller = new AbortController();
 		const listeners = countAbortListeners(controller.signal);
@@ -213,7 +213,7 @@ describe("python eval lifecycle red-team", () => {
 	});
 
 	it("treats clean exit code 0 as confirmed and starts a fresh session instead of reinserting", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-lifecycle-redteam-");
 		const firstKernel = new FakeKernel();
 		const secondKernel = new FakeKernel();

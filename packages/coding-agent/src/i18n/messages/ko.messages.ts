@@ -54,7 +54,7 @@ export const koMsgs: Record<string, string> = {
 	"Editor exited without saving; todos unchanged.":
 		"저장하지 않고 편집기를 종료했습니다. 할 일 목록은 변경되지 않았습니다.",
 	Error: "오류",
-	"Exit goal mode first.": "먼저 목표 모드를 종료하세요.",
+	"Exit mission mode first.": "먼저 목표 모드를 종료하세요.",
 	"Exit plan mode first.": "먼저 계획 모드를 종료하세요.",
 	"Extension sendMessage failed:": "확장 프로그램 sendMessage 실패:",
 	"Extension sendUserMessage failed:": "확장 프로그램 sendUserMessage 실패:",
@@ -107,18 +107,18 @@ export const koMsgs: Record<string, string> = {
 	"GitHub CLI is not logged in. Run 'gh auth login' first.":
 		"GitHub CLI에 로그인되어 있지 않습니다. 먼저 'gh auth login'을 실행하세요.",
 	"Goal dropped.": "목표 삭제됨.",
-	"Goal mode completed.": "목표 모드 완료됨.",
-	"Goal mode disabled.": "목표 모드 비활성화됨.",
-	"Goal mode is already active. Use /goal to manage it, or /goal drop to start over.":
-		"목표 모드가 이미 활성화되어 있습니다. /goal로 관리하거나 /goal drop으로 다시 시작하세요.",
-	"Goal mode is disabled. Enable it in settings (goal.enabled).":
-		"목표 모드가 비활성화되어 있습니다. 설정에서 활성화하세요 (goal.enabled).",
-	"Goal mode paused.": "목표 모드 일시 중지됨.",
-	"Goal mode resumed.": "목표 모드 재개됨.",
+	"Mission mode completed.": "목표 모드 완료됨.",
+	"Mission mode disabled.": "목표 모드 비활성화됨.",
+	"Mission mode is already active. Use /mission to manage it, or /mission drop to start over.":
+		"목표 모드가 이미 활성화되어 있습니다. /goal로 관리하거나 /mission drop으로 다시 시작하세요.",
+	"Mission mode is disabled. Enable it in settings (mission.enabled).":
+		"목표 모드가 비활성화되어 있습니다. 설정에서 활성화하세요 (mission.enabled).",
+	"Mission mode paused.": "목표 모드 일시 중지됨.",
+	"Mission mode resumed.": "목표 모드 재개됨.",
 	"Handoff cancelled": "핸드오프 취소됨",
 	"Handoff document saved to:": "핸드오프 문서 저장 위치:",
 	"Handoff failed:": "핸드오프 실패:",
-	"Hindsight backend is not active for this session.": "이 세션에서 Hindsight 백엔드가 활성화되어 있지 않습니다.",
+	"Recall backend is not active for this session.": "이 세션에서 Recall 백엔드가 활성화되어 있지 않습니다.",
 	'Host "': '호스트 "',
 	"Host name required. Usage: /ssh add <name> --host <host> ...":
 		"호스트 이름이 필요합니다. 사용법: /ssh add <name> --host <host> ...",
@@ -150,8 +150,8 @@ export const koMsgs: Record<string, string> = {
 	"Memory payload is empty; durable memory is unavailable or unconfirmed.":
 		"메모리 페이로드가 비어 있습니다. 영구 메모리를 사용할 수 없거나 확인되지 않았습니다.",
 	"Mental model not found:": "멘탈 모델을 찾을 수 없습니다:",
-	"Mental models are disabled (hindsight.mentalModelsEnabled = false).":
-		"멘탈 모델이 비활성화되어 있습니다 (hindsight.mentalModelsEnabled = false).",
+	"Mental models are disabled (recall.mentalModelsEnabled = false).":
+		"멘탈 모델이 비활성화되어 있습니다 (recall.mentalModelsEnabled = false).",
 	"Mental-model cache reloaded.": "멘탈 모델 캐시를 다시 로드했습니다.",
 	'Missing required value for "': '필수 값이 누락되었습니다: "',
 	"Missing value for --desc.": "--desc 값이 누락되었습니다.",
@@ -166,7 +166,7 @@ export const koMsgs: Record<string, string> = {
 	"No OAuth login is waiting for a manual callback.": "수동 콜백을 기다리는 OAuth 로그인이 없습니다.",
 	"No OAuth providers logged in. Use /login first.": "로그인된 OAuth 공급자가 없습니다. 먼저 /login을 사용하세요.",
 	"No active goal to pause.": "일시 중지할 활성 목표가 없습니다.",
-	"No active model available for /btw.": "/btw에 사용 가능한 활성 모델이 없습니다.",
+	"No active model available for /aside.": "/aside에 사용 가능한 활성 모델이 없습니다.",
 	"No active session file.": "활성 세션 파일이 없습니다.",
 	"No active subagent sessions": "활성 서브에이전트 세션이 없습니다",
 	"No agent messages to copy yet.": "아직 복사할 에이전트 메시지가 없습니다.",
@@ -223,8 +223,8 @@ export const koMsgs: Record<string, string> = {
 	"Refresh failed for": "새로고침 실패:",
 	"Refresh queued for": "새로고침 대기열에 추가됨:",
 	"Refresh queued for mental model": "멘탈 모델 새로고침 예약됨",
-	"Reload failed (Hindsight backend not active or mental models disabled).":
-		"다시 불러오기 실패 (Hindsight 백엔드가 비활성 상태이거나 멘탈 모델이 비활성화됨).",
+	"Reload failed (Recall backend not active or mental models disabled).":
+		"다시 불러오기 실패 (Recall 백엔드가 비활성 상태이거나 멘탈 모델이 비활성화됨).",
 	"Reloaded session": "세션을 다시 불러왔습니다",
 	"Removed phase:": "제거된 단계:",
 	"Removed:": "제거됨:",
@@ -281,15 +281,15 @@ export const koMsgs: Record<string, string> = {
 	"Unsupported clipboard image format:": "지원되지 않는 클립보드 이미지 형식: ",
 	"Unsupported pasted clipboard image file": "지원되지 않는 붙여넣기 클립보드 이미지 파일",
 	"Usage reporting is not configured for this session.": "이 세션에는 사용량 보고가 구성되어 있지 않습니다.",
-	"Usage: /btw <question>": "사용법: /btw <question>",
+	"Usage: /aside <question>": "사용법: /aside <question>",
 	"Usage: /fast [on|off|status]": "사용법: /fast [on|off|status]",
-	"Usage: /memory <view|clear|reset|enqueue|rebuild|mm ...>":
-		"사용법: /memory <view|clear|reset|enqueue|rebuild|mm ...>",
-	"Usage: /memory mm <list|show|refresh|history|seed|reload|delete>":
-		"사용법: /memory mm <list|show|refresh|history|seed|reload|delete>",
-	"Usage: /memory mm delete <id>": "사용법: /memory mm delete <id>",
-	"Usage: /memory mm history <id>": "사용법: /memory mm history <id>",
-	"Usage: /memory mm show <id>": "사용법: /memory mm show <id>",
+	"Usage: /memory <view|clear|reset|enqueue|rebuild|models ...>":
+		"사용법: /memory <view|clear|reset|enqueue|rebuild|models ...>",
+	"Usage: /memory models <list|show|refresh|history|seed|reload|delete>":
+		"사용법: /memory models <list|show|refresh|history|seed|reload|delete>",
+	"Usage: /memory models delete <id>": "사용법: /memory models delete <id>",
+	"Usage: /memory models history <id>": "사용법: /memory models history <id>",
+	"Usage: /memory models show <id>": "사용법: /memory models show <id>",
 	"Usage: /move <path>": "사용법: /move <path>",
 	"Nothing to summarize yet. Pass a title: /rename <title>":
 		"아직 요약할 대화가 없습니다. 제목을 직접 넣으세요: /rename <title>",
@@ -306,10 +306,10 @@ export const koMsgs: Record<string, string> = {
 		"이동하기 전에 현재 응답이 끝날 때까지 기다리거나 중단하세요.",
 	Warning: "경고",
 	"Wrote todos to": "할 일을 다음에 기록함: ",
-	"mm delete failed:": "mm delete 실패: ",
-	"mm history failed:": "mm history 실패: ",
-	"mm list failed:": "mm list 실패: ",
-	"mm refresh failed:": "mm refresh 실패: ",
-	"mm seed failed:": "mm seed 실패: ",
-	"mm show failed:": "mm show 실패: ",
+	"models delete failed:": "models delete 실패: ",
+	"models history failed:": "models history 실패: ",
+	"models list failed:": "models list 실패: ",
+	"models refresh failed:": "models refresh 실패: ",
+	"models seed failed:": "models seed 실패: ",
+	"models show failed:": "models show 실패: ",
 };

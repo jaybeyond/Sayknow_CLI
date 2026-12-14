@@ -13,8 +13,8 @@ const cfg = {
 	skillsSettings: {
 		enabled: true,
 		enableSkillCommands: true,
-		enablePiUser: true,
-		enablePiProject: false,
+		enableSkcUser: true,
+		enableSkcProject: false,
 		enableCodexUser: false,
 		enableClaudeUser: false,
 		enableClaudeProject: false,

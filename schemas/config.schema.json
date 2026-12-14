@@ -70,7 +70,7 @@
 							"additionalProperties": true,
 							"default": {}
 						},
-						"btw": {
+						"aside": {
 							"type": "object",
 							"properties": {
 								"enabled": {
@@ -568,7 +568,7 @@
 				},
 				"maxInlineResultBytes": {
 					"type": "number",
-					"description": "Absolute backstop cap on inline tool-result text, enforced after artifact spill for every tool (including read and tools that set their own partial artifact meta). Output above this size is force-saved as an artifact and truncated to head+tail. Default 12 KB (live A/B, gajae #5945); 0 disables.",
+					"description": "Absolute backstop cap on inline tool-result text, enforced after artifact spill for every tool (including read and tools that set their own partial artifact meta). Output above this size is force-saved as an artifact and truncated to head+tail. Default 12 KB; 0 disables.",
 					"default": 12
 				},
 				"intentTracing": {
@@ -1469,20 +1469,20 @@
 					"enum": [
 						"off",
 						"local",
-						"hindsight"
+						"recall"
 					],
-					"description": "Off, local memory pipeline, or Hindsight remote memory",
+					"description": "Off, local memory pipeline, or Recall remote memory",
 					"default": "off"
 				}
 			},
 			"additionalProperties": false
 		},
-		"hindsight": {
+		"recall": {
 			"type": "object",
 			"properties": {
 				"apiUrl": {
 					"type": "string",
-					"description": "Hindsight server URL (Cloud or self-hosted)",
+					"description": "Recall server URL (Cloud or self-hosted)",
 					"default": "http://localhost:8888"
 				},
 				"apiToken": {
@@ -1511,7 +1511,7 @@
 				"retainMission": {
 					"type": "string"
 				},
-				"autoRecall": {
+				"auto": {
 					"type": "boolean",
 					"description": "Recall memories on the first turn of each session",
 					"default": true
@@ -1542,7 +1542,7 @@
 					"type": "string",
 					"default": "skc"
 				},
-				"recallBudget": {
+				"budget": {
 					"type": "string",
 					"enum": [
 						"low",
@@ -1551,19 +1551,19 @@
 					],
 					"default": "mid"
 				},
-				"recallMaxTokens": {
+				"maxTokens": {
 					"type": "number",
 					"default": 1024
 				},
-				"recallContextTurns": {
+				"contextTurns": {
 					"type": "number",
 					"default": 1
 				},
-				"recallMaxQueryChars": {
+				"maxQueryChars": {
 					"type": "number",
 					"default": 800
 				},
-				"recallTypes": {
+				"types": {
 					"type": "array",
 					"items": {
 						"type": "string"
@@ -1579,7 +1579,7 @@
 				},
 				"mentalModelsEnabled": {
 					"type": "boolean",
-					"description": "Read curated reflect summaries (mental models) into developer instructions at boot. Loads existing models on the bank: does not write. Pair with hindsight.mentalModelAutoSeed to also auto-create the built-in seed set.",
+					"description": "Read curated reflect summaries (mental models) into developer instructions at boot. Loads existing models on the bank: does not write. Pair with recall.mentalModelAutoSeed to also auto-create the built-in seed set.",
 					"default": true
 				},
 				"mentalModelAutoSeed": {
@@ -1614,7 +1614,7 @@
 			},
 			"additionalProperties": false
 		},
-		"ttsr": {
+		"streamRules": {
 			"type": "object",
 			"properties": {
 				"enabled": {
@@ -1628,7 +1628,7 @@
 						"discard",
 						"keep"
 					],
-					"description": "What to do with partial output when TTSR triggers. 'discard' (recommended) drops the aborted partial turn so it never accumulates in context. 'keep' retains every aborted partial turn, which grows the token footprint each time a rule fires: prefer 'discard' unless you specifically need the partial output.",
+					"description": "What to do with partial output when Stream Rules triggers. 'discard' (recommended) drops the aborted partial turn so it never accumulates in context. 'keep' retains every aborted partial turn, which grows the token footprint each time a rule fires: prefer 'discard' unless you specifically need the partial output.",
 					"default": "discard"
 				},
 				"interruptMode": {
@@ -2516,17 +2516,17 @@
 			},
 			"additionalProperties": false
 		},
-		"goal": {
+		"mission": {
 			"type": "object",
 			"properties": {
 				"enabled": {
 					"type": "boolean",
-					"description": "Enable per-session goal mode and the hidden goal tool",
+					"description": "Enable per-session mission mode and the hidden mission tool",
 					"default": true
 				},
 				"statusInFooter": {
 					"type": "boolean",
-					"description": "Show goal usage alongside the goal indicator in the status line",
+					"description": "Show mission usage alongside the mission indicator in the status line",
 					"default": true
 				},
 				"continuationModes": {
@@ -2534,7 +2534,7 @@
 					"items": {
 						"type": "string"
 					},
-					"description": "Run modes where active goals may auto-continue between turns",
+					"description": "Run modes where active missions may auto-continue between turns",
 					"default": [
 						"interactive"
 					]
@@ -2576,11 +2576,11 @@
 					"type": "boolean",
 					"default": false
 				},
-				"enablePiUser": {
+				"enableSkcUser": {
 					"type": "boolean",
 					"default": false
 				},
-				"enablePiProject": {
+				"enableSkcProject": {
 					"type": "boolean",
 					"default": false
 				},

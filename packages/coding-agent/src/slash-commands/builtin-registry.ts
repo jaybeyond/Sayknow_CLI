@@ -882,9 +882,9 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 		},
 	},
 	{
-		name: "goal",
+		name: "mission",
 		priority: 84,
-		description: "Plan and track an autonomous goal",
+		description: "Plan and track an autonomous mission",
 		subcommands: [
 			{ name: "set", description: "Set or replace the goal", usage: "<objective>" },
 			{ name: "show", description: "Show current goal details" },
@@ -896,13 +896,13 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 		allowArgs: true,
 		handleTui: async (command, runtime) => {
 			// The goal command always consumes the typed input: it either submits
-			// the bare objective (never the literal `/goal …` text the user typed)
+			// the bare objective (never the literal `/mission …` text the user typed)
 			// or shows a warning, so the normal submission path never records it in
 			// input history. Preserve the typed command whenever args were supplied
-			// — including the first-time `/goal set <objective>` case where goal
+			// — including the first-time `/mission set <objective>` case where goal
 			// mode was not yet active. A previous `wasGoalModeEnabled` guard dropped
 			// that first-time case from history (up/down-arrow recall).
-			await runtime.ctx.goalModeController.handleCommand(command.args || undefined);
+			await runtime.ctx.missionModeController.handleCommand(command.args || undefined);
 			if (command.args) {
 				runtime.ctx.editor.addToHistory(command.text);
 			}
@@ -1861,14 +1861,14 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 		},
 	},
 	{
-		name: "btw",
+		name: "aside",
 		description: "Start an ephemeral multi-turn side chat using the current session context",
 		inlineHint: "<question>",
 		allowArgs: true,
 		handleTui: async (command, runtime) => {
 			const question = command.text.slice(`/${command.name}`.length).trim();
 			runtime.ctx.editor.setText("");
-			await runtime.ctx.handleBtwCommand(question);
+			await runtime.ctx.handleAsideCommand(question);
 		},
 	},
 	{
@@ -1911,16 +1911,16 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 			{ name: "reset", description: "Alias for clear" },
 			{ name: "enqueue", description: "Enqueue memory consolidation maintenance" },
 			{ name: "rebuild", description: "Alias for enqueue" },
-			{ name: "mm list", description: "List mental models on the active bank" },
-			{ name: "mm show", description: "Show one mental model (id required)" },
+			{ name: "models list", description: "List mental models on the active bank" },
+			{ name: "models show", description: "Show one mental model (id required)" },
 			{
-				name: "mm refresh",
+				name: "models refresh",
 				description: "Refresh auto-refresh models bank-wide, or one model by id",
 			},
-			{ name: "mm history", description: "Diff the change history of a mental model" },
-			{ name: "mm seed", description: "Create any built-in mental models that are missing" },
-			{ name: "mm delete", description: "Delete a mental model from the bank (id required)" },
-			{ name: "mm reload", description: "Re-pull the cached <mental_models> block" },
+			{ name: "models history", description: "Diff the change history of a mental model" },
+			{ name: "models seed", description: "Create any built-in mental models that are missing" },
+			{ name: "models delete", description: "Delete a mental model from the bank (id required)" },
+			{ name: "models reload", description: "Re-pull the cached <mental_models> block" },
 		],
 		allowArgs: true,
 		handle: async (command, runtime) => {
@@ -1953,7 +1953,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 				}
 				case "mm":
 					return usage(
-						"Mental-model maintenance via /memory mm is unsupported in ACP mode; use the hindsight HTTP API directly.",
+						"Mental-model maintenance via /memory models is unsupported in ACP mode; use the recall HTTP API directly.",
 						runtime,
 					);
 				default:

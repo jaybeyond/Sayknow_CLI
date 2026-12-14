@@ -64,7 +64,7 @@ requiring a separate linked execution loop up front. SKC octo supports current-w
 
 ### Octo + Voyage bridge
 
-Use `$voyage` for durable leader-owned goal/ledger tracking and `$octo` for parallel visible tmux execution lanes. When Octo is launched with an active `.skc/_session-{sessionid}/voyage/goals.json`, worker task/status context may include leader-owned Voyage context: `.skc/_session-{sessionid}/voyage/goals.json`, `.skc/_session-{sessionid}/voyage/ledger.jsonl`, the active goal id, SKC goal mode, and the `fresh_leader_goal_get_required` checkpoint policy.
+Use `$voyage` for durable leader-owned goal/ledger tracking and `$octo` for parallel visible tmux execution lanes. When Octo is launched with an active `.skc/_session-{sessionid}/voyage/goals.json`, worker task/status context may include leader-owned Voyage context: `.skc/_session-{sessionid}/voyage/goals.json`, `.skc/_session-{sessionid}/voyage/ledger.jsonl`, the active goal id, SKC mission mode, and the `fresh_leader_goal_get_required` checkpoint policy.
 
 Workers provide task status and verification evidence only. They do not own Voyage goal state, create worker ledgers, mutate `.skc/_session-{sessionid}/voyage`, auto-launch Octo from Voyage, or perform hidden SKC goal mutation. Workers must not run `skc voyage checkpoint`; checkpoint authority stays with the leader after worker tasks are terminal. Voyage does not auto-launch Octo and performs no hidden goal mutation. The leader uses terminal Octo evidence plus the current-session active SKC goal snapshot and strict quality gate to run `skc voyage checkpoint --goal-id <id> --status complete --evidence "<octo evidence mentioning .skc/_session-{sessionid}/voyage and <id>>" --quality-gate-json <quality-gate-json-or-path>`.
 
@@ -318,9 +318,9 @@ Mailbox, notification, heartbeat, stale-claim recovery, startup ACK, events, mon
 
 Structured trace records in `trace.jsonl` are append-only schema version 1 entries. Each trace references the legacy `events.jsonl` source via `source_event_id`, keeps `event_type`, worker/task ids, and includes `evidence_refs` for completion evidence or claim recovery when available. Trace append failures are isolated in `trace-errors.jsonl` and do not break `events.jsonl` compatibility.
 
-## SKC-native concept parity
+## SKC-native orchestration surface
 
-SKC ports octo-mode concepts from `../../oh-my-codex`, not code or OMX/Codex-specific assumptions:
+SKC octo mode uses SKC-native session paths, lifecycle APIs, and tmux worker contracts:
 
 | Concept | SKC-native equivalent |
 |---------|-----------------------|
@@ -330,7 +330,7 @@ SKC ports octo-mode concepts from `../../oh-my-codex`, not code or OMX/Codex-spe
 | Delivery states and deferred pane attempts | Native notification records under `.skc/_session-{sessionid}/state/octo/<octo-name>/notifications/` with `pending`, `sent`, `queued`, `deferred`, `failed`, `delivered`, and `acknowledged` states. |
 | Opt-in memory-guard relaunch | Lifecycle nudges remain non-destructive by default. On Linux only, a worker whose durable `memory-guard.json` explicitly enables automatic action may be checkpointed and relaunched after sustained pressure, bounded retries, current claim validation, and a continuation-safe handoff; unsupported platforms and missing authority remain advisory-only. |
 
-Forbidden assumptions: do not copy OMX paths, Codex notify payload formats, OMX process names, or source code directly. Keep tmux as the current runtime; native split-worker TUI remains roadmap-only.
+Forbidden assumptions: do not rely on external harness paths, foreign notify payload formats, or non-SKC process names. Keep tmux as the current runtime; native split-worker TUI remains roadmap-only.
 
 Worker protocol:
 

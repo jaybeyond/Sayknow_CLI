@@ -8,23 +8,23 @@ import { syncAllSessions } from "../src/aggregator";
 import { closeDb, getOverallStats, getRecentRequests } from "../src/db";
 import { parseSessionFile } from "../src/parser";
 
-const originalConfigDir = process.env.PI_CONFIG_DIR;
+const originalConfigDir = process.env.SKC_CONFIG_DIR;
 const originalAgentDir = getAgentDir();
 let tempDir: TempDir | null = null;
 
 beforeEach(() => {
 	tempDir = TempDir.createSync(path.join(os.homedir(), "pi-stats-priority-"));
 	const configDir = path.relative(os.homedir(), tempDir.join("config"));
-	process.env.PI_CONFIG_DIR = configDir;
+	process.env.SKC_CONFIG_DIR = configDir;
 	setAgentDir(path.join(os.homedir(), configDir, "agent"));
 });
 
 afterEach(() => {
 	closeDb();
 	if (originalConfigDir === undefined) {
-		delete process.env.PI_CONFIG_DIR;
+		delete process.env.SKC_CONFIG_DIR;
 	} else {
-		process.env.PI_CONFIG_DIR = originalConfigDir;
+		process.env.SKC_CONFIG_DIR = originalConfigDir;
 	}
 	setAgentDir(originalAgentDir);
 	tempDir?.removeSync();

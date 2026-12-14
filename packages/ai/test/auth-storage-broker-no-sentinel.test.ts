@@ -17,7 +17,7 @@ describe("AuthStorage broker sentinel refresh", () => {
 	let brokerRefreshCalls = 0;
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-auth-broker-no-sentinel-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-auth-broker-no-sentinel-"));
 		store = await SqliteAuthCredentialStore.open(path.join(tempDir, "agent.db"));
 		brokerRefreshCalls = 0;
 		authStorage = new AuthStorage(store, {

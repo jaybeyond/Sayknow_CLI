@@ -29,7 +29,7 @@ const DEFAULT_INSTRUCTIONS =
 	"You are a helpful assistant with web search capabilities. Search the web to answer the user's question accurately and cite your sources.";
 
 function getConfiguredModel(): string | undefined {
-	const configuredModel = ($env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL ?? $env.PI_CODEX_WEB_SEARCH_MODEL)?.trim();
+	const configuredModel = $env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL?.trim();
 	return configuredModel ? configuredModel : undefined;
 }
 
@@ -334,7 +334,7 @@ async function callCodexSearch(
  * Executes a web search using OpenAI code provider's built-in web search tool.
  *
  * Default-model behavior:
- * - Use `SKC_OPENAI_CODE_WEB_SEARCH_MODEL` (then `PI_CODEX_WEB_SEARCH_MODEL`)
+ * - Use `SKC_OPENAI_CODE_WEB_SEARCH_MODEL` (then `SKC_OPENAI_CODE_WEB_SEARCH_MODEL`)
  *   exactly once when configured and surface upstream errors without model retries.
  * - Otherwise intersect current account discovery with GPT-6.1 Sol, then GPT-6 Luna.
  *   Fail closed when discovery is unavailable or neither candidate is advertised.

@@ -8,7 +8,7 @@ import * as path from "node:path";
 
 const root = path.join(import.meta.dir, "..");
 const SHA = /^[0-9a-f]{40}$/i;
-export const GUARD_CONTRACT_VERSION = 28;
+export const GUARD_CONTRACT_VERSION = 30;
 const telegramContract = "packages/coding-agent/src/sdk/bus/telegram-daemon-contract.ts";
 const telegramDaemon = "packages/coding-agent/src/sdk/bus/telegram-daemon.ts";
 const telegramControl = "packages/coding-agent/src/sdk/bus/telegram-daemon-control.ts";
@@ -20,7 +20,7 @@ const config = "packages/coding-agent/src/sdk/bus/config.ts";
 const guardScript = "scripts/telegram-daemon-generation-guard.ts";
 const manifestScript = "scripts/telegram-daemon-generation-manifest.json";
 const nativeAuthorityDeclarations = {
-	"crates/pi-natives/src/path_identity.rs": [
+	"crates/skc-natives/src/path_identity.rs": [
 		"retain_broker_publication",
 		"canonical_existing_directory_identity",
 		"apply_owner_only_path_security",
@@ -35,8 +35,8 @@ const nativeAuthorityDeclarations = {
 		"snapshot_directory_tree",
 		"exact_remove_directory_tree",
 	],
-	"crates/pi-natives/src/ps.rs": ["napi impl Process"],
-	"crates/pi-shell/src/process.rs": ["impl Process", "kill_process_group", "current_descendant_pids", "add_new_descendants"],
+	"crates/skc-natives/src/ps.rs": ["napi impl Process"],
+	"crates/skc-shell/src/process.rs": ["impl Process", "kill_process_group", "current_descendant_pids", "add_new_descendants"],
 	"packages/natives/native/index.d.ts": ["Process"],
 	"packages/coding-agent/src/sdk/broker/process-incarnation.ts": ["isProcessIncarnation", "processIncarnation"],
 } as const;
@@ -217,7 +217,7 @@ function inventoryHash(inventory: Inventory): string {
 }
 
 export function validateInventory(inventory: Inventory = protectedInventory): void {
-	if (GUARD_CONTRACT_VERSION !== 28) throw new Error("telegram-daemon-generation-guard: unsupported guard contract version");
+	if (GUARD_CONTRACT_VERSION !== 30) throw new Error("telegram-daemon-generation-guard: unsupported guard contract version");
 	for (const [family, files] of Object.entries(inventory)) {
 		for (const [file, symbols] of Object.entries(files)) {
 			if (!file || symbols.length === 0 || new Set(symbols).size !== symbols.length)
@@ -878,7 +878,12 @@ export async function run(baseInput: string | undefined, headInput: string | und
 	const baseFiles: Array<readonly [string, string | undefined]> = [];
 	const headFiles: Array<readonly [string, string | undefined]> = [];
 	for (const file of files) {
-		baseFiles.push([file, file === manifestScript ? baseManifestSource : await blob(base, file)]);
+		const baseContent =
+			file === manifestScript
+				? baseManifestSource
+				: ((await blob(base, file)) ??
+					(file.startsWith("crates/skc-") ? await blob(base, file.replace(/^crates\/skc-/, "crates/pi-")) : undefined));
+		baseFiles.push([file, baseContent]);
 		headFiles.push([file, await blob(head, file)]);
 	}
 	if (process.env.SKC_DAEMON_GUARD_DEBUG === "1") {

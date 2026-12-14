@@ -90,7 +90,7 @@ function parseValueDialogResponse(
 }
 
 export function shouldEmitRpcTitlesForTest(): boolean {
-	const raw = $pickenv("SKC_RPC_EMIT_TITLE", "PI_RPC_EMIT_TITLE");
+	const raw = $pickenv("SKC_RPC_EMIT_TITLE");
 	if (!raw) return false;
 	const normalized = raw.trim().toLowerCase();
 	return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
@@ -299,7 +299,7 @@ export async function runRpcMode(
 	// process.stdout with no newline, which the reader merges with the next JSON line and
 	// breaks JSON.parse. In RPC mode stdout is the JSON protocol channel — nothing else
 	// may write there.
-	process.env.PI_NOTIFICATIONS = "off";
+	process.env.SKC_TERMINAL_NOTIFICATIONS = "off";
 
 	// Frames route to stdout for stdio and to the active client for --listen. A
 	// socket server begins with no peer, so it must never leak frames to stdout.

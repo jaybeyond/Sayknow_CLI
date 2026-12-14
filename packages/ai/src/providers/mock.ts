@@ -256,7 +256,7 @@ export function streamMock(
 }
 
 /** Convenience: register the mock provider with the global custom API registry. */
-export function registerMockApi(sourceId = "pi-ai/mock"): void {
+export function registerMockApi(sourceId = "skc-ai/mock"): void {
 	registerCustomApi(MOCK_API, streamMock, sourceId);
 }
 

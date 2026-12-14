@@ -15,19 +15,19 @@ const RESOLVERS = [
 		kernel: resolveKernelSkipCheck,
 		tool: resolvePythonSkipCheck,
 		skc: "SKC_PYTHON_SKIP_CHECK",
-		pi: "PI_PYTHON_SKIP_CHECK",
+		pi: "SKC_PYTHON_SKIP_CHECK",
 	},
 	{
 		kernel: resolveKernelIpcTrace,
 		tool: resolvePythonIpcTrace,
 		skc: "SKC_PYTHON_IPC_TRACE",
-		pi: "PI_PYTHON_IPC_TRACE",
+		pi: "SKC_PYTHON_IPC_TRACE",
 	},
 	{
 		kernel: resolveKernelIntegrationGate,
 		tool: resolvePythonIntegrationGate,
 		skc: "SKC_PYTHON_INTEGRATION",
-		pi: "PI_PYTHON_INTEGRATION",
+		pi: "SKC_PYTHON_INTEGRATION",
 	},
 ] as const;
 

@@ -20,7 +20,7 @@ describe("TabBar", () => {
 			{ id: "services", label: "Services" },
 			{ id: "bash", label: "Bash" },
 			{ id: "lsp", label: "LSP" },
-			{ id: "ttsr", label: "TTSR" },
+			{ id: "streamRules", label: "Stream Rules" },
 			{ id: "plugins", label: "Plugins" },
 		];
 		const tabBar = new TabBar("Settings", tabs, ansiTheme, 8);

@@ -121,8 +121,8 @@ describe("AgentSession ephemeral context", () => {
 		const sessionBefore = structuredClone(session.messages);
 
 		await session.runEphemeralTurn({
-			purpose: "btw",
-			turn: { question: "current prompt", scope: session.createBtwConversationScope("btw test instruction") },
+			purpose: "aside",
+			turn: { question: "current prompt", scope: session.createAsideConversationScope("aside test instruction") },
 			contextExchanges,
 		});
 
@@ -185,17 +185,17 @@ describe("AgentSession ephemeral context", () => {
 		expect(session.agent.state.messages.at(-1)).toEqual(storedTool);
 	});
 
-	it("does not route /btw bytes through payload, response, SSE, or raw debug hooks", async () => {
+	it("does not route /aside bytes through payload, response, SSE, or raw debug hooks", async () => {
 		const onPayload = vi.fn();
 		const onResponse = vi.fn();
 		const onSseEvent = vi.fn();
 		const { session, model, rawSseDebugBuffer } = createHarness({ onPayload, onResponse, onSseEvent });
 
 		await session.runEphemeralTurn({
-			purpose: "btw",
+			purpose: "aside",
 			turn: {
 				question: "private current prompt",
-				scope: session.createBtwConversationScope("btw test instruction"),
+				scope: session.createAsideConversationScope("aside test instruction"),
 			},
 			contextExchanges: [{ question: "private prior question", answer: "private prior answer" }],
 		});

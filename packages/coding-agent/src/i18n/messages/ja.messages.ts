@@ -53,7 +53,7 @@ export const jaMsgs: Record<string, string> = {
 	"Directory does not exist:": "ディレクトリが存在しません:",
 	"Editor exited without saving; todos unchanged.": "保存せずにエディターを終了しました。ToDoは変更されていません。",
 	Error: "エラー",
-	"Exit goal mode first.": "先にゴールモードを終了してください。",
+	"Exit mission mode first.": "先にゴールモードを終了してください。",
 	"Exit plan mode first.": "先にプランモードを終了してください。",
 	"Extension sendMessage failed:": "拡張機能の sendMessage に失敗しました:",
 	"Extension sendUserMessage failed:": "拡張機能の sendUserMessage に失敗しました:",
@@ -107,19 +107,18 @@ export const jaMsgs: Record<string, string> = {
 	"GitHub CLI is not logged in. Run 'gh auth login' first.":
 		"GitHub CLI にログインしていません。先に 'gh auth login' を実行してください。",
 	"Goal dropped.": "目標を破棄しました。",
-	"Goal mode completed.": "目標モードが完了しました。",
-	"Goal mode disabled.": "目標モードが無効になりました。",
-	"Goal mode is already active. Use /goal to manage it, or /goal drop to start over.":
-		"目標モードはすでに有効です。/goal で管理するか、/goal drop でやり直してください。",
-	"Goal mode is disabled. Enable it in settings (goal.enabled).":
-		"目標モードは無効です。設定で有効にしてください (goal.enabled)。",
-	"Goal mode paused.": "目標モードを一時停止しました。",
-	"Goal mode resumed.": "目標モードを再開しました。",
+	"Mission mode completed.": "目標モードが完了しました。",
+	"Mission mode disabled.": "目標モードが無効になりました。",
+	"Mission mode is already active. Use /mission to manage it, or /mission drop to start over.":
+		"目標モードはすでに有効です。/mission で管理するか、/mission drop でやり直してください。",
+	"Mission mode is disabled. Enable it in settings (mission.enabled).":
+		"目標モードは無効です。設定で有効にしてください (mission.enabled)。",
+	"Mission mode paused.": "目標モードを一時停止しました。",
+	"Mission mode resumed.": "目標モードを再開しました。",
 	"Handoff cancelled": "ハンドオフをキャンセルしました",
 	"Handoff document saved to:": "ハンドオフドキュメントの保存先:",
 	"Handoff failed:": "ハンドオフに失敗しました:",
-	"Hindsight backend is not active for this session.":
-		"このセッションでは Hindsight バックエンドが有効になっていません。",
+	"Recall backend is not active for this session.": "このセッションでは Recall バックエンドが有効になっていません。",
 	'Host "': 'ホスト "',
 	"Host name required. Usage: /ssh add <name> --host <host> ...":
 		"ホスト名が必要です。使い方: /ssh add <name> --host <host> ...",
@@ -151,8 +150,8 @@ export const jaMsgs: Record<string, string> = {
 	"Memory payload is empty; durable memory is unavailable or unconfirmed.":
 		"メモリペイロードが空です。永続メモリが利用不可または未確認です。",
 	"Mental model not found:": "メンタルモデルが見つかりません:",
-	"Mental models are disabled (hindsight.mentalModelsEnabled = false).":
-		"メンタルモデルは無効です (hindsight.mentalModelsEnabled = false)。",
+	"Mental models are disabled (recall.mentalModelsEnabled = false).":
+		"メンタルモデルは無効です (recall.mentalModelsEnabled = false)。",
 	"Mental-model cache reloaded.": "メンタルモデルのキャッシュを再読み込みしました。",
 	'Missing required value for "': '必須の値がありません: "',
 	"Missing value for --desc.": "--desc の値がありません。",
@@ -168,7 +167,7 @@ export const jaMsgs: Record<string, string> = {
 	"No OAuth providers logged in. Use /login first.":
 		"ログイン済みの OAuth プロバイダーがありません。先に /login を使用してください。",
 	"No active goal to pause.": "一時停止できるアクティブな目標がありません。",
-	"No active model available for /btw.": "/btw に利用可能なアクティブモデルがありません。",
+	"No active model available for /aside.": "/aside に利用可能なアクティブモデルがありません。",
 	"No active session file.": "アクティブなセッションファイルがありません。",
 	"No active subagent sessions": "アクティブなサブエージェントセッションがありません",
 	"No agent messages to copy yet.": "コピーできるエージェントメッセージはまだありません。",
@@ -226,8 +225,8 @@ export const jaMsgs: Record<string, string> = {
 	"Refresh failed for": "更新に失敗しました:",
 	"Refresh queued for": "更新をキューに追加しました:",
 	"Refresh queued for mental model": "メンタルモデルの更新をキューに追加しました",
-	"Reload failed (Hindsight backend not active or mental models disabled).":
-		"再読み込みに失敗しました（Hindsight バックエンドが有効でないか、メンタルモデルが無効です）。",
+	"Reload failed (Recall backend not active or mental models disabled).":
+		"再読み込みに失敗しました（Recall バックエンドが有効でないか、メンタルモデルが無効です）。",
 	"Reloaded session": "セッションを再読み込みしました",
 	"Removed phase:": "削除されたフェーズ:",
 	"Removed:": "削除しました:",
@@ -283,15 +282,15 @@ export const jaMsgs: Record<string, string> = {
 	"Unsupported clipboard image format:": "未対応のクリップボード画像形式：",
 	"Unsupported pasted clipboard image file": "未対応の貼り付けクリップボード画像ファイル",
 	"Usage reporting is not configured for this session.": "このセッションでは使用量レポートが設定されていません。",
-	"Usage: /btw <question>": "使い方: /btw <question>",
+	"Usage: /aside <question>": "使い方: /aside <question>",
 	"Usage: /fast [on|off|status]": "使い方: /fast [on|off|status]",
-	"Usage: /memory <view|clear|reset|enqueue|rebuild|mm ...>":
-		"使い方: /memory <view|clear|reset|enqueue|rebuild|mm ...>",
-	"Usage: /memory mm <list|show|refresh|history|seed|reload|delete>":
-		"使い方: /memory mm <list|show|refresh|history|seed|reload|delete>",
-	"Usage: /memory mm delete <id>": "使い方: /memory mm delete <id>",
-	"Usage: /memory mm history <id>": "使い方: /memory mm history <id>",
-	"Usage: /memory mm show <id>": "使い方: /memory mm show <id>",
+	"Usage: /memory <view|clear|reset|enqueue|rebuild|models ...>":
+		"使い方: /memory <view|clear|reset|enqueue|rebuild|models ...>",
+	"Usage: /memory models <list|show|refresh|history|seed|reload|delete>":
+		"使い方: /memory models <list|show|refresh|history|seed|reload|delete>",
+	"Usage: /memory models delete <id>": "使い方: /memory models delete <id>",
+	"Usage: /memory models history <id>": "使い方: /memory models history <id>",
+	"Usage: /memory models show <id>": "使い方: /memory models show <id>",
 	"Usage: /move <path>": "使い方: /move <path>",
 	"Nothing to summarize yet. Pass a title: /rename <title>":
 		"まだ要約する会話がありません。タイトルを指定してください: /rename <title>",
@@ -308,10 +307,10 @@ export const jaMsgs: Record<string, string> = {
 		"移動する前に、現在の応答が完了するのを待つか中止してください。",
 	Warning: "警告",
 	"Wrote todos to": "ToDo を次に書き込みました：",
-	"mm delete failed:": "mm delete に失敗しました：",
-	"mm history failed:": "mm history に失敗しました：",
-	"mm list failed:": "mm list に失敗しました：",
-	"mm refresh failed:": "mm refresh に失敗しました：",
-	"mm seed failed:": "mm seed に失敗しました：",
-	"mm show failed:": "mm show に失敗しました：",
+	"models delete failed:": "models delete に失敗しました：",
+	"models history failed:": "models history に失敗しました：",
+	"models list failed:": "models list に失敗しました：",
+	"models refresh failed:": "models refresh に失敗しました：",
+	"models seed failed:": "models seed に失敗しました：",
+	"models show failed:": "models show に失敗しました：",
 };

@@ -35,7 +35,7 @@ const TASK_COMMANDS = {
 	"fmt:rs": [["cargo", "fmt", "--all"]],
 	"lint:rs": [["cargo", "clippy", "--workspace", "--", "-D", "warnings"]],
 	// `--retries 2`: a few Rust tests (process-group reaping / timeout reaping in
-	// pi-shell) are timing-flaky and were failing release builds spuriously. Retry
+	// skc-shell) are timing-flaky and were failing release builds spuriously. Retry
 	// flaky tests up to twice so a transient failure does not block a release; a
 	// genuinely broken test still fails after all retries.
 	"test:rs": [["cargo", "nextest", "run", "--workspace", "--retries", "2", "--status-level=fail", "--final-status-level=fail"]],

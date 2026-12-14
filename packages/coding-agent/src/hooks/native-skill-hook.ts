@@ -124,8 +124,8 @@ function mergeRawSkillConfig(
 	const rawSkills = readNestedRecord(raw, "skills");
 	const enabled = readBoolean(rawSkills.enabled);
 	const enableSkillCommands = readBoolean(rawSkills.enableSkillCommands);
-	const enablePiUser = readBoolean(rawSkills.enablePiUser);
-	const enablePiProject = readBoolean(rawSkills.enablePiProject);
+	const enableSkcUser = readBoolean(rawSkills.enableSkcUser);
+	const enableSkcProject = readBoolean(rawSkills.enableSkcProject);
 	const enableCodexUser = readBoolean(rawSkills.enableCodexUser);
 	const enableClaudeUser = readBoolean(rawSkills.enableClaudeUser);
 	const enableClaudeProject = readBoolean(rawSkills.enableClaudeProject);
@@ -138,8 +138,8 @@ function mergeRawSkillConfig(
 		...currentSkills,
 		...(enabled !== undefined ? { enabled } : {}),
 		...(enableSkillCommands !== undefined ? { enableSkillCommands } : {}),
-		...(enablePiUser !== undefined ? { enablePiUser } : {}),
-		...(enablePiProject !== undefined ? { enablePiProject } : {}),
+		...(enableSkcUser !== undefined ? { enableSkcUser } : {}),
+		...(enableSkcProject !== undefined ? { enableSkcProject } : {}),
 		...(enableCodexUser !== undefined ? { enableCodexUser } : {}),
 		...(enableClaudeUser !== undefined ? { enableClaudeUser } : {}),
 		...(enableClaudeProject !== undefined ? { enableClaudeProject } : {}),

@@ -2267,7 +2267,7 @@ function injectIntentIntoSchema(schema: unknown, mode: "require" | "optional" = 
 }
 
 export function normalizeTools(tools: AgentContext["tools"], injectIntent: boolean): Context["tools"] {
-	injectIntent = injectIntent && Bun.env.PI_NO_INTENT !== "1";
+	injectIntent = injectIntent && Bun.env.SKC_NO_INTENT !== "1";
 	return tools?.map(t => {
 		const intentMode = resolveIntentMode(t.intent);
 		let parameters: TSchema = t.parameters;

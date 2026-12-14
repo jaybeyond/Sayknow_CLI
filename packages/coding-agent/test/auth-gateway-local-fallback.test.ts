@@ -30,7 +30,6 @@ describe("auth-gateway local credential fallback", () => {
 	let originalAgentDir: string | undefined;
 	let originalAgentDirEnv: string | undefined;
 	let originalConfigDir: string | undefined;
-	let originalPiConfigDir: string | undefined;
 	let originalBrokerUrl: string | undefined;
 	let originalBrokerToken: string | undefined;
 
@@ -38,7 +37,6 @@ describe("auth-gateway local credential fallback", () => {
 		originalAgentDir = getAgentDir();
 		originalAgentDirEnv = process.env.SKC_CODING_AGENT_DIR;
 		originalConfigDir = process.env.SKC_CONFIG_DIR;
-		originalPiConfigDir = process.env.PI_CONFIG_DIR;
 		originalBrokerUrl = process.env.SKC_AUTH_BROKER_URL;
 		originalBrokerToken = process.env.SKC_AUTH_BROKER_TOKEN;
 		// Bun's `os.homedir()` ignores a mutated $HOME, so the config root (which
@@ -48,7 +46,6 @@ describe("auth-gateway local credential fallback", () => {
 		// ~/.skc/auth-gateway.token.
 		const configDirName = `.skc-test-auth-gateway-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
 		process.env.SKC_CONFIG_DIR = configDirName;
-		delete process.env.PI_CONFIG_DIR;
 		configRoot = path.join(os.homedir(), configDirName);
 		agentDir = path.join(configRoot, "agent");
 		await fs.mkdir(agentDir, { recursive: true });
@@ -67,8 +64,6 @@ describe("auth-gateway local credential fallback", () => {
 		process.exitCode = 0;
 		if (originalConfigDir === undefined) delete process.env.SKC_CONFIG_DIR;
 		else process.env.SKC_CONFIG_DIR = originalConfigDir;
-		if (originalPiConfigDir === undefined) delete process.env.PI_CONFIG_DIR;
-		else process.env.PI_CONFIG_DIR = originalPiConfigDir;
 		if (originalBrokerUrl === undefined) delete process.env.SKC_AUTH_BROKER_URL;
 		else process.env.SKC_AUTH_BROKER_URL = originalBrokerUrl;
 		if (originalBrokerToken === undefined) delete process.env.SKC_AUTH_BROKER_TOKEN;

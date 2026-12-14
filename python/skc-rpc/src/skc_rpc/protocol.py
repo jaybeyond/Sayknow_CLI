@@ -1049,9 +1049,9 @@ class RetryFallbackSucceededEvent:
 
 
 @dataclass(slots=True, frozen=True)
-class TtsrTriggeredEvent:
+class StreamRuleTriggeredEvent:
     rules: tuple[JsonObject, ...]
-    type: Literal["ttsr_triggered"] = "ttsr_triggered"
+    type: Literal["stream_rule_triggered"] = "stream_rule_triggered"
 
 
 @dataclass(slots=True, frozen=True)
@@ -1094,10 +1094,10 @@ class ThinkingLevelChangedEvent:
 
 
 @dataclass(slots=True, frozen=True)
-class GoalUpdatedEvent:
+class MissionUpdatedEvent:
     goal: JsonObject | None = None
     state: JsonObject | None = None
-    type: Literal["goal_updated"] = "goal_updated"
+    type: Literal["mission_updated"] = "mission_updated"
 
 
 @dataclass(slots=True, frozen=True)
@@ -1147,14 +1147,14 @@ RpcAgentEvent: TypeAlias = (
     | AutoRetryEndEvent
     | RetryFallbackAppliedEvent
     | RetryFallbackSucceededEvent
-    | TtsrTriggeredEvent
+    | StreamRuleTriggeredEvent
     | TodoReminderEvent
     | TodoAutoClearEvent
     | IrcMessageEvent
     | SubagentSteerMessageEvent
     | NoticeEvent
     | ThinkingLevelChangedEvent
-    | GoalUpdatedEvent
+    | MissionUpdatedEvent
 )
 
 RpcNotification: TypeAlias = (
@@ -1665,8 +1665,8 @@ def _parse_session_event(payload: JsonObject) -> RpcNotification:
         )
     if event_type == "retry_fallback_succeeded":
         return RetryFallbackSucceededEvent(model=str(payload.get("model", "")), role=str(payload.get("role", "")))
-    if event_type == "ttsr_triggered":
-        return TtsrTriggeredEvent(rules=_clone_json_objects(payload.get("rules"), field="ttsr_triggered.rules"))
+    if event_type == "stream_rule_triggered":
+        return StreamRuleTriggeredEvent(rules=_clone_json_objects(payload.get("rules"), field="stream_rule_triggered.rules"))
     if event_type == "todo_reminder":
         return TodoReminderEvent(
             todos=tuple(
@@ -1710,8 +1710,8 @@ def _parse_session_event(payload: JsonObject) -> RpcNotification:
                 ),
             )
         )
-    if event_type == "goal_updated":
-        return GoalUpdatedEvent(
+    if event_type == "mission_updated":
+        return MissionUpdatedEvent(
             goal=_optional_json_object(payload.get("goal"), field="goal_updated.goal"),
             state=_optional_json_object(payload.get("state"), field="goal_updated.state"),
         )

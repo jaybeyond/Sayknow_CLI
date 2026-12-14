@@ -668,9 +668,9 @@ describe("read truncation golden harness", () => {
 		});
 		const session = createSession(fixture.root, settings, fixture.artifactDir);
 		session.enableLsp = false;
-		const previousPiVariant = Bun.env.PI_EDIT_VARIANT;
+		const previousPiVariant = Bun.env.SKC_EDIT_VARIANT;
 		const previousSkcVariant = Bun.env.SKC_EDIT_VARIANT;
-		Bun.env.PI_EDIT_VARIANT = "hashline";
+		Bun.env.SKC_EDIT_VARIANT = "hashline";
 		Bun.env.SKC_EDIT_VARIANT = "hashline";
 
 		try {
@@ -705,8 +705,8 @@ describe("read truncation golden harness", () => {
 				}
 			}
 		} finally {
-			if (previousPiVariant === undefined) delete Bun.env.PI_EDIT_VARIANT;
-			else Bun.env.PI_EDIT_VARIANT = previousPiVariant;
+			if (previousPiVariant === undefined) delete Bun.env.SKC_EDIT_VARIANT;
+			else Bun.env.SKC_EDIT_VARIANT = previousPiVariant;
 			if (previousSkcVariant === undefined) delete Bun.env.SKC_EDIT_VARIANT;
 			else Bun.env.SKC_EDIT_VARIANT = previousSkcVariant;
 		}

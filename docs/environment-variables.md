@@ -147,7 +147,7 @@ Anthropic OAuth requests sign `claude-cli/<version>` and the billing header's `c
 
 | Variable | Default / behavior |
 | --- | --- |
-| `SKC_CLAUDE_CODE_VERSION` (`PI_CLAUDE_CODE_VERSION`) | Unset: auto-resolve as above. Exact `X.Y.Z`: sign with that version and skip the network lookup. Other values are ignored. |
+| `SKC_CLAUDE_CODE_VERSION` (`SKC_CLAUDE_CODE_VERSION`) | Unset: auto-resolve as above. Exact `X.Y.Z`: sign with that version and skip the network lookup. Other values are ignored. |
 
 ### Amazon Bedrock
 
@@ -414,7 +414,7 @@ OAuth host chain: `KIMI_CODE_OAUTH_HOST` → `KIMI_OAUTH_HOST` → `https://auth
 
 Codex web search prefers `gpt-6.1-sol`, then `gpt-6-luna`, intersected with the current account's subscription model discovery using the existing `fetchCodexModels` helper (`GET /codex/models`, with its supported `/models` alternative). It does not use bundled model presence or a merged discovery cache as evidence of account availability. Legacy GPT-5 defaults are removed. Unavailable discovery or no advertised preferred candidate produces a provider error before search; there is no unadvertised or arbitrary model fallback. Known unsupported-model HTTP 400 errors advance only to the next advertised preferred candidate.
 
-Both preferred models have hosted web-search metadata in the [upstream Codex catalog](https://github.com/openai/codex/blob/091008729d5572712ac08964a9602eb71cf31428/codex-rs/models-manager/models.json). Subscription discovery establishes current model advertisement, not acceptance of SKC's exact `/codex/responses` search payload; account and workspace restrictions still apply. `SKC_OPENAI_CODE_WEB_SEARCH_MODEL` (ahead of legacy `PI_CODEX_WEB_SEARCH_MODEL`) is an explicit override: it bypasses discovery and is sent once without model fallback.
+Both preferred models have hosted web-search metadata in the [upstream Codex catalog](https://github.com/openai/codex/blob/091008729d5572712ac08964a9602eb71cf31428/codex-rs/models-manager/models.json). Subscription discovery establishes current model advertisement, not acceptance of SKC's exact `/codex/responses` search payload; account and workspace restrictions still apply. `SKC_OPENAI_CODE_WEB_SEARCH_MODEL` (ahead of legacy `SKC_OPENAI_CODE_WEB_SEARCH_MODEL`) is an explicit override: it bypasses discovery and is sent once without model fallback.
 
 SearXNG also reads the equivalent `searxng.endpoint`, `searxng.token`, `searxng.basicUsername`, and `searxng.basicPassword` settings from `~/.skc/agent/config.yml`; environment variables are fallbacks.
 
@@ -515,14 +515,14 @@ These are consumed via `@sayknow-cli/utils/dirs` and affect where coding-agent s
 | Variable                   | Behavior                                                                       |
 | -------------------------- | ------------------------------------------------------------------------------ |
 | `SKC_BASH_NO_LOGIN`         | Disables login-shell mode; shell args become `['-c']` instead of `['-l','-c']` |
-| `PI_BASH_NO_LOGIN`          | Legacy alias fallback for `SKC_BASH_NO_LOGIN`                                  |
+| `SKC_BASH_NO_LOGIN`          | Legacy alias fallback for `SKC_BASH_NO_LOGIN`                                  |
 | `CLAUDE_BASH_NO_LOGIN`      | Legacy alias fallback for `SKC_BASH_NO_LOGIN`                                  |
-| `PI_SHELL_PREFIX`           | Optional command prefix wrapper                                                |
-| `CLAUDE_CODE_SHELL_PREFIX`  | Legacy alias fallback for `PI_SHELL_PREFIX`                                    |
+| `SKC_SHELL_PREFIX`           | Optional command prefix wrapper                                                |
+| `CLAUDE_CODE_SHELL_PREFIX`  | Legacy alias fallback for `SKC_SHELL_PREFIX`                                    |
 | `VISUAL`                   | Preferred external editor command                                              |
 | `EDITOR`                   | Fallback external editor command                                               |
 
-Current implementation: `SKC_BASH_NO_LOGIN` is resolved first, then the `PI_BASH_NO_LOGIN` and `CLAUDE_BASH_NO_LOGIN` aliases above. It is boolean-like: only `1`/`Y`/`TRUE`/`YES`/`ON` (case-insensitive) enable it, so an explicit `SKC_BASH_NO_LOGIN=0` keeps the login shell even when a legacy alias is truthy. The spawned shell no longer injects `CI`; an inherited `CI` is passed through unchanged. The shell prefix is read from `PI_SHELL_PREFIX`/`CLAUDE_CODE_SHELL_PREFIX` only; `SKC_SHELL_PREFIX` is not currently honored.
+Current implementation: `SKC_BASH_NO_LOGIN` is resolved first, then the `SKC_BASH_NO_LOGIN` and `CLAUDE_BASH_NO_LOGIN` aliases above. It is boolean-like: only `1`/`Y`/`TRUE`/`YES`/`ON` (case-insensitive) enable it, so an explicit `SKC_BASH_NO_LOGIN=0` keeps the login shell even when a legacy alias is truthy. The spawned shell no longer injects `CI`; an inherited `CI` is passed through unchanged. The shell prefix is read from `SKC_SHELL_PREFIX`/`CLAUDE_CODE_SHELL_PREFIX` only; `SKC_SHELL_PREFIX` is not currently honored.
 
 ---
 

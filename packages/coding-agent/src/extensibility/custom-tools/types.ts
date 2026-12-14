@@ -120,7 +120,7 @@ export type CustomToolSessionEvent =
 			finalError?: string;
 	  }
 	| {
-			reason: "ttsr_triggered";
+			reason: "stream_rule_triggered";
 			rules: Rule[];
 	  }
 	| {

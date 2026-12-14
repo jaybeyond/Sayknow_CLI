@@ -56,7 +56,7 @@ export const zh: Partial<Record<MsgKey, string>> = {
 	"help.appDescription": "Sayknow-CLI: AI 编程助手",
 
 	"statusline.plan": "计划",
-	"statusline.goal": "目标",
+	"statusline.mission": "目标",
 	"statusline.paused": "暂停",
 	"statusline.subscription": "订阅",
 

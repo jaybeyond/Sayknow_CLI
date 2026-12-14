@@ -64,7 +64,7 @@ import type {
 	AutoRetryEndEvent,
 	AutoRetryStartEvent,
 	ContextEvent,
-	GoalUpdatedEvent,
+	MissionUpdatedEvent,
 	SessionBeforeBranchEvent,
 	SessionBeforeBranchResult,
 	SessionBeforeCompactEvent,
@@ -82,10 +82,10 @@ import type {
 	SessionStartEvent,
 	SessionSwitchEvent,
 	SessionTreeEvent,
+	StreamRuleTriggeredEvent,
 	TodoReminderEvent,
 	ToolCallEventResult,
 	ToolResultEventResult,
-	TtsrTriggeredEvent,
 	TurnEndEvent,
 	TurnStartEvent,
 } from "../shared-events";
@@ -364,7 +364,7 @@ export interface ExtensionContext {
 	/** Read-only session data exposed to extensions and the SDK host. */
 	getTranscript(): ExtensionTranscriptEntry[];
 	getTranscriptBody(entryId: string): string | undefined;
-	getGoalState(): unknown;
+	getMissionState(): unknown;
 	getTodoState(): unknown;
 	getQueuedMessages(): unknown[];
 	getActiveTools(): string[];
@@ -402,7 +402,10 @@ export interface ExtensionContext {
 		},
 	): Promise<unknown>;
 	setPlanMode?(on: boolean): unknown;
-	operateGoal?(op: "create" | "get" | "resume" | "pause" | "complete" | "drop", objective?: string): Promise<unknown>;
+	operateMission?(
+		op: "create" | "get" | "resume" | "pause" | "complete" | "drop",
+		objective?: string,
+	): Promise<unknown>;
 
 	/** Typed nonvisual session controls exposed to the SDK host. */
 	sdkControl?(operation: string, input: Record<string, unknown>): unknown | Promise<unknown>;
@@ -675,8 +678,8 @@ export type {
 	AutoCompactionStartEvent,
 	AutoRetryEndEvent,
 	AutoRetryStartEvent,
+	StreamRuleTriggeredEvent,
 	TodoReminderEvent,
-	TtsrTriggeredEvent,
 } from "../shared-events";
 
 /** Fired when AuthStorage automatically soft-disables a credential (e.g. OAuth `invalid_grant`). Not fired for user-initiated `remove()` or duplicate-credential dedup. */
@@ -896,9 +899,9 @@ export type ExtensionEvent =
 	| AutoCompactionEndEvent
 	| AutoRetryStartEvent
 	| AutoRetryEndEvent
-	| TtsrTriggeredEvent
+	| StreamRuleTriggeredEvent
 	| TodoReminderEvent
-	| GoalUpdatedEvent
+	| MissionUpdatedEvent
 	| CredentialDisabledEvent
 	| UserBashEvent
 	| UserPythonEvent
@@ -1061,9 +1064,9 @@ export interface ExtensionAPI {
 	on(event: "auto_compaction_end", handler: ExtensionHandler<AutoCompactionEndEvent>): void;
 	on(event: "auto_retry_start", handler: ExtensionHandler<AutoRetryStartEvent>): void;
 	on(event: "auto_retry_end", handler: ExtensionHandler<AutoRetryEndEvent>): void;
-	on(event: "ttsr_triggered", handler: ExtensionHandler<TtsrTriggeredEvent>): void;
+	on(event: "stream_rule_triggered", handler: ExtensionHandler<StreamRuleTriggeredEvent>): void;
 	on(event: "todo_reminder", handler: ExtensionHandler<TodoReminderEvent>): void;
-	on(event: "goal_updated", handler: ExtensionHandler<GoalUpdatedEvent>): void;
+	on(event: "mission_updated", handler: ExtensionHandler<MissionUpdatedEvent>): void;
 	on(event: "credential_disabled", handler: ExtensionHandler<CredentialDisabledEvent>): void;
 	on(event: "input", handler: ExtensionHandler<InputEvent, InputEventResult>): void;
 	on(event: "tool_call", handler: ExtensionHandler<ToolCallEvent, ToolCallEventResult>): void;
@@ -1442,7 +1445,7 @@ export interface ExtensionContextActions {
 	getPendingMessageCounts?: () => { steering: number; followUp: number; nextTurn: number };
 	getTranscript?: () => ExtensionTranscriptEntry[];
 	getTranscriptBody?: (entryId: string) => string | undefined;
-	getGoalState?: () => unknown;
+	getMissionState?: () => unknown;
 	getTodoState?: () => unknown;
 	getQueuedMessages?: () => unknown[];
 	getActiveTools?: () => string[];
@@ -1495,7 +1498,7 @@ export interface ExtensionContextActions {
 		},
 	) => Promise<unknown>;
 	setPlanMode?: (on: boolean) => unknown;
-	operateGoal?: (
+	operateMission?: (
 		op: "create" | "get" | "resume" | "pause" | "complete" | "drop",
 		objective?: string,
 	) => Promise<unknown>;

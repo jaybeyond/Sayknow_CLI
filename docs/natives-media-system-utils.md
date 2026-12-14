@@ -4,18 +4,18 @@ This document covers the media/system/conversion exports in `@sayknow-cli/native
 
 ## Implementation files
 
-- `crates/pi-natives/src/image.rs`
-- `crates/pi-natives/src/html.rs`
-- `crates/pi-natives/src/clipboard.rs`
-- `crates/pi-natives/src/tokens.rs`
-- `crates/pi-natives/src/appearance.rs`
-- `crates/pi-natives/src/power.rs`
-- `crates/pi-natives/src/projfs_overlay.rs`
-- `crates/pi-natives/src/prof.rs`
-- `crates/pi-natives/src/task.rs`
+- `crates/skc-natives/src/image.rs`
+- `crates/skc-natives/src/html.rs`
+- `crates/skc-natives/src/clipboard.rs`
+- `crates/skc-natives/src/tokens.rs`
+- `crates/skc-natives/src/appearance.rs`
+- `crates/skc-natives/src/power.rs`
+- `crates/skc-natives/src/projfs_overlay.rs`
+- `crates/skc-natives/src/prof.rs`
+- `crates/skc-natives/src/task.rs`
 - `packages/natives/native/index.d.ts`
 
-> Note: there is no `crates/pi-natives/src/work.rs`; work profiling is implemented in `prof.rs` and fed by instrumentation in `task.rs`.
+> Note: there is no `crates/skc-natives/src/work.rs`; work profiling is implemented in `prof.rs` and fed by instrumentation in `task.rs`.
 
 ## JS API ↔ Rust export/module mapping
 

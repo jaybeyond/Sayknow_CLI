@@ -93,18 +93,18 @@ The agent supports three mutually-exclusive memory backends, selected via the `m
 
 - `off` (default) — no memory subsystem runs.
 - `local` — existing rollout-summarisation pipeline; writes `memory_summary.md` and consolidated artifacts under the agent dir.
-- `hindsight` — talks to a [Hindsight](https://hindsight.vectorize.io) server (Cloud or self-hosted Docker). Hindsight uses private backend lifecycle hooks to retain transcripts and recall context; compatibility-only internals remain for legacy backend calls, but SKC does not expose public coding-harness memory tools such as `retain`, `recall`, or `reflect`.
+- `recall` — talks to a [Recall](https://recall.vectorize.io) server (Cloud or self-hosted Docker). Recall uses private backend lifecycle hooks to retain transcripts and recall context; compatibility-only internals remain for legacy backend calls, but SKC does not expose public coding-harness memory tools such as `retain`, `recall`, or `reflect`.
 
-### Hindsight quickstart
+### Recall quickstart
 
-1. Run a Hindsight server (Cloud or `docker run -p 8888:8888 ghcr.io/vectorize-io/hindsight:latest`).
-2. Set `memory.backend = "hindsight"` and `hindsight.apiUrl = "http://localhost:8888"` (or your Cloud URL).
+1. Run a Recall server (Cloud or `docker run -p 8888:8888 ghcr.io/vectorize-io/hindsight:latest`).
+2. Set `memory.backend = "recall"` and `recall.apiUrl = "http://localhost:8888"` (or your Cloud URL).
 3. Optional environment overrides (env wins over settings):
-   - `HINDSIGHT_API_URL`, `HINDSIGHT_API_TOKEN` — connection
-   - `HINDSIGHT_BANK_ID`, `HINDSIGHT_DYNAMIC_BANK_ID`, `HINDSIGHT_AGENT_NAME` — bank addressing
-   - `HINDSIGHT_AUTO_RECALL`, `HINDSIGHT_AUTO_RETAIN`, `HINDSIGHT_RETAIN_MODE` — lifecycle
-   - `HINDSIGHT_RECALL_BUDGET`, `HINDSIGHT_RECALL_MAX_TOKENS` — recall sizing
-   - `HINDSIGHT_BANK_MISSION`, `HINDSIGHT_DEBUG`
+   - `SKC_RECALL_API_URL`, `SKC_RECALL_API_TOKEN` — connection
+   - `SKC_RECALL_BANK_ID`, `SKC_RECALL_DYNAMIC_BANK_ID`, `SKC_RECALL_AGENT_NAME` — bank addressing
+   - `SKC_RECALL_AUTO_RECALL`, `SKC_RECALL_AUTO_RETAIN`, `SKC_RECALL_RETAIN_MODE` — lifecycle
+   - `SKC_RECALL_RECALL_BUDGET`, `SKC_RECALL_RECALL_MAX_TOKENS` — recall sizing
+   - `SKC_RECALL_BANK_MISSION`, `SKC_RECALL_DEBUG`
 
 Switching backends mid-session is honoured on the next system-prompt rebuild and the next `/memory` slash command. Existing users with `memories.enabled = true|false` are migrated to `memory.backend = "local"|"off"` exactly once on first launch.
 

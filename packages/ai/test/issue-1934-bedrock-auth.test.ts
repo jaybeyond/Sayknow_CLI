@@ -58,7 +58,6 @@ async function run(scenario: string, env: Record<string, string> = {}): Promise<
 			XDG_CACHE_HOME: path.join(root, "xdg-cache"),
 			SKC_CONFIG_DIR: path.join(root, "skc-config"),
 			SKC_CODING_AGENT_DIR: path.join(root, "agent"),
-			PI_CODING_AGENT_DIR: path.join(root, "agent"),
 			...(scenario === "dotenv-imds-disabled" ? {} : { AWS_EC2_METADATA_DISABLED: "true" }),
 			...awsFileEnv,
 			...env,

@@ -106,10 +106,10 @@ describe("InteractiveMode plan review rendering", () => {
 	});
 
 	it("fails SDK plan toggles closed when the interactive lifecycle refuses them", async () => {
-		mode.goalModeController.setEnabledForCompatibility(true);
+		mode.missionModeController.setEnabledForCompatibility(true);
 		await expect(session.setSdkPlanMode(true)).rejects.toMatchObject({ code: "conflict" });
 		expect(session.getPlanModeState()).toBeUndefined();
-		mode.goalModeController.setEnabledForCompatibility(false);
+		mode.missionModeController.setEnabledForCompatibility(false);
 
 		mode.planModeController.setPausedForCompatibility(true);
 		await expect(session.setSdkPlanMode(false)).rejects.toMatchObject({ code: "conflict" });

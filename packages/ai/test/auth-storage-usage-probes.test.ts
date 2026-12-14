@@ -276,7 +276,7 @@ describe("AuthStorage usage probes across processes (gajae #5939/#5961)", () => 
 	});
 
 	it("a new process reuses a peer's rate-limited probe instead of re-fetching usage", async () => {
-		const { root, dbPath } = await openSharedDb("pi-ai-usage-5939-negative-");
+		const { root, dbPath } = await openSharedDb("skc-ai-usage-5939-negative-");
 		let calls = 0;
 		const fetchSpy = vi.spyOn(claudeUsage.claudeUsageProvider, "fetchUsage").mockImplementation(async () => {
 			calls += 1;
@@ -304,7 +304,7 @@ describe("AuthStorage usage probes across processes (gajae #5939/#5961)", () => 
 	});
 
 	it("a new process reuses a peer's successful report for ranking", async () => {
-		const { root, dbPath } = await openSharedDb("pi-ai-usage-5939-positive-");
+		const { root, dbPath } = await openSharedDb("skc-ai-usage-5939-positive-");
 		let calls = 0;
 		const fetchSpy = vi.spyOn(claudeUsage.claudeUsageProvider, "fetchUsage").mockImplementation(async params => {
 			calls += 1;
@@ -328,7 +328,7 @@ describe("AuthStorage usage probes across processes (gajae #5939/#5961)", () => 
 	});
 
 	it("concurrent processes single-flight each credential's usage probe", async () => {
-		const { root, dbPath } = await openSharedDb("pi-ai-usage-5939-concurrent-");
+		const { root, dbPath } = await openSharedDb("skc-ai-usage-5939-concurrent-");
 		const gate = Promise.withResolvers<UsageReport | null>();
 		let calls = 0;
 		const fetchSpy = vi.spyOn(claudeUsage.claudeUsageProvider, "fetchUsage").mockImplementation(async () => {
@@ -356,7 +356,7 @@ describe("AuthStorage usage probes across processes (gajae #5939/#5961)", () => 
 	});
 
 	it("cache-only probe mode ranks from a peer's cached reports without calling the provider", async () => {
-		const { root, dbPath } = await openSharedDb("pi-ai-usage-5939-cache-only-");
+		const { root, dbPath } = await openSharedDb("skc-ai-usage-5939-cache-only-");
 		let calls = 0;
 		const fetchSpy = vi.spyOn(claudeUsage.claudeUsageProvider, "fetchUsage").mockImplementation(async params => {
 			calls += 1;
@@ -422,7 +422,7 @@ describe("AuthStorage usage probes across processes (gajae #5939/#5961)", () => 
 	});
 
 	it("re-probes after a credential change instead of reusing the old report", async () => {
-		const { root, dbPath } = await openSharedDb("pi-ai-usage-5939-invalidate-");
+		const { root, dbPath } = await openSharedDb("skc-ai-usage-5939-invalidate-");
 		let calls = 0;
 		const fetchSpy = vi.spyOn(claudeUsage.claudeUsageProvider, "fetchUsage").mockImplementation(async () => {
 			calls += 1;

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type Component, renderMetrics, TUI } from "@sayknow-cli/tui";
 import { VirtualTerminal } from "./virtual-terminal";
 
-const FLAG = "PI_TUI_VIRTUAL_VIEWPORT";
+const FLAG = "SKC_TUI_VIRTUAL_VIEWPORT";
 const ROWS = 12;
 const OVERSCAN = 8;
 

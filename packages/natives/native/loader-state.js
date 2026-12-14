@@ -10,7 +10,7 @@ import { embeddedAddon } from "./embedded-addon.js";
  * Native addon loader for `@sayknow-cli/natives`.
  *
  * Owns every step between "Node imports `native/index.js`" and "the right
- * `pi_natives.<platform>-<arch>*.node` is required, validated, and returned":
+ * `skc_natives.<platform>-<arch>*.node` is required, validated, and returned":
  * platform/variant detection, candidate-path resolution, on-disk staging from
  * `node_modules` (Windows update safety), embedded-addon extraction (Bun
  * standalone binaries), version-sentinel validation, and the aggregated error
@@ -21,8 +21,8 @@ import { embeddedAddon } from "./embedded-addon.js";
  * `scripts/gen-enums.ts`); everything else lives here so the pure helpers stay
  * unit-testable without triggering the side-effectful module-load path.
  *
- * Background (issue #823): `bun build --compile --define PI_COMPILED=true`
- * substitutes the bare identifier `PI_COMPILED`, NOT `process.env.PI_COMPILED`,
+ * Background (issue #823): `bun build --compile --define SKC_COMPILED=true`
+ * substitutes the bare identifier `SKC_COMPILED`, NOT `process.env.SKC_COMPILED`,
  * so a runtime read of the env var returns `undefined`. Older CommonJS loader
  * code also saw the original build-host absolute path in `__filename`; ESM
  * `import.meta.url` is rewritten to the bunfs URL. The embedded-addon
@@ -62,7 +62,7 @@ function getNativesDir() {
  */
 export function detectCompiledBinary({ embeddedAddon, env, importMetaUrl }) {
 	if (embeddedAddon) return true;
-	if (env && env.PI_COMPILED) return true;
+	if (env && env.SKC_COMPILED) return true;
 	if (typeof importMetaUrl === "string") {
 		if (importMetaUrl.includes("$bunfs")) return true;
 		if (importMetaUrl.includes("~BUN")) return true;
@@ -76,10 +76,10 @@ export function detectCompiledBinary({ embeddedAddon, env, importMetaUrl }) {
  * @returns {string[]}
  */
 export function getAddonFilenames({ tag, arch, variant }) {
-	const defaultFilename = `pi_natives.${tag}.node`;
+	const defaultFilename = `skc_natives.${tag}.node`;
 	if (arch !== "x64" || !variant) return [defaultFilename];
-	const baselineFilename = `pi_natives.${tag}-baseline.node`;
-	const modernFilename = `pi_natives.${tag}-modern.node`;
+	const baselineFilename = `skc_natives.${tag}-baseline.node`;
+	const modernFilename = `skc_natives.${tag}-modern.node`;
 	if (variant === "modern") {
 		return [modernFilename, baselineFilename, defaultFilename];
 	}
@@ -258,7 +258,7 @@ function runCommand(command, args) {
 }
 
 function getVariantOverride() {
-	const value = process.env.PI_NATIVE_VARIANT;
+	const value = process.env.SKC_NATIVE_VARIANT;
 	if (!value) return null;
 	if (value === "modern" || value === "baseline") return value;
 	return null;
@@ -409,10 +409,10 @@ export function validateLoadedBindings(ctx, bindings, candidate) {
 				"release than this loader — reinstall to re-sync.",
 		);
 	}
-	if (typeof bindings.__piNativesPublishOutcomeV1 !== "function") {
+	if (typeof bindings.__skcNativesPublishOutcomeV1 !== "function") {
 		throw new Error(
 			`Loaded ${candidate} but it lacks retained-publish capability sentinel ` +
-			"`__piNativesPublishOutcomeV1`; trying the next compatible artifact.",
+			"`__skcNativesPublishOutcomeV1`; trying the next compatible artifact.",
 		);
 	}
 	if (typeof bindings.renameNoReplacePath !== "function") {
@@ -497,13 +497,13 @@ function initLoaderContext(require_) {
 	});
 
 	// Version sentinel emitted by the Rust addon under a `js_name` that encodes
-	// the package version (`__piNativesV{major}_{minor}_{patch}`).
-	// `scripts/release.ts` bumps the name in `crates/pi-natives/src/lib.rs` in
+	// the package version (`__skcNativesV{major}_{minor}_{patch}`).
+	// `scripts/release.ts` bumps the name in `crates/skc-natives/src/lib.rs` in
 	// lock-step with the version, so a `.node` from a different release
 	// physically cannot expose the symbol this loader is looking for. That
 	// turns the silent `<sym> is not a function` crash from a Windows
 	// locked-file update into an actionable load-time error.
-	const versionSentinelExport = `__piNativesV${packageVersion.replace(/[^A-Za-z0-9]/g, "_")}`;
+	const versionSentinelExport = `__skcNativesV${packageVersion.replace(/[^A-Za-z0-9]/g, "_")}`;
 
 	return {
 		platformTag,
@@ -559,6 +559,6 @@ export function loadNative(options = {}) {
 	}
 	const details = errors.map(error => `- ${error}`).join("\n");
 	throw new Error(
-		`Failed to load pi_natives native addon for ${ctx.addonLabel}.\n\nTried:\n${details}\n\n${buildHelpMessage(ctx)}`,
+		`Failed to load skc_natives native addon for ${ctx.addonLabel}.\n\nTried:\n${details}\n\n${buildHelpMessage(ctx)}`,
 	);
 }

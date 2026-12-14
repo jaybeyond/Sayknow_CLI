@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { type Component, renderMetrics, TUI } from "@sayknow-cli/tui";
 import { VirtualTerminal } from "./virtual-terminal";
 
-const FLAG = "PI_TUI_VIRTUAL_VIEWPORT";
+const FLAG = "SKC_TUI_VIRTUAL_VIEWPORT";
 
 /**
  * Component that returns STABLE string instances for unchanged lines (mirroring the

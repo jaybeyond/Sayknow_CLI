@@ -200,7 +200,7 @@ describe("AgentSession.cancelAndSubmit", () => {
 			await seedQueues(s, "mid-streaming");
 			const before = stores(s);
 			const cause = new Error("goal persistence failed");
-			vi.spyOn(s.goalRuntime, "onTaskAborted").mockRejectedValueOnce(cause);
+			vi.spyOn(s.missionRuntime, "onTaskAborted").mockRejectedValueOnce(cause);
 
 			await expect(s.cancelAndSubmit("send now")).resolves.toEqual({
 				kind: "rolled_back",
@@ -226,7 +226,7 @@ describe("AgentSession.cancelAndSubmit", () => {
 	it("active provider stream × rollback(finalization failure) restores queues without an outcome seam", async () => {
 		const { session: s } = buildGatedStreamingSession();
 		const cause = new Error("finalization failed");
-		vi.spyOn(s.goalRuntime, "onTaskAborted").mockRejectedValueOnce(cause);
+		vi.spyOn(s.missionRuntime, "onTaskAborted").mockRejectedValueOnce(cause);
 		const activePrompt = s.prompt("active stream");
 		await waitForStreaming(s);
 		await seedQueues(s, "mid-streaming");

@@ -565,9 +565,9 @@ pub struct ContextUpdate {
 	/// Current task/todo summary.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub task:         Option<String>,
-	/// Goal status summary.
+	/// Mission status summary.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub goal:         Option<String>,
+	pub mission:      Option<String>,
 	/// Token/context-window usage summary.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub token_usage:  Option<String>,
@@ -798,18 +798,18 @@ where
 
 fn validate_request_id(value: &str) -> Result<(), &'static str> {
 	let bytes = value.as_bytes();
-	let valid = bytes.len() == 40
-		&& &bytes[..4] == b"btw:"
-		&& [12, 17, 22, 27]
+	let valid = bytes.len() == 42
+		&& &bytes[..6] == b"aside:"
+		&& [14, 19, 24, 29]
 			.into_iter()
 			.all(|index| bytes[index] == b'-')
-		&& bytes[18] == b'4'
-		&& matches!(bytes[23], b'8' | b'9' | b'a' | b'b')
-		&& bytes[4..].iter().enumerate().all(|(index, byte)| {
+		&& bytes[20] == b'4'
+		&& matches!(bytes[25], b'8' | b'9' | b'a' | b'b')
+		&& bytes[6..].iter().enumerate().all(|(index, byte)| {
 			matches!(index, 8 | 13 | 18 | 23) || byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')
 		});
 	if !valid {
-		return Err("requestId must be `btw:` followed by a lowercase UUIDv4");
+		return Err("requestId must be `aside:` followed by a lowercase UUIDv4");
 	}
 	Ok(())
 }
@@ -1466,7 +1466,7 @@ mod tests {
 			session_id:   "sess-1".into(),
 			last_message: Some("done".into()),
 			task:         None,
-			goal:         None,
+			mission:      None,
 			token_usage:  Some("12k/200k".into()),
 			model:        Some("opus".into()),
 			diff:         None,
@@ -1752,13 +1752,13 @@ mod tests {
 	}
 	#[test]
 	fn ephemeral_turn_parses_as_distinct_inbound_frame() {
-		let raw = r#"{"type":"ephemeral_turn","sessionId":"s1","question":"what changed?","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":42,"messageId":7,"threadId":"9"}"#;
+		let raw = r#"{"type":"ephemeral_turn","sessionId":"s1","question":"what changed?","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":42,"messageId":7,"threadId":"9"}"#;
 		let msg: ClientMessage = serde_json::from_str(raw).unwrap();
 		match msg {
 			ClientMessage::EphemeralTurn(turn) => {
 				assert_eq!(turn.session_id, "s1");
 				assert_eq!(turn.question, "what changed?");
-				assert_eq!(turn.request_id, "btw:123e4567-e89b-42d3-a456-426614174000");
+				assert_eq!(turn.request_id, "aside:123e4567-e89b-42d3-a456-426614174000");
 				assert_eq!(turn.update_id, 42);
 				assert_eq!(turn.message_id, 7);
 				assert_eq!(turn.thread_id, "9");
@@ -1768,18 +1768,18 @@ mod tests {
 	}
 	#[test]
 	fn ephemeral_turn_and_cancel_enforce_contract_bounds_and_fields() {
-		let valid = r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#;
+		let valid = r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#;
 		assert!(serde_json::from_str::<ClientMessage>(valid).is_ok());
 
 		for raw in [
-			r#"{"type":"ephemeral_turn","sessionId":"","question":"q","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#,
-			r#"{"type":"ephemeral_turn","sessionId":"s","question":" q","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#,
-			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#,
-			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"btw:123e4567-e89b-12d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#,
-			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":-1,"messageId":1,"threadId":"1"}"#,
-			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":0,"threadId":"1"}"#,
-			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"0"}"#,
-			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","unexpected":true}"#,
+			r#"{"type":"ephemeral_turn","sessionId":"","question":"q","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#,
+			r#"{"type":"ephemeral_turn","sessionId":"s","question":" q","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#,
+			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#,
+			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"aside:123e4567-e89b-12d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}"#,
+			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":-1,"messageId":1,"threadId":"1"}"#,
+			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":0,"threadId":"1"}"#,
+			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"0"}"#,
+			r#"{"type":"ephemeral_turn","sessionId":"s","question":"q","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","unexpected":true}"#,
 		] {
 			assert!(serde_json::from_str::<ClientMessage>(raw).is_err(), "accepted {raw}");
 		}
@@ -1787,35 +1787,35 @@ mod tests {
 		let max_session = "s".repeat(512);
 		let max_token = "t".repeat(4096);
 		let boundary = format!(
-			r#"{{"type":"ephemeral_turn","sessionId":"{max_session}","question":"{max_question}","token":"{max_token}","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":9007199254740991,"messageId":9007199254740991,"threadId":"9007199254740991"}}"#
+			r#"{{"type":"ephemeral_turn","sessionId":"{max_session}","question":"{max_question}","token":"{max_token}","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":9007199254740991,"messageId":9007199254740991,"threadId":"9007199254740991"}}"#
 		);
 		assert!(serde_json::from_str::<ClientMessage>(&boundary).is_ok());
 		let overlong_question = "x".repeat(4097);
 		let overlong = format!(
-			r#"{{"type":"ephemeral_turn","sessionId":"s","question":"{overlong_question}","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}}"#
+			r#"{{"type":"ephemeral_turn","sessionId":"s","question":"{overlong_question}","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1"}}"#
 		);
 		assert!(serde_json::from_str::<ClientMessage>(&overlong).is_err());
 
-		let cancel = r#"{"type":"ephemeral_turn_cancel","sessionId":"s","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","reason":"daemon_shutdown"}"#;
+		let cancel = r#"{"type":"ephemeral_turn_cancel","sessionId":"s","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","reason":"daemon_shutdown"}"#;
 		assert!(matches!(
 			serde_json::from_str::<ClientMessage>(cancel).unwrap(),
 			ClientMessage::EphemeralTurnCancel(_)
 		));
 		assert!(serde_json::from_str::<ClientMessage>(
-			r#"{"type":"ephemeral_turn_cancel","sessionId":"s","token":"t","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","reason":"user_cancelled"}"#
+			r#"{"type":"ephemeral_turn_cancel","sessionId":"s","token":"t","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","reason":"user_cancelled"}"#
 		).is_err());
 	}
 
 	#[test]
 	fn ephemeral_turn_result_requires_status_appropriate_text_and_tuple() {
-		let ok = r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"ok","text":"answer"}"#;
-		let busy = r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"busy"}"#;
+		let ok = r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"ok","text":"answer"}"#;
+		let busy = r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"busy"}"#;
 		assert!(serde_json::from_str::<ServerMessage>(ok).is_ok());
 		assert!(serde_json::from_str::<ServerMessage>(busy).is_ok());
 		for raw in [
-			r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"ok"}"#,
-			r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"busy","text":"no"}"#,
-			r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"btw:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"failed","extra":true}"#,
+			r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"ok"}"#,
+			r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"busy","text":"no"}"#,
+			r#"{"type":"ephemeral_turn_result","sessionId":"s","requestId":"aside:123e4567-e89b-42d3-a456-426614174000","updateId":0,"messageId":1,"threadId":"1","status":"failed","extra":true}"#,
 		] {
 			assert!(serde_json::from_str::<ServerMessage>(raw).is_err(), "accepted {raw}");
 		}
@@ -1824,7 +1824,7 @@ mod tests {
 	fn ephemeral_turn_result_serialization_enforces_tuple_bounds() {
 		let valid = EphemeralTurnResult {
 			session_id: "s".repeat(512),
-			request_id: "btw:123e4567-e89b-42d3-a456-426614174000".into(),
+			request_id: "aside:123e4567-e89b-42d3-a456-426614174000".into(),
 			update_id:  MAX_SAFE_INTEGER,
 			message_id: MAX_SAFE_INTEGER,
 			thread_id:  MAX_SAFE_INTEGER.to_string(),
@@ -1836,7 +1836,7 @@ mod tests {
 		for invalid in [
 			EphemeralTurnResult { session_id: String::new(), ..valid.clone() },
 			EphemeralTurnResult {
-				request_id: "btw:123e4567-e89b-12d3-a456-426614174000".into(),
+				request_id: "aside:123e4567-e89b-12d3-a456-426614174000".into(),
 				..valid.clone()
 			},
 			EphemeralTurnResult { update_id: -1, ..valid.clone() },

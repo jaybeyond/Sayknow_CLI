@@ -16,7 +16,7 @@ export const RESPONSE_CEILING_BYTES = 1024 * 1024;
 export interface SessionSurface {
 	getTranscriptEntries(): unknown[] | Promise<unknown[]>;
 	getContextSnapshot(): unknown | Promise<unknown>;
-	getGoalState(): unknown | Promise<unknown>;
+	getMissionState(): unknown | Promise<unknown>;
 	getTodoState(): unknown | Promise<unknown>;
 	getDiff(): unknown | Promise<unknown>;
 	getUsage(): unknown | Promise<unknown>;
@@ -82,7 +82,7 @@ export interface QueryResponse {
 const sources: Record<string, { resource: string; method: keyof SessionSurface; mvcc: boolean }> = {
 	Q01: { resource: "transcript", method: "getTranscriptEntries", mvcc: true },
 	Q03: { resource: "context", method: "getContextSnapshot", mvcc: false },
-	Q04: { resource: "goal", method: "getGoalState", mvcc: true },
+	Q04: { resource: "mission", method: "getMissionState", mvcc: true },
 	Q05: { resource: "todo", method: "getTodoState", mvcc: true },
 	Q06: { resource: "diff", method: "getDiff", mvcc: true },
 	Q07: { resource: "diff", method: "getDiff", mvcc: true },
@@ -108,7 +108,7 @@ const names = [
 	"transcript.list",
 	"transcript.body",
 	"context.get",
-	"goal.list/get",
+	"mission.list/get",
 	"todo.list",
 	"diff.list_files",
 	"diff.list_hunks",

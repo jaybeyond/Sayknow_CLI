@@ -58,7 +58,7 @@ interface ThreadedFrame {
 	// context_update
 	lastMessage?: unknown;
 	task?: unknown;
-	goal?: unknown;
+	mission?: unknown;
 	tokenUsage?: unknown;
 	model?: unknown;
 	diff?: unknown;
@@ -115,7 +115,7 @@ export function formatContextUpdate(frame: ThreadedFrame): string | undefined {
 	const cwd = str(frame.cwd);
 	const last = str(frame.lastMessage);
 	const task = str(frame.task);
-	const goal = str(frame.goal);
+	const goal = str(frame.mission);
 	const usage = str(frame.tokenUsage);
 	const model = str(frame.model);
 	const diff = str(frame.diff);
@@ -126,7 +126,7 @@ export function formatContextUpdate(frame: ThreadedFrame): string | undefined {
 	if (meta.length > 0) lines.push(meta.join(" · "));
 	if (last) lines.push(escapeHtml(truncate(last, 600)));
 	if (task) lines.push(`${italic("task:")} ${escapeHtml(task)}`);
-	if (goal) lines.push(`${italic("goal:")} ${escapeHtml(goal)}`);
+	if (goal) lines.push(`${italic("mission:")} ${escapeHtml(goal)}`);
 	if (usage || model) lines.push(`ctx: ${code([usage, model].filter(Boolean).join(" · "))}`);
 	if (diff) lines.push(`diff:\n${pre(truncate(diff, 1200))}`);
 	return lines.join("\n");

@@ -56,9 +56,9 @@ async function resolveIn(
 	// resolve its own or the planted `.env` would never be exercised.
 	delete env.SKC_LOG_DIR;
 	delete env.SKC_CONFIG_DIR;
-	delete env.PI_CONFIG_DIR;
+	delete env.SKC_CONFIG_DIR;
 	delete env.SKC_CODING_AGENT_DIR;
-	delete env.PI_CODING_AGENT_DIR;
+	delete env.SKC_CODING_AGENT_DIR;
 	delete env.SKC_PROBE_WRITE;
 	// Keep the canonical logs directory a plain `<home>/.skc/logs`.
 	delete env.XDG_STATE_HOME;

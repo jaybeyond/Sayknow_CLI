@@ -15,7 +15,7 @@ import { $pickenv, getClaudeCodeVersionCachePath, isEnoent, logger } from "@sayk
 /** Bundled floor; `scripts/check-spoofed-versions.ts --update` keeps it current. */
 export const CLAUDE_CODE_BASELINE_VERSION = "2.1.284";
 
-/** Pins the fingerprint and disables network resolution (`PI_CLAUDE_CODE_VERSION` also read). */
+/** Pins the fingerprint and disables network resolution (`SKC_CLAUDE_CODE_VERSION` also read). */
 export const CLAUDE_CODE_VERSION_ENV = "SKC_CLAUDE_CODE_VERSION";
 
 /**
@@ -192,7 +192,7 @@ let defaultResolver: ClaudeCodeVersionResolver | undefined;
 function getDefaultResolver(): ClaudeCodeVersionResolver {
 	defaultResolver ??= createClaudeCodeVersionResolver({
 		baseline: CLAUDE_CODE_BASELINE_VERSION,
-		pinned: $pickenv(CLAUDE_CODE_VERSION_ENV, "PI_CLAUDE_CODE_VERSION")?.trim() || undefined,
+		pinned: $pickenv(CLAUDE_CODE_VERSION_ENV, "SKC_CLAUDE_CODE_VERSION")?.trim() || undefined,
 		// Tests must stay hermetic and deterministic: no network, no user cache.
 		cachePath: process.env.NODE_ENV === "test" ? null : path.resolve(getClaudeCodeVersionCachePath()),
 	});

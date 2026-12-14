@@ -37,7 +37,7 @@ function esmExportsName(js: string, name: string): boolean {
 	return re.test(js);
 }
 
-describe("issue 892: pi-natives public surface", () => {
+describe("issue 892: skc-natives public surface", () => {
 	it("declares every public .d.ts symbol as an explicit ESM export", async () => {
 		const [js, symbols] = await Promise.all([Bun.file(indexJsPath).text(), readPublicSymbols()]);
 		expect(symbols.length).toBeGreaterThan(0);

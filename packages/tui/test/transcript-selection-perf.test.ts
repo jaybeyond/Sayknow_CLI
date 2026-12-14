@@ -5,8 +5,8 @@ import { $flag } from "@sayknow-cli/utils";
 import { defaultMarkdownTheme } from "./test-themes";
 import { VirtualTerminal } from "./virtual-terminal";
 
-const PERF_GATES = $flag("PI_TUI_PERF_GATES");
-const PROMOTION_GATE = PERF_GATES && $flag("PI_TUI_PROMOTION_GATE");
+const PERF_GATES = $flag("SKC_TUI_PERF_GATES");
+const PROMOTION_GATE = PERF_GATES && $flag("SKC_TUI_PROMOTION_GATE");
 const TRANSCRIPT_ROWS = 100_000;
 const FRAMES_PER_RUN = 12;
 const RUNS = 3;

@@ -3,13 +3,13 @@ import type { AuthStorage } from "@sayknow-cli/ai";
 import { hookFetch } from "@sayknow-cli/utils";
 import { buildXaiRequestBody, searchXai, XaiProvider } from "../../../src/web/search/providers/xai";
 
-const originalPiModel = process.env.PI_XAI_WEB_SEARCH_MODEL;
+const originalPiModel = process.env.SKC_XAI_WEB_SEARCH_MODEL;
 const originalXaiModel = process.env.XAI_WEB_SEARCH_MODEL;
 const originalBaseUrl = process.env.XAI_SEARCH_BASE_URL;
 
 function restoreEnv() {
-	if (originalPiModel === undefined) delete process.env.PI_XAI_WEB_SEARCH_MODEL;
-	else process.env.PI_XAI_WEB_SEARCH_MODEL = originalPiModel;
+	if (originalPiModel === undefined) delete process.env.SKC_XAI_WEB_SEARCH_MODEL;
+	else process.env.SKC_XAI_WEB_SEARCH_MODEL = originalPiModel;
 	if (originalXaiModel === undefined) delete process.env.XAI_WEB_SEARCH_MODEL;
 	else process.env.XAI_WEB_SEARCH_MODEL = originalXaiModel;
 	if (originalBaseUrl === undefined) delete process.env.XAI_SEARCH_BASE_URL;
@@ -175,7 +175,7 @@ describe("xAI web search provider", () => {
 	});
 
 	it("trims xAI env configuration and normalizes the Responses endpoint", async () => {
-		process.env.PI_XAI_WEB_SEARCH_MODEL = "   ";
+		process.env.SKC_XAI_WEB_SEARCH_MODEL = "   ";
 		process.env.XAI_WEB_SEARCH_MODEL = "  grok-env  ";
 		process.env.XAI_SEARCH_BASE_URL = "  https://xai.example/custom///  ";
 
@@ -197,7 +197,7 @@ describe("xAI web search provider", () => {
 	});
 
 	it("prefers the trimmed PI xAI model env over the generic xAI model env", async () => {
-		process.env.PI_XAI_WEB_SEARCH_MODEL = "  grok-pi  ";
+		process.env.SKC_XAI_WEB_SEARCH_MODEL = "  grok-pi  ";
 		process.env.XAI_WEB_SEARCH_MODEL = "  grok-env  ";
 
 		let capturedBody: any;
@@ -325,7 +325,7 @@ describe("xAI web search provider", () => {
 	});
 
 	it("sends OAuth bearer auth and parses top-level xAI citations", async () => {
-		process.env.PI_XAI_WEB_SEARCH_MODEL = "grok-test";
+		process.env.SKC_XAI_WEB_SEARCH_MODEL = "grok-test";
 		process.env.XAI_SEARCH_BASE_URL = "https://xai.example/v1/";
 
 		let capturedUrl = "";

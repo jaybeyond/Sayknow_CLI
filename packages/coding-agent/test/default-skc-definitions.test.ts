@@ -500,8 +500,8 @@ describe("default SKC definitions", () => {
 			const skills = await loadSkills({
 				cwd: repoRoot,
 				enabled: true,
-				enablePiProject: true,
-				enablePiUser: false,
+				enableSkcProject: true,
+				enableSkcUser: false,
 			});
 			const agents = await discoverAgents(repoRoot, home);
 			const expected = [...DEFAULT_SKC_DEFINITION_NAMES].sort();
@@ -861,8 +861,8 @@ Project executor override body.
 			const skills = await loadSkills({
 				cwd: repoRoot,
 				enabled: true,
-				enablePiProject: true,
-				enablePiUser: false,
+				enableSkcProject: true,
+				enableSkcUser: false,
 			});
 			const sonar = skills.skills.find(skill => skill.name === "sonar" && skill.source === "native:project");
 			if (!sonar) throw new Error("missing installed sonar skill");
@@ -882,8 +882,8 @@ Project executor override body.
 			const skills = await loadSkills({
 				cwd: repoRoot,
 				enabled: true,
-				enablePiProject: true,
-				enablePiUser: false,
+				enableSkcProject: true,
+				enableSkcUser: false,
 			});
 			const voyage = skills.skills.find(skill => skill.name === "voyage" && skill.source === "native:project");
 			if (!voyage) throw new Error("missing installed voyage skill");
@@ -903,7 +903,7 @@ Project executor override body.
 		const env = {
 			...process.env,
 			HOME: home,
-			PI_NO_TITLE: "1",
+			SKC_NO_TITLE: "1",
 			NO_COLOR: "1",
 			FORCE_COLOR: undefined,
 		};
@@ -983,7 +983,7 @@ describe("bundled skills CLI", () => {
 				env: {
 					...process.env,
 					HOME: await makeTempRoot(),
-					PI_NO_TITLE: "1",
+					SKC_NO_TITLE: "1",
 					NO_COLOR: "1",
 					FORCE_COLOR: undefined,
 				},
@@ -1019,7 +1019,7 @@ describe("bundled skills CLI", () => {
 				env: {
 					...process.env,
 					HOME: await makeTempRoot(),
-					PI_NO_TITLE: "1",
+					SKC_NO_TITLE: "1",
 					NO_COLOR: "1",
 					FORCE_COLOR: undefined,
 				},
@@ -1080,7 +1080,7 @@ describe("bundled skills CLI", () => {
 					env: {
 						...process.env,
 						HOME: await makeTempRoot(),
-						PI_NO_TITLE: "1",
+						SKC_NO_TITLE: "1",
 						NO_COLOR: "1",
 						FORCE_COLOR: undefined,
 					},

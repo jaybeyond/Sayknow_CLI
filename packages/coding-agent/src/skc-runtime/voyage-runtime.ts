@@ -15,7 +15,7 @@ import {
 	voyageProofIntentDigest,
 } from "../task/voyage-proof-store";
 import { renderCliWriteReceipt } from "./cli-write-receipt";
-import { DEFAULT_VOYAGE_OBJECTIVE } from "./goal-mode-request";
+import { DEFAULT_VOYAGE_OBJECTIVE } from "./mission-mode-request";
 import {
 	assertCwdMatchesRepositoryBinding,
 	captureRepositoryBinding,
@@ -133,7 +133,7 @@ export {
 	validateRecoveryPath,
 } from "./voyage-owner-loss-recovery";
 export type VoyageSkcGoalMode = "aggregate" | "per-story";
-export type VoyageGoalStatus =
+export type VoyageMissionStatus =
 	| "pending"
 	| "active"
 	| "complete"
@@ -213,7 +213,7 @@ export interface VoyagePipelineOverlapReceipt extends JsonObject {
 	next_goal_id?: string;
 	goal_id?: string;
 	status?: VoyagePipelineOverlapState;
-	next_goal_status?: VoyageGoalStatus;
+	next_goal_status?: VoyageMissionStatus;
 	goals_path: string;
 	ledger_path: string;
 }
@@ -236,7 +236,7 @@ export interface VoyageGoal {
 	id: string;
 	title: string;
 	objective: string;
-	status: VoyageGoalStatus;
+	status: VoyageMissionStatus;
 	createdAt: string;
 	updatedAt: string;
 	startedAt?: string;
@@ -292,7 +292,7 @@ export interface VoyageCompletionVerification {
 	verifiedAt: string;
 	goalId: string;
 	receiptKind: VoyageReceiptKind;
-	goalStatusBeforeCheckpoint: VoyageGoalStatus;
+	goalStatusBeforeCheckpoint: VoyageMissionStatus;
 	skcGoalMode: VoyageSkcGoalMode;
 	skcObjective: string;
 	qualityGateHash: string;
@@ -392,7 +392,7 @@ export interface VoyageStatusSummary {
 	paths: VoyagePaths;
 	skcObjective?: string;
 	currentGoal?: VoyageGoal;
-	counts: Record<VoyageGoalStatus, number>;
+	counts: Record<VoyageMissionStatus, number>;
 	goals: VoyageGoal[];
 	nudgeBudget?: number;
 	nudgeCount?: number;
@@ -424,7 +424,7 @@ export function currentVoyageSessionId(cwd: string): string {
 	return resolveSkcSessionForWrite(cwd, { envSessionId: process.env.SKC_SESSION_ID }).skcSessionId;
 }
 
-const TERMINAL_OR_SKIPPED_STATUSES = new Set<VoyageGoalStatus>(["complete", "superseded"]);
+const TERMINAL_OR_SKIPPED_STATUSES = new Set<VoyageMissionStatus>(["complete", "superseded"]);
 const CLEAN_ARCHITECT_STATUS = "CLEAR";
 const APPROVE_RECOMMENDATION = "APPROVE";
 export const PASSED_STATUS = "passed";
@@ -434,8 +434,8 @@ const ACCEPTED_PROOF_STATUSES = new Set([COVERED_STATUS, "passed", "verified"]);
 const MIN_SUBSTANTIVE_EVIDENCE_WORDS = 5;
 const MIN_SUBSTANTIVE_EVIDENCE_CHARS = 32;
 
-const SCHEDULABLE_STATUSES = new Set<VoyageGoalStatus>(["pending", "active", "failed"]);
-const COMPLETE_CHECKPOINT_ALLOWED_PRE_STATUSES = new Set<VoyageGoalStatus>(["active", "failed"]);
+const SCHEDULABLE_STATUSES = new Set<VoyageMissionStatus>(["pending", "active", "failed"]);
+const COMPLETE_CHECKPOINT_ALLOWED_PRE_STATUSES = new Set<VoyageMissionStatus>(["active", "failed"]);
 
 const NATIVE_STEERING_KINDS = [
 	"add_subgoal",
@@ -741,7 +741,7 @@ function chooseReceiptKind(
 	plan: VoyagePlan,
 	ledger: readonly VoyageLedgerEvent[],
 	goal: VoyageGoal,
-	status: VoyageGoalStatus,
+	status: VoyageMissionStatus,
 ): VoyageReceiptKind {
 	if (plan.skcGoalMode === "per-story") return "per-goal";
 	if (status !== "complete") return "per-goal";
@@ -776,7 +776,7 @@ function buildCompletionReceipt(input: {
 	ledger: readonly VoyageLedgerEvent[];
 	goal: VoyageGoal;
 	receiptKind: VoyageReceiptKind;
-	beforeStatus: VoyageGoalStatus;
+	beforeStatus: VoyageMissionStatus;
 	qualityGateJson: JsonObject;
 	now: string;
 	checkpointLedgerEventId: string;
@@ -1402,7 +1402,7 @@ function invalidatePipelineMetadata(goal: VoyageGoal, reason: string, now: strin
 	goal.pipelineMetadata = withPipelineMetadataHash(basis);
 }
 
-function normalizeGoalStatus(value: unknown): VoyageGoalStatus {
+function normalizeMissionStatus(value: unknown): VoyageMissionStatus {
 	switch (value) {
 		case "pending":
 		case "active":
@@ -1417,8 +1417,8 @@ function normalizeGoalStatus(value: unknown): VoyageGoalStatus {
 	}
 }
 
-function parseGoalStatus(value: unknown): VoyageGoalStatus {
-	const status = normalizeGoalStatus(value);
+function parseMissionStatus(value: unknown): VoyageMissionStatus {
+	const status = normalizeMissionStatus(value);
 	if (status === "pending" && value !== "pending") {
 		throw new Error(
 			"checkpoint --status must be pending, active, complete, failed, blocked, review_blocked, or superseded",
@@ -1461,7 +1461,7 @@ function normalizePlan(raw: unknown): VoyagePlan {
 			id,
 			title,
 			objective,
-			status: normalizeGoalStatus(goalRecord.status),
+			status: normalizeMissionStatus(goalRecord.status),
 			createdAt: goalCreatedAt,
 			updatedAt: nonEmptyString(goalRecord.updatedAt) ?? goalCreatedAt,
 			startedAt: nonEmptyString(goalRecord.startedAt) ?? undefined,
@@ -1526,7 +1526,7 @@ export async function readVoyagePlan(cwd: string, sessionId?: string | null): Pr
 	}
 }
 
-function emptyCounts(): Record<VoyageGoalStatus, number> {
+function emptyCounts(): Record<VoyageMissionStatus, number> {
 	return {
 		pending: 0,
 		active: 0,
@@ -2572,7 +2572,7 @@ export async function createVoyagePlan(input: {
 	});
 }
 
-export function selectNextSchedulableGoal<T extends { status: VoyageGoalStatus }>(
+export function selectNextSchedulableGoal<T extends { status: VoyageMissionStatus }>(
 	goals: readonly T[],
 	retryFailed: boolean,
 ): T | undefined {
@@ -2936,7 +2936,7 @@ function isToolsIndexPath(value: string): boolean {
 
 export function categorizeComputerChangePath(value: string): VoyageChangeCategory {
 	const normalized = normalizeRepoPath(value);
-	if (normalized.startsWith("crates/pi-natives/src/computer/")) return "code";
+	if (normalized.startsWith("crates/skc-natives/src/computer/")) return "code";
 	if (/^packages\/natives\/native\/index\.(?:d\.ts|js)$/.test(normalized)) return "generated-binding";
 	if (
 		normalized === "packages/coding-agent/src/tools/computer.ts" ||
@@ -4129,7 +4129,7 @@ async function repairVoyageCompletionAdmission(input: {
 export async function checkpointVoyageGoal(input: {
 	cwd: string;
 	goalId: string;
-	status: VoyageGoalStatus;
+	status: VoyageMissionStatus;
 	evidence: string;
 	qualityGateJson?: string;
 	onLegacyKeys?: (keys: readonly string[]) => void;
@@ -4446,7 +4446,7 @@ export interface VoyageCheckpointContinuation {
 export async function checkpointAndContinueVoyageGoal(input: {
 	cwd: string;
 	goalId: string;
-	status: VoyageGoalStatus;
+	status: VoyageMissionStatus;
 	evidence: string;
 	qualityGateJson?: string;
 	advanceNext?: boolean;
@@ -4519,7 +4519,11 @@ function findGoalOrThrow(plan: VoyagePlan, goalId: string, kind: VoyageSteeringK
 	return goal;
 }
 
-function requireGoalStatus(goal: VoyageGoal, allowed: readonly VoyageGoalStatus[], kind: VoyageSteeringKind): void {
+function requireMissionStatus(
+	goal: VoyageGoal,
+	allowed: readonly VoyageMissionStatus[],
+	kind: VoyageSteeringKind,
+): void {
 	if (!allowed.includes(goal.status)) {
 		throw new Error(`steer ${kind} requires goal ${goal.id} status ${allowed.join(" or ")}; found ${goal.status}`);
 	}
@@ -4689,7 +4693,7 @@ async function splitVoyageSubgoal(input: {
 		rationale: input.rationale,
 	});
 	const target = findGoalOrThrow(input.plan, input.goalId, kind);
-	requireGoalStatus(target, ["pending"], kind);
+	requireMissionStatus(target, ["pending"], kind);
 	const ledger = await readVoyageLedger(input.cwd, input.sessionId);
 	requireValidationBatchSteeringAllowed(input.plan, target, kind, ledger);
 	const replacements = parseReplacementSpecs(input.replacementsJson, kind);
@@ -4797,7 +4801,7 @@ async function revisePendingVoyageWording(input: {
 		rationale: input.rationale,
 	});
 	const goal = findGoalOrThrow(input.plan, input.goalId, kind);
-	requireGoalStatus(goal, ["pending"], kind);
+	requireMissionStatus(goal, ["pending"], kind);
 	const ledger = await readVoyageLedger(input.cwd, input.sessionId);
 	requireValidationBatchSteeringAllowed(input.plan, goal, kind, ledger);
 	const title = input.title === undefined ? undefined : input.title.trim();
@@ -4870,7 +4874,7 @@ async function markBlockedVoyageSuperseded(input: {
 		rationale: input.rationale,
 	});
 	const goal = findGoalOrThrow(input.plan, input.goalId, kind);
-	requireGoalStatus(goal, ["blocked", "review_blocked"], kind);
+	requireMissionStatus(goal, ["blocked", "review_blocked"], kind);
 	const ledger = await readVoyageLedger(input.cwd, input.sessionId);
 	requireValidationBatchSteeringAllowed(input.plan, goal, kind, ledger);
 	const remainingRequiredGoals = requiredVoyageGoals(input.plan).filter(item => item.id !== goal.id);
@@ -5276,7 +5280,7 @@ function executorQaBlockers(executorQa: JsonObject): VoyageReviewFinding[] {
 	return (blockers ?? []).map(message => ({ severity: "blocker", message: `verify.blockers: ${message}` }));
 }
 
-const RESOLVED_REVIEW_BLOCKER_STATUSES = new Set<VoyageGoalStatus>(["complete", "superseded"]);
+const RESOLVED_REVIEW_BLOCKER_STATUSES = new Set<VoyageMissionStatus>(["complete", "superseded"]);
 
 function findOpenReviewBlockerGoal(plan: VoyagePlan, message: string): VoyageGoal | undefined {
 	const objective = normalizeReviewFindingKey(message);
@@ -5695,7 +5699,7 @@ function renderStatus(summary: VoyageStatusSummary, json: boolean): string {
 
 function summarizeBlockedGoalForHandoff(goal: VoyageGoal): {
 	id: string;
-	status: VoyageGoalStatus;
+	status: VoyageMissionStatus;
 	evidence?: string;
 } {
 	const evidence = typeof goal.evidence === "string" && goal.evidence.trim() ? goal.evidence.trim() : undefined;
@@ -5807,7 +5811,7 @@ function renderLegacyGateWarning(keys: readonly string[] | undefined): string | 
 
 function renderCheckpointContinuation(
 	result: VoyageCheckpointContinuation,
-	status: VoyageGoalStatus,
+	status: VoyageMissionStatus,
 	json: boolean,
 	cwd: string,
 ): string {
@@ -6112,7 +6116,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 				};
 			case "checkpoint": {
 				const goalId = flagValue(args, "--goal-id") ?? "";
-				const status = parseGoalStatus(flagValue(args, "--status"));
+				const status = parseMissionStatus(flagValue(args, "--status"));
 				const evidence = flagValue(args, "--evidence") ?? "";
 				const result = await checkpointAndContinueVoyageGoal({
 					cwd,

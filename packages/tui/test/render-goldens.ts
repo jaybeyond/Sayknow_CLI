@@ -239,7 +239,7 @@ export const RENDER_GOLDEN_FIXTURES: GoldenFixture[] = [
 		name: "multiplexer-viewport-repaint",
 		cols: 32,
 		rows: 5,
-		env: { TMUX: "golden-tmux", PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: undefined },
+		env: { TMUX: "golden-tmux", SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: undefined },
 		isProcessTerminal: true,
 		coverage: ["multiplexer repaint", "TMUX env branch", "offscreen change", "no 3J scrollback clear"],
 		async run(tui, term) {

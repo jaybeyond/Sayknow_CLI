@@ -106,13 +106,13 @@ describe("createAgentSession defaultInactive tool activation", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("registers and activates the goal tool by default", async () => {
+	it("registers and activates the mission tool by default", async () => {
 		const { session } = await createMinimalSession(tempDirs, Settings.isolated());
 
 		try {
-			expect(session.getAllToolNames()).toContain("goal");
-			expect(session.getActiveToolNames()).toContain("goal");
-			expect(session.systemPrompt.join("\n")).toContain("goal");
+			expect(session.getAllToolNames()).toContain("mission");
+			expect(session.getActiveToolNames()).toContain("mission");
+			expect(session.systemPrompt.join("\n")).toContain("mission");
 		} finally {
 			await session.dispose();
 		}
@@ -314,12 +314,12 @@ describe("createAgentSession defaultInactive tool activation", () => {
 		}
 	});
 
-	it("keeps the goal tool active with explicit toolNames lists", async () => {
+	it("keeps the mission tool active with explicit toolNames lists", async () => {
 		const { session } = await createMinimalSession(tempDirs, Settings.isolated(), ["read", "bash"]);
 
 		try {
-			expect(session.getAllToolNames()).toContain("goal");
-			expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "bash", "goal"]));
+			expect(session.getAllToolNames()).toContain("mission");
+			expect(session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "bash", "mission"]));
 		} finally {
 			await session.dispose();
 		}
@@ -356,8 +356,8 @@ describe("createAgentSession defaultInactive tool activation", () => {
 		}
 	});
 
-	it("excludes the goal tool only when goal mode is disabled", async () => {
-		const { session } = await createMinimalSession(tempDirs, Settings.isolated({ "goal.enabled": false }));
+	it("excludes the goal tool only when mission mode is disabled", async () => {
+		const { session } = await createMinimalSession(tempDirs, Settings.isolated({ "mission.enabled": false }));
 
 		try {
 			expect(session.getAllToolNames()).not.toContain("goal");

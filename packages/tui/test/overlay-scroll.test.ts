@@ -101,7 +101,7 @@ describe("TUI overlays", () => {
 		previousTmux = Bun.env.TMUX;
 		previousSty = Bun.env.STY;
 		previousZellij = Bun.env.ZELLIJ;
-		previousLegacyFullRender = Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+		previousLegacyFullRender = Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
 		previousTmuxPane = Bun.env.TMUX_PANE;
 		previousSkcTmuxLaunched = Bun.env.SKC_TMUX_LAUNCHED;
 		previousTerm = Bun.env.TERM;
@@ -109,7 +109,7 @@ describe("TUI overlays", () => {
 		delete Bun.env.TMUX;
 		delete Bun.env.STY;
 		delete Bun.env.ZELLIJ;
-		delete Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+		delete Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
 		delete Bun.env.TMUX_PANE;
 		delete Bun.env.SKC_TMUX_LAUNCHED;
 		delete Bun.env.SKC_TUI_IME_CURSOR;
@@ -133,9 +133,9 @@ describe("TUI overlays", () => {
 			Bun.env.ZELLIJ = previousZellij;
 		}
 		if (previousLegacyFullRender === undefined) {
-			delete Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+			delete Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
 		} else {
-			Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = previousLegacyFullRender;
+			Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = previousLegacyFullRender;
 		}
 		if (previousTmuxPane === undefined) {
 			delete Bun.env.TMUX_PANE;

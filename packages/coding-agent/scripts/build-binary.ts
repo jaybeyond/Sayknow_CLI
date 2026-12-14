@@ -24,7 +24,7 @@ async function runCommand(command: string[], env: NodeJS.ProcessEnv = Bun.env): 
 	}
 }
 async function stageWorkspaceNativeAddons(): Promise<void> {
-	await Array.fromAsync(new Bun.Glob("pi_natives.*.node").scan({ cwd: nativeDir }), async filename => {
+	await Array.fromAsync(new Bun.Glob("skc_natives.*.node").scan({ cwd: nativeDir }), async filename => {
 		await Bun.write(path.join(packageDir, "dist", filename), Bun.file(path.join(nativeDir, filename)));
 	});
 }

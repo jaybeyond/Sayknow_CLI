@@ -136,7 +136,7 @@ function createDisplaySession(
 		isStreaming: false,
 		isFastModeActive: () => false,
 		getAsyncJobSnapshot: () => ({ running: [] }),
-		getGoalModeState: () => undefined,
+		getMissionModeState: () => undefined,
 		getContextUsage: () => contextUsage,
 		getAutoCompactionThresholdTokens: () =>
 			resolveThresholdTokens(

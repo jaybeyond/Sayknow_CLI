@@ -125,8 +125,8 @@ export function sessionLogsDir(cwd: string, skcSessionId: string): string {
 export function sessionRuntimeDir(cwd: string, skcSessionId: string): string {
 	return path.join(sessionRoot(cwd, skcSessionId), "runtime");
 }
-export function sessionRlmDir(cwd: string, skcSessionId: string): string {
-	return path.join(sessionRoot(cwd, skcSessionId), "rlm");
+export function sessionLabDir(cwd: string, skcSessionId: string): string {
+	return path.join(sessionRoot(cwd, skcSessionId), "lab");
 }
 
 // ---- Nested resolvers under <sessionRoot>/state ----
@@ -173,8 +173,8 @@ export function tmuxRuntimeSessionPath(cwd: string, skcSessionId: string, slug: 
 	assertSafePathComponent(normalized, "slug");
 	return path.join(sessionRuntimeDir(cwd, skcSessionId), "tmux-sessions", `${normalized}.json`);
 }
-export function rlmArtifactRoot(cwd: string, skcSessionId: string, rlmSessionId: string): string {
+export function labArtifactRoot(cwd: string, skcSessionId: string, rlmSessionId: string): string {
 	const normalized = rlmSessionId.trim();
 	if (normalized === "") throw new Error("rlmSessionId is required");
-	return path.join(sessionRlmDir(cwd, skcSessionId), encodeSessionSegment(normalized));
+	return path.join(sessionLabDir(cwd, skcSessionId), encodeSessionSegment(normalized));
 }

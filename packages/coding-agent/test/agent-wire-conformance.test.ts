@@ -34,11 +34,11 @@ const ACP_EMPTY_WHITELIST = new Set([
 const ACP_NOTICE_EVENT_TYPES = [
 	"auto_retry_start",
 	"auto_retry_end",
-	"ttsr_triggered",
+	"stream_rule_triggered",
 	"notice",
 	"model_fallback_switched",
 	"thinking_level_changed",
-	"goal_updated",
+	"mission_updated",
 ] as const;
 
 describe("agent-wire conformance matrix", () => {

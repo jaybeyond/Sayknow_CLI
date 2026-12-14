@@ -5,21 +5,21 @@ This document maps the `@sayknow-cli/natives` text/search/code surface from gene
 Terminology follows `docs/natives-architecture.md`:
 
 - **Generated binding**: public API in `packages/natives/native/index.d.ts`.
-- **Rust module layer**: N-API exports in `crates/pi-natives/src/*`.
+- **Rust module layer**: N-API exports in `crates/skc-natives/src/*`.
 - **Shared scan cache**: `fs_cache`-backed directory-entry cache used by discovery/search flows.
 
 ## Implementation files
 
 - `packages/natives/native/index.d.ts`
-- `crates/pi-natives/src/grep.rs`
-- `crates/pi-natives/src/glob.rs`
-- `crates/pi-natives/src/glob_util.rs`
-- `crates/pi-natives/src/fs_cache.rs`
-- `crates/pi-natives/src/fd.rs`
-- `crates/pi-natives/src/ast.rs`
-- `crates/pi-natives/src/text.rs`
-- `crates/pi-natives/src/highlight.rs`
-- `crates/pi-natives/src/tokens.rs`
+- `crates/skc-natives/src/grep.rs`
+- `crates/skc-natives/src/glob.rs`
+- `crates/skc-natives/src/glob_util.rs`
+- `crates/skc-natives/src/fs_cache.rs`
+- `crates/skc-natives/src/fd.rs`
+- `crates/skc-natives/src/ast.rs`
+- `crates/skc-natives/src/text.rs`
+- `crates/skc-natives/src/highlight.rs`
+- `crates/skc-natives/src/tokens.rs`
 
 ## JS API ↔ Rust export mapping
 

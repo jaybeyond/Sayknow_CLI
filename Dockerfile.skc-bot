@@ -1,0 +1,75 @@
+# syntax=docker/dockerfile:1.7-labs
+###############################################################################
+# skc-bot — GitHub triage+fix bot orchestrator.
+#
+# Extends `pi-base` (from /Dockerfile, default target sayknow-cli/skc:dev) and adds
+# the skc-bot Python package + a Vite-built SolidJS dashboard bundle. The pi
+# toolchain (python + bun + rustup launcher + skc-natives + skc_rpc wheel +
+# /usr/local/bin/skc shim) all comes from SKC_BASE; this file only layers what's
+# skc-bot-specific.
+#
+# Build (from pi root):
+#     bun run pi:image                              # build sayknow-cli/skc:dev first
+#     docker build -f Dockerfile.skc-bot -t skc-bot:dev .
+#
+# Compose (recommended):
+#     docker compose --project-directory python/skc-bot build
+###############################################################################
+
+ARG SKC_BASE=sayknow-cli/skc:dev
+ARG BUN_VERSION=1.3.14
+
+############################
+# 1) web-builder — Bun + Vite, builds the SolidJS dashboard bundle.
+############################
+FROM oven/bun:${BUN_VERSION}-slim AS web-builder
+WORKDIR /work
+# Root manifests + the web workspace manifest are enough for `bun install
+# --filter skc-bot-web` to hydrate just the dashboard's node_modules.
+COPY package.json bun.lock ./
+COPY python/skc-bot/web/package.json ./python/skc-bot/web/package.json
+RUN bun install --filter skc-bot-web
+COPY --exclude=node_modules --exclude=dist python/skc-bot/web/ ./python/skc-bot/web/
+RUN bun --cwd=python/skc-bot/web run build
+
+############################
+# 2) runtime — pi-base + skc-bot src + web bundle + pip install
+############################
+FROM ${SKC_BASE} AS runtime
+
+# skc-bot runs against the host pi checkout mounted at /work/skc read-only.
+ENV SKC_ROOT=/work/skc
+
+WORKDIR /app
+
+# skc-bot itself. Drop the Vite-built dashboard into the package tree before
+# `pip install` so it lands in the installed wheel (`static/**/*` is declared
+# as package-data in pyproject.toml).
+COPY python/skc-bot/pyproject.toml ./
+COPY python/skc-bot/src/ ./src/
+COPY --from=web-builder /work/python/skc-bot/web/dist/ ./src/static/
+
+RUN pip install --no-cache-dir \
+        "fastapi>=0.112" "uvicorn[standard]>=0.30" "httpx>=0.27" \
+        "pydantic>=2.6" "pydantic-settings>=2.2" "python-dotenv>=1.0" \
+        "click>=8.1" \
+    && pip install --no-cache-dir --no-deps .
+
+# Host agent config is mounted read-only under /srv/agent-home-stage with
+# host-controlled permissions. The entrypoint copies it into root-owned
+# world-readable files under /srv/agent-home; the agent subprocess runs with
+# HOME=/srv/agent-home, so ~/.skc and ~/.agent resolve there without exposing
+# mutable host mounts.
+RUN mkdir -p /srv/agent-home/.agent /srv/agent-home/.skc/agent \
+    && mkdir -p /srv/agent-home-stage/.agent /srv/agent-home-stage/.skc/agent \
+    && printf '[install]\nbackend = "copyfile"\n' > /srv/agent-home/.bunfig.toml
+
+COPY python/skc-bot/entrypoint.sh /usr/local/bin/skc-bot-entrypoint
+RUN chmod +x /usr/local/bin/skc-bot-entrypoint
+
+VOLUME ["/data"]
+EXPOSE 8080
+EXPOSE 8081
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/skc-bot-entrypoint"]
+CMD ["python", "-m", "skc_bot", "serve"]

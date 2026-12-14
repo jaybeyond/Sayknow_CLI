@@ -247,7 +247,7 @@ function surface(getPromptStatus?: (selector: { commandId?: string; turnId?: str
 	return {
 		getTranscriptEntries: () => [],
 		getContextSnapshot: () => ({}),
-		getGoalState: () => [],
+		getMissionState: () => [],
 		getTodoState: () => [],
 		getDiff: () => [],
 		getUsage: () => ({}),

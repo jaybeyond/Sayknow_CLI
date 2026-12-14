@@ -80,7 +80,7 @@ describe("AgentSession sonar continuation", () => {
 	}
 
 	function setActiveGoal(): void {
-		session.setGoalModeState({
+		session.setMissionModeState({
 			enabled: true,
 			mode: "active",
 			goal: {

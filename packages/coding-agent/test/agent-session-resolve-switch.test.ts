@@ -69,7 +69,7 @@ describe("AgentSession resolve dispatch across switchSession", () => {
 	});
 
 	async function fixture() {
-		const tempDir = TempDir.createSync("@gjc-resolve-switch-");
+		const tempDir = TempDir.createSync("@skc-resolve-switch-");
 		tempDirs.push(tempDir);
 		const cwd = tempDir.path();
 		const authStorage = await AuthStorage.create(path.join(cwd, "auth.db"));

@@ -90,7 +90,7 @@ const BASE_CFG: NotificationConfig = {
 		nameTemplate: undefined,
 	},
 	idleTimeoutMs: 60000,
-	btw: {
+	aside: {
 		enabled: true,
 	},
 };
@@ -111,7 +111,7 @@ const MALFORMED_NOTIFICATION_LEAVES: ReadonlyArray<readonly [SettingPath, unknow
 	["notifications.telegram.botToken", 42],
 	["notifications.telegram.chatId", 42],
 	["notifications.telegram.activation", []],
-	["notifications.telegram.btw.enabled", "invalid"],
+	["notifications.telegram.aside.enabled", "invalid"],
 	["notifications.telegram.rich.enabled", "invalid"],
 	["notifications.telegram.richDraft.enabled", "invalid"],
 	["notifications.telegram.toolActivity.enabled", "invalid"],
@@ -177,7 +177,7 @@ describe("notifications config", () => {
 			"notifications.enabled": true,
 			"notifications.telegram.botToken": "token-1",
 			"notifications.telegram.chatId": "chat-1",
-			"notifications.telegram.btw.enabled": true,
+			"notifications.telegram.aside.enabled": true,
 			"notifications.telegram.streaming.enabled": false,
 			"notifications.discord.botToken": "discord-token",
 			"notifications.discord.applicationId": "discord-app",
@@ -212,7 +212,7 @@ describe("notifications config", () => {
 			redact: true,
 			verbosity: "lean",
 			sessionScope: "all",
-			btw: {
+			aside: {
 				enabled: true,
 			},
 			rich: {
@@ -303,7 +303,7 @@ describe("notifications config", () => {
 				},
 				malformed: { identity: "different", state: "inactive" },
 			},
-			"notifications.telegram.btw.enabled": true,
+			"notifications.telegram.aside.enabled": true,
 			"notifications.telegram.rich.enabled": false,
 			"notifications.telegram.richDraft.enabled": true,
 			"notifications.telegram.toolActivity.enabled": false,
@@ -341,7 +341,7 @@ describe("notifications config", () => {
 							},
 							malformed: { identity: "different", state: "inactive" },
 						},
-						btw: { enabled: true },
+						aside: { enabled: true },
 						rich: { enabled: false },
 						richDraft: { enabled: true },
 						toolActivity: { enabled: false },
@@ -461,7 +461,7 @@ describe("notifications config", () => {
 		}
 	});
 	test("full Settings loaded from config.yml fails closed for malformed notification settings", async () => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "skc-btw-settings-"));
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "skc-aside-settings-"));
 		tempDirs.push(root);
 
 		const rawConfigs: unknown[] = [
@@ -469,7 +469,7 @@ describe("notifications config", () => {
 			null,
 			{ notifications: true },
 			{ notifications: { telegram: [] } },
-			{ notifications: { telegram: { btw: true } } },
+			{ notifications: { telegram: { aside: true } } },
 			{ notifications: { telegram: { activation: true } } },
 			{ notifications: { telegram: { rich: true } } },
 			{ notifications: { telegram: { richDraft: true } } },
@@ -955,7 +955,7 @@ describe("notifications config", () => {
 		}
 	});
 	test("full Settings recovers defaults from invalid YAML while notifications remain fail-closed", async () => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "skc-btw-settings-load-"));
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "skc-aside-settings-load-"));
 		tempDirs.push(root);
 		const agentDir = path.join(root, "invalid-yaml");
 		const configPath = path.join(agentDir, "config.yml");
@@ -1001,9 +1001,9 @@ describe("notifications config", () => {
 		fs.mkdirSync(missingAgentDir, { recursive: true });
 		const missingSettings = await Settings.loadForScope({ cwd: root, agentDir: missingAgentDir });
 		try {
-			expect(missingSettings.getNotificationSettingsSnapshot().telegram.btw.enabled).toBe(true);
+			expect(missingSettings.getNotificationSettingsSnapshot().telegram.aside.enabled).toBe(true);
 			expect(
-				(await loadLightweightDaemonSettings(missingAgentDir)).getNotificationSettingsSnapshot().telegram.btw
+				(await loadLightweightDaemonSettings(missingAgentDir)).getNotificationSettingsSnapshot().telegram.aside
 					.enabled,
 			).toBe(true);
 		} finally {
@@ -1076,7 +1076,7 @@ describe("notifications config", () => {
 			JSON.stringify({
 				notifications: {
 					enabled: false,
-					telegram: { botToken: projectToken, chatId: "project-chat", btw: { enabled: true } },
+					telegram: { botToken: projectToken, chatId: "project-chat", aside: { enabled: true } },
 					terminalBell: true,
 					bellOnComplete: false,
 				},

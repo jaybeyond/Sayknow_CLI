@@ -41,7 +41,7 @@
 - `packages/coding-agent/src/prompts/tools/ast-edit.md:raw`
 - `packages/coding-agent/src/prompts/tools/ast-grep.md:raw`
 - `packages/coding-agent/src/prompts/tools/eval.md:raw`
-- `packages/coding-agent/src/prompts/tools/goal.md:raw`
+- `packages/coding-agent/src/prompts/tools/mission.md:raw`
 - `packages/coding-agent/src/prompts/tools/skill.md:raw`
 - `packages/coding-agent/src/prompts/tools/resolve.md:raw`
 - `packages/coding-agent/src/prompts/tools/recall.md:raw`
@@ -120,7 +120,7 @@
 - `searchSchema = z|pattern:|paths:|skip:|gitignore:|\bi:\b` in `['packages/coding-agent/src/tools/search.ts']`
 - `DEFAULT_SPAWN_THRESHOLD` in `['packages/coding-agent/src/task/spawn-gate.ts']`
 - `bashSchema|async:|timeout:|pty:|env:` in `['packages/coding-agent/src/tools/bash.ts']`
-- `z\.object|z\.enum|describe\(` in `['packages/coding-agent/src/goals/tools/goal-tool.ts', 'packages/coding-agent/src/tools/resolve.ts', 'packages/coding-agent/src/tools/skill.ts']`
+- `z\.object|z\.enum|describe\(` in `['packages/coding-agent/src/missions/tools/mission-tool.ts', 'packages/coding-agent/src/tools/resolve.ts', 'packages/coding-agent/src/tools/skill.ts']`
 - `z\.enum\(\[|action|verb` in `['packages/coding-agent/src/tools/browser.ts']`
 - `op:|z\.enum` in `['packages/coding-agent/src/tools/gh.ts']`
 - `50 \* 1024|50_000|51200|maxBytes|truncateHead` in `['packages/coding-agent/src/tools/find.ts']`
@@ -343,7 +343,7 @@ Some domain tags are justified (hashline's format-specific sections), but `<when
 - Location: `packages/coding-agent/src/prompts/tools/recall.md:1-2`
 - Confidence: 0.85
 
-All three Hindsight prompts open with: "Compatibility-only legacy Hindsight helper. This prompt is retained for backend/tool-call compatibility and is not part of the public sayknow-cli coding harness tool surface." This is maintainer metadata, not model instruction — if the tool is loaded, the model should just get usage guidance; telling it the tool is "legacy" and "not part of the public surface" invites it to avoid a tool that's actively wired up, and burns the first ~35 tokens of a 600-byte prompt on non-actionable text. If the tools truly are deprecated, gate their registration; if they're live, drop the disclaimer (keep it as an HTML comment or move it to the .ts file).
+All three Recall prompts open with: "Compatibility-only legacy Recall helper. This prompt is retained for backend/tool-call compatibility and is not part of the public sayknow-cli coding harness tool surface." This is maintainer metadata, not model instruction — if the tool is loaded, the model should just get usage guidance; telling it the tool is "legacy" and "not part of the public surface" invites it to avoid a tool that's actively wired up, and burns the first ~35 tokens of a 600-byte prompt on non-actionable text. If the tools truly are deprecated, gate their registration; if they're live, drop the disclaimer (keep it as an HTML comment or move it to the .ts file).
 
 ### 22. P2: skill.md leaks internal state-machine plumbing (`skc state <skill> write --input …`, `.skc/state/`, phase enums) into the tool description
 - Location: `packages/coding-agent/src/prompts/tools/skill.md:9-12`
@@ -418,10 +418,10 @@ search-tool-bm25.md has an Input → Behavior → Notes → Returns flow where t
 checkpoint.md and rewind.md each restate the full lifecycle: checkpoint.md gives "Typical flow: 1. checkpoint(goal) 2. explore 3. rewind(report)" plus "You MUST call `rewind` before yielding"; rewind.md repeats "Call immediately after checkpoint-started investigative work" plus "You MUST call this before yielding if a checkpoint is active". The MUST-call-before-yield invariant is stated in both files with slightly different wording — one canonical statement (in checkpoint.md, where the obligation is created) with a one-line reference in rewind.md would remove the drift surface. Both files also use bare "Requirements:"/"Rules:"/"Behavior:" headers rather than the `<critical>`/`<instruction>`/`<output>` vocabulary used by the structured half of the tree.
 
 ### 32. P3: goal.md `pause` bullet is a 90-word run-on sentence carrying four separate rules; final three lines re-duplicate rules already in the bullets
-- Location: `packages/coding-agent/src/prompts/tools/goal.md:9-22`
+- Location: `packages/coding-agent/src/prompts/tools/mission.md:9-22`
 - Confidence: 0.85
 
-goal.md's `pause` bullet packs: (1) what pause does, (2) the continuation-loop effect, (3) pause-vs-drop criteria with an example list ("sing, record, edit, approve"), and (4) resumability — into one unbroken sentence. Then the file's closing three lines repeat rules already stated in the op bullets: "Call `complete` only when the goal is actually done and verified" duplicates the `complete` bullet ("after you have verified every deliverable"); "Do not `pause` as a substitute for `complete`; pause only when the outstanding work is human-blocked" duplicates the pause bullet's criteria. The schema `op` describe() (goal-tool.ts:26) additionally restates the drop/pause semantics a third time in its own 50-word description. Same rule, three places, three wordings.
+goal.md's `pause` bullet packs: (1) what pause does, (2) the continuation-loop effect, (3) pause-vs-drop criteria with an example list ("sing, record, edit, approve"), and (4) resumability — into one unbroken sentence. Then the file's closing three lines repeat rules already stated in the op bullets: "Call `complete` only when the goal is actually done and verified" duplicates the `complete` bullet ("after you have verified every deliverable"); "Do not `pause` as a substitute for `complete`; pause only when the outstanding work is human-blocked" duplicates the pause bullet's criteria. The schema `op` describe() (mission-tool.ts:26) additionally restates the drop/pause semantics a third time in its own 50-word description. Same rule, three places, three wordings.
 
 ### 33. P3: ssh.md whitelists `cat`/`grep`/`find`/`head`/`tail` for remote hosts with no note reconciling the local coreutils bans
 - Location: `packages/coding-agent/src/prompts/tools/ssh.md:7-12`

@@ -1,4 +1,4 @@
-Compatibility-only legacy Hindsight helper. This prompt is retained for backend/tool-call compatibility and is not part of the public sayknow-cli coding harness tool surface.
+Compatibility-only legacy Recall helper. This prompt is retained for backend/tool-call compatibility and is not part of the public sayknow-cli coding harness tool surface.
 Search long-term memory for relevant information. Returns raw matching entries ranked by relevance.
 
 Use proactively — before answering questions about past conversations, user preferences, project decisions, or any topic where prior context would help accuracy. When in doubt, recall first.

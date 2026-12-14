@@ -65,13 +65,13 @@ describe("native build Cargo profiles", () => {
 		expect(sections["profile.dist"]?.panic).toBe('"unwind"');
 	});
 
-	it("rejects unsupported PI_NATIVE_PROFILE overrides before running a native build", async () => {
+	it("rejects unsupported SKC_NATIVE_PROFILE overrides before running a native build", async () => {
 		const proc = Bun.spawn({
 			cmd: ["bun", path.join(repoRoot, "packages/natives/scripts/build-native.ts")],
 			cwd: repoRoot,
 			env: {
 				...process.env,
-				PI_NATIVE_PROFILE: "bogus",
+				SKC_NATIVE_PROFILE: "bogus",
 			},
 			stdout: "pipe",
 			stderr: "pipe",
@@ -79,7 +79,7 @@ describe("native build Cargo profiles", () => {
 
 		const [exitCode, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
 		expect(exitCode).not.toBe(0);
-		expect(stderr).toContain("Unsupported PI_NATIVE_PROFILE: bogus");
+		expect(stderr).toContain("Unsupported SKC_NATIVE_PROFILE: bogus");
 	});
 });
 

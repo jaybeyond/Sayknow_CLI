@@ -19,7 +19,7 @@ describe("embed native variant selection", () => {
 		const candidates = buildCandidateList("x64", "linux-x64");
 		const filtered = filterCandidatesByVariant(candidates, parseEmbedVariants("baseline"), "linux-x64");
 
-		expect(filtered).toEqual([{ variant: "baseline", filename: "pi_natives.linux-x64-baseline.node" }]);
+		expect(filtered).toEqual([{ variant: "baseline", filename: "skc_natives.linux-x64-baseline.node" }]);
 	});
 
 	it("keeps both x64 candidates when EMBED_VARIANTS is unset", () => {
@@ -27,8 +27,8 @@ describe("embed native variant selection", () => {
 		const filtered = filterCandidatesByVariant(candidates, parseEmbedVariants(undefined), "linux-x64");
 
 		expect(filtered).toEqual([
-			{ variant: "modern", filename: "pi_natives.linux-x64-modern.node" },
-			{ variant: "baseline", filename: "pi_natives.linux-x64-baseline.node" },
+			{ variant: "modern", filename: "skc_natives.linux-x64-modern.node" },
+			{ variant: "baseline", filename: "skc_natives.linux-x64-baseline.node" },
 		]);
 	});
 

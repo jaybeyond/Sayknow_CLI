@@ -3,11 +3,11 @@
  *
  * On WSL (and any host where the user moves the standalone binary away from the
  * build-time native artifacts), the compiled `skc` binary fails to load
- * `pi_natives.linux-x64-*.node`. Root cause: the old loader's
+ * `skc_natives.linux-x64-*.node`. Root cause: the old loader's
  * `isCompiledBinary` detection relied on signals that are unreliable in a Bun
  * standalone binary:
- *   - `process.env.PI_COMPILED` — never set, because `bun build --compile
- *     --define PI_COMPILED=true` substitutes the bare identifier, not
+ *   - `process.env.SKC_COMPILED` — never set, because `bun build --compile
+ *     --define SKC_COMPILED=true` substitutes the bare identifier, not
  *     property accesses on `process.env`.
  *   - CommonJS `__filename` bunfs markers — Bun's compiled binaries kept the
  *     original build-host absolute path there, while `import.meta.url` is the
@@ -39,13 +39,13 @@ import {
 } from "../native/loader-state.js";
 
 function validateCurrentSentinel(bindings: Record<string, unknown>) {
-	if (typeof bindings.__piNativesVCurrent !== "function") throw new Error("missing current version sentinel");
+	if (typeof bindings.__skcNativesVCurrent !== "function") throw new Error("missing current version sentinel");
 }
 
 describe("issue 823: standalone-binary native loader path resolution", () => {
 	it("detects compiled-binary mode from embedded-addon presence when env and url markers are absent", () => {
 		// Mirrors what a Bun standalone binary actually sees on linux-x64 / WSL:
-		// - `process.env.PI_COMPILED` is undefined (the build flag does not substitute property accesses).
+		// - `process.env.SKC_COMPILED` is undefined (the build flag does not substitute property accesses).
 		// - `import.meta.url` points at `$bunfs` for bundled modules; the old CJS
 		//   loader used `__filename`, which is NOT rewritten.
 		// The embedded-addon module is the authoritative compiled-mode signal: it is `null` in
@@ -59,8 +59,8 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 					files: [
 						{
 							variant: "modern",
-							filename: "pi_natives.linux-x64-modern.node",
-							filePath: "/$bunfs/root/packages/natives/native/pi_natives.linux-x64-modern.node",
+							filename: "skc_natives.linux-x64-modern.node",
+							filePath: "/$bunfs/root/packages/natives/native/skc_natives.linux-x64-modern.node",
 						},
 					],
 				},
@@ -78,11 +78,11 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 			}),
 		).toBe(false);
 
-		// Env override (e.g. user-set PI_COMPILED=1) still wins.
+		// Env override (e.g. user-set SKC_COMPILED=1) still wins.
 		expect(
 			detectCompiledBinary({
 				embeddedAddon: null,
-				env: { PI_COMPILED: "1" },
+				env: { SKC_COMPILED: "1" },
 				importMetaUrl: "/anywhere",
 			}),
 		).toBe(true);
@@ -111,10 +111,10 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 			userDataDir,
 		});
 
-		const versionedModern = path.join(versionedDir, "pi_natives.linux-x64-modern.node");
-		const versionedBaseline = path.join(versionedDir, "pi_natives.linux-x64-baseline.node");
-		const userDataModern = path.join(userDataDir, "pi_natives.linux-x64-modern.node");
-		const buildHostModern = path.join(nativeDir, "pi_natives.linux-x64-modern.node");
+		const versionedModern = path.join(versionedDir, "skc_natives.linux-x64-modern.node");
+		const versionedBaseline = path.join(versionedDir, "skc_natives.linux-x64-baseline.node");
+		const userDataModern = path.join(userDataDir, "skc_natives.linux-x64-modern.node");
+		const buildHostModern = path.join(nativeDir, "skc_natives.linux-x64-modern.node");
 
 		// Versioned cache and user-data dir candidates must exist for compiled binaries —
 		// these are where the embedded-addon extraction lands (~/.skc/natives/<v>) and where
@@ -141,7 +141,7 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 			}),
 		).toBe(true);
 		const embedded = "/cache/embedded.node";
-		const userCache = "/home/u/.local/bin/pi_natives.linux-x64-modern.node";
+		const userCache = "/home/u/.local/bin/skc_natives.linux-x64-modern.node";
 		const loaded = loadFromCandidates({
 			candidates: [embedded],
 			requireCandidate: candidate => {
@@ -167,8 +167,8 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 			versionedDir,
 			userDataDir,
 		});
-		expect(candidates).not.toContain(path.join(versionedDir, "pi_natives.linux-x64-baseline.node"));
-		expect(candidates).not.toContain(path.join(userDataDir, "pi_natives.linux-x64-baseline.node"));
+		expect(candidates).not.toContain(path.join(versionedDir, "skc_natives.linux-x64-baseline.node"));
+		expect(candidates).not.toContain(path.join(userDataDir, "skc_natives.linux-x64-baseline.node"));
 	});
 
 	it("prefers host optional package candidates before legacy bundled candidates", () => {
@@ -185,9 +185,9 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 			userDataDir: "/home/u/.local/bin",
 		});
 
-		const optionalModern = path.join(optionalNativeDir, "pi_natives.linux-x64-modern.node");
-		const optionalBaseline = path.join(optionalNativeDir, "pi_natives.linux-x64-baseline.node");
-		const legacyModern = path.join(nativeDir, "pi_natives.linux-x64-modern.node");
+		const optionalModern = path.join(optionalNativeDir, "skc_natives.linux-x64-modern.node");
+		const optionalBaseline = path.join(optionalNativeDir, "skc_natives.linux-x64-baseline.node");
+		const legacyModern = path.join(nativeDir, "skc_natives.linux-x64-modern.node");
 		expect(candidates).toContain(optionalModern);
 		expect(candidates).toContain(legacyModern);
 		expect(candidates.indexOf(optionalModern)).toBeLessThan(candidates.indexOf(legacyModern));
@@ -214,7 +214,7 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 	it("prefers the current workspace addon over a stale optional package addon", () => {
 		const localDir = "/repo/packages/natives/native";
 		const optionalDir = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native";
-		const filename = "pi_natives.linux-x64-modern.node";
+		const filename = "skc_natives.linux-x64-modern.node";
 		const local = path.join(localDir, filename);
 		const optional = path.join(optionalDir, filename);
 		const candidates = resolveLoaderCandidates({
@@ -230,85 +230,85 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 		const loaded = loadFromCandidates({
 			candidates,
 			requireCandidate: candidate =>
-				candidate === local ? { __piNativesVCurrent: () => undefined } : { __piNativesVStale: () => undefined },
+				candidate === local ? { __skcNativesVCurrent: () => undefined } : { __skcNativesVStale: () => undefined },
 			validateCandidate: validateCurrentSentinel,
 			describeCandidate: candidate => candidate,
 		});
 
 		expect(candidates.indexOf(local)).toBeLessThan(candidates.indexOf(optional));
-		expect(loaded.bindings).toEqual({ __piNativesVCurrent: expect.any(Function) });
+		expect(loaded.bindings).toEqual({ __skcNativesVCurrent: expect.any(Function) });
 		expect(loaded.errors).toEqual([]);
 	});
 
 	it("keeps workspace precedence when local and optional addons have the same sentinel", () => {
-		const local = "/repo/packages/natives/native/pi_natives.linux-x64.node";
-		const optional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/pi_natives.linux-x64.node";
+		const local = "/repo/packages/natives/native/skc_natives.linux-x64.node";
+		const optional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/skc_natives.linux-x64.node";
 		const attempted: string[] = [];
 		const loaded = loadFromCandidates({
 			candidates: [local, optional],
 			requireCandidate: candidate => {
 				attempted.push(candidate);
-				return { __piNativesVCurrent: () => undefined };
+				return { __skcNativesVCurrent: () => undefined };
 			},
 			validateCandidate: validateCurrentSentinel,
 			describeCandidate: candidate => candidate,
 		});
 
-		expect(loaded.bindings).toEqual({ __piNativesVCurrent: expect.any(Function) });
+		expect(loaded.bindings).toEqual({ __skcNativesVCurrent: expect.any(Function) });
 		expect(attempted).toEqual([local]);
 	});
 
 	it("continues from a stale optional addon to a current local addon", () => {
-		const optional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/pi_natives.linux-x64.node";
-		const local = "/repo/packages/natives/native/pi_natives.linux-x64.node";
+		const optional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/skc_natives.linux-x64.node";
+		const local = "/repo/packages/natives/native/skc_natives.linux-x64.node";
 		const loaded = loadFromCandidates({
 			candidates: [optional, local],
 			requireCandidate: candidate =>
-				candidate === local ? { __piNativesVCurrent: () => undefined } : { __piNativesVStale: () => undefined },
+				candidate === local ? { __skcNativesVCurrent: () => undefined } : { __skcNativesVStale: () => undefined },
 			validateCandidate: validateCurrentSentinel,
 			describeCandidate: candidate => candidate,
 		});
 
-		expect(loaded.bindings).toEqual({ __piNativesVCurrent: expect.any(Function) });
+		expect(loaded.bindings).toEqual({ __skcNativesVCurrent: expect.any(Function) });
 		expect(loaded.errors).toEqual([`${optional}: missing current version sentinel`]);
 	});
 
 	it("falls back to a matching optional addon when no local addon is available", () => {
-		const local = "/repo/packages/natives/native/pi_natives.linux-x64.node";
-		const optional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/pi_natives.linux-x64.node";
+		const local = "/repo/packages/natives/native/skc_natives.linux-x64.node";
+		const optional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/skc_natives.linux-x64.node";
 		const loaded = loadFromCandidates({
 			candidates: [local, optional],
 			requireCandidate: candidate => {
-				if (candidate === optional) return { __piNativesVCurrent: () => undefined };
+				if (candidate === optional) return { __skcNativesVCurrent: () => undefined };
 				throw new Error("not found");
 			},
 			validateCandidate: validateCurrentSentinel,
 			describeCandidate: candidate => candidate,
 		});
 
-		expect(loaded.bindings).toEqual({ __piNativesVCurrent: expect.any(Function) });
+		expect(loaded.bindings).toEqual({ __skcNativesVCurrent: expect.any(Function) });
 		expect(loaded.errors).toEqual([`${local}: not found`]);
 	});
 
 	it("loads a matching optional addon", () => {
-		const optional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/pi_natives.linux-x64.node";
+		const optional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/skc_natives.linux-x64.node";
 		const loaded = loadFromCandidates({
 			candidates: [optional],
-			requireCandidate: () => ({ __piNativesVCurrent: () => undefined }),
+			requireCandidate: () => ({ __skcNativesVCurrent: () => undefined }),
 			validateCandidate: validateCurrentSentinel,
 			describeCandidate: candidate => candidate,
 		});
 
-		expect(loaded.bindings).toEqual({ __piNativesVCurrent: expect.any(Function) });
+		expect(loaded.bindings).toEqual({ __skcNativesVCurrent: expect.any(Function) });
 		expect(loaded.errors).toEqual([]);
 	});
 
 	it("aggregates diagnostics when every candidate has an incompatible sentinel", () => {
-		const staleOptional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/pi_natives.linux-x64.node";
-		const staleLegacy = "/usr/bin/pi_natives.linux-x64.node";
+		const staleOptional = "/repo/node_modules/@sayknow-cli/natives-linux-x64/native/skc_natives.linux-x64.node";
+		const staleLegacy = "/usr/bin/skc_natives.linux-x64.node";
 		const loaded = loadFromCandidates({
 			candidates: [staleOptional, staleLegacy],
-			requireCandidate: () => ({ __piNativesVStale: () => undefined }),
+			requireCandidate: () => ({ __skcNativesVStale: () => undefined }),
 			validateCandidate: validateCurrentSentinel,
 			describeCandidate: candidate => candidate,
 		});
@@ -321,46 +321,48 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 	});
 
 	it("continues from an incompatible modern addon to a current baseline addon", () => {
-		const modern = "/repo/packages/natives/native/pi_natives.linux-x64-modern.node";
-		const baseline = "/repo/packages/natives/native/pi_natives.linux-x64-baseline.node";
-		const loaded = loadFromCandidates({
-			candidates: [modern, baseline],
-			requireCandidate: candidate =>
-				candidate === baseline ? { __piNativesVCurrent: () => undefined } : { __piNativesVStale: () => undefined },
-			validateCandidate: validateCurrentSentinel,
-			describeCandidate: candidate => candidate,
-		});
-
-		expect(loaded.bindings).toEqual({ __piNativesVCurrent: expect.any(Function) });
-		expect(loaded.errors).toEqual([`${modern}: missing current version sentinel`]);
-	});
-
-	it("continues from an embedded candidate without the publish sentinel to a compatible fallback", () => {
-		const modern = "/cache/pi_natives.linux-x64-modern.node";
-		const baseline = "/cache/pi_natives.linux-x64-baseline.node";
+		const modern = "/repo/packages/natives/native/skc_natives.linux-x64-modern.node";
+		const baseline = "/repo/packages/natives/native/skc_natives.linux-x64-baseline.node";
 		const loaded = loadFromCandidates({
 			candidates: [modern, baseline],
 			requireCandidate: candidate =>
 				candidate === baseline
-					? { __piNativesVCurrent: (): void => undefined, __piNativesPublishOutcomeV1: (): void => undefined }
-					: { __piNativesVCurrent: (): void => undefined },
+					? { __skcNativesVCurrent: () => undefined }
+					: { __skcNativesVStale: () => undefined },
+			validateCandidate: validateCurrentSentinel,
+			describeCandidate: candidate => candidate,
+		});
+
+		expect(loaded.bindings).toEqual({ __skcNativesVCurrent: expect.any(Function) });
+		expect(loaded.errors).toEqual([`${modern}: missing current version sentinel`]);
+	});
+
+	it("continues from an embedded candidate without the publish sentinel to a compatible fallback", () => {
+		const modern = "/cache/skc_natives.linux-x64-modern.node";
+		const baseline = "/cache/skc_natives.linux-x64-baseline.node";
+		const loaded = loadFromCandidates({
+			candidates: [modern, baseline],
+			requireCandidate: candidate =>
+				candidate === baseline
+					? { __skcNativesVCurrent: (): void => undefined, __skcNativesPublishOutcomeV1: (): void => undefined }
+					: { __skcNativesVCurrent: (): void => undefined },
 			validateCandidate: bindings => {
 				validateCurrentSentinel(bindings);
-				if (typeof bindings.__piNativesPublishOutcomeV1 !== "function")
+				if (typeof bindings.__skcNativesPublishOutcomeV1 !== "function")
 					throw new Error("missing publish outcome sentinel");
 			},
 			describeCandidate: candidate => candidate,
 		});
 		expect(loaded.bindings).toEqual({
-			__piNativesVCurrent: expect.any(Function),
-			__piNativesPublishOutcomeV1: expect.any(Function),
+			__skcNativesVCurrent: expect.any(Function),
+			__skcNativesPublishOutcomeV1: expect.any(Function),
 		});
 		expect(loaded.errors).toEqual([`${modern}: missing publish outcome sentinel`]);
 	});
 
 	it("loads an embedded baseline through loadNative when the preferred embedded modern artifact lacks a required sentinel", () => {
-		const modern = "/cache/pi_natives.linux-x64-modern.node";
-		const baseline = "/cache/pi_natives.linux-x64-baseline.node";
+		const modern = "/cache/skc_natives.linux-x64-modern.node";
+		const baseline = "/cache/skc_natives.linux-x64-baseline.node";
 		const attempted: string[] = [];
 		let stageCalls = 0;
 		const bindings = loadNative({
@@ -380,24 +382,24 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 			requireCandidate: candidate => {
 				attempted.push(candidate);
 				return candidate === baseline
-					? { __piNativesVCurrent: (): void => undefined, __piNativesPublishOutcomeV1: (): void => undefined }
-					: { __piNativesVCurrent: (): void => undefined };
+					? { __skcNativesVCurrent: (): void => undefined, __skcNativesPublishOutcomeV1: (): void => undefined }
+					: { __skcNativesVCurrent: (): void => undefined };
 			},
 			validateCandidate: value => {
 				validateCurrentSentinel(value);
-				if (typeof value.__piNativesPublishOutcomeV1 !== "function")
+				if (typeof value.__skcNativesPublishOutcomeV1 !== "function")
 					throw new Error("missing publish outcome sentinel");
 			},
 		});
 		expect(bindings).toEqual({
-			__piNativesVCurrent: expect.any(Function),
-			__piNativesPublishOutcomeV1: expect.any(Function),
+			__skcNativesVCurrent: expect.any(Function),
+			__skcNativesPublishOutcomeV1: expect.any(Function),
 		});
 		expect(attempted).toEqual([modern, baseline]);
 		expect(stageCalls).toBe(0);
 	});
 	it("loads only the embedded baseline on a non-AVX2 x64 context", () => {
-		const baseline = "/cache/pi_natives.linux-x64-baseline.node";
+		const baseline = "/cache/skc_natives.linux-x64-baseline.node";
 		const attempted: string[] = [];
 		const bindings = loadNative({
 			context: {
@@ -419,23 +421,23 @@ describe("issue 823: standalone-binary native loader path resolution", () => {
 			requireCandidate: candidate => {
 				attempted.push(candidate);
 				if (candidate !== baseline) throw new Error(`unexpected candidate ${candidate}`);
-				return { __piNativesVCurrent: (): void => undefined, __piNativesPublishOutcomeV1: (): void => undefined };
+				return { __skcNativesVCurrent: (): void => undefined, __skcNativesPublishOutcomeV1: (): void => undefined };
 			},
 			validateCandidate: value => {
 				validateCurrentSentinel(value);
-				if (typeof value.__piNativesPublishOutcomeV1 !== "function")
+				if (typeof value.__skcNativesPublishOutcomeV1 !== "function")
 					throw new Error("missing publish outcome sentinel");
 			},
 		});
 		expect(bindings).toEqual({
-			__piNativesVCurrent: expect.any(Function),
-			__piNativesPublishOutcomeV1: expect.any(Function),
+			__skcNativesVCurrent: expect.any(Function),
+			__skcNativesPublishOutcomeV1: expect.any(Function),
 		});
 		expect(attempted).toEqual([baseline]);
 	});
 
 	it("preserves Windows staging ahead of package candidates", () => {
-		const filename = "pi_natives.win32-x64-baseline.node";
+		const filename = "skc_natives.win32-x64-baseline.node";
 		const versionedDir = "C:\\Users\\u\\AppData\\Local\\skc\\14.5.2";
 		const optionalDir = "C:\\repo\\node_modules\\@sayknow-cli\\natives-win32-x64\\native";
 		const candidates = resolveLoaderCandidates({

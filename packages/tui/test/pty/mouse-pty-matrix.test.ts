@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { IPty } from "node-pty";
 
-const enabled = process.env.PI_TUI_PTY_TESTS === "1";
+const enabled = process.env.SKC_TUI_PTY_TESTS === "1";
 const fixture = resolve(import.meta.dir, "mouse-pty-fixture.ts");
 const baseEnv = Object.fromEntries(
 	Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined),

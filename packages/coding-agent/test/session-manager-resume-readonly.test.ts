@@ -695,7 +695,12 @@ describe("SessionManager read-only resume", () => {
 			cwd: "/cwd",
 			version: 3,
 		};
-		const invalidEntry = { type: "ttsr_injection", id: "bad", parentId: null, timestamp: new Date(0).toISOString() };
+		const invalidEntry = {
+			type: "stream_rule_injection",
+			id: "bad",
+			parentId: null,
+			timestamp: new Date(0).toISOString(),
+		};
 		storage.writeTextSync(filePath, `${JSON.stringify(header)}\n${JSON.stringify(invalidEntry)}\n`);
 		const stat = storage.statSync(filePath);
 		const identity: ResumeSessionIdentity = {

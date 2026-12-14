@@ -50,7 +50,7 @@ describe("notifications daemon config reachability (rich)", () => {
 		expect(() => cfgFromRaw({ notifications: { telegram: { rich: { enabled: "yes" } } } })).toThrow(
 			"skc_notify_daemon_invalid_configuration",
 		);
-		expect(() => cfgFromRaw(YAML.parse('notifications:\n  telegram:\n    btw:\n      enabled: "false"\n'))).toThrow(
+		expect(() => cfgFromRaw(YAML.parse('notifications:\n  telegram:\n    aside:\n      enabled: "false"\n'))).toThrow(
 			"skc_notify_daemon_invalid_configuration",
 		);
 	});
@@ -103,17 +103,17 @@ describe("notifications daemon config reachability (streaming)", () => {
 		}
 	});
 });
-describe("notifications daemon config reachability (btw)", () => {
+describe("notifications daemon config reachability (aside)", () => {
 	test("defaults enabled in both resolved settings and the lightweight daemon reader", () => {
-		expect(Settings.isolated({}).getNotificationSettingsSnapshot().telegram.btw).toEqual({ enabled: true });
-		expect(cfgFromRaw({}).btw).toEqual({ enabled: true });
+		expect(Settings.isolated({}).getNotificationSettingsSnapshot().telegram.aside).toEqual({ enabled: true });
+		expect(cfgFromRaw({}).aside).toEqual({ enabled: true });
 	});
 	test("rejects scalar roots and malformed notification containers instead of applying defaults", () => {
 		for (const rawConfig of [
 			true,
 			{ notifications: true },
 			{ notifications: { telegram: [] } },
-			{ notifications: { telegram: { btw: true } } },
+			{ notifications: { telegram: { aside: true } } },
 		]) {
 			expect(() => cfgFromRaw(rawConfig)).toThrow("skc_notify_daemon_invalid_configuration");
 		}
@@ -124,8 +124,8 @@ describe("notifications daemon config reachability (btw)", () => {
 		);
 	});
 
-	test("persists, reloads, and re-enables btw without exposing notification secrets", async () => {
-		const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "skc-btw-set-"));
+	test("persists, reloads, and re-enables aside without exposing notification secrets", async () => {
+		const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "skc-aside-set-"));
 		const configPath = path.join(agentDir, "config.yml");
 		fs.writeFileSync(
 			configPath,
@@ -138,15 +138,15 @@ describe("notifications daemon config reachability (btw)", () => {
 			agentDir,
 			rawConfig: YAML.parse(fs.readFileSync(configPath, "utf8")),
 		});
-		await settings.set("notifications.telegram.btw.enabled", false);
-		expect(settings.get("notifications.telegram.btw.enabled")).toBe(false);
+		await settings.set("notifications.telegram.aside.enabled", false);
+		expect(settings.get("notifications.telegram.aside.enabled")).toBe(false);
 
 		const disabled = await loadLightweightDaemonSettings(agentDir);
-		expect(getNotificationConfig(disabled).btw).toEqual({ enabled: false });
+		expect(getNotificationConfig(disabled).aside).toEqual({ enabled: false });
 
-		await disabled.set("notifications.telegram.btw.enabled", true);
+		await disabled.set("notifications.telegram.aside.enabled", true);
 		const reenabled = await loadLightweightDaemonSettings(agentDir);
-		expect(getNotificationConfig(reenabled).btw).toEqual({ enabled: true });
+		expect(getNotificationConfig(reenabled).aside).toEqual({ enabled: true });
 
 		fs.rmSync(agentDir, { recursive: true, force: true });
 	});

@@ -61,9 +61,9 @@ describe("agent-wire event observation red-team", () => {
 			{ type: "tool_execution_end", toolCallId: null, toolName: {}, result: LONG_SECRET, isError: "yes" },
 			{ type: "auto_retry_start", attempt: "first", errorMessage: LONG_SECRET },
 			{ type: "auto_retry_end", success: "true", attempt: null },
-			{ type: "ttsr_triggered", rules: null },
+			{ type: "stream_rule_triggered", rules: null },
 			{ type: "notice", level: 17, message: LONG_SECRET, source: { raw: LONG_SECRET } },
-			{ type: "goal_updated", goal: LONG_SECRET },
+			{ type: "mission_updated", goal: LONG_SECRET },
 			{ type: "irc_message", message: { text: LONG_SECRET } },
 			{ type: "not_a_registered_event", payload: LONG_SECRET },
 		];
@@ -102,7 +102,7 @@ describe("agent-wire event observation red-team", () => {
 				isError: false,
 			},
 			{ type: "notice", level: "error", message: LONG_SECRET, source: LONG_SECRET },
-			{ type: "goal_updated", goal: { objective: LONG_SECRET, answer: LONG_SECRET } },
+			{ type: "mission_updated", goal: { objective: LONG_SECRET, answer: LONG_SECRET } },
 			{ type: "irc_message", message: { from: "peer", text: LONG_SECRET } },
 		];
 

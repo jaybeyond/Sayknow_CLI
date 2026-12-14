@@ -195,7 +195,7 @@ export class ExtensionRunner {
 	#clearContextFn: () => Promise<boolean> = async () => false;
 	#getTranscriptFn: ExtensionContext["getTranscript"] = () => [];
 	#getTranscriptBodyFn: ExtensionContext["getTranscriptBody"] = () => undefined;
-	#getGoalStateFn: ExtensionContext["getGoalState"] = () => undefined;
+	#getMissionStateFn: ExtensionContext["getMissionState"] = () => undefined;
 	#getTodoStateFn: ExtensionContext["getTodoState"] = () => undefined;
 	#getQueuedMessagesFn: ExtensionContext["getQueuedMessages"] = () => [];
 	#getActiveToolsFn: ExtensionContext["getActiveTools"] = () => [];
@@ -218,7 +218,7 @@ export class ExtensionRunner {
 
 	#invokeSkillFn: ExtensionContextActions["invokeSkill"] = undefined;
 	#setPlanModeFn: ExtensionContextActions["setPlanMode"] = undefined;
-	#operateGoalFn: ExtensionContextActions["operateGoal"] = undefined;
+	#operateMissionFn: ExtensionContextActions["operateMission"] = undefined;
 
 	#newSessionHandler: NewSessionHandler = async () => ({ cancelled: false });
 	#branchHandler: BranchHandler = async () => ({ cancelled: false });
@@ -308,7 +308,7 @@ export class ExtensionRunner {
 		this.#clearContextFn = contextActions.clearContext ?? (async () => false);
 		this.#getTranscriptFn = contextActions.getTranscript ?? (() => []);
 		this.#getTranscriptBodyFn = contextActions.getTranscriptBody ?? (() => undefined);
-		this.#getGoalStateFn = contextActions.getGoalState ?? (() => undefined);
+		this.#getMissionStateFn = contextActions.getMissionState ?? (() => undefined);
 		this.#getTodoStateFn = contextActions.getTodoState ?? (() => undefined);
 		this.#getQueuedMessagesFn = contextActions.getQueuedMessages ?? (() => []);
 		this.#getActiveToolsFn = contextActions.getActiveTools ?? (() => []);
@@ -321,7 +321,7 @@ export class ExtensionRunner {
 		this.#getSkillStateFn = contextActions.getSkillState;
 		this.#invokeSkillFn = contextActions.invokeSkill;
 		this.#setPlanModeFn = contextActions.setPlanMode;
-		this.#operateGoalFn = contextActions.operateGoal;
+		this.#operateMissionFn = contextActions.operateMission;
 
 		this.#getConfigItemsFn = contextActions.getConfigItems;
 		this.#getBranchCandidatesFn = contextActions.getBranchCandidates;
@@ -559,7 +559,7 @@ export class ExtensionRunner {
 			getPendingMessageCounts: () => this.#getPendingMessageCountsFn(),
 			getTranscript: () => this.#getTranscriptFn(),
 			getTranscriptBody: entryId => this.#getTranscriptBodyFn(entryId),
-			getGoalState: () => this.#getGoalStateFn(),
+			getMissionState: () => this.#getMissionStateFn(),
 			getTodoState: () => this.#getTodoStateFn(),
 			getQueuedMessages: () => this.#getQueuedMessagesFn(),
 			getActiveTools: () => this.#getActiveToolsFn(),
@@ -572,7 +572,7 @@ export class ExtensionRunner {
 			invokeSkill: async (name, args) => await this.#invokeSkillFn?.(name, args),
 
 			setPlanMode: on => this.#setPlanModeFn?.(on),
-			operateGoal: async (op, objective) => await this.#operateGoalFn?.(op, objective),
+			operateMission: async (op, objective) => await this.#operateMissionFn?.(op, objective),
 
 			getSkillState: () => this.#getSkillStateFn?.(),
 			getConfigItems: () => this.#getConfigItemsFn?.(),
@@ -598,7 +598,7 @@ export class ExtensionRunner {
 				...(this.#sdkControlFn ? ["sdkControl"] : []),
 				...(this.#invokeSkillFn ? ["invokeSkill"] : []),
 				...(this.#setPlanModeFn ? ["setPlanMode"] : []),
-				...(this.#operateGoalFn ? ["operateGoal"] : []),
+				...(this.#operateMissionFn ? ["operateMission"] : []),
 			],
 			shutdown: () => this.#shutdownHandler(),
 			getSystemPrompt: () => [...this.#getSystemPromptFn()],

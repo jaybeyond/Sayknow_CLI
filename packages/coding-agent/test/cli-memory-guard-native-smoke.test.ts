@@ -27,7 +27,7 @@ describe("memory-guard native smoke fast path", () => {
 		});
 		expect(JSON.parse(stdout)).toEqual({
 			api: "memory_guard_windows_job_probe_v1",
-			source: "pi_natives",
+			source: "skc_natives",
 			result: { kind: "unsupported_platform", platform: "darwin" },
 		});
 	});

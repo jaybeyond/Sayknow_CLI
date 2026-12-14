@@ -183,7 +183,7 @@ describe("parseTelegramControlCommand", () => {
 
 	test("unknown commands and wrong bot suffix fall through", () => {
 		expect(parseTelegramControlCommand("/unknown")).toEqual({ kind: "none" });
-		expect(parseTelegramControlCommand("/btw why is this happening?")).toEqual({ kind: "none" });
+		expect(parseTelegramControlCommand("/aside why is this happening?")).toEqual({ kind: "none" });
 		expect(parseTelegramControlCommand("/context@OtherBot", "SayknowCliBot")).toEqual({
 			kind: "ignored",
 			commandName: "context",

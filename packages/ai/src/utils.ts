@@ -444,7 +444,7 @@ export function getOpenAIResponsesHistoryItems(
  * Resolve cache retention preference.
  *
  * Resolution order: explicit request value → `SKC_CACHE_RETENTION` →
- * legacy `PI_CACHE_RETENTION` → `fallback`. Both env vars act as explicit
+ * legacy `SKC_CACHE_RETENTION` → `fallback`. Both env vars act as explicit
  * opt-in (`"long"`) or opt-out (any other value) so a provider-specific
  * `fallback` only applies when nothing else is configured. `fallback`
  * defaults to `"short"` to preserve the historical behaviour for callers
@@ -457,8 +457,8 @@ export function resolveCacheRetention(
 	if (cacheRetention) return cacheRetention;
 	if ($env.SKC_CACHE_RETENTION === "long") return "long";
 	if ($env.SKC_CACHE_RETENTION !== undefined) return "short";
-	if ($env.PI_CACHE_RETENTION === "long") return "long";
-	if ($env.PI_CACHE_RETENTION !== undefined) return "short";
+	if ($env.SKC_CACHE_RETENTION === "long") return "long";
+	if ($env.SKC_CACHE_RETENTION !== undefined) return "short";
 	return fallback;
 }
 

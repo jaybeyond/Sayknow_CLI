@@ -14,7 +14,7 @@ import type { ThreadedSend } from "./threaded-render";
 /**
  * Telegram's hard per-message character ceiling (4096). Final-answer promotion
  * uses this value to keep oversized Markdown on the existing chunked HTML path.
- * `/btw` eligibility has its own 32,768-scalar route guard; only a definite
+ * `/aside` eligibility has its own 32,768-scalar route guard; only a definite
  * rich rejection may select the correlated HTML path.
  */
 export const RICH_MESSAGE_LIMIT = 4096;
@@ -30,8 +30,8 @@ export function buildRichMessage(
 function validMessageId(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
-/** Whether `/btw` Markdown may use Bot API 10.1 rich delivery. */
-export function isBtwRichEligible(markdown: string): boolean {
+/** Whether `/aside` Markdown may use Bot API 10.1 rich delivery. */
+export function isAsideRichEligible(markdown: string): boolean {
 	return parseRichEligibility(markdown).kind === "eligible";
 }
 

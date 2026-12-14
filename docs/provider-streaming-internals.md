@@ -10,7 +10,7 @@ This document explains how token/tool streaming is normalized in `@sayknow-cli/a
    - async iteration for incremental updates
    - `result()` for final `AssistantMessage`
 4. `agentLoop` (`packages/agent/src/agent-loop.ts`) consumes those events, mutates in-flight assistant state, and emits `message_update` events carrying the raw `assistantMessageEvent`.
-5. `AgentSession` (`packages/coding-agent/src/session/agent-session.ts`) subscribes to agent events, persists messages, and applies session behaviors (retry, compaction, TTSR, streaming-edit abort checks).
+5. `AgentSession` (`packages/coding-agent/src/session/agent-session.ts`) subscribes to agent events, persists messages, and applies session behaviors (retry, compaction, Stream Rules, streaming-edit abort checks).
 
 ## Unified stream contract in `@sayknow-cli/ai`
 
@@ -182,7 +182,7 @@ Current design favors responsiveness and simple ordering over bounded-buffer flo
 
 `AgentSession` then consumes those events for session-level behaviors:
 
-- TTSR watches `message_update.assistantMessageEvent` for `text_delta`, `thinking_delta`, and `toolcall_delta`
+- Stream Rules watches `message_update.assistantMessageEvent` for `text_delta`, `thinking_delta`, and `toolcall_delta`
 - streaming edit guard inspects `toolcall_delta`/`toolcall_end` on `edit` calls and can abort early
 - persistence writes finalized messages at `message_end`
 - auto-retry examines assistant `stopReason === "error"` plus `errorMessage` heuristics

@@ -4,9 +4,9 @@ import {
 	readVoyageSkcObjective,
 	SKC_SESSION_FILE_ENV,
 	SKC_SESSION_ID_ENV,
-	writeCurrentSessionGoalModeState,
-	writePendingGoalModeRequest,
-} from "../skc-runtime/goal-mode-request";
+	writeCurrentSessionMissionModeState,
+	writePendingMissionModeRequest,
+} from "../skc-runtime/mission-mode-request";
 import { trustedCoordinatorEnv } from "../skc-runtime/sidecar-bootstrap-env";
 import { runNativeVoyageCommand } from "../skc-runtime/voyage-runtime";
 
@@ -29,7 +29,7 @@ export default class Voyage extends Command {
 		const cwd = process.cwd();
 		const { objective, goalsPath, provenance } = await readVoyageSkcObjective(cwd);
 
-		await writeCurrentSessionGoalModeState({
+		await writeCurrentSessionMissionModeState({
 			sessionFile: trustedCoordinatorEnv(SKC_SESSION_FILE_ENV),
 			objective,
 			provenance,
@@ -38,7 +38,7 @@ export default class Voyage extends Command {
 		// Skip the write in that case: the helper falls back to the same env value.
 		const sessionId = trustedCoordinatorEnv(SKC_SESSION_ID_ENV);
 		if (sessionId !== undefined || !process.env[SKC_SESSION_ID_ENV]?.trim()) {
-			await writePendingGoalModeRequest({
+			await writePendingMissionModeRequest({
 				cwd,
 				objective,
 				goalsPath,

@@ -12,7 +12,7 @@ describe("RpcClient.start", () => {
 			cwd: path.join(import.meta.dir, ".."),
 			provider: "__missing_provider__",
 			model: "claude-sonnet-4-5",
-			env: { PI_NO_TITLE: "1" },
+			env: { SKC_NO_TITLE: "1" },
 		});
 
 		// The usage text lands on stdout, so the rejection must surface the child's exit

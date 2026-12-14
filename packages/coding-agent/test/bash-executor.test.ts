@@ -308,19 +308,19 @@ describe("executeBash", () => {
 	});
 
 	it("passes env vars", async () => {
-		const result = await executeBash("echo $PI_TEST_ENV", {
+		const result = await executeBash("echo $SKC_TEST_ENV", {
 			cwd: tempDir,
 			timeout: 5000,
-			env: { PI_TEST_ENV: "hello" },
+			env: { SKC_TEST_ENV: "hello" },
 		});
 		expect(result.output.trim()).toBe("hello");
 	});
 
 	it("applies non-interactive environment defaults", async () => {
-		const result = await executeBash('echo "$GIT_TERMINAL_PROMPT:$PI_TEST_ENV"', {
+		const result = await executeBash('echo "$GIT_TERMINAL_PROMPT:$SKC_TEST_ENV"', {
 			cwd: tempDir,
 			timeout: 5000,
-			env: { PI_TEST_ENV: "hello" },
+			env: { SKC_TEST_ENV: "hello" },
 		});
 		expect(result.output.trim()).toBe("0:hello");
 	});
@@ -508,12 +508,12 @@ describe("executeBash", () => {
 		await Bun.sleep(0);
 		vi.restoreAllMocks();
 
-		await executeBash("export PI_AFTER_ABORT=still_persistent", {
+		await executeBash("export SKC_AFTER_ABORT=still_persistent", {
 			cwd: tempDir,
 			timeout: 5000,
 			sessionKey: "settled-native-abort",
 		});
-		const next = await executeBash("printf '%s\n' \"$PI_AFTER_ABORT\"", {
+		const next = await executeBash("printf '%s\n' \"$SKC_AFTER_ABORT\"", {
 			cwd: tempDir,
 			timeout: 5000,
 			sessionKey: "settled-native-abort",
@@ -574,8 +574,8 @@ describe("executeBash", () => {
 		}
 
 		const sessionKey = "reset-on-abort";
-		await executeBash("export PI_RESET_VAR=alive", { cwd: tempDir, timeout: 5000, sessionKey });
-		const beforeAbort = await executeBash("echo $PI_RESET_VAR", { cwd: tempDir, timeout: 5000, sessionKey });
+		await executeBash("export SKC_RESET_VAR=alive", { cwd: tempDir, timeout: 5000, sessionKey });
+		const beforeAbort = await executeBash("echo $SKC_RESET_VAR", { cwd: tempDir, timeout: 5000, sessionKey });
 		expect(beforeAbort.output.trim()).toBe("alive");
 
 		const controller = new AbortController();
@@ -591,7 +591,7 @@ describe("executeBash", () => {
 		expect(aborted.cancelled).toBe(true);
 
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: this is a bash variable expansion
-		const afterAbort = await executeBash("echo ${PI_RESET_VAR:-unset}", {
+		const afterAbort = await executeBash("echo ${SKC_RESET_VAR:-unset}", {
 			cwd: tempDir,
 			timeout: 5000,
 			sessionKey,
@@ -697,7 +697,7 @@ describe("executeBash", () => {
 			return;
 		}
 		const snapshotPath = path.join(tempDir, "snapshot.sh");
-		fs.writeFileSync(snapshotPath, "export PI_SNAPSHOT_TEST=from_snapshot\n");
+		fs.writeFileSync(snapshotPath, "export SKC_SNAPSHOT_TEST=from_snapshot\n");
 		vi.spyOn(Settings.prototype, "getShellConfig").mockReturnValue({
 			shell: bashPath,
 			args: ["-l", "-c"],
@@ -710,7 +710,7 @@ describe("executeBash", () => {
 		vi.spyOn(shellSnapshot, "getOrCreateSnapshot").mockResolvedValue(snapshotPath);
 		const sessionKey = "snapshot-test";
 		await executeBash("true", { cwd: tempDir, timeout: 5000, sessionKey });
-		const result = await executeBash("echo $PI_SNAPSHOT_TEST", { cwd: tempDir, timeout: 5000, sessionKey });
+		const result = await executeBash("echo $SKC_SNAPSHOT_TEST", { cwd: tempDir, timeout: 5000, sessionKey });
 		expect(result.output.trim()).toBe("from_snapshot");
 	});
 
@@ -723,7 +723,7 @@ describe("executeBash", () => {
 			return;
 		}
 		const snapshotPath = path.join(tempDir, "disabled-snapshot.sh");
-		fs.writeFileSync(snapshotPath, "export PI_DISABLED_SNAPSHOT_TEST=from_snapshot\n");
+		fs.writeFileSync(snapshotPath, "export SKC_DISABLED_SNAPSHOT_TEST=from_snapshot\n");
 		vi.spyOn(Settings.prototype, "getShellConfig").mockReturnValue({
 			shell: bashPath,
 			args: ["-l", "-c"],
@@ -735,7 +735,7 @@ describe("executeBash", () => {
 		});
 		vi.spyOn(shellSnapshot, "getOrCreateSnapshot").mockResolvedValue(snapshotPath);
 
-		const result = await executeBash("printenv PI_DISABLED_SNAPSHOT_TEST || printf unset", {
+		const result = await executeBash("printenv SKC_DISABLED_SNAPSHOT_TEST || printf unset", {
 			cwd: tempDir,
 			timeout: 5000,
 			disableShellSnapshot: true,

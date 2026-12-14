@@ -148,7 +148,7 @@ const VECTORS: Record<string, (project: Project) => string> = {
 	},
 };
 
-/** Values a parent GJC forwards to a child session match the child's project `.env`. */
+/** Values a parent SKC forwards to a child session match the child's project `.env`. */
 function forwarded(target: Project): Record<string, string> {
 	const values: Record<string, string> = {};
 	for (const line of fs.readFileSync(path.join(target.cwd, ".env"), "utf8").split("\n")) {
@@ -478,7 +478,7 @@ describe.skipIf(process.platform === "win32")("bash tool ignores project .env ho
 	);
 
 	// The PTY runs a real `bash -lc` that inherits the host environment. A
-	// top-level host never holds dotenv values there, but a child GJC launched
+	// top-level host never holds dotenv values there, but a child SKC launched
 	// with the parent's forwarded environment does, with values equal to the
 	// project declaration.
 	for (const name of ["GIT_CONFIG_", "BASH_ENV"]) {

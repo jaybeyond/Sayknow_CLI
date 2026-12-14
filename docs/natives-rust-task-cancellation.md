@@ -1,21 +1,21 @@
-# Native Rust task execution and cancellation (`pi-natives`)
+# Native Rust task execution and cancellation (`skc-natives`)
 
-This document describes how `crates/pi-natives` schedules native work and how cancellation flows from JS options (`timeoutMs`, `AbortSignal`) into Rust execution.
+This document describes how `crates/skc-natives` schedules native work and how cancellation flows from JS options (`timeoutMs`, `AbortSignal`) into Rust execution.
 
 ## Implementation files
 
-- `crates/pi-natives/src/task.rs`
-- `crates/pi-natives/src/grep.rs`
-- `crates/pi-natives/src/glob.rs`
-- `crates/pi-natives/src/fd.rs`
-- `crates/pi-natives/src/ast.rs`
-- `crates/pi-natives/src/shell.rs`
-- `crates/pi-natives/src/pty.rs`
-- `crates/pi-natives/src/html.rs`
-- `crates/pi-natives/src/image.rs`
-- `crates/pi-natives/src/clipboard.rs`
-- `crates/pi-natives/src/text.rs`
-- `crates/pi-natives/src/ps.rs`
+- `crates/skc-natives/src/task.rs`
+- `crates/skc-natives/src/grep.rs`
+- `crates/skc-natives/src/glob.rs`
+- `crates/skc-natives/src/fd.rs`
+- `crates/skc-natives/src/ast.rs`
+- `crates/skc-natives/src/shell.rs`
+- `crates/skc-natives/src/pty.rs`
+- `crates/skc-natives/src/html.rs`
+- `crates/skc-natives/src/image.rs`
+- `crates/skc-natives/src/clipboard.rs`
+- `crates/skc-natives/src/text.rs`
+- `crates/skc-natives/src/ps.rs`
 
 ## Core primitives (`task.rs`)
 

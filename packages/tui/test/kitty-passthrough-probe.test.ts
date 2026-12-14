@@ -29,7 +29,7 @@ const originalTmuxPane = Bun.env.TMUX_PANE;
 const originalTmuxLaunched = Bun.env.SKC_TMUX_LAUNCHED;
 const originalTerm = Bun.env.TERM;
 const originalForceProtocol = Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
-const originalPiForceProtocol = Bun.env.PI_FORCE_IMAGE_PROTOCOL;
+const originalPiForceProtocol = Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
 const originalKittyMultiplexer = Bun.env.SKC_KITTY_MULTIPLEXER;
 const originalTmuxCommand = Bun.env.SKC_TMUX_COMMAND;
 const stdinIsTtyDescriptor = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
@@ -58,7 +58,7 @@ function probeSetup(): void {
 	setTmuxOverlayImageProtocol(null);
 	terminalInfo.imageProtocol = null;
 	delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
-	delete Bun.env.PI_FORCE_IMAGE_PROTOCOL;
+	delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
 	delete Bun.env.SKC_KITTY_MULTIPLEXER;
 	Bun.env.TMUX = "/tmp/tmux-1000/default,1234,0";
 	// Never shell out to a real tmux from the probe's pane-option request.
@@ -78,7 +78,7 @@ function restoreAll(): void {
 	restoreEnv("SKC_TMUX_LAUNCHED", originalTmuxLaunched);
 	restoreEnv("TERM", originalTerm);
 	restoreEnv("SKC_FORCE_IMAGE_PROTOCOL", originalForceProtocol);
-	restoreEnv("PI_FORCE_IMAGE_PROTOCOL", originalPiForceProtocol);
+	restoreEnv("SKC_FORCE_IMAGE_PROTOCOL", originalPiForceProtocol);
 	restoreEnv("SKC_KITTY_MULTIPLEXER", originalKittyMultiplexer);
 	restoreEnv("SKC_TMUX_COMMAND", originalTmuxCommand);
 	resetTmuxPanePassthroughRequest();
@@ -92,7 +92,7 @@ describe("shouldProbeKittyPassthrough", () => {
 
 	it("probes only under tmux, which is the only multiplexer with DCS passthrough", () => {
 		delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
-		delete Bun.env.PI_FORCE_IMAGE_PROTOCOL;
+		delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
 		expect(shouldProbeKittyPassthrough({ TMUX: "/tmp/t,1,0" })).toBe(true);
 		expect(shouldProbeKittyPassthrough({ TMUX_PANE: "%3" })).toBe(true);
 		expect(shouldProbeKittyPassthrough({ TERM: "tmux-256color" })).toBe(true);
@@ -104,7 +104,7 @@ describe("shouldProbeKittyPassthrough", () => {
 
 	it("honors the SKC_KITTY_MULTIPLEXER kill-switch", () => {
 		delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
-		delete Bun.env.PI_FORCE_IMAGE_PROTOCOL;
+		delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
 		expect(shouldProbeKittyPassthrough({ TMUX: "/tmp/t,1,0", SKC_KITTY_MULTIPLEXER: "0" })).toBe(false);
 		expect(shouldProbeKittyPassthrough({ TMUX: "/tmp/t,1,0", SKC_KITTY_MULTIPLEXER: "off" })).toBe(false);
 		expect(shouldProbeKittyPassthrough({ TMUX: "/tmp/t,1,0", SKC_KITTY_MULTIPLEXER: "1" })).toBe(true);

@@ -9,7 +9,7 @@ from skc_rpc import (
     AutoCompactionStartEvent,
     AutoRetryStartEvent,
     ExtensionUiRequest,
-    GoalUpdatedEvent,
+    MissionUpdatedEvent,
     IrcMessageEvent,
     NoticeEvent,
     SessionState,
@@ -710,21 +710,21 @@ class ServerDriftRegressionTests(unittest.TestCase):
         notification = parse_notification(
             _wrapped_event(
                 {
-                    "type": "goal_updated",
+                    "type": "mission_updated",
                     "goal": {"objective": "ship it"},
                     "state": {"phase": "executing"},
                 }
             )
         )
 
-        self.assertIsInstance(notification, GoalUpdatedEvent)
+        self.assertIsInstance(notification, MissionUpdatedEvent)
         self.assertEqual(notification.goal, {"objective": "ship it"})
         self.assertEqual(notification.state, {"phase": "executing"})
 
     def test_parse_goal_updated_event_with_cleared_goal(self) -> None:
-        notification = parse_notification(_wrapped_event({"type": "goal_updated", "goal": None}))
+        notification = parse_notification(_wrapped_event({"type": "mission_updated", "goal": None}))
 
-        self.assertIsInstance(notification, GoalUpdatedEvent)
+        self.assertIsInstance(notification, MissionUpdatedEvent)
         self.assertIsNone(notification.goal)
         self.assertIsNone(notification.state)
 

@@ -83,8 +83,8 @@ export interface LabelEntry extends SessionEntryBase {
 	label: string | undefined;
 }
 
-export interface TtsrInjectionEntry extends SessionEntryBase {
-	type: "ttsr_injection";
+export interface StreamRuleInjectionEntry extends SessionEntryBase {
+	type: "stream_rule_injection";
 	/** Names of rules that were injected */
 	injectedRules: string[];
 }
@@ -144,7 +144,7 @@ export type SessionEntry =
 	| CustomEntry
 	| CustomMessageEntry
 	| LabelEntry
-	| TtsrInjectionEntry
+	| StreamRuleInjectionEntry
 	| MCPToolSelectionEntry
 	| DiscoveredBuiltinToolSelectionEntry
 	| SessionInitEntry

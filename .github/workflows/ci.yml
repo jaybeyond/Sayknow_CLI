@@ -107,15 +107,15 @@ jobs:
            run: bun run ci:build:native
          - name: Verify required native addon variants
            run: |
-              test -f packages/natives/native/pi_natives.linux-x64-baseline.node
-              test -f packages/natives/native/pi_natives.linux-x64-modern.node
+              test -f packages/natives/native/skc_natives.linux-x64-baseline.node
+              test -f packages/natives/native/skc_natives.linux-x64-modern.node
          - name: Upload native addon(s)
            uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
            with:
               name: main-native-${{ github.run_id }}
               path: |
-                 packages/natives/native/pi_natives.linux-x64-baseline.node
-                 packages/natives/native/pi_natives.linux-x64-modern.node
+                 packages/natives/native/skc_natives.linux-x64-baseline.node
+                 packages/natives/native/skc_natives.linux-x64-modern.node
               if-no-files-found: error
               retention-days: 1
               overwrite: true
@@ -292,7 +292,7 @@ jobs:
          - name: Download native addon(s)
            uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
            with:
-              pattern: pi-natives-${{ matrix.platform }}-${{ matrix.arch }}*
+              pattern: skc-natives-${{ matrix.platform }}-${{ matrix.arch }}*
               path: packages/natives/native
               merge-multiple: true
          - name: Verify memory-guard native loader export
@@ -311,7 +311,7 @@ jobs:
               if ($data.api -ne "memory_guard_windows_job_probe_v1") {
                  throw "unexpected api: $($data.api)"
               }
-              if ($data.source -ne "pi_natives") {
+              if ($data.source -ne "skc_natives") {
                  throw "unexpected source: $($data.source)"
               }
               if ($data.result.platform -ne "win32") {
@@ -394,7 +394,7 @@ jobs:
          - name: Download all native addons
            uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
            with:
-              pattern: pi-natives-*
+              pattern: skc-natives-*
               path: packages/natives/native
               merge-multiple: true
               github-token: ${{ github.token }}

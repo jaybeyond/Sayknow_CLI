@@ -126,15 +126,15 @@ import {
 } from "@sayknow-cli/ai/utils/fallback-transport";
 import { REPETITION_GUARD_ERROR_CODE } from "@sayknow-cli/ai/utils/stream-repetition-guard";
 import {
-	BTW_MAX_ANSWER_UTF8_BYTES,
-	BTW_MAX_QUESTION_UTF8_BYTES,
-	BTW_STREAM_IDLE_TIMEOUT_MS,
-	BTW_STREAM_TOTAL_TIMEOUT_MS,
-	type BtwTextExchange,
-	boundBtwExchanges,
+	ASIDE_MAX_ANSWER_UTF8_BYTES,
+	ASIDE_MAX_QUESTION_UTF8_BYTES,
+	ASIDE_STREAM_IDLE_TIMEOUT_MS,
+	ASIDE_STREAM_TOTAL_TIMEOUT_MS,
+	type AsideTextExchange,
+	boundAsideExchanges,
 	truncateUtf8,
 	utf8ByteLength,
-} from "./btw-contract";
+} from "./aside-contract";
 
 export interface ForkContextSeedMetadata {
 	sourceSessionId: string;
@@ -234,7 +234,7 @@ import {
 } from "../eval/py/executor";
 import { type BashResult, executeBash as executeBashCommand } from "../exec/bash-executor";
 import { exportSessionToHtml } from "../export/html";
-import type { TtsrManager, TtsrMatchContext } from "../export/ttsr";
+import type { StreamRuleMatchContext, StreamRulesManager } from "../export/stream-rules";
 import type { LoadedCustomCommand } from "../extensibility/custom-commands";
 import type { CustomTool, CustomToolContext } from "../extensibility/custom-tools/types";
 import { CustomToolAdapter } from "../extensibility/custom-tools/wrapper";
@@ -279,9 +279,6 @@ import {
 	type SkillWarning,
 } from "../extensibility/skills";
 import { expandSlashCommand, type FileSlashCommand } from "../extensibility/slash-commands";
-import { GoalRuntime } from "../goals/runtime";
-import type { Goal, GoalModeState } from "../goals/state";
-import type { HindsightSessionState } from "../hindsight/state";
 import { buildCraftSkillActivationContext } from "../hooks/craft-skill-keywords";
 import { buildSecuritySkillActivationContext } from "../hooks/security-skill-keywords";
 import {
@@ -297,6 +294,8 @@ import {
 import { initializeLocalRoot, type LocalProtocolOptions, resolveLocalUrlToPath } from "../internal-urls";
 import { shutdownAll as shutdownAllLspClients } from "../lsp/client";
 import { resolveMemoryBackend } from "../memory-backend";
+import { MissionRuntime } from "../missions/runtime";
+import type { Goal, MissionModeState } from "../missions/state";
 import {
 	BrokerWorkflowGateEmitter,
 	FileGateStore,
@@ -314,20 +313,21 @@ import planModeReferencePrompt from "../prompts/system/plan-mode-reference.md" w
 import planModeToolDecisionReminderPrompt from "../prompts/system/plan-mode-tool-decision-reminder.md" with {
 	type: "text",
 };
-import ttsrInterruptTemplate from "../prompts/system/ttsr-interrupt.md" with { type: "text" };
-import ttsrToolReminderTemplate from "../prompts/system/ttsr-tool-reminder.md" with { type: "text" };
+import streamRuleInterruptTemplate from "../prompts/system/stream-rules-interrupt.md" with { type: "text" };
+import streamRuleToolReminderTemplate from "../prompts/system/stream-rules-tool-reminder.md" with { type: "text" };
+import type { RecallSessionState } from "../recall/state";
 import { type AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
 import { MCPManager } from "../runtime-mcp/manager";
 import { omitPluginMcpNameShadows, retainPluginMcpMandatoryNames } from "../runtime-mcp/plugin-mcp-name-filter";
 import type { NotificationSessionController } from "../sdk/bus/session-control";
 import { deobfuscateSessionContext, obfuscateMessages, type SecretObfuscator } from "../secrets/obfuscator";
 import { formatNoCredentialOnboardingError, formatNoModelOnboardingError } from "../setup/model-onboarding-guidance";
-import { buildSkcRuntimeSessionEnv, consumePendingGoalModeRequest } from "../skc-runtime/goal-mode-request";
 import {
 	isMemoryGuardClaimsLease,
 	isMemoryGuardClaimsLeaseForStateDir,
 	type MemoryGuardClaimsLease,
 } from "../skc-runtime/memory-guard-owner-claims";
+import { buildSkcRuntimeSessionEnv, consumePendingMissionModeRequest } from "../skc-runtime/mission-mode-request";
 import { requestSkcWorkerIntegrationAttempt } from "../skc-runtime/octo-runtime";
 import {
 	assertNonEmptySkcSessionId,
@@ -523,14 +523,14 @@ export type AgentSessionEvent =
 			chainLength: number;
 			attemptsUsed: number;
 	  }
-	| { type: "ttsr_triggered"; rules: Rule[] }
+	| { type: "stream_rule_triggered"; rules: Rule[] }
 	| { type: "todo_reminder"; todos: TodoItem[]; attempt: number; maxAttempts: number }
 	| { type: "todo_auto_clear" }
 	| { type: "irc_message"; message: CustomMessage }
 	| { type: "subagent_steer_message"; message: CustomMessage }
 	| { type: "notice"; level: "info" | "warning" | "error"; message: string; source?: string }
 	| { type: "thinking_level_changed"; thinkingLevel: ThinkingLevel | undefined }
-	| { type: "goal_updated"; goal: Goal | null; state?: GoalModeState };
+	| { type: "mission_updated"; goal: Goal | null; state?: MissionModeState };
 
 /** Listener function for agent session events */
 export type AgentSessionEventListener = (event: AgentSessionEvent) => void;
@@ -681,8 +681,8 @@ export interface AgentSessionConfig {
 	defaultSelectedMCPToolNames?: string[];
 	/** MCP capabilities that are always active and never part of persisted user selection. */
 	mandatoryMCPToolNames?: string[];
-	/** TTSR manager for time-traveling stream rules */
-	ttsrManager?: TtsrManager;
+	/** Stream Rules manager for time-traveling stream rules */
+	streamRulesManager?: StreamRulesManager;
 	/** Secret obfuscator for deobfuscating streaming edit content */
 	obfuscator?: SecretObfuscator;
 	/** Logical owner for retained Python kernels created by this session. */
@@ -1067,7 +1067,7 @@ function isLocalModelEndpoint(model: Model | undefined): boolean {
 
 const IRC_REPLY_MAX_BYTES = 4096;
 
-export type EphemeralTurnPurpose = "btw" | "background";
+export type EphemeralTurnPurpose = "aside" | "background";
 
 interface EphemeralTurnBaseArgs {
 	promptText: string;
@@ -1075,15 +1075,15 @@ interface EphemeralTurnBaseArgs {
 	signal?: AbortSignal;
 }
 
-export interface BtwRoleTextMessage {
+export interface AsideRoleTextMessage {
 	role: "user" | "assistant";
 	text: string;
 }
 
-export interface BtwConversationScope {
+export interface AsideConversationScope {
 	model: Model;
 	systemPrompt: string[];
-	messages: BtwRoleTextMessage[];
+	messages: AsideRoleTextMessage[];
 	thinkingLevel: ThinkingLevel;
 	serviceTier: ServiceTier | undefined;
 	credentialSessionId: string;
@@ -1091,16 +1091,16 @@ export interface BtwConversationScope {
 	sideSessionId: string;
 }
 
-export interface BtwTurnCapture {
+export interface AsideTurnCapture {
 	question: string;
-	scope: BtwConversationScope | undefined;
+	scope: AsideConversationScope | undefined;
 }
 
 export type EphemeralTurnArgs =
 	| (Omit<EphemeralTurnBaseArgs, "promptText"> & {
-			purpose: "btw";
-			turn: BtwTurnCapture;
-			contextExchanges?: readonly BtwTextExchange[];
+			purpose: "aside";
+			turn: AsideTurnCapture;
+			contextExchanges?: readonly AsideTextExchange[];
 	  })
 	| (EphemeralTurnBaseArgs & {
 			purpose?: "background";
@@ -1915,9 +1915,9 @@ export class AgentSession {
 	#pendingNextTurnMessages: CustomMessage[] = [];
 	#scheduledHiddenNextTurnGeneration: number | undefined = undefined;
 	#planModeState: PlanModeState | undefined;
-	#goalModeState: GoalModeState | undefined;
+	#missionModeState: MissionModeState | undefined;
 	#workflowGateEmitter: WorkflowGateEmitter | undefined;
-	#goalRuntime: GoalRuntime;
+	#missionRuntime: MissionRuntime;
 	#lastInjectedGoalContextSig: string | undefined = undefined;
 	#lastInjectedPlanContextSig: string | undefined = undefined;
 	#goalTurnCounter = 0;
@@ -2190,17 +2190,17 @@ export class AgentSession {
 	#recoveryHydrationContext: RecoveryHydrationContext | undefined;
 	#memoryGuardClaimsLease: MemoryGuardClaimsLease | undefined;
 
-	// TTSR manager for time-traveling stream rules
-	#ttsrManager: TtsrManager | undefined = undefined;
-	#pendingTtsrInjections: Rule[] = [];
-	/** Per-tool TTSR rules whose `interruptMode` opted out of aborting the stream.
+	// Stream Rules manager for time-traveling stream rules
+	#streamRulesManager: StreamRulesManager | undefined = undefined;
+	#pendingStreamRuleInjections: Rule[] = [];
+	/** Per-tool Stream Rules rules whose `interruptMode` opted out of aborting the stream.
 	 *  These are folded into the matched tool call's `toolResult` content as an
 	 *  in-band system reminder, instead of spawning a separate follow-up turn. */
-	#perToolTtsrInjections = new Map<string, Rule[]>();
-	#ttsrAbortPending = false;
-	#ttsrRetryToken = 0;
-	#ttsrResumePromise: Promise<void> | undefined = undefined;
-	#ttsrResumeResolve: (() => void) | undefined = undefined;
+	#perToolStreamRuleInjections = new Map<string, Rule[]>();
+	#streamRuleAbortPending = false;
+	#streamRuleRetryToken = 0;
+	#streamRuleResumePromise: Promise<void> | undefined = undefined;
+	#streamRuleResumeResolve: (() => void) | undefined = undefined;
 
 	/** One-shot flag set in InteractiveMode.#approvePlan(compactBeforeExecute=true)
 	 *  before the plan-mode → compaction transition. Consumed inside
@@ -2309,7 +2309,7 @@ export class AgentSession {
 	 * inherit the intended tier and a different provider still shows fast.
 	 */
 	#fastModeAutoDisabledProviderKeys = new Set<string>();
-	#hindsightSessionState: HindsightSessionState | undefined = undefined;
+	#recallSessionState: RecallSessionState | undefined = undefined;
 	readonly rawSseDebugBuffer: RawSseDebugBuffer;
 
 	#acquirePowerAssertion(): void {
@@ -2829,15 +2829,15 @@ export class AgentSession {
 				config.initialPersistedDiscoveredBuiltinToolNames ?? [],
 			);
 		}
-		this.#ttsrManager = config.ttsrManager;
+		this.#streamRulesManager = config.streamRulesManager;
 		this.#obfuscator = config.obfuscator;
 		this.#agentId = config.agentId;
 		this.#responseLanguage = config.responseLanguage;
 		this.#agentRegistry = config.agentRegistry;
 		this.#providerSessionId = config.providerSessionId;
 		this.#providerCacheSessionId = config.providerCacheSessionId;
-		// Per-tool TTSR reminders are folded into the matched tool's result via this hook.
-		this.agent.afterToolCall = ctx => this.#ttsrAfterToolCall(ctx);
+		// Per-tool Stream Rules reminders are folded into the matched tool's result via this hook.
+		this.agent.afterToolCall = ctx => this.#streamRuleAfterToolCall(ctx);
 		this.agent.providerSessionState = this.#providerSessionState;
 		this.agent.getUpstreamRequestLease = this.#getUpstreamRequestLease;
 		this.#unresolvedRecoveryAtHydration = this.#hasUnresolvedPersistedRecovery();
@@ -2845,9 +2845,9 @@ export class AgentSession {
 		this.#removeEphemeralCustomMessages();
 
 		this.#syncTodoPhasesFromBranch();
-		this.#goalRuntime = new GoalRuntime({
-			getState: () => this.#goalModeState,
-			setState: state => this.#applyGoalModeState(state),
+		this.#missionRuntime = new MissionRuntime({
+			getState: () => this.#missionModeState,
+			setState: state => this.#applyMissionModeState(state),
 			getCurrentUsage: () => {
 				const usage = this.getSessionStats().tokens;
 				return {
@@ -2858,8 +2858,8 @@ export class AgentSession {
 				};
 			},
 			emit: event => {
-				if (event.type === "goal_updated") {
-					return this.#emitSessionEvent({ type: "goal_updated", goal: event.goal, state: event.state });
+				if (event.type === "mission_updated") {
+					return this.#emitSessionEvent({ type: "mission_updated", goal: event.goal, state: event.state });
 				}
 			},
 			persist: (mode, state) => {
@@ -3383,24 +3383,24 @@ export class AgentSession {
 		};
 	}
 
-	getHindsightSessionState(): HindsightSessionState | undefined {
-		return this.#hindsightSessionState;
+	getRecallSessionState(): RecallSessionState | undefined {
+		return this.#recallSessionState;
 	}
 
-	setHindsightSessionState(state: HindsightSessionState | undefined): HindsightSessionState | undefined {
-		const previous = this.#hindsightSessionState;
-		this.#hindsightSessionState = state;
+	setRecallSessionState(state: RecallSessionState | undefined): RecallSessionState | undefined {
+		const previous = this.#recallSessionState;
+		this.#recallSessionState = state;
 		return previous;
 	}
 
-	/** TTSR manager for time-traveling stream rules */
-	get ttsrManager(): TtsrManager | undefined {
-		return this.#ttsrManager;
+	/** Stream Rules manager for time-traveling stream rules */
+	get streamRulesManager(): StreamRulesManager | undefined {
+		return this.#streamRulesManager;
 	}
 
-	/** Whether a TTSR abort is pending (stream was aborted to inject rules) */
-	get isTtsrAbortPending(): boolean {
-		return this.#ttsrAbortPending;
+	/** Whether a Stream Rules abort is pending (stream was aborted to inject rules) */
+	get isStreamRuleAbortPending(): boolean {
+		return this.#streamRuleAbortPending;
 	}
 
 	/** Whether the plan-mode → compaction transition's expected internal abort is
@@ -3859,7 +3859,7 @@ export class AgentSession {
 		if (event.type === "message_end") {
 			if (
 				(event.message.role === "hookMessage" || event.message.role === "custom") &&
-				!(event.message.role === "custom" && event.message.customType === "hindsight-recall")
+				!(event.message.role === "custom" && event.message.customType === "recall-query")
 			) {
 				const isRosterReminder = event.message.role === "custom" && event.message.customType === "irc-peer-roster";
 				if (!isRosterReminder) {
@@ -3901,9 +3901,9 @@ export class AgentSession {
 		}
 
 		if (event.type === "turn_start") this.#sonarTurnOwnerEpoch = this.#sonarUserIntentEpoch;
-		if (event.type === "turn_start" && this.#goalRuntime.shouldTrackTurnBaseline()) {
+		if (event.type === "turn_start" && this.#missionRuntime.shouldTrackTurnBaseline()) {
 			const usage = this.getSessionStats().tokens;
-			this.#goalRuntime.onTurnStart(`turn-${++this.#goalTurnCounter}`, {
+			this.#missionRuntime.onTurnStart(`turn-${++this.#goalTurnCounter}`, {
 				input: usage.input,
 				output: usage.output,
 				cacheRead: usage.cacheRead,
@@ -3924,13 +3924,13 @@ export class AgentSession {
 
 		if (event.type === "turn_start") {
 			this.#resetStreamingEditState();
-			// TTSR: Reset buffer on turn start
-			this.#ttsrManager?.resetBuffer();
+			// Stream Rules: Reset buffer on turn start
+			this.#streamRulesManager?.resetBuffer();
 		}
 
-		// TTSR: Increment message count on turn end (for repeat-after-gap tracking)
-		if (event.type === "turn_end" && this.#ttsrManager) {
-			this.#ttsrManager.incrementMessageCount();
+		// Stream Rules: Increment message count on turn end (for repeat-after-gap tracking)
+		if (event.type === "turn_end" && this.#streamRulesManager) {
+			this.#streamRulesManager.incrementMessageCount();
 		}
 		// Finalize the tool-choice queue's in-flight yield after tools have executed.
 		// This must happen at turn_end (not message_end) because onInvoked handlers
@@ -3944,13 +3944,13 @@ export class AgentSession {
 			}
 		}
 		if (event.type === "tool_execution_end") {
-			if (event.toolName === "goal") {
-				await this.#goalRuntime.onGoalToolCompleted();
+			if (event.toolName === "mission") {
+				await this.#missionRuntime.onMissionToolCompleted();
 			} else {
-				await this.#goalRuntime.onToolCompleted(event.toolName);
+				await this.#missionRuntime.onToolCompleted(event.toolName);
 			}
 			if (event.toolName === "bash" && !event.isError) {
-				await this.#activatePendingSkcGoalModeRequest();
+				await this.#activatePendingSkcMissionModeRequest();
 			}
 		}
 		if (event.type === "turn_end" && this.#pendingRewindReport) {
@@ -3959,73 +3959,73 @@ export class AgentSession {
 			await this.#applyRewind(report);
 		}
 
-		// TTSR: Check for pattern matches on assistant text/thinking and tool argument deltas
-		if (event.type === "message_update" && this.#ttsrManager?.hasRules()) {
+		// Stream Rules: Check for pattern matches on assistant text/thinking and tool argument deltas
+		if (event.type === "message_update" && this.#streamRulesManager?.hasRules()) {
 			const assistantEvent = event.assistantMessageEvent;
-			let matchContext: TtsrMatchContext | undefined;
+			let matchContext: StreamRuleMatchContext | undefined;
 
 			if (assistantEvent.type === "text_delta") {
 				matchContext = { source: "text" };
 			} else if (assistantEvent.type === "thinking_delta") {
 				matchContext = { source: "thinking" };
 			} else if (assistantEvent.type === "toolcall_delta") {
-				matchContext = this.#getTtsrToolMatchContext(event.message, assistantEvent.contentIndex);
+				matchContext = this.#getStreamRuleToolMatchContext(event.message, assistantEvent.contentIndex);
 			}
 
 			if (matchContext && "delta" in assistantEvent) {
-				const matches = this.#ttsrManager.checkDelta(assistantEvent.delta, matchContext);
+				const matches = this.#streamRulesManager.checkDelta(assistantEvent.delta, matchContext);
 				if (matches.length > 0) {
 					// Decide first: a non-interrupting tool-source match attaches to the
 					// specific tool call's result instead of driving a loop-wide follow-up.
-					const shouldInterrupt = this.#shouldInterruptForTtsrMatch(matches, matchContext);
-					const perToolId = shouldInterrupt ? undefined : this.#extractTtsrToolCallId(matchContext);
+					const shouldInterrupt = this.#shouldInterruptForStreamRuleMatch(matches, matchContext);
+					const perToolId = shouldInterrupt ? undefined : this.#extractStreamRuleToolCallId(matchContext);
 					if (perToolId) {
-						this.#addPerToolTtsrInjections(perToolId, matches);
-						this.#emitSessionEvent({ type: "ttsr_triggered", rules: matches }).catch(() => {});
+						this.#addPerToolStreamRuleInjections(perToolId, matches);
+						this.#emitSessionEvent({ type: "stream_rule_triggered", rules: matches }).catch(() => {});
 					} else {
 						// Queue rules for injection; mark as injected only after successful enqueue.
-						this.#addPendingTtsrInjections(matches);
+						this.#addPendingStreamRuleInjections(matches);
 
 						if (shouldInterrupt) {
 							// Abort the stream immediately — do not gate on extension callbacks
-							this.#ttsrAbortPending = true;
-							this.#ensureTtsrResumePromise();
+							this.#streamRuleAbortPending = true;
+							this.#ensureStreamRuleResumePromise();
 							this.agent.abort();
 							// Notify extensions (fire-and-forget, does not block abort)
-							this.#emitSessionEvent({ type: "ttsr_triggered", rules: matches }).catch(() => {});
+							this.#emitSessionEvent({ type: "stream_rule_triggered", rules: matches }).catch(() => {});
 							// Schedule retry after a short delay
-							const retryToken = ++this.#ttsrRetryToken;
+							const retryToken = ++this.#streamRuleRetryToken;
 							const generation = this.#promptGeneration;
 							const targetMessageTimestamp =
 								event.message.role === "assistant" ? event.message.timestamp : undefined;
 							this.#schedulePostPromptTask(
 								async () => {
-									if (this.#ttsrRetryToken !== retryToken) {
-										this.#resolveTtsrResume();
+									if (this.#streamRuleRetryToken !== retryToken) {
+										this.#resolveStreamRuleResume();
 										return;
 									}
 
-									const targetAssistantIndex = this.#findTtsrAssistantIndex(targetMessageTimestamp);
-									if (!this.#ttsrAbortPending || this.#promptGeneration !== generation) {
-										this.#ttsrAbortPending = false;
-										this.#pendingTtsrInjections = [];
-										this.#perToolTtsrInjections.clear();
-										this.#resolveTtsrResume();
+									const targetAssistantIndex = this.#findStreamRuleAssistantIndex(targetMessageTimestamp);
+									if (!this.#streamRuleAbortPending || this.#promptGeneration !== generation) {
+										this.#streamRuleAbortPending = false;
+										this.#pendingStreamRuleInjections = [];
+										this.#perToolStreamRuleInjections.clear();
+										this.#resolveStreamRuleResume();
 										return;
 									}
-									this.#perToolTtsrInjections.clear();
-									const ttsrSettings = this.#ttsrManager?.getSettings();
-									if (ttsrSettings?.contextMode === "discard" && targetAssistantIndex !== -1) {
+									this.#perToolStreamRuleInjections.clear();
+									const streamRuleSettings = this.#streamRulesManager?.getSettings();
+									if (streamRuleSettings?.contextMode === "discard" && targetAssistantIndex !== -1) {
 										// Remove the partial/aborted assistant turn from agent state when it was persisted.
 										this.agent.replaceMessages(this.agent.state.messages.slice(0, targetAssistantIndex));
 									}
-									// Inject TTSR rules as system reminder before retry
-									const injection = this.#getTtsrInjectionContent();
+									// Inject Stream Rules rules as system reminder before retry
+									const injection = this.#getStreamRuleInjectionContent();
 									if (injection) {
 										const details = { rules: injection.rules.map(rule => rule.name) };
 										this.agent.appendMessage({
 											role: "custom",
-											customType: "ttsr-injection",
+											customType: "stream-rule-injection",
 											content: injection.content,
 											display: false,
 											details,
@@ -4033,28 +4033,28 @@ export class AgentSession {
 											timestamp: Date.now(),
 										});
 										this.sessionManager.appendCustomMessageEntry(
-											"ttsr-injection",
+											"stream-rule-injection",
 											injection.content,
 											false,
 											details,
 											"agent",
 										);
-										this.#markTtsrInjected(details.rules);
+										this.#markStreamRuleInjected(details.rules);
 									}
 									await this.#scheduleAgentContinue({
 										delayMs: 0,
 										generation,
 										shouldContinue: () => {
-											this.#ttsrAbortPending = false;
+											this.#streamRuleAbortPending = false;
 											return true;
 										},
 										onSkip: () => {
-											this.#ttsrAbortPending = false;
-											this.#resolveTtsrResume();
+											this.#streamRuleAbortPending = false;
+											this.#resolveStreamRuleResume();
 										},
 										onError: () => {
-											this.#ttsrAbortPending = false;
-											this.#resolveTtsrResume();
+											this.#streamRuleAbortPending = false;
+											this.#resolveStreamRuleResume();
 										},
 									});
 								},
@@ -4085,8 +4085,8 @@ export class AgentSession {
 
 		// Handle post-persistence message side effects.
 		if (event.type === "message_end") {
-			if (event.message.role === "custom" && event.message.customType === "ttsr-injection") {
-				this.#markTtsrInjected(this.#extractTtsrRuleNames(event.message.details));
+			if (event.message.role === "custom" && event.message.customType === "stream-rule-injection") {
+				this.#markStreamRuleInjected(this.#extractStreamRuleRuleNames(event.message.details));
 			}
 
 			// Track assistant message for auto-compaction (checked on agent_end)
@@ -4109,14 +4109,14 @@ export class AgentSession {
 						);
 					}
 				}
-				// Resolve TTSR resume gate before checking for new deferred injections.
-				// Gate on #ttsrAbortPending, not stopReason: a non-TTSR abort (e.g. streaming
+				// Resolve Stream Rules resume gate before checking for new deferred injections.
+				// Gate on #streamRuleAbortPending, not stopReason: a non-Stream Rules abort (e.g. streaming
 				// edit) also produces stopReason === "aborted" but has no continuation coming.
-				// Only skip when #ttsrAbortPending is true (TTSR continuation is imminent).
-				if (!this.#ttsrAbortPending) {
-					this.#resolveTtsrResume();
+				// Only skip when #streamRuleAbortPending is true (Stream Rules continuation is imminent).
+				if (!this.#streamRuleAbortPending) {
+					this.#resolveStreamRuleResume();
 				}
-				this.#queueDeferredTtsrInjectionIfNeeded(assistantMsg);
+				this.#queueDeferredStreamRuleInjectionIfNeeded(assistantMsg);
 				if (this.#handoffAbortController || this.#suppressNextPostTurnMaintenanceAfterAutoHandoff) {
 					this.#skipPostTurnMaintenanceAssistantTimestamp = assistantMsg.timestamp;
 					this.#suppressNextPostTurnMaintenanceAfterAutoHandoff = false;
@@ -4250,7 +4250,7 @@ export class AgentSession {
 				return;
 			}
 			const usage = this.getSessionStats().tokens;
-			await this.#goalRuntime.onAgentEnd({
+			await this.#missionRuntime.onAgentEnd({
 				currentUsage: {
 					input: usage.input,
 					output: usage.output,
@@ -4300,7 +4300,11 @@ export class AgentSession {
 			if (this.#assistantEndedWithSuccessfulYield(msg)) {
 				if (this.#activeAutoResume) this.#endAutoResume("completed");
 				this.#lastSuccessfulYieldToolCallId = undefined;
-				if (msg.stopReason !== "error" && msg.stopReason !== "aborted" && (await this.#checkGoalCompletion(msg))) {
+				if (
+					msg.stopReason !== "error" &&
+					msg.stopReason !== "aborted" &&
+					(await this.#checkMissionCompletion(msg))
+				) {
 					return;
 				}
 				return;
@@ -4355,7 +4359,7 @@ export class AgentSession {
 				) {
 					return;
 				}
-				if (await this.#checkGoalCompletion(msg)) {
+				if (await this.#checkMissionCompletion(msg)) {
 					return;
 				}
 				await this.#checkTodoCompletion();
@@ -4372,20 +4376,20 @@ export class AgentSession {
 		}
 	}
 
-	/** Create the TTSR resume gate promise if one doesn't already exist. */
-	#ensureTtsrResumePromise(): void {
-		if (this.#ttsrResumePromise) return;
+	/** Create the Stream Rules resume gate promise if one doesn't already exist. */
+	#ensureStreamRuleResumePromise(): void {
+		if (this.#streamRuleResumePromise) return;
 		const { promise, resolve } = Promise.withResolvers<void>();
-		this.#ttsrResumePromise = promise;
-		this.#ttsrResumeResolve = resolve;
+		this.#streamRuleResumePromise = promise;
+		this.#streamRuleResumeResolve = resolve;
 	}
 
-	/** Resolve and clear the TTSR resume gate. */
-	#resolveTtsrResume(): void {
-		if (!this.#ttsrResumeResolve) return;
-		this.#ttsrResumeResolve();
-		this.#ttsrResumeResolve = undefined;
-		this.#ttsrResumePromise = undefined;
+	/** Resolve and clear the Stream Rules resume gate. */
+	#resolveStreamRuleResume(): void {
+		if (!this.#streamRuleResumeResolve) return;
+		this.#streamRuleResumeResolve();
+		this.#streamRuleResumeResolve = undefined;
+		this.#streamRuleResumePromise = undefined;
 	}
 
 	#ensurePostPromptTasksPromise(): void {
@@ -4670,7 +4674,7 @@ export class AgentSession {
 	async #cancelPostPromptTasks(): Promise<void> {
 		this.#postPromptTasksAbortController.abort();
 		this.#postPromptTasksAbortController = new AbortController();
-		this.#resolveTtsrResume();
+		this.#resolveStreamRuleResume();
 
 		const pendingTasks = Array.from(this.#postPromptTasks);
 		if (pendingTasks.length === 0) {
@@ -4691,15 +4695,15 @@ export class AgentSession {
 		this.#postPromptTasksAbortController = new AbortController();
 		this.#postPromptTasks.clear();
 		this.#releaseDeferredAgentEndContinuations();
-		this.#resolveTtsrResume();
+		this.#resolveStreamRuleResume();
 		this.#resolvePostPromptTasks();
 	}
 
 	/**
-	 * Wait for retry, TTSR resume, and any background continuation to settle.
-	 * Loops because a TTSR continuation can trigger a retry (or vice-versa),
+	 * Wait for retry, Stream Rules resume, and any background continuation to settle.
+	 * Loops because a Stream Rules continuation can trigger a retry (or vice-versa),
 	 * and fire-and-forget `agent.continue()` may still be streaming after
-	 * the TTSR resume gate resolves.
+	 * the Stream Rules resume gate resolves.
 	 */
 	async #waitForPostPromptRecovery(): Promise<void> {
 		while (true) {
@@ -4707,8 +4711,8 @@ export class AgentSession {
 				await this.#retryPromise;
 				continue;
 			}
-			if (this.#ttsrResumePromise) {
-				await this.#ttsrResumePromise;
+			if (this.#streamRuleResumePromise) {
+				await this.#streamRuleResumePromise;
 				continue;
 			}
 			if (this.#postPromptTasksPromise) {
@@ -4726,28 +4730,28 @@ export class AgentSession {
 		}
 	}
 
-	/** Get TTSR injection payload and clear pending injections. */
-	#getTtsrInjectionContent(): { content: string; rules: Rule[] } | undefined {
-		if (this.#pendingTtsrInjections.length === 0) return undefined;
-		const rules = this.#pendingTtsrInjections;
+	/** Get Stream Rules injection payload and clear pending injections. */
+	#getStreamRuleInjectionContent(): { content: string; rules: Rule[] } | undefined {
+		if (this.#pendingStreamRuleInjections.length === 0) return undefined;
+		const rules = this.#pendingStreamRuleInjections;
 		const content = rules
-			.map(r => prompt.render(ttsrInterruptTemplate, { name: r.name, path: r.path, content: r.content }))
+			.map(r => prompt.render(streamRuleInterruptTemplate, { name: r.name, path: r.path, content: r.content }))
 			.join("\n\n");
-		this.#pendingTtsrInjections = [];
+		this.#pendingStreamRuleInjections = [];
 		return { content, rules };
 	}
 
-	#addPendingTtsrInjections(rules: Rule[]): void {
-		const seen = new Set(this.#pendingTtsrInjections.map(rule => rule.name));
+	#addPendingStreamRuleInjections(rules: Rule[]): void {
+		const seen = new Set(this.#pendingStreamRuleInjections.map(rule => rule.name));
 		for (const rule of rules) {
 			if (seen.has(rule.name)) continue;
-			this.#pendingTtsrInjections.push(rule);
+			this.#pendingStreamRuleInjections.push(rule);
 			seen.add(rule.name);
 		}
 	}
 
-	/** Tool-call id whose argument deltas triggered a TTSR match, when known. */
-	#extractTtsrToolCallId(matchContext: TtsrMatchContext): string | undefined {
+	/** Tool-call id whose argument deltas triggered a Stream Rules match, when known. */
+	#extractStreamRuleToolCallId(matchContext: StreamRuleMatchContext): string | undefined {
 		if (matchContext.source !== "tool") return undefined;
 		const key = matchContext.streamKey;
 		if (typeof key !== "string" || !key.startsWith("toolcall:")) return undefined;
@@ -4755,13 +4759,13 @@ export class AgentSession {
 		return id.length > 0 ? id : undefined;
 	}
 
-	#addPerToolTtsrInjections(toolCallId: string, rules: Rule[]): void {
-		const bucket = this.#perToolTtsrInjections.get(toolCallId) ?? [];
+	#addPerToolStreamRuleInjections(toolCallId: string, rules: Rule[]): void {
+		const bucket = this.#perToolStreamRuleInjections.get(toolCallId) ?? [];
 		const seen = new Set(bucket.map(rule => rule.name));
 		// Dedupe against rules already bucketed for other tool calls in this
 		// same assistant message so one rule attaches to exactly one tool call.
 		const claimedElsewhere = new Set<string>();
-		for (const [otherId, otherBucket] of this.#perToolTtsrInjections) {
+		for (const [otherId, otherBucket] of this.#perToolStreamRuleInjections) {
 			if (otherId === toolCallId) continue;
 			for (const rule of otherBucket) claimedElsewhere.add(rule.name);
 		}
@@ -4773,29 +4777,31 @@ export class AgentSession {
 			newlyAdded.push(rule.name);
 		}
 		if (bucket.length === 0) return;
-		this.#perToolTtsrInjections.set(toolCallId, bucket);
-		// Claim the rules in the TTSR manager so subsequent deltas in this same
+		this.#perToolStreamRuleInjections.set(toolCallId, bucket);
+		// Claim the rules in the Stream Rules manager so subsequent deltas in this same
 		// turn (e.g. a sibling tool call's argument stream) don't re-match them.
-		// Persistence still happens in #ttsrAfterToolCall when the tool actually
+		// Persistence still happens in #streamRuleAfterToolCall when the tool actually
 		// produces a result we can fold the reminder into.
 		if (newlyAdded.length > 0) {
-			this.#ttsrManager?.markInjectedByNames(newlyAdded);
+			this.#streamRulesManager?.markInjectedByNames(newlyAdded);
 		}
 	}
 
-	/** `afterToolCall` hook: fold any per-tool TTSR reminders into the result. */
-	#ttsrAfterToolCall(ctx: AfterToolCallContext): AfterToolCallResult | undefined {
-		const rules = this.#perToolTtsrInjections.get(ctx.toolCall.id);
+	/** `afterToolCall` hook: fold any per-tool Stream Rules reminders into the result. */
+	#streamRuleAfterToolCall(ctx: AfterToolCallContext): AfterToolCallResult | undefined {
+		const rules = this.#perToolStreamRuleInjections.get(ctx.toolCall.id);
 		if (!rules || rules.length === 0) return undefined;
-		this.#perToolTtsrInjections.delete(ctx.toolCall.id);
+		this.#perToolStreamRuleInjections.delete(ctx.toolCall.id);
 		const reminder = rules
-			.map(r => prompt.render(ttsrToolReminderTemplate, { name: r.name, path: r.path, content: r.content }))
+			.map(r => prompt.render(streamRuleToolReminderTemplate, { name: r.name, path: r.path, content: r.content }))
 			.join("\n\n");
-		// The TTSR manager was already claimed at bucket time; only persistence remains.
+		// The Stream Rules manager was already claimed at bucket time; only persistence remains.
 		const ruleNames = rules.map(r => r.name.trim()).filter(n => n.length > 0);
 		if (ruleNames.length > 0) {
-			const records = this.#ttsrManager?.getInjectedRecords().filter(record => ruleNames.includes(record.name));
-			this.sessionManager.appendTtsrInjection(ruleNames, records, this.#ttsrManager?.getMessageCount());
+			const records = this.#streamRulesManager
+				?.getInjectedRecords()
+				.filter(record => ruleNames.includes(record.name));
+			this.sessionManager.appendStreamRuleInjection(ruleNames, records, this.#streamRulesManager?.getMessageCount());
 		}
 
 		return {
@@ -4803,7 +4809,7 @@ export class AgentSession {
 		};
 	}
 
-	#extractTtsrRuleNames(details: unknown): string[] {
+	#extractStreamRuleRuleNames(details: unknown): string[] {
 		if (!details || typeof details !== "object" || Array.isArray(details)) {
 			return [];
 		}
@@ -4814,19 +4820,25 @@ export class AgentSession {
 		return rules.filter((ruleName): ruleName is string => typeof ruleName === "string");
 	}
 
-	#markTtsrInjected(ruleNames: string[]): void {
+	#markStreamRuleInjected(ruleNames: string[]): void {
 		const uniqueRuleNames = Array.from(
 			new Set(ruleNames.map(ruleName => ruleName.trim()).filter(ruleName => ruleName.length > 0)),
 		);
 		if (uniqueRuleNames.length === 0) {
 			return;
 		}
-		this.#ttsrManager?.markInjectedByNames(uniqueRuleNames);
-		const records = this.#ttsrManager?.getInjectedRecords().filter(record => uniqueRuleNames.includes(record.name));
-		this.sessionManager.appendTtsrInjection(uniqueRuleNames, records, this.#ttsrManager?.getMessageCount());
+		this.#streamRulesManager?.markInjectedByNames(uniqueRuleNames);
+		const records = this.#streamRulesManager
+			?.getInjectedRecords()
+			.filter(record => uniqueRuleNames.includes(record.name));
+		this.sessionManager.appendStreamRuleInjection(
+			uniqueRuleNames,
+			records,
+			this.#streamRulesManager?.getMessageCount(),
+		);
 	}
 
-	#findTtsrAssistantIndex(targetTimestamp: number | undefined): number {
+	#findStreamRuleAssistantIndex(targetTimestamp: number | undefined): number {
 		const messages = this.agent.state.messages;
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const message = messages[i];
@@ -4840,8 +4852,8 @@ export class AgentSession {
 		return -1;
 	}
 
-	#shouldInterruptForTtsrMatch(matches: Rule[], matchContext: TtsrMatchContext): boolean {
-		const globalMode = this.#ttsrManager?.getSettings().interruptMode ?? "always";
+	#shouldInterruptForStreamRuleMatch(matches: Rule[], matchContext: StreamRuleMatchContext): boolean {
+		const globalMode = this.#streamRulesManager?.getSettings().interruptMode ?? "always";
 		for (const rule of matches) {
 			const mode = rule.interruptMode ?? globalMode;
 			if (mode === "never") continue;
@@ -4853,58 +4865,58 @@ export class AgentSession {
 		return false;
 	}
 
-	#queueDeferredTtsrInjectionIfNeeded(assistantMsg: AssistantMessage): void {
+	#queueDeferredStreamRuleInjectionIfNeeded(assistantMsg: AssistantMessage): void {
 		if (assistantMsg.stopReason === "aborted" || assistantMsg.stopReason === "error") {
 			// Tools that hadn't started by abort/error will never produce results to
 			// fold injections into — drop their stale per-tool entries.
-			this.#perToolTtsrInjections.clear();
+			this.#perToolStreamRuleInjections.clear();
 		}
-		if (this.#ttsrAbortPending || this.#pendingTtsrInjections.length === 0) {
+		if (this.#streamRuleAbortPending || this.#pendingStreamRuleInjections.length === 0) {
 			return;
 		}
 		if (assistantMsg.stopReason === "aborted" || assistantMsg.stopReason === "error") {
-			this.#pendingTtsrInjections = [];
+			this.#pendingStreamRuleInjections = [];
 			return;
 		}
 
-		const injection = this.#getTtsrInjectionContent();
+		const injection = this.#getStreamRuleInjectionContent();
 		if (!injection) {
 			return;
 		}
 		this.agent.followUp({
 			role: "custom",
-			customType: "ttsr-injection",
+			customType: "stream-rule-injection",
 			content: injection.content,
 			display: false,
 			details: { rules: injection.rules.map(rule => rule.name) },
 			attribution: "agent",
 			timestamp: Date.now(),
 		});
-		this.#ensureTtsrResumePromise();
+		this.#ensureStreamRuleResumePromise();
 		// Mark as injected after this custom message is delivered and persisted (handled in message_end).
 		// followUp() only enqueues; resume on the next tick once streaming settles.
 		this.#scheduleAgentContinue({
 			delayMs: 1,
 			generation: this.#promptGeneration,
 			onSkip: () => {
-				this.#resolveTtsrResume();
+				this.#resolveStreamRuleResume();
 			},
 			shouldContinue: () => {
 				if (this.agent.state.isStreaming || !this.agent.hasQueuedMessages()) {
-					this.#resolveTtsrResume();
+					this.#resolveStreamRuleResume();
 					return false;
 				}
 				return true;
 			},
 			onError: () => {
-				this.#resolveTtsrResume();
+				this.#resolveStreamRuleResume();
 			},
 		});
 	}
 
-	/** Build TTSR match context for tool call argument deltas. */
-	#getTtsrToolMatchContext(message: AgentMessage, contentIndex: number): TtsrMatchContext {
-		const context: TtsrMatchContext = { source: "tool" };
+	/** Build Stream Rules match context for tool call argument deltas. */
+	#getStreamRuleToolMatchContext(message: AgentMessage, contentIndex: number): StreamRuleMatchContext {
+		const context: StreamRuleMatchContext = { source: "tool" };
 		if (message.role !== "assistant") {
 			return context;
 		}
@@ -4922,12 +4934,12 @@ export class AgentSession {
 		const toolCall = block as ToolCall;
 		context.toolName = toolCall.name;
 		context.streamKey = toolCall.id ? `toolcall:${toolCall.id}` : `tool:${toolCall.name}:${contentIndex}`;
-		context.filePaths = this.#extractTtsrFilePathsFromArgs(toolCall.arguments);
+		context.filePaths = this.#extractStreamRuleFilePathsFromArgs(toolCall.arguments);
 		return context;
 	}
 
-	/** Extract path-like arguments from tool call payload for TTSR glob matching. */
-	#extractTtsrFilePathsFromArgs(args: unknown): string[] | undefined {
+	/** Extract path-like arguments from tool call payload for Stream Rules glob matching. */
+	#extractStreamRuleFilePathsFromArgs(args: unknown): string[] | undefined {
 		if (!args || typeof args !== "object" || Array.isArray(args)) {
 			return undefined;
 		}
@@ -4948,7 +4960,7 @@ export class AgentSession {
 			}
 		}
 
-		const normalizedPaths = rawPaths.flatMap(pathValue => this.#normalizeTtsrPathCandidates(pathValue));
+		const normalizedPaths = rawPaths.flatMap(pathValue => this.#normalizeStreamRulePathCandidates(pathValue));
 		if (normalizedPaths.length === 0) {
 			return undefined;
 		}
@@ -4957,7 +4969,7 @@ export class AgentSession {
 	}
 
 	/** Convert a path argument into stable relative/absolute candidates for glob checks. */
-	#normalizeTtsrPathCandidates(rawPath: string): string[] {
+	#normalizeStreamRulePathCandidates(rawPath: string): string[] {
 		const trimmed = rawPath.trim();
 		if (trimmed.length === 0) {
 			return [];
@@ -5533,8 +5545,8 @@ export class AgentSession {
 				attempt: event.attempt,
 				finalError: event.finalError,
 			});
-		} else if (event.type === "ttsr_triggered") {
-			await this.#extensionRunner.emit({ type: "ttsr_triggered", rules: event.rules });
+		} else if (event.type === "stream_rule_triggered") {
+			await this.#extensionRunner.emit({ type: "stream_rule_triggered", rules: event.rules });
 		} else if (event.type === "todo_reminder") {
 			await this.#extensionRunner.emit({
 				type: "todo_reminder",
@@ -5542,10 +5554,10 @@ export class AgentSession {
 				attempt: event.attempt,
 				maxAttempts: event.maxAttempts,
 			});
-		} else if (event.type === "goal_updated") {
+		} else if (event.type === "mission_updated") {
 			try {
 				await this.#extensionRunner.emit({
-					type: "goal_updated",
+					type: "mission_updated",
 					goal: event.goal,
 					state: event.state,
 				});
@@ -5627,17 +5639,17 @@ export class AgentSession {
 		this.#uncertainUpstreamUnresolved = false;
 	}
 
-	#rekeyHindsightMemoryForCurrentSessionId(): void {
-		if (resolveMemoryBackend(this.settings).id !== "hindsight") return;
+	#rekeyRecallMemoryForCurrentSessionId(): void {
+		if (resolveMemoryBackend(this.settings).id !== "recall") return;
 		const sid = this.agent.sessionId;
 		if (!sid) return;
-		this.getHindsightSessionState()?.setSessionId(sid);
+		this.getRecallSessionState()?.setSessionId(sid);
 	}
 
 	/** New session file: reset auto-recall / retain-threshold counters for the new transcript. */
-	#resetHindsightConversationTrackingIfHindsight(): void {
-		if (resolveMemoryBackend(this.settings).id !== "hindsight") return;
-		const state = this.getHindsightSessionState();
+	#resetRecallConversationTrackingIfRecall(): void {
+		if (resolveMemoryBackend(this.settings).id !== "recall") return;
+		const state = this.getRecallSessionState();
 		if (!state || state.aliasOf) return;
 		state.resetConversationTracking();
 	}
@@ -5757,9 +5769,9 @@ export class AgentSession {
 		this.#disconnectFromAgent();
 		await this.sessionManager.close();
 		this.#closeAllProviderSessions("dispose");
-		const hindsightState = this.getHindsightSessionState();
-		await hindsightState?.dispose();
-		this.setHindsightSessionState(undefined);
+		const recallState = this.getRecallSessionState();
+		await recallState?.dispose();
+		this.setRecallSessionState(undefined);
 		if (this.#unsubscribeAppendOnly) {
 			this.#unsubscribeAppendOnly();
 			this.#unsubscribeAppendOnly = undefined;
@@ -5881,7 +5893,7 @@ export class AgentSession {
 			if (
 				!this.agent.state.isStreaming &&
 				!this.#retryPromise &&
-				!this.#ttsrResumePromise &&
+				!this.#streamRuleResumePromise &&
 				!this.#postPromptTasksPromise &&
 				!this.#isSessionSettlementPending()
 			)
@@ -7114,7 +7126,7 @@ export class AgentSession {
 			throw new Error("Cannot continue from persisted message history");
 		}
 		this.#beginInFlight();
-		let hindsightRecall: string | undefined;
+		let recallRecall: string | undefined;
 		try {
 			const volatileProjectContextMessage = await this.#buildVolatileProjectContextMessage();
 			if (!this.#isLatestRetainedEphemeralCopy(volatileProjectContextMessage)) {
@@ -7127,10 +7139,10 @@ export class AgentSession {
 			) {
 				this.agent.appendMessage(untrustedMcpServerInstructionsMessage);
 			}
-			const hindsightState = this.getHindsightSessionState();
-			await hindsightState?.maybeRecallOnAgentStart();
-			hindsightRecall = hindsightState?.getRecallSnippetForInjection();
-			if (hindsightRecall) {
+			const recallState = this.getRecallSessionState();
+			await recallState?.maybeRecallOnAgentStart();
+			recallRecall = recallState?.getRecallSnippetForInjection();
+			if (recallRecall) {
 				const messages = this.agent.state.messages;
 				const lastUserIndex = messages.findLastIndex(message => message.role === "user");
 				if (lastUserIndex !== -1) {
@@ -7138,8 +7150,8 @@ export class AgentSession {
 						...messages.slice(0, lastUserIndex),
 						{
 							role: "custom",
-							customType: "hindsight-recall",
-							content: hindsightRecall,
+							customType: "recall-query",
+							content: recallRecall,
 							display: false,
 							attribution: "agent",
 							timestamp: Date.now(),
@@ -7147,11 +7159,11 @@ export class AgentSession {
 						...messages.slice(lastUserIndex),
 					]);
 				} else {
-					hindsightRecall = undefined;
+					recallRecall = undefined;
 				}
 			}
 			// Re-check after the awaited preparation: a handoff can engage during the
-			// volatile-context/hindsight awaits above and this would otherwise start a
+			// volatile-context/recall awaits above and this would otherwise start a
 			// turn against the session being handed off.
 			this.#assertNoHandoffTransition();
 			// An abort or new prompt during the preparation above cancels the automatic
@@ -7163,7 +7175,7 @@ export class AgentSession {
 			await this.agent.continue({
 				...(autoResumed ? {} : this.#managedFallbackPromptOptions()),
 				onRunAccepted: () => {
-					if (hindsightRecall) hindsightState?.markRecallSnippetInjected(hindsightRecall);
+					if (recallRecall) recallState?.markRecallSnippetInjected(recallRecall);
 				},
 			});
 			await this.#waitForPostPromptRecovery();
@@ -7385,24 +7397,24 @@ export class AgentSession {
 		return this.#sdkPlanModeHandler(on);
 	}
 
-	async operateGoal(
+	async operateMission(
 		op: "create" | "get" | "resume" | "pause" | "complete" | "drop",
 		objective?: string,
 	): Promise<unknown> {
 		try {
 			switch (op) {
 				case "create":
-					return await this.#goalRuntime.createGoal({ objective: objective ?? "" });
+					return await this.#missionRuntime.createGoal({ objective: objective ?? "" });
 				case "get":
-					return this.getGoalModeState();
+					return this.getMissionModeState();
 				case "resume":
-					return await this.#goalRuntime.resumeGoal();
+					return await this.#missionRuntime.resumeGoal();
 				case "pause":
-					return await this.#goalRuntime.pauseGoal();
+					return await this.#missionRuntime.pauseGoal();
 				case "complete":
-					return await this.#goalRuntime.completeGoalFromTool();
+					return await this.#missionRuntime.completeGoalFromTool();
 				case "drop":
-					return await this.#goalRuntime.dropGoal();
+					return await this.#missionRuntime.dropGoal();
 			}
 		} catch (error) {
 			throw Object.assign(new Error(error instanceof Error ? error.message : "Goal operation failed."), {
@@ -7475,11 +7487,11 @@ export class AgentSession {
 		return this.getTranscript().find(entry => entry.id === entryId)?.body;
 	}
 
-	getGoalModeState(): GoalModeState | undefined {
-		return this.#goalModeState;
+	getMissionModeState(): MissionModeState | undefined {
+		return this.#missionModeState;
 	}
 
-	#applyGoalModeState(state: GoalModeState | undefined): void {
+	#applyMissionModeState(state: MissionModeState | undefined): void {
 		if (
 			!state?.enabled ||
 			state.goal.status !== "active" ||
@@ -7488,11 +7500,11 @@ export class AgentSession {
 		) {
 			this.#suppressNextGoalReminderAfterAbortGoalId = undefined;
 		}
-		this.#goalModeState = state;
+		this.#missionModeState = state;
 	}
 
-	setGoalModeState(state: GoalModeState | undefined): void {
-		this.#applyGoalModeState(state);
+	setMissionModeState(state: MissionModeState | undefined): void {
+		this.#applyMissionModeState(state);
 	}
 
 	getWorkflowGateEmitter(): WorkflowGateEmitter | undefined {
@@ -7644,8 +7656,8 @@ export class AgentSession {
 		});
 	}
 
-	get goalRuntime(): GoalRuntime {
-		return this.#goalRuntime;
+	get missionRuntime(): MissionRuntime {
+		return this.#missionRuntime;
 	}
 
 	markPlanReferenceSent(): void {
@@ -7699,7 +7711,7 @@ export class AgentSession {
 		);
 	}
 
-	async sendGoalModeContext(options?: { deliverAs?: "steer" | "followUp" | "nextTurn" }): Promise<void> {
+	async sendMissionModeContext(options?: { deliverAs?: "steer" | "followUp" | "nextTurn" }): Promise<void> {
 		const message = this.#buildGoalModeMessage();
 		if (!message) return;
 		await this.sendCustomMessage(
@@ -7714,26 +7726,26 @@ export class AgentSession {
 		);
 	}
 
-	async #activatePendingSkcGoalModeRequest(): Promise<boolean> {
+	async #activatePendingSkcMissionModeRequest(): Promise<boolean> {
 		if (this.#explicitlyDisabledTools) return false;
-		if (!this.settings.get("goal.enabled")) return false;
-		const pendingGoal = await consumePendingGoalModeRequest(
+		if (!this.settings.get("mission.enabled")) return false;
+		const pendingGoal = await consumePendingMissionModeRequest(
 			this.sessionManager.getCwd(),
 			this.sessionManager.getSessionId(),
 		);
 		if (!pendingGoal) return false;
-		const currentState = this.getGoalModeState();
+		const currentState = this.getMissionModeState();
 		if (currentState?.goal && currentState.goal.status !== "complete" && currentState.goal.status !== "dropped") {
 			return false;
 		}
 
 		const previousTools = this.getActiveToolNames();
-		await this.#goalRuntime.createGoal({ objective: pendingGoal.objective, provenance: pendingGoal.provenance });
+		await this.#missionRuntime.createGoal({ objective: pendingGoal.objective, provenance: pendingGoal.provenance });
 		if (!this.#explicitlyDisabledTools) {
-			await this.setActiveToolsByName([...new Set([...previousTools, "goal"])]);
+			await this.setActiveToolsByName([...new Set([...previousTools, "mission"])]);
 		}
 		if (this.isStreaming) {
-			await this.sendGoalModeContext({ deliverAs: "steer" });
+			await this.sendMissionModeContext({ deliverAs: "steer" });
 		}
 		return true;
 	}
@@ -7849,11 +7861,11 @@ export class AgentSession {
 	}
 
 	#buildGoalModeMessage(): CustomMessage | null {
-		const content = this.#goalRuntime.buildActivePrompt();
+		const content = this.#missionRuntime.buildActivePrompt();
 		if (!content) return null;
 		return {
 			role: "custom",
-			customType: "goal-mode-context",
+			customType: "mission-mode-context",
 			content,
 			display: false,
 			attribution: "agent",
@@ -7885,7 +7897,7 @@ export class AgentSession {
 	}
 
 	#buildAutomaticGoalModeMessage(): CustomMessage | null {
-		const state = this.#goalModeState;
+		const state = this.#missionModeState;
 		if (!state?.enabled || state.goal.status !== "active") {
 			this.#lastInjectedGoalContextSig = undefined;
 			return null;
@@ -7896,7 +7908,7 @@ export class AgentSession {
 			return null;
 		}
 		const content = typeof message.content === "string" ? message.content : "";
-		const signature = buildContextInjectionSignature("goal-mode-context", ["enabled", state.goal.id, content]);
+		const signature = buildContextInjectionSignature("mission-mode-context", ["enabled", state.goal.id, content]);
 		if (signature === this.#lastInjectedGoalContextSig) return null;
 		this.#lastInjectedGoalContextSig = signature;
 		return message;
@@ -8598,7 +8610,7 @@ export class AgentSession {
 		const generation = this.#promptGeneration;
 		const preflightSignal = this.#promptPreflightAbortController.signal;
 		const rosterClaim = this.#claimIrcRosterCandidate();
-		let hindsightRecall: string | undefined;
+		let recallRecall: string | undefined;
 		try {
 			this.#throwIfPromptPreflightCancelled(generation, preflightSignal);
 			// A new user turn closes any earlier step's envelope (budget, deadline timer,
@@ -8706,7 +8718,7 @@ export class AgentSession {
 				this.#resetInjectedContextSignatures();
 				// A newer abort/prompt cycle superseded this preflight. Callers awaiting
 				// acceptance (onPreflightAccepted) must be told it never ran; direct
-				// callers (e.g. prompt() aborted during a TTSR wait) resolve gracefully.
+				// callers (e.g. prompt() aborted during a Stream Rules wait) resolve gracefully.
 				if (options?.onPreflightAccepted || options?.onPreflightAcceptCommit) throw promptPreflightCancelledError();
 				return;
 			}
@@ -8748,15 +8760,15 @@ export class AgentSession {
 			}
 
 			const beforeAgentStartSystemPrompt = await this.#buildSystemPromptForAgentStart(expandedText);
-			hindsightRecall = this.getHindsightSessionState()?.getRecallSnippetForInjection();
-			if (hindsightRecall) {
+			recallRecall = this.getRecallSessionState()?.getRecallSnippetForInjection();
+			if (recallRecall) {
 				// Recall is provider-only context for this request. It must precede the
 				// actual prompt but never become part of durable session history.
 				const promptIndex = messages.lastIndexOf(message);
 				messages.splice(promptIndex, 0, {
 					role: "custom",
-					customType: "hindsight-recall",
-					content: hindsightRecall,
+					customType: "recall-query",
+					content: recallRecall,
 					display: false,
 					attribution: "agent",
 					timestamp: Date.now(),
@@ -8831,7 +8843,7 @@ export class AgentSession {
 				onRunAccepted: () => {
 					options?.onRunAccepted?.();
 					options?.admissionLease?.release();
-					if (hindsightRecall) this.getHindsightSessionState()?.markRecallSnippetInjected(hindsightRecall);
+					if (recallRecall) this.getRecallSessionState()?.markRecallSnippetInjected(recallRecall);
 				},
 			};
 			if (options?.onPreflightAcceptCommit) await options.onPreflightAcceptCommit();
@@ -8932,7 +8944,7 @@ export class AgentSession {
 			getPendingMessageCounts: () => this.pendingMessageCounts,
 			getTranscript: () => this.getTranscript(),
 			getTranscriptBody: entryId => this.getTranscriptBody(entryId),
-			getGoalState: () => this.getGoalModeState(),
+			getMissionState: () => this.getMissionModeState(),
 			getTodoState: () => this.getTodoPhases(),
 			getQueuedMessages: () => this.getQueuedMessageEntries(),
 			getActiveTools: () => this.getActiveToolNames(),
@@ -8961,7 +8973,7 @@ export class AgentSession {
 			},
 			invokeSkill: (name, args, options) => this.invokeSkill(name, args, options),
 			setPlanMode: on => this.setSdkPlanMode(on),
-			operateGoal: (op, objective) => this.operateGoal(op, objective),
+			operateMission: (op, objective) => this.operateMission(op, objective),
 			getSkillState: () => this.skills.map(skill => ({ name: skill.name, description: skill.description })),
 			getConfigItems: () => this.getSdkConfigItems(),
 			getBranchCandidates: () => this.sessionManager.getTree(),
@@ -9809,7 +9821,7 @@ export class AgentSession {
 			| "internal";
 		silent?: boolean;
 	}): void {
-		const abortGoalState = this.getGoalModeState();
+		const abortGoalState = this.getMissionModeState();
 		this.#suppressNextGoalReminderAfterAbortGoalId =
 			abortGoalState?.enabled === true && abortGoalState.goal.status === "active"
 				? abortGoalState.goal.id
@@ -9872,7 +9884,7 @@ export class AgentSession {
 			outcome = await cleanup;
 		}
 		try {
-			await this.#goalRuntime.onTaskAborted({ reason: options?.goalReason ?? "interrupted" });
+			await this.#missionRuntime.onTaskAborted({ reason: options?.goalReason ?? "interrupted" });
 			if (managedLogicalRunId !== undefined)
 				this.agent.requestRunTerminal(managedLogicalRunId, { stopReason: "cancelled" });
 			this.#flushPendingBackgroundExchanges();
@@ -10180,8 +10192,8 @@ export class AgentSession {
 			this.#syncAgentSessionId();
 			this.#resyncRecoveryStateFromTranscript();
 			this.#bindWorkflowGateEmitter(previousWorkflowGateSessionId);
-			this.#rekeyHindsightMemoryForCurrentSessionId();
-			this.#resetHindsightConversationTrackingIfHindsight();
+			this.#rekeyRecallMemoryForCurrentSessionId();
+			this.#resetRecallConversationTrackingIfRecall();
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
 			this.#pendingNextTurnMessages = [];
@@ -10254,8 +10266,8 @@ export class AgentSession {
 			this.#syncAgentSessionId();
 			this.#resyncRecoveryStateFromTranscript();
 			this.#bindWorkflowGateEmitter(previousWorkflowGateSessionId);
-			this.#rekeyHindsightMemoryForCurrentSessionId();
-			this.#resetHindsightConversationTrackingIfHindsight();
+			this.#rekeyRecallMemoryForCurrentSessionId();
+			this.#resetRecallConversationTrackingIfRecall();
 			this.#steeringMessages = [];
 			this.#followUpMessages = [];
 			this.#pendingNextTurnMessages = [];
@@ -10417,7 +10429,7 @@ export class AgentSession {
 			this.#syncAgentSessionId();
 			this.#resyncRecoveryStateFromTranscript();
 			this.#bindWorkflowGateEmitter(previousWorkflowGateSessionId);
-			this.#rekeyHindsightMemoryForCurrentSessionId();
+			this.#rekeyRecallMemoryForCurrentSessionId();
 
 			this.#resetIrcRosterDeliveryState();
 
@@ -12082,7 +12094,7 @@ export class AgentSession {
 				this.agent.reset();
 				this.#syncAgentSessionId();
 				this.#resyncRecoveryStateFromTranscript();
-				this.#rekeyHindsightMemoryForCurrentSessionId();
+				this.#rekeyRecallMemoryForCurrentSessionId();
 				this.#steeringMessages = [];
 				this.#followUpMessages = [];
 				this.#pendingNextTurnMessages = [];
@@ -12106,7 +12118,7 @@ export class AgentSession {
 				this.#publishWorkflowGateEmitter(successorGateEmitter, rollbackSessionState.sessionId);
 				this.#closeAllProviderSessions("session handoff");
 				this.#rebindProviderSessionState(new Map());
-				this.#resetHindsightConversationTrackingIfHindsight();
+				this.#resetRecallConversationTrackingIfRecall();
 				this.#resetIrcRosterDeliveryState();
 				this.#planReferenceSent = false;
 				this.#planReferencePath = "local://PLAN.md";
@@ -12153,7 +12165,7 @@ export class AgentSession {
 				this.sessionManager.restoreState(rollbackSessionState);
 				this.#syncAgentSessionId(rollbackSessionState.sessionId);
 				this.#resyncRecoveryStateFromTranscript();
-				this.#rekeyHindsightMemoryForCurrentSessionId();
+				this.#rekeyRecallMemoryForCurrentSessionId();
 				this.agent.replaceMessages(rollbackAgentMessages);
 				this.agent.clearAllQueues();
 				this.agent.restoreSteering(rollbackAgentSteeringQueue);
@@ -12913,8 +12925,8 @@ export class AgentSession {
 		};
 	}
 
-	async #checkGoalCompletion(assistantMessage: AssistantMessage): Promise<boolean> {
-		const state = this.getGoalModeState();
+	async #checkMissionCompletion(assistantMessage: AssistantMessage): Promise<boolean> {
+		const state = this.getMissionModeState();
 		if (!state?.enabled || state.goal.status !== "active") {
 			this.#lastGoalReminderAssistantTimestamp = undefined;
 			this.#suppressNextGoalReminderAfterAbortGoalId = undefined;
@@ -12925,7 +12937,7 @@ export class AgentSession {
 		}
 		this.#lastGoalReminderAssistantTimestamp = assistantMessage.timestamp;
 
-		const continuationPrompt = this.#goalRuntime.buildContinuationPrompt();
+		const continuationPrompt = this.#missionRuntime.buildContinuationPrompt();
 		if (!continuationPrompt) return false;
 		const reminder = [
 			"<system-reminder>",
@@ -16265,7 +16277,7 @@ export class AgentSession {
 			if (hookResult?.result) {
 				this.recordBashResult(command, hookResult.result, options);
 				if (hookResult.result.exitCode === 0 && !hookResult.result.cancelled) {
-					await this.#activatePendingSkcGoalModeRequest();
+					await this.#activatePendingSkcMissionModeRequest();
 				}
 				return hookResult.result;
 			}
@@ -16291,7 +16303,7 @@ export class AgentSession {
 
 			this.recordBashResult(command, result, options);
 			if (result.exitCode === 0 && !result.cancelled) {
-				await this.#activatePendingSkcGoalModeRequest();
+				await this.#activatePendingSkcMissionModeRequest();
 			}
 			return result;
 		} finally {
@@ -16558,7 +16570,7 @@ export class AgentSession {
 	 * another agent) using this session's current model + system prompt + history.
 	 *
 	 * The reply is computed via a side-channel `streamSimple` call (analogous to
-	 * `/btw`) so it never blocks on the recipient's in-flight tool calls.  After
+	 * `/aside`) so it never blocks on the recipient's in-flight tool calls.  After
 	 * the reply is generated, both the incoming question and the auto-reply are
 	 * queued for injection into the recipient's persisted history so the model
 	 * sees the exchange on its next turn.  Injection happens immediately when the
@@ -16834,24 +16846,24 @@ export class AgentSession {
 		this.#ircRosterClaim = null;
 	}
 
-	createBtwConversationScope(instruction: string): BtwConversationScope {
+	createAsideConversationScope(instruction: string): AsideConversationScope {
 		const model = this.model;
 		if (!model) throw new Error("No active model on session");
 		const providerAffinitySessionId = this.agent.providerSessionId ?? this.agent.sessionId ?? this.sessionId;
 		return {
 			model,
 			systemPrompt: [...this.systemPrompt, instruction],
-			messages: this.#projectBtwVisibleText(this.buildDisplaySessionContext().messages),
+			messages: this.#projectAsideVisibleText(this.buildDisplaySessionContext().messages),
 			thinkingLevel: this.thinkingLevel ?? ThinkingLevel.Off,
 			serviceTier: this.serviceTier,
 			credentialSessionId: providerAffinitySessionId,
 			providerAffinitySessionId,
-			sideSessionId: `${providerAffinitySessionId}:btw:${crypto.randomUUID()}`,
+			sideSessionId: `${providerAffinitySessionId}:aside:${crypto.randomUUID()}`,
 		};
 	}
 
-	#projectBtwVisibleText(messages: readonly AgentMessage[]): BtwRoleTextMessage[] {
-		const projected: BtwRoleTextMessage[] = [];
+	#projectAsideVisibleText(messages: readonly AgentMessage[]): AsideRoleTextMessage[] {
+		const projected: AsideRoleTextMessage[] = [];
 		for (const message of messages) {
 			if (message.role !== "user" && message.role !== "assistant") continue;
 			const text = (
@@ -16868,13 +16880,13 @@ export class AgentSession {
 		return projected;
 	}
 
-	#buildBtwAssistantMessage(text: string): AssistantMessage {
+	#buildAsideAssistantMessage(text: string): AssistantMessage {
 		return {
 			role: "assistant",
 			content: [{ type: "text", text }],
-			api: "btw",
-			provider: "btw",
-			model: "btw",
+			api: "aside",
+			provider: "aside",
+			model: "aside",
 			usage: {
 				input: 0,
 				output: 0,
@@ -16889,13 +16901,13 @@ export class AgentSession {
 	}
 	/**
 	 * Run a single ephemeral side-channel turn without modifying session history.
-	 * Background turns retain IRC/session behavior. `/btw` turns require a
+	 * Background turns retain IRC/session behavior. `/aside` turns require a
 	 * pre-frozen, visible-text-only scope and bypass extension context transforms,
 	 * provider observability hooks, and session persistence surfaces.
 	 */
 	async runEphemeralTurn(args: EphemeralTurnArgs): Promise<EphemeralTurnResult> {
 		args.signal?.throwIfAborted();
-		if (args.purpose === "btw") return await this.#runBtwTurn(args);
+		if (args.purpose === "aside") return await this.#runAsideTurn(args);
 
 		const callerOwnsRosterClaim = args.ircRosterClaim !== undefined;
 		const rosterClaim = callerOwnsRosterClaim ? args.ircRosterClaim : this.#claimIrcRosterCandidate();
@@ -16970,22 +16982,22 @@ export class AgentSession {
 		}
 	}
 
-	async #runBtwTurn(args: Extract<EphemeralTurnArgs, { purpose: "btw" }>): Promise<EphemeralTurnResult> {
+	async #runAsideTurn(args: Extract<EphemeralTurnArgs, { purpose: "aside" }>): Promise<EphemeralTurnResult> {
 		const model = args.turn.scope?.model;
 		const credentialSessionId = args.turn.scope?.credentialSessionId;
-		if (!model || !credentialSessionId) throw new Error("The /btw conversation scope was scrubbed.");
-		if (utf8ByteLength(args.turn.question) > BTW_MAX_QUESTION_UTF8_BYTES) {
-			throw new RangeError(`/btw questions are limited to ${BTW_MAX_QUESTION_UTF8_BYTES} UTF-8 bytes.`);
+		if (!model || !credentialSessionId) throw new Error("The /aside conversation scope was scrubbed.");
+		if (utf8ByteLength(args.turn.question) > ASIDE_MAX_QUESTION_UTF8_BYTES) {
+			throw new RangeError(`/aside questions are limited to ${ASIDE_MAX_QUESTION_UTF8_BYTES} UTF-8 bytes.`);
 		}
 		const apiKey = await awaitEphemeralAbort(this.#modelRegistry.getApiKey(model, credentialSessionId), args.signal);
 		if (!apiKey) throw new Error(`No API key for ${model.provider}/${model.id}`);
 		const scope = args.turn.scope;
-		if (!scope) throw new Error("The /btw conversation scope was scrubbed.");
+		if (!scope) throw new Error("The /aside conversation scope was scrubbed.");
 		const messages = scope.messages.map(message => ({
 			role: message.role,
 			content: [{ type: "text" as const, text: message.text }],
 		})) as Message[];
-		for (const exchange of boundBtwExchanges(args.contextExchanges ?? [])) {
+		for (const exchange of boundAsideExchanges(args.contextExchanges ?? [])) {
 			messages.push({
 				role: "user",
 				content: [{ type: "text", text: exchange.question }],
@@ -17027,14 +17039,14 @@ export class AgentSession {
 		const resetIdleTimer = () => {
 			if (idleTimer) clearTimeout(idleTimer);
 			idleTimer = setTimeout(
-				() => timeout(`/btw provider was idle for ${BTW_STREAM_IDLE_TIMEOUT_MS / 1000} seconds`),
-				BTW_STREAM_IDLE_TIMEOUT_MS,
+				() => timeout(`/aside provider was idle for ${ASIDE_STREAM_IDLE_TIMEOUT_MS / 1000} seconds`),
+				ASIDE_STREAM_IDLE_TIMEOUT_MS,
 			);
 			idleTimer.unref?.();
 		};
 		const totalTimer = setTimeout(
-			() => timeout(`/btw provider exceeded ${BTW_STREAM_TOTAL_TIMEOUT_MS / 1000} seconds`),
-			BTW_STREAM_TOTAL_TIMEOUT_MS,
+			() => timeout(`/aside provider exceeded ${ASIDE_STREAM_TOTAL_TIMEOUT_MS / 1000} seconds`),
+			ASIDE_STREAM_TOTAL_TIMEOUT_MS,
 		);
 		totalTimer.unref?.();
 		resetIdleTimer();
@@ -17045,7 +17057,7 @@ export class AgentSession {
 				resetIdleTimer();
 				const event = result.value;
 				if (event.type === "text_delta") {
-					const bounded = truncateUtf8(replyText + event.delta, BTW_MAX_ANSWER_UTF8_BYTES);
+					const bounded = truncateUtf8(replyText + event.delta, ASIDE_MAX_ANSWER_UTF8_BYTES);
 					const delta = bounded.slice(replyText.length);
 					replyText = bounded;
 					if (delta) onTextDelta?.(delta);
@@ -17062,7 +17074,7 @@ export class AgentSession {
 			requestSignal.throwIfAborted();
 			if (!completed) throw new Error("Ephemeral turn ended without a final message");
 			const finalText = replyText.trim();
-			return { replyText: finalText, assistantMessage: this.#buildBtwAssistantMessage(finalText) };
+			return { replyText: finalText, assistantMessage: this.#buildAsideAssistantMessage(finalText) };
 		} finally {
 			active = false;
 			onTextDelta = undefined;
@@ -17262,7 +17274,7 @@ export class AgentSession {
 				if (switchingToDifferentSession) await initializeLocalRoot(this.#localProtocolOptions());
 				this.#syncAgentSessionId();
 				this.#resyncRecoveryStateFromTranscript();
-				this.#rekeyHindsightMemoryForCurrentSessionId();
+				this.#rekeyRecallMemoryForCurrentSessionId();
 
 				const sessionContext = this.buildDisplaySessionContext();
 				const didReloadConversationChange =
@@ -17353,7 +17365,7 @@ export class AgentSession {
 				if (switchingToDifferentSession) {
 					// The local:// migration gate for this successor already ran above,
 					// before the identity was published (#2797 / #2925).
-					this.#resetHindsightConversationTrackingIfHindsight();
+					this.#resetRecallConversationTrackingIfRecall();
 					this.#resetIrcRosterDeliveryState();
 					// A checkpoint count and entry id belong to the predecessor file.
 					// Leaving them armed lets a later rewind slice the successor and
@@ -17395,7 +17407,7 @@ export class AgentSession {
 				this.#syncAgentSessionId(previousSessionState.sessionId);
 				this.#resyncRecoveryStateFromTranscript();
 				this.#restoreWorkflowGateEmitter(suspendedWorkflowGateEmitter);
-				this.#rekeyHindsightMemoryForCurrentSessionId();
+				this.#rekeyRecallMemoryForCurrentSessionId();
 				let restoreMcpError: unknown;
 				try {
 					await this.#restoreMCPSelectionsForSessionContext(previousSessionContext);
@@ -17517,8 +17529,8 @@ export class AgentSession {
 			this.#syncAgentSessionId();
 			this.#resyncRecoveryStateFromTranscript();
 			this.#bindWorkflowGateEmitter(previousWorkflowGateSessionId);
-			this.#rekeyHindsightMemoryForCurrentSessionId();
-			this.#resetHindsightConversationTrackingIfHindsight();
+			this.#rekeyRecallMemoryForCurrentSessionId();
+			this.#resetRecallConversationTrackingIfRecall();
 			this.#closeAllProviderSessions("session branch");
 			this.#rebindProviderSessionState(new Map());
 

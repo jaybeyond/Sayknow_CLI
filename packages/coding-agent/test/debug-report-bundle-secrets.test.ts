@@ -43,7 +43,7 @@ function restoreVar(name: string, value: string | undefined): void {
 async function withFixture(seed: Seed, assert: (archivePath: string) => Promise<void>): Promise<void> {
 	const originalHome = process.env.HOME;
 	const originalSkcConfigDir = process.env.SKC_CONFIG_DIR;
-	const originalPiConfigDir = process.env.PI_CONFIG_DIR;
+	const originalPiConfigDir = process.env.SKC_CONFIG_DIR;
 	const originalCodingAgentDir = process.env.SKC_CODING_AGENT_DIR;
 	const originalLogDir = process.env.SKC_LOG_DIR;
 	const originalNotes = process.env.SKC_NOTES;
@@ -58,7 +58,7 @@ async function withFixture(seed: Seed, assert: (archivePath: string) => Promise<
 	process.env.HOME = homeRoot;
 	const configName = `skc-report-${randomUUID()}`;
 	process.env.SKC_CONFIG_DIR = configName;
-	process.env.PI_CONFIG_DIR = configName;
+	process.env.SKC_CONFIG_DIR = configName;
 	setAgentDir(agentRoot);
 	process.env.SKC_LOG_DIR = logRoot;
 	process.env.SKC_NOTES = seed.notes;
@@ -98,7 +98,7 @@ async function withFixture(seed: Seed, assert: (archivePath: string) => Promise<
 		restoreVar("SKC_EMPTY", originalEmpty);
 		restoreVar("SKC_COLOR", originalColor);
 		restoreVar("SKC_NOTES", originalNotes);
-		restoreVar("PI_CONFIG_DIR", originalPiConfigDir);
+		restoreVar("SKC_CONFIG_DIR", originalPiConfigDir);
 		restoreVar("SKC_CONFIG_DIR", originalSkcConfigDir);
 		setAgentDir(originalAgentDir);
 		restoreVar("SKC_CODING_AGENT_DIR", originalCodingAgentDir);

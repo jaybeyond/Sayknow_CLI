@@ -58,7 +58,7 @@ function makeSession(overrides: Record<string, unknown> = {}): AgentSession {
 		isStreaming: false,
 		isFastModeActive: () => false,
 		getAsyncJobSnapshot: () => ({ running: [] }),
-		getGoalModeState: () => undefined,
+		getMissionModeState: () => undefined,
 		...overrides,
 	};
 	return session as unknown as AgentSession;

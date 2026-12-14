@@ -159,7 +159,7 @@ process.exitCode = await child.exited;`;
 			"contribute-pr",
 			"sonar",
 			"migrate",
-			"rlm",
+			"lab",
 			"update",
 			"antigravity",
 			"read",

@@ -22,10 +22,10 @@ import {
 import { RateLimitPool } from "../src/sdk/bus/rate-limit-pool";
 import { deliverRichWithFallback } from "../src/sdk/bus/rich-render";
 import {
+	ASIDE_QUESTION_MAX_UNICODE_SCALARS,
+	ASIDE_QUESTION_MAX_UTF8_BYTES,
 	acquireDaemonOwnership,
 	type BotApi,
-	BTW_QUESTION_MAX_UNICODE_SCALARS,
-	BTW_QUESTION_MAX_UTF8_BYTES,
 	confirmTelegramDaemonSpawn,
 	DAEMON_GENERATION,
 	DAEMON_VERSION,
@@ -2902,7 +2902,7 @@ describe("telegram daemon", () => {
 		// capability-versioned tool activity; generation 31 adds the Windows
 		// cooperative control stop; generation 32 pauses polling on a rejected
 		// bot token, all without changing the wire protocol.
-		expect(DAEMON_GENERATION).toBe(32);
+		expect(DAEMON_GENERATION).toBe(33);
 	});
 	test.each([
 		"1",
@@ -7618,7 +7618,7 @@ describe("telegram daemon", () => {
 		expect(sent.some(frame => frame.type === "user_message" && frame.text === "start a new task")).toBe(true);
 		expect(sent.some(frame => frame.type === "reply")).toBe(false);
 	});
-	test("routes /btw as an ephemeral frame and returns its reply to the original topic", async () => {
+	test("routes /aside as an ephemeral frame and returns its reply to the original topic", async () => {
 		FakeWs.instances = [];
 		const agentDir = tempAgentDir();
 		const s = setPrivateAgentDir(settings(agentDir), agentDir);
@@ -7645,7 +7645,7 @@ describe("telegram daemon", () => {
 
 		await daemon.handleTelegramUpdate({
 			update_id: 8,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw what changed?", message_id: 101 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside what changed?", message_id: 101 },
 		});
 
 		const sent = FakeWs.instances[0]!.sent.map(frame => JSON.parse(frame));
@@ -7658,7 +7658,7 @@ describe("telegram daemon", () => {
 				updateId: 8,
 				threadId: String(threadId),
 				messageId: 101,
-				requestId: expect.stringMatching(/^btw:/),
+				requestId: expect.stringMatching(/^aside:/),
 			}),
 		);
 		expect(sent.some(frame => frame.type === "user_message")).toBe(false);
@@ -7669,7 +7669,7 @@ describe("telegram daemon", () => {
 		await daemon.handleSessionMessage(daemon.sessions.get("S")!, {
 			type: "ephemeral_turn_result",
 			sessionId: "S",
-			requestId: "btw:stale",
+			requestId: "aside:stale",
 			threadId: String(threadId),
 			updateId: 8,
 			messageId: 101,
@@ -7727,7 +7727,7 @@ describe("telegram daemon", () => {
 		};
 		await daemon.handleTelegramUpdate({
 			update_id: 9,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw uncertain", message_id: 102 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside uncertain", message_id: 102 },
 		});
 		const uncertainRequest = FakeWs.instances[0]!.sent.map(frame => JSON.parse(frame)).find(
 			frame => frame.type === "ephemeral_turn" && frame.messageId === 102,
@@ -7744,7 +7744,7 @@ describe("telegram daemon", () => {
 		});
 		expect(bot.calls.map(call => call.method)).toEqual(["sendRichMessage"]);
 	});
-	test("/btw addressed to another bot is consumed without injecting a user message", async () => {
+	test("/aside addressed to another bot is consumed without injecting a user message", async () => {
 		FakeWs.instances = [];
 		const agentDir = tempAgentDir();
 		const bot = new FakeBotApi();
@@ -7767,13 +7767,13 @@ describe("telegram daemon", () => {
 		const threadId = bot.createdTopicThreadIds.at(-1)!;
 		await daemon.handleTelegramUpdate({
 			update_id: 81,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw@OtherBot secret", message_id: 181 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside@OtherBot secret", message_id: 181 },
 		});
 
 		const sent = FakeWs.instances[0]!.sent.map(frame => JSON.parse(frame));
 		expect(sent.some(frame => frame.type === "ephemeral_turn" || frame.type === "user_message")).toBe(false);
 	});
-	test("routes /btw results through recovered logical topic ownership after a session rekey", async () => {
+	test("routes /aside results through recovered logical topic ownership after a session rekey", async () => {
 		FakeWs.instances = [];
 		const agentDir = tempAgentDir();
 		const bot = new FakeBotApi();
@@ -7788,7 +7788,7 @@ describe("telegram daemon", () => {
 		const recovered = daemon.sessions.get("S")!;
 		await daemon.handleTelegramUpdate({
 			update_id: 82,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw rekey", message_id: 182 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside rekey", message_id: 182 },
 		});
 		const request = (recovered.ws as unknown as FakeWs).sent
 			.map(frame => JSON.parse(frame))
@@ -7817,7 +7817,7 @@ describe("telegram daemon", () => {
 		expect(rich.options).toEqual(expect.objectContaining({ noRetry: true, signal: expect.any(AbortSignal) }));
 	});
 
-	test("routes /btw rich delivery at exact 32,768 boundary and preserves HTML when bypassed or disabled", async () => {
+	test("routes /aside rich delivery at exact 32,768 boundary and preserves HTML when bypassed or disabled", async () => {
 		const tablePrefix = "| Value |\n| --- |\n| ";
 		const tableSuffix = " |";
 		const lexerSpy = vi.spyOn(Marked.prototype, "lexer");
@@ -7856,7 +7856,7 @@ describe("telegram daemon", () => {
 
 				await daemon.handleTelegramUpdate({
 					update_id: 80,
-					message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw boundary", message_id: 180 },
+					message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside boundary", message_id: 180 },
 				});
 				const requestId = JSON.parse(FakeWs.instances[0]!.sent.at(-1)!).requestId;
 				const markdown = `${tablePrefix}${"x".repeat(length - tablePrefix.length - tableSuffix.length)}${tableSuffix}`;
@@ -7914,7 +7914,7 @@ describe("telegram daemon", () => {
 		}
 	});
 
-	test("shows /btw help for an empty question without injecting a user turn", async () => {
+	test("shows /aside help for an empty question without injecting a user turn", async () => {
 		FakeWs.instances = [];
 		const agentDir = tempAgentDir();
 		const s = setPrivateAgentDir(settings(agentDir), agentDir);
@@ -7941,19 +7941,19 @@ describe("telegram daemon", () => {
 
 		await daemon.handleTelegramUpdate({
 			update_id: 9,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw", message_id: 102 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside", message_id: 102 },
 		});
 
 		const sent = FakeWs.instances[0]!.sent.map(frame => JSON.parse(frame));
 		expect(sent.some(frame => frame.type === "ephemeral_turn" || frame.type === "user_message")).toBe(false);
 		const reply = bot.calls.find(
-			call => call.method === "sendMessage" && call.body.text === "Usage: /btw <question>",
+			call => call.method === "sendMessage" && call.body.text === "Usage: /aside <question>",
 		)!;
 		expect(reply).toMatchObject({
 			body: {
 				message_thread_id: threadId,
 				reply_parameters: { message_id: 102 },
-				text: "Usage: /btw <question>",
+				text: "Usage: /aside <question>",
 			},
 			options: { noRetry: true, signal: expect.any(AbortSignal) },
 		});
@@ -8996,7 +8996,7 @@ test("daemon registers in-thread config and lifecycle commands and drops stale r
 		command => command.command === "verbose",
 	);
 	expect(verbose?.description).toBe("Mirror bounded tool-owned summaries + provider-displayable reasoning summaries");
-	expect(cmds).toContain("btw");
+	expect(cmds).toContain("aside");
 	expect(cmds).toContain("session_create");
 	expect(cmds).toContain("session_recent");
 	expect(cmds).toContain("session_close");
@@ -12495,7 +12495,7 @@ test("requestStop aborts the active long poll and run() exits, releasing ownersh
 	await runPromise;
 	expect(fs.existsSync(daemonPaths(agentDir).lock)).toBe(false);
 });
-test("graceful stop cancels a pending /btw and suppresses delayed successful delivery", async () => {
+test("graceful stop cancels a pending /aside and suppresses delayed successful delivery", async () => {
 	FakeWs.instances = [];
 	const agentDir = tempAgentDir();
 	const s = setPrivateAgentDir(settings(agentDir), agentDir);
@@ -12543,7 +12543,7 @@ test("graceful stop cancels a pending /btw and suppresses delayed successful del
 	const threadId = bot.createdTopicThreadIds.at(-1)!;
 	await daemon.handleTelegramUpdate({
 		update_id: 901,
-		message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw stop now", message_id: 1901 },
+		message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside stop now", message_id: 1901 },
 	});
 	const request = FakeWs.instances[0]!.sent.map(frame => JSON.parse(frame)).find(
 		frame => frame.type === "ephemeral_turn",
@@ -12591,19 +12591,19 @@ test("graceful stop cancels a pending /btw and suppresses delayed successful del
 			call =>
 				call.method === "sendMessage" &&
 				call.body.text ===
-					"This /btw question stopped because the SKC session closed or changed. Reopen it and try again.",
+					"This /aside question stopped because the SKC session closed or changed. Reopen it and try again.",
 		),
 	).toEqual([
 		expect.objectContaining({
 			body: expect.objectContaining({
 				message_thread_id: threadId,
 				reply_parameters: { message_id: 1901 },
-				text: "This /btw question stopped because the SKC session closed or changed. Reopen it and try again.",
+				text: "This /aside question stopped because the SKC session closed or changed. Reopen it and try again.",
 			}),
 		}),
 	]);
 });
-test("graceful stop drains active and idle /btw terminal deliveries concurrently under one deadline", async () => {
+test("graceful stop drains active and idle /aside terminal deliveries concurrently under one deadline", async () => {
 	FakeWs.instances = [];
 	const agentDir = tempAgentDir();
 	const s = setPrivateAgentDir(settings(agentDir), agentDir);
@@ -12651,7 +12651,7 @@ test("graceful stop drains active and idle /btw terminal deliveries concurrently
 		}
 		if (
 			method === "sendMessage" &&
-			text === "This /btw question stopped because the SKC session closed or changed. Reopen it and try again."
+			text === "This /aside question stopped because the SKC session closed or changed. Reopen it and try again."
 		) {
 			bot.calls.push({ method, body, options });
 			idleAttempts += 1;
@@ -12692,11 +12692,11 @@ test("graceful stop drains active and idle /btw terminal deliveries concurrently
 	const threadId = bot.createdTopicThreadIds.at(-1)!;
 	await daemon.handleTelegramUpdate({
 		update_id: 902,
-		message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw active", message_id: 1902 },
+		message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside active", message_id: 1902 },
 	});
 	await daemon.handleTelegramUpdate({
 		update_id: 903,
-		message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw idle", message_id: 1903 },
+		message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside idle", message_id: 1903 },
 	});
 	const requests = FakeWs.instances[0]!.sent.map(frame => JSON.parse(frame)).filter(
 		frame => frame.type === "ephemeral_turn",
@@ -12727,7 +12727,7 @@ test("graceful stop drains active and idle /btw terminal deliveries concurrently
 			call.method === "sendMessage" &&
 			(call.body.text === "active answer" ||
 				call.body.text ===
-					"This /btw question stopped because the SKC session closed or changed. Reopen it and try again."),
+					"This /aside question stopped because the SKC session closed or changed. Reopen it and try again."),
 	);
 	expect(terminalCalls).toHaveLength(2);
 	expect(terminalCalls.every(call => call.options?.noRetry === true)).toBe(true);
@@ -16273,7 +16273,7 @@ describe("Telegram tool activity capability and routing", () => {
 	});
 });
 
-describe("telegram daemon /btw reservation and capability boundaries", () => {
+describe("telegram daemon /aside reservation and capability boundaries", () => {
 	async function daemonWithTopic(
 		input: {
 			enabled?: boolean;
@@ -16296,7 +16296,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			now: input.now,
 			WebSocketImpl: FakeWs as any,
 			fetchImpl: input.fetchImpl,
-			btw: { enabled: input.enabled ?? true },
+			aside: { enabled: input.enabled ?? true },
 		});
 		daemon.connectSession("S", "ws://s", "ts");
 		if (input.capability ?? true) await enableEphemeralTurns(daemon);
@@ -16314,15 +16314,15 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		};
 	}
 
-	test("reserves every /btw form before outstanding-ask reply routing", async () => {
+	test("reserves every /aside form before outstanding-ask reply routing", async () => {
 		const { bot, daemon, threadId } = await daemonWithTopic();
 		daemon.messageRoutes.set("1799", { sessionId: "S", actionId: "outstanding" });
 		daemon.sessions.get("S")!.pending.set("outstanding", { sessionId: "S", actionId: "outstanding" });
 		for (const [updateId, messageId, text] of [
-			[801, 1801, "/btw"],
-			[802, 1802, "/btw@OtherBot question"],
-			[803, 1803, "/btw-not-a-command"],
-			[805, 1805, "/btw@OwnBot@malformed question"],
+			[801, 1801, "/aside"],
+			[802, 1802, "/aside@OtherBot question"],
+			[803, 1803, "/aside-not-a-command"],
+			[805, 1805, "/aside@OwnBot@malformed question"],
 		] as const) {
 			await daemon.handleTelegramUpdate({
 				update_id: updateId,
@@ -16344,7 +16344,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 				chat: { id: 42 },
 				message_thread_id: threadId,
 				reply_to_message: { message_id: 1799 },
-				text: "/btw with attachment",
+				text: "/aside with attachment",
 				message_id: 1804,
 				photo: [{ file_id: "attachment" }],
 			},
@@ -16356,7 +16356,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			),
 		).toBe(false);
 		const replies = bot.calls.filter(
-			call => call.method === "sendMessage" && call.body.text === "Usage: /btw <question>",
+			call => call.method === "sendMessage" && call.body.text === "Usage: /aside <question>",
 		);
 		expect(replies).toHaveLength(4);
 		expect(replies).toEqual(
@@ -16374,14 +16374,14 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		);
 	});
 	test.each([
-		["exact scalar boundary", "x".repeat(BTW_QUESTION_MAX_UNICODE_SCALARS)],
-		["exact UTF-8 byte boundary with multibyte scalars", "😀".repeat(BTW_QUESTION_MAX_UTF8_BYTES / 4)],
-	])("accepts /btw at the %s", async (_name, question) => {
+		["exact scalar boundary", "x".repeat(ASIDE_QUESTION_MAX_UNICODE_SCALARS)],
+		["exact UTF-8 byte boundary with multibyte scalars", "😀".repeat(ASIDE_QUESTION_MAX_UTF8_BYTES / 4)],
+	])("accepts /aside at the %s", async (_name, question) => {
 		const { bot, daemon, threadId } = await daemonWithTopic();
 
 		await daemon.handleTelegramUpdate({
 			update_id: 1900,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: `/btw ${question}`, message_id: 1900 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: `/aside ${question}`, message_id: 1900 },
 		});
 
 		expect(FakeWs.instances[0]!.sent.map(frame => JSON.parse(frame))).toContainEqual(
@@ -16397,14 +16397,14 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 	});
 
 	test.each([
-		["one-over scalar boundary", "x".repeat(BTW_QUESTION_MAX_UNICODE_SCALARS + 1)],
-		["one-over UTF-8 byte boundary", `${"😀".repeat(BTW_QUESTION_MAX_UTF8_BYTES / 4)}x`],
-	])("rejects /btw at the %s before creating pending state", async (_name, question) => {
+		["one-over scalar boundary", "x".repeat(ASIDE_QUESTION_MAX_UNICODE_SCALARS + 1)],
+		["one-over UTF-8 byte boundary", `${"😀".repeat(ASIDE_QUESTION_MAX_UTF8_BYTES / 4)}x`],
+	])("rejects /aside at the %s before creating pending state", async (_name, question) => {
 		const { bot, daemon, threadId } = await daemonWithTopic();
 
 		await daemon.handleTelegramUpdate({
 			update_id: 1901,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: `/btw ${question}`, message_id: 1901 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: `/aside ${question}`, message_id: 1901 },
 		});
 
 		expect(
@@ -16421,7 +16421,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		});
 	});
 
-	test("reserves an oversized /btw update after an ambiguous reply so duplicate replay is exactly once", async () => {
+	test("reserves an oversized /aside update after an ambiguous reply so duplicate replay is exactly once", async () => {
 		const { bot, daemon, threadId } = await daemonWithTopic();
 		const call = bot.call.bind(bot);
 		bot.call = async (method, body, options) => {
@@ -16436,7 +16436,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			message: {
 				chat: { id: 42 },
 				message_thread_id: threadId,
-				text: `/btw ${"x".repeat(BTW_QUESTION_MAX_UNICODE_SCALARS + 1)}`,
+				text: `/aside ${"x".repeat(ASIDE_QUESTION_MAX_UNICODE_SCALARS + 1)}`,
 				message_id: 1902,
 			},
 		};
@@ -16465,7 +16465,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 	test.each([
 		["disabled", { enabled: false }, 1806],
 		["disconnected", {}, 1807],
-	])("returns /btw attachment usage before %s branches", async (_name, options, messageId) => {
+	])("returns /aside attachment usage before %s branches", async (_name, options, messageId) => {
 		const { bot, daemon, threadId } = await daemonWithTopic(options);
 		if (_name === "disconnected")
 			(daemon.sessions.get("S")!.ws as unknown as FakeWs).dispatchEvent(new Event("close"));
@@ -16474,7 +16474,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			message: {
 				chat: { id: 42 },
 				message_thread_id: threadId,
-				text: "/btw attachment",
+				text: "/aside attachment",
 				message_id: messageId,
 				photo: [{ file_id: "attachment" }],
 			},
@@ -16484,7 +16484,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			body: {
 				message_thread_id: threadId,
 				reply_parameters: { message_id: messageId },
-				text: "Usage: /btw <question>",
+				text: "Usage: /aside <question>",
 			},
 			options: { noRetry: true, signal: expect.any(AbortSignal) },
 		});
@@ -16499,14 +16499,14 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		const disabled = await daemonWithTopic({ enabled: false });
 		await disabled.daemon.handleTelegramUpdate({
 			update_id: 804,
-			message: { chat: { id: 42 }, message_thread_id: disabled.threadId, text: "/btw status?", message_id: 1804 },
+			message: { chat: { id: 42 }, message_thread_id: disabled.threadId, text: "/aside status?", message_id: 1804 },
 		});
 		expect(disabled.bot.calls.at(-1)).toMatchObject({
 			method: "sendMessage",
 			body: {
 				message_thread_id: disabled.threadId,
 				reply_parameters: { message_id: 1804 },
-				text: "Telegram /btw is disabled in local settings.",
+				text: "Telegram /aside is disabled in local settings.",
 			},
 			options: { noRetry: true, signal: expect.any(AbortSignal) },
 		});
@@ -16533,14 +16533,19 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		expect(unsupportedSession.ephemeralCapable).toBe(false);
 		await unsupported.daemon.handleTelegramUpdate({
 			update_id: 805,
-			message: { chat: { id: 42 }, message_thread_id: unsupported.threadId, text: "/btw status?", message_id: 1805 },
+			message: {
+				chat: { id: 42 },
+				message_thread_id: unsupported.threadId,
+				text: "/aside status?",
+				message_id: 1805,
+			},
 		});
 		expect(unsupported.bot.calls.at(-1)).toMatchObject({
 			method: "sendMessage",
 			body: {
 				message_thread_id: unsupported.threadId,
 				reply_parameters: { message_id: 1805 },
-				text: "Restart this SKC session to enable /btw.",
+				text: "Restart this SKC session to enable /aside.",
 			},
 			options: { noRetry: true, signal: expect.any(AbortSignal) },
 		});
@@ -16548,12 +16553,12 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			FakeWs.instances[0]!.sent.map(frame => JSON.parse(frame)).some(frame => frame.type === "ephemeral_turn"),
 		).toBe(false);
 	});
-	test("queues split /btw HTML fallback chunks through the shared rate limiter in order", async () => {
+	test("queues split /aside HTML fallback chunks through the shared rate limiter in order", async () => {
 		const now = () => 1_000;
 		const { bot, daemon, threadId } = await daemonWithTopic({ rich: false, now });
 		await daemon.handleTelegramUpdate({
 			update_id: 806,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw split", message_id: 1806 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside split", message_id: 1806 },
 		});
 		const session = daemon.sessions.get("S")!;
 		const request = (session.ws as unknown as FakeWs).sent
@@ -16580,12 +16585,12 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		expect(sends.every(call => call.options?.noRetry === true)).toBe(true);
 		expect(tokensBefore - pool.availableTokens()).toBe(expectedChunks.length);
 	});
-	test("partial accepted /btw fallback tombstones the turn without a replacement notice", async () => {
+	test("partial accepted /aside fallback tombstones the turn without a replacement notice", async () => {
 		const now = () => 2_000;
 		const { bot, daemon, threadId } = await daemonWithTopic({ rich: false, now });
 		await daemon.handleTelegramUpdate({
 			update_id: 807,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw partial", message_id: 1807 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside partial", message_id: 1807 },
 		});
 		const session = daemon.sessions.get("S")!;
 		const request = (session.ws as unknown as FakeWs).sent
@@ -16623,12 +16628,12 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 				call =>
 					call.method === "sendMessage" &&
 					call.body.text ===
-						"This /btw question stopped because the SKC session closed or changed. Reopen it and try again.",
+						"This /aside question stopped because the SKC session closed or changed. Reopen it and try again.",
 			),
 		).toHaveLength(0);
 	});
 
-	test("removes a queued stale /btw fallback before reconnect replay", async () => {
+	test("removes a queued stale /aside fallback before reconnect replay", async () => {
 		const now = () => 3_000;
 		const { bot, daemon, threadId } = await daemonWithTopic({ rich: false, now });
 		const internal = daemon as unknown as {
@@ -16657,7 +16662,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 
 		await daemon.handleTelegramUpdate({
 			update_id: 808,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw queued", message_id: 1808 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside queued", message_id: 1808 },
 		});
 		const session = daemon.sessions.get("S")!;
 		const socket = session.ws as unknown as FakeWs;
@@ -16688,7 +16693,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		).toBeUndefined();
 	});
 
-	test("reports true /btw capacity once and reuses completed tombstone capacity", async () => {
+	test("reports true /aside capacity once and reuses completed tombstone capacity", async () => {
 		const { bot, daemon, threadId } = await daemonWithTopic();
 		const session = daemon.sessions.get("S")!;
 		const socket = session.ws as unknown as FakeWs;
@@ -16703,7 +16708,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 				message: {
 					chat: { id: 42 },
 					message_thread_id: threadId,
-					text: `/btw pending ${index}`,
+					text: `/aside pending ${index}`,
 					message_id: 20_000 + index,
 				},
 			});
@@ -16715,7 +16720,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			message: {
 				chat: { id: 42 },
 				message_thread_id: threadId,
-				text: "/btw over capacity",
+				text: "/aside over capacity",
 				message_id: 20_256,
 			},
 		};
@@ -16725,7 +16730,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			bot.calls.filter(
 				call =>
 					call.method === "sendMessage" &&
-					call.body.text === "Too many /btw questions are pending. Wait for one to finish and try again.",
+					call.body.text === "Too many /aside questions are pending. Wait for one to finish and try again.",
 			);
 		expect(capacityReplies()).toEqual([
 			expect.objectContaining({
@@ -16755,7 +16760,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			message: {
 				chat: { id: 42 },
 				message_thread_id: threadId,
-				text: "/btw unknown capacity delivery",
+				text: "/aside unknown capacity delivery",
 				message_id: 20_258,
 			},
 		};
@@ -16783,7 +16788,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			message: {
 				chat: { id: 42 },
 				message_thread_id: threadId,
-				text: "/btw after completion",
+				text: "/aside after completion",
 				message_id: 20_257,
 			},
 		});
@@ -16792,19 +16797,19 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		expect(requests().at(-1)).toMatchObject({ question: "after completion", messageId: 20_257 });
 		expect(capacityReplies()).toHaveLength(capacityReplyCountBeforeReuse);
 	}, 30_000);
-	test("reserves /btw updates before visible replies and host execution", async () => {
+	test("reserves /aside updates before visible replies and host execution", async () => {
 		const { agentDir, bot, daemon, threadId } = await unavailableControlHarness();
 		await enableEphemeralTurns(daemon);
 		let persistedBeforeSend = false;
 		const originalCall = bot.call.bind(bot);
 		bot.call = async (method, body, options) => {
-			if (method === "sendMessage" && (body as { text?: unknown }).text === "Usage: /btw <question>")
+			if (method === "sendMessage" && (body as { text?: unknown }).text === "Usage: /aside <question>")
 				persistedBeforeSend = fs.existsSync(daemonPaths(agentDir).seenUpdates);
 			return originalCall(method, body, options);
 		};
 		await daemon.handleTelegramUpdate({
 			update_id: 1806,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw", message_id: 2806 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside", message_id: 2806 },
 		});
 		expect(persistedBeforeSend).toBe(true);
 
@@ -16822,12 +16827,12 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		};
 		await daemon.handleTelegramUpdate({
 			update_id: 1807,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw reserve", message_id: 2807 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside reserve", message_id: 2807 },
 		});
 		expect(persistedBeforeExecution).toBe(true);
 	});
 
-	test("does not send or execute /btw when update reservation cannot persist", async () => {
+	test("does not send or execute /aside when update reservation cannot persist", async () => {
 		let fail = false;
 		const fsImpl: TelegramDaemonFs = {
 			mkdir: (file, opts) => fs.promises.mkdir(file, opts).then(() => undefined),
@@ -16850,7 +16855,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		const sentBefore = socket.sent.length;
 		await daemon.handleTelegramUpdate({
 			update_id: 1808,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw no replay", message_id: 2808 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside no replay", message_id: 2808 },
 		});
 		expect(bot.calls).toEqual([]);
 		expect(
@@ -16879,16 +16884,16 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 
 		await daemon.handleTelegramUpdate({
 			update_id: 906,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw reconnect?", message_id: 1906 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside reconnect?", message_id: 1906 },
 		});
 
 		expect(socket.sent.map(frame => JSON.parse(frame)).some(frame => frame.type === "ephemeral_turn")).toBe(false);
 	});
-	test("does not resume a /btw request onto a same-authority replacement socket", async () => {
+	test("does not resume a /aside request onto a same-authority replacement socket", async () => {
 		const { bot, daemon, threadId } = await daemonWithTopic();
 		await daemon.handleTelegramUpdate({
 			update_id: 989,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw reconnect", message_id: 1989 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside reconnect", message_id: 1989 },
 		});
 		const initial = daemon.sessions.get("S")!;
 		const request = JSON.parse((initial.ws as unknown as FakeWs).sent.at(-1)!) as {
@@ -16904,7 +16909,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 				call =>
 					call.method === "sendMessage" &&
 					call.body.text ===
-						"This /btw question stopped because the SKC session closed or changed. Reopen it and try again.",
+						"This /aside question stopped because the SKC session closed or changed. Reopen it and try again.",
 			),
 		).toHaveLength(0);
 
@@ -16940,11 +16945,11 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		"session_closed",
 		"liveness_timeout",
 		"authority_replaced",
-	] as const)("terminalizes a pending /btw exactly once when %s loses its transport session", async loss => {
+	] as const)("terminalizes a pending /aside exactly once when %s loses its transport session", async loss => {
 		const { bot, daemon, threadId } = await daemonWithTopic();
 		await daemon.handleTelegramUpdate({
 			update_id: 990,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw lost?", message_id: 1990 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside lost?", message_id: 1990 },
 		});
 		const session = daemon.sessions.get("S")!;
 		const request = JSON.parse((session.ws as unknown as FakeWs).sent.at(-1)!) as {
@@ -16969,7 +16974,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 			call =>
 				call.method === "sendMessage" &&
 				call.body.text ===
-					"This /btw question stopped because the SKC session closed or changed. Reopen it and try again.",
+					"This /aside question stopped because the SKC session closed or changed. Reopen it and try again.",
 		);
 		expect(unavailable).toHaveLength(1);
 		expect(unavailable[0]).toMatchObject({
@@ -16996,7 +17001,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		const { bot, daemon, threadId } = await daemonWithTopic();
 		await daemon.handleTelegramUpdate({
 			update_id: 991,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw old identity?", message_id: 1991 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside old identity?", message_id: 1991 },
 		});
 		const session = daemon.sessions.get("S")!;
 		const request = JSON.parse((session.ws as unknown as FakeWs).sent.at(-1)!) as {
@@ -17015,7 +17020,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 				call =>
 					call.method === "sendMessage" &&
 					call.body.text ===
-						"This /btw question stopped because the SKC session closed or changed. Reopen it and try again.",
+						"This /aside question stopped because the SKC session closed or changed. Reopen it and try again.",
 			),
 		).toHaveLength(1);
 		const deliveriesAfterRekey = bot.calls.filter(
@@ -17036,7 +17041,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 		const { bot, daemon, threadId } = await daemonWithTopic();
 		await daemon.handleTelegramUpdate({
 			update_id: 992,
-			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/btw delivery race?", message_id: 1992 },
+			message: { chat: { id: 42 }, message_thread_id: threadId, text: "/aside delivery race?", message_id: 1992 },
 		});
 		const session = daemon.sessions.get("S")!;
 		const request = JSON.parse((session.ws as unknown as FakeWs).sent.at(-1)!) as {
@@ -17093,14 +17098,14 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 				call =>
 					call.method === "sendMessage" &&
 					call.body.text ===
-						"This /btw question stopped because the SKC session closed or changed. Reopen it and try again.",
+						"This /aside question stopped because the SKC session closed or changed. Reopen it and try again.",
 			),
 		).toHaveLength(1);
 		const unavailableIndex = bot.calls.findIndex(
 			call =>
 				call.method === "sendMessage" &&
 				call.body.text ===
-					"This /btw question stopped because the SKC session closed or changed. Reopen it and try again.",
+					"This /aside question stopped because the SKC session closed or changed. Reopen it and try again.",
 		);
 		const deleteIndex = bot.calls.findIndex(call => call.method === "deleteForumTopic");
 		expect(unavailableIndex).toBeGreaterThanOrEqual(0);
@@ -17685,7 +17690,7 @@ describe("telegram daemon /btw reservation and capability boundaries", () => {
 	});
 
 	test.each([
-		[2995, 1995, "/btw", "guidance"],
+		[2995, 1995, "/aside", "guidance"],
 		[2996, 1996, "/context", "control"],
 	] as const)("held %s reservation releases a delete-pending topic without durable consumption", async (updateId, messageId, text) => {
 		const { agentDir, bot, daemon, threadId } = await daemonWithTopic();

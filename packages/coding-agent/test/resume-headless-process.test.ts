@@ -34,7 +34,7 @@ async function runHeadlessBareResume(args: string[]): Promise<ResumeProcessResul
 		stdin: "pipe",
 		stdout: "pipe",
 		stderr: "pipe",
-		env: { ...process.env, NO_COLOR: "1", PI_NO_TITLE: "1" },
+		env: { ...process.env, NO_COLOR: "1", SKC_NO_TITLE: "1" },
 	});
 
 	try {

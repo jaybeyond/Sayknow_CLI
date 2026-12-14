@@ -4,8 +4,8 @@ export interface SkillDiscoverySettings {
 	enableCodexUser?: boolean;
 	enableClaudeUser?: boolean;
 	enableClaudeProject?: boolean;
-	enablePiUser?: boolean;
-	enablePiProject?: boolean;
+	enableSkcUser?: boolean;
+	enableSkcProject?: boolean;
 	customDirectories?: string[];
 	ignoredSkills?: string[];
 	includeSkills?: string[];
@@ -17,8 +17,8 @@ export const DEFAULT_SKILL_DISCOVERY_SETTINGS: SkillDiscoverySettings = {
 	enableCodexUser: false,
 	enableClaudeUser: false,
 	enableClaudeProject: false,
-	enablePiUser: false,
-	enablePiProject: false,
+	enableSkcUser: false,
+	enableSkcProject: false,
 	customDirectories: [],
 	ignoredSkills: [],
 	includeSkills: [],

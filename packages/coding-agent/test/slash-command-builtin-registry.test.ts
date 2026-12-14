@@ -326,7 +326,7 @@ function createGoalTuiRuntime(goalModeEnabled: boolean) {
 	const addToHistory = vi.fn();
 	const setText = vi.fn();
 	const ctx = {
-		goalModeController: {
+		missionModeController: {
 			enabled: goalModeEnabled,
 			paused: false,
 			handleCommand: handleGoalModeCommand,
@@ -342,30 +342,30 @@ function createGoalTuiRuntime(goalModeEnabled: boolean) {
 	};
 }
 
-describe("builtin /goal slash command", () => {
-	it("records the first-time /goal set in input history even when goal mode was inactive", async () => {
+describe("builtin /mission slash command", () => {
+	it("records the first-time /mission set in input history even when mission mode was inactive", async () => {
 		const { runtime, handleGoalModeCommand, addToHistory } = createGoalTuiRuntime(false);
 
-		const result = await executeBuiltinSlashCommand("/goal set Ship the release", runtime);
+		const result = await executeBuiltinSlashCommand("/mission set Ship the release", runtime);
 
 		expect(result).toBe(true);
 		expect(handleGoalModeCommand).toHaveBeenCalledWith("set Ship the release");
-		expect(addToHistory).toHaveBeenCalledWith("/goal set Ship the release");
+		expect(addToHistory).toHaveBeenCalledWith("/mission set Ship the release");
 	});
 
-	it("records a replacement /goal set in input history when goal mode is active", async () => {
+	it("records a replacement /mission set in input history when mission mode is active", async () => {
 		const { runtime, addToHistory } = createGoalTuiRuntime(true);
 
-		const result = await executeBuiltinSlashCommand("/goal set Replace the objective", runtime);
+		const result = await executeBuiltinSlashCommand("/mission set Replace the objective", runtime);
 
 		expect(result).toBe(true);
-		expect(addToHistory).toHaveBeenCalledWith("/goal set Replace the objective");
+		expect(addToHistory).toHaveBeenCalledWith("/mission set Replace the objective");
 	});
 
-	it("does not record an argument-less /goal in input history", async () => {
+	it("does not record an argument-less /mission in input history", async () => {
 		const { runtime, addToHistory } = createGoalTuiRuntime(false);
 
-		const result = await executeBuiltinSlashCommand("/goal", runtime);
+		const result = await executeBuiltinSlashCommand("/mission", runtime);
 
 		expect(result).toBe(true);
 		expect(addToHistory).not.toHaveBeenCalled();

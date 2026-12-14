@@ -14,12 +14,12 @@ The stable loader package remains `@sayknow-cli/natives`; platform binaries now 
   - `@sayknow-cli/natives-linux-x64`
   - `@sayknow-cli/natives-win32-x64`
 - Add those packages as `optionalDependencies` of `@sayknow-cli/natives` with the lockstep release version.
-- Publish each platform package with exactly its relevant `pi_natives.<platform>-<arch>*.node` file(s), `README.md`, and `package.json` using `os` / `cpu` fields so non-host package-manager failures remain optional.
+- Publish each platform package with exactly its relevant `skc_natives.<platform>-<arch>*.node` file(s), `README.md`, and `package.json` using `os` / `cpu` fields so non-host package-manager failures remain optional.
 - Update `native/loader-state.js` to search the host optional package before falling back to the legacy bundled `native/` directory and compiled-binary embedded addons.
 
 ## Release-script work
 
-1. The release npm job still downloads every `pi_natives.*.node` artifact into `packages/natives/native`.
+1. The release npm job still downloads every `skc_natives.*.node` artifact into `packages/natives/native`.
 2. `scripts/ci-release-publish.ts` stages matching artifacts into the platform package directories and publishes the optional native packages before `@sayknow-cli/natives` / `@sayknow-cli/coding-agent`.
 3. The monorepo release version bump keeps all new package manifests in lockstep.
 4. Release/loader tests pin publish ordering, stable-package file inclusion, optional-package resolution, and fallback to the legacy bundled path.

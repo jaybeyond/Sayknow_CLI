@@ -38,10 +38,11 @@ export type ChatDaemonAction = "stop" | "reload";
  * chat daemons after notification configuration parsing changes. Generation 15
  * retires a running owner once its notifications are definitely disabled.
  * Slack generation 16 reclaims the daemon's own expired root publication lease.
+ * Discord generation 16 and Slack generation 17 adopt the SKC native crate cutover.
  */
 export const CHAT_DAEMON_GENERATIONS: Readonly<Record<ChatDaemonKind, number>> = {
-	discord: 15,
-	slack: 16,
+	discord: 16,
+	slack: 17,
 };
 
 export function chatDaemonGeneration(kind: ChatDaemonKind): number {

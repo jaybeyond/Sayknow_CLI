@@ -1141,7 +1141,7 @@ const defaultConfig: NotificationConfig = {
 	toolActivity: { enabled: false },
 	streaming: { enabled: true },
 	topics: {},
-	btw: { enabled: true },
+	aside: { enabled: true },
 };
 
 export function notificationsEnabled(): boolean {
@@ -1740,7 +1740,7 @@ const CONTROL_BINDINGS: Readonly<Record<string, string | undefined>> = {
 	"permission_mode.set": "sdkControl",
 	"skill.invoke": "invokeSkill",
 	"mode.plan.set": "setPlanMode",
-	"mode.goal.operate": "operateGoal",
+	"mode.mission.operate": "operateMission",
 
 	"compaction.auto.set": "sdkControl",
 	"retry.auto.set": "sdkControl",
@@ -1875,8 +1875,8 @@ function sdkQuerySurface(
 			systemPrompt: ctx.getSystemPrompt(),
 			...getLiveState(),
 		}),
-		getGoalState: () =>
-			typeof (ctx as Partial<ExtensionContext>).getGoalState === "function" ? ctx.getGoalState() : undefined,
+		getMissionState: () =>
+			typeof (ctx as Partial<ExtensionContext>).getMissionState === "function" ? ctx.getMissionState() : undefined,
 		getTodoState: () =>
 			typeof (ctx as Partial<ExtensionContext>).getTodoState === "function" ? ctx.getTodoState() : [],
 		getDiff,
@@ -2447,14 +2447,14 @@ function sdkControlSurface(
 
 			return { state: await ctx.setPlanMode(on) };
 		},
-		operateGoal: (op, objective) => {
-			if (!bindings.has("operateGoal") || !ctx.operateGoal)
-				return unavailable("mode.goal.operate", "no goal-mode seam is installed")();
+		operateMission: (op, objective) => {
+			if (!bindings.has("operateMission") || !ctx.operateMission)
+				return unavailable("mode.mission.operate", "no goal-mode seam is installed")();
 			if (!["create", "get", "resume", "pause", "complete", "drop"].includes(op))
 				throw Object.assign(new Error("mode.goal.operate requires a supported op."), { code: "invalid_input" });
 			if (objective !== undefined && typeof objective !== "string")
 				throw Object.assign(new Error("mode.goal.operate objective must be a string."), { code: "invalid_input" });
-			return ctx.operateGoal(op as "create" | "get" | "resume" | "pause" | "complete" | "drop", objective);
+			return ctx.operateMission(op as "create" | "get" | "resume" | "pause" | "complete" | "drop", objective);
 		},
 		replaceTodo: items => typed("todo.replace", { items }),
 		setModel: async (id, requestedThinkingLevel) => {
@@ -3002,7 +3002,7 @@ export function createNotificationsExtension(
 		sdkHostModeSupported?: boolean;
 
 		onSdkRequest?: (kind: "control" | "query", connectionId: string, frame: Record<string, unknown>) => void;
-		runBtwTurn?: (question: string, signal: AbortSignal) => Promise<{ replyText: string }>;
+		runAsideTurn?: (question: string, signal: AbortSignal) => Promise<{ replyText: string }>;
 		/** Observes settlement of optional session-branch startup after reconciliation completes. */
 		onBranchStartupSettled?: (receipt: { sessionId: string; status: SessionStartResult["status"] }) => void;
 		readNotificationFile?: (path: string) => Promise<Buffer>;
@@ -3988,10 +3988,10 @@ export function createNotificationsExtension(
 		};
 
 		const ephemeralTurns = new EphemeralTurnHost(sendSdkFrame, async (question, signal) => {
-			if (!options.runBtwTurn) throw new Error("Ephemeral turns are unavailable.");
+			if (!options.runAsideTurn) throw new Error("Ephemeral turns are unavailable.");
 			const generation = initializedRuntime.policyGeneration;
 			if (initializedRuntime.policySuspended) throw new Error("Notification policy is provisional.");
-			const result = await options.runBtwTurn(question, signal);
+			const result = await options.runAsideTurn(question, signal);
 			if (
 				initializedRuntime.policySuspended ||
 				initializedRuntime.policyGeneration !== generation ||

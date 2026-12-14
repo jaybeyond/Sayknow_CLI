@@ -23,7 +23,7 @@ export interface SkillDiscoveryToolDetails {
 	count: number;
 	/**
 	 * Present only when zero candidates were returned AND discovery config gates
-	 * (`skills.enabled` / `skills.enablePiProject` / `skills.enablePiUser`)
+	 * (`skills.enabled` / `skills.enableSkcProject` / `skills.enableSkcUser`)
 	 * prevented some or all of the requested scope from being searched. Without
 	 * this, a disabled config is indistinguishable from "no skills exist".
 	 */
@@ -91,17 +91,17 @@ export class SkillDiscoveryTool implements AgentTool<typeof skillDiscoverySchema
 	#disabledPolicyNotice(source: "all" | "project" | "user"): string | undefined {
 		const policy = this.#getRuntimeSkillPolicy();
 		if (policy.enabled !== true) {
-			return "Runtime skill discovery is disabled: `skills.enabled` is false, so no skill directories were searched. Enable it with `skc config set skills.enabled true` (project and user scopes additionally require `skills.enablePiProject` / `skills.enablePiUser`).";
+			return "Runtime skill discovery is disabled: `skills.enabled` is false, so no skill directories were searched. Enable it with `skc config set skills.enabled true` (project and user scopes additionally require `skills.enableSkcProject` / `skills.enableSkcUser`).";
 		}
 		const skipped: string[] = [];
 		const commands: string[] = [];
-		if ((source === "all" || source === "project") && policy.enablePiProject !== true) {
-			skipped.push("project (`skills.enablePiProject` is false)");
-			commands.push("`skc config set skills.enablePiProject true`");
+		if ((source === "all" || source === "project") && policy.enableSkcProject !== true) {
+			skipped.push("project (`skills.enableSkcProject` is false)");
+			commands.push("`skc config set skills.enableSkcProject true`");
 		}
-		if ((source === "all" || source === "user") && policy.enablePiUser !== true) {
-			skipped.push("user (`skills.enablePiUser` is false)");
-			commands.push("`skc config set skills.enablePiUser true`");
+		if ((source === "all" || source === "user") && policy.enableSkcUser !== true) {
+			skipped.push("user (`skills.enableSkcUser` is false)");
+			commands.push("`skc config set skills.enableSkcUser true`");
 		}
 		if (skipped.length === 0) return undefined;
 		return `Skill discovery skipped disabled scope(s): ${skipped.join(", ")}. Enable them with ${commands.join(" and ")}.`;

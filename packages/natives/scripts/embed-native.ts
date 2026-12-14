@@ -66,10 +66,10 @@ export function parseEmbedVariants(value: string | undefined): Set<EmbeddedAddon
 export function buildCandidateList(targetArch: string, platformTag: string): CandidateAddon[] {
 	return targetArch === "x64"
 		? [
-				{ variant: "modern", filename: `pi_natives.${platformTag}-modern.node` },
-				{ variant: "baseline", filename: `pi_natives.${platformTag}-baseline.node` },
+				{ variant: "modern", filename: `skc_natives.${platformTag}-modern.node` },
+				{ variant: "baseline", filename: `skc_natives.${platformTag}-baseline.node` },
 			]
-		: [{ variant: "default", filename: `pi_natives.${platformTag}.node` }];
+		: [{ variant: "default", filename: `skc_natives.${platformTag}.node` }];
 }
 
 export function filterCandidatesByVariant(

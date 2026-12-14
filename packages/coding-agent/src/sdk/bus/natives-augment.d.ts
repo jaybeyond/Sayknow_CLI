@@ -1,6 +1,6 @@
 /**
  * Worktree-local module augmentation for the v3 SDK connection lane added to
- * the pi-natives NotificationServer in this branch (onSdkFrame / sendTo /
+ * the skc-natives NotificationServer in this branch (onSdkFrame / sendTo /
  * onConnectionClose). Linked sibling checkouts sharing the root node_modules
  * can dedupe `@sayknow-cli/natives` declarations by package ID to an older
  * generated file; this augmentation guarantees the new members are visible and

@@ -98,7 +98,7 @@ describe("SessionManager.moveTo", () => {
 	// Restore the exact override env, then rebuild the resolver: re-pinning a
 	// fallback path would point later tests at the real user agent dir.
 	const originalSkcAgentDirEnv = process.env.SKC_CODING_AGENT_DIR;
-	const originalPiAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+	const originalPiAgentDirEnv = process.env.SKC_CODING_AGENT_DIR;
 
 	beforeEach(async () => {
 		// realpath: macOS tmpdir is a /var -> /private/var symlink.
@@ -113,8 +113,8 @@ describe("SessionManager.moveTo", () => {
 	afterEach(async () => {
 		if (originalSkcAgentDirEnv === undefined) delete process.env.SKC_CODING_AGENT_DIR;
 		else process.env.SKC_CODING_AGENT_DIR = originalSkcAgentDirEnv;
-		if (originalPiAgentDirEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = originalPiAgentDirEnv;
+		if (originalPiAgentDirEnv === undefined) delete process.env.SKC_CODING_AGENT_DIR;
+		else process.env.SKC_CODING_AGENT_DIR = originalPiAgentDirEnv;
 		resetAgentDirFromEnvironment();
 		await fsp.rm(testAgentDir, { recursive: true, force: true });
 	});

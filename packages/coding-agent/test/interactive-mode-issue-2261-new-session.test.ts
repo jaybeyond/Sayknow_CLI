@@ -8,7 +8,7 @@ import { TempDir } from "@sayknow-cli/utils";
 import { ModelRegistry } from "../src/config/model-registry";
 import type { ExtensionCommandContextActions } from "../src/extensibility/extensions";
 import { planSnapshotHash } from "../src/modes/components/plan-preview-overlay";
-import { BtwController } from "../src/modes/controllers/btw-controller";
+import { AsideController } from "../src/modes/controllers/aside-controller";
 import { CommandController } from "../src/modes/controllers/command-controller";
 import { ExtensionUiController } from "../src/modes/controllers/extension-ui-controller";
 import { SelectorController } from "../src/modes/controllers/selector-controller";
@@ -83,9 +83,9 @@ describe("Issue #2261 InteractiveMode session-switch preparation", () => {
 		["/new", "handleClearCommand"],
 		["/drop", "handleDropCommand"],
 	] as const) {
-		it(`keeps BTW, extension terminal listeners, and the rendered plan review alive when ${command} is cancelled`, async () => {
+		it(`keeps ASIDE, extension terminal listeners, and the rendered plan review alive when ${command} is cancelled`, async () => {
 			const commandResult = vi.spyOn(CommandController.prototype, method).mockResolvedValue(false);
-			const disposeBtw = vi.spyOn(BtwController.prototype, "dispose");
+			const disposeAside = vi.spyOn(AsideController.prototype, "dispose");
 			const cleanupPreviousSessionUi = vi.fn();
 			const captureSessionUiCleanup = vi
 				.spyOn(ExtensionUiController.prototype, "captureSessionUiCleanup")
@@ -100,7 +100,7 @@ describe("Issue #2261 InteractiveMode session-switch preparation", () => {
 			expect(handled).toBe(true);
 
 			expect(commandResult).toHaveBeenCalledTimes(1);
-			expect(disposeBtw).not.toHaveBeenCalled();
+			expect(disposeAside).not.toHaveBeenCalled();
 			expect(captureSessionUiCleanup).toHaveBeenCalledTimes(1);
 			expect(cleanupPreviousSessionUi).not.toHaveBeenCalled();
 			expect(mode.chatContainer.children.at(-1)).toBe(review);
@@ -108,7 +108,7 @@ describe("Issue #2261 InteractiveMode session-switch preparation", () => {
 
 		it(`prepares the session switch exactly once after ${command} succeeds`, async () => {
 			const commandResult = vi.spyOn(CommandController.prototype, method).mockResolvedValue(true);
-			const disposeBtw = vi.spyOn(BtwController.prototype, "dispose");
+			const disposeAside = vi.spyOn(AsideController.prototype, "dispose");
 			const cleanupPreviousSessionUi = vi.fn();
 			const captureSessionUiCleanup = vi
 				.spyOn(ExtensionUiController.prototype, "captureSessionUiCleanup")
@@ -121,7 +121,7 @@ describe("Issue #2261 InteractiveMode session-switch preparation", () => {
 			expect(handled).toBe(true);
 
 			expect(commandResult).toHaveBeenCalledTimes(1);
-			expect(disposeBtw).toHaveBeenCalledTimes(1);
+			expect(disposeAside).toHaveBeenCalledTimes(1);
 			expect(captureSessionUiCleanup).toHaveBeenCalledTimes(1);
 			expect(cleanupPreviousSessionUi).toHaveBeenCalledTimes(1);
 		});
@@ -131,13 +131,13 @@ describe("Issue #2261 InteractiveMode session-switch preparation", () => {
 		const contextClear = vi
 			.spyOn(CommandController.prototype, "handleContextClearCommand")
 			.mockResolvedValue(undefined);
-		const disposeBtw = vi.spyOn(BtwController.prototype, "dispose");
+		const disposeAside = vi.spyOn(AsideController.prototype, "dispose");
 		const clearExtensionListeners = vi.spyOn(ExtensionUiController.prototype, "clearExtensionTerminalInputListeners");
 
 		await mode.handleContextClearCommand();
 
 		expect(contextClear).toHaveBeenCalledTimes(1);
-		expect(disposeBtw).toHaveBeenCalledTimes(1);
+		expect(disposeAside).toHaveBeenCalledTimes(1);
 		expect(clearExtensionListeners).toHaveBeenCalledTimes(1);
 	});
 });

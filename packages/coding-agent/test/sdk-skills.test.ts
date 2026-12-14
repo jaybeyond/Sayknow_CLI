@@ -19,8 +19,8 @@ function createIsolatedSkillsSettings(): Settings {
 		"skills.enableCodexUser": false,
 		"skills.enableClaudeUser": false,
 		"skills.enableClaudeProject": false,
-		"skills.enablePiUser": false,
-		"skills.enablePiProject": true,
+		"skills.enableSkcUser": false,
+		"skills.enableSkcProject": true,
 	});
 }
 

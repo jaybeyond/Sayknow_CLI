@@ -1069,7 +1069,7 @@
 		},
 		{
 			"adapterTestId": "AD-T-C11",
-			"sdkId": "mode.goal.operate",
+			"sdkId": "mode.mission.operate",
 			"adapter": "telegram",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -1085,7 +1085,7 @@
 		},
 		{
 			"adapterTestId": "AD-D-C11",
-			"sdkId": "mode.goal.operate",
+			"sdkId": "mode.mission.operate",
 			"adapter": "discord",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -1101,7 +1101,7 @@
 		},
 		{
 			"adapterTestId": "AD-S-C11",
-			"sdkId": "mode.goal.operate",
+			"sdkId": "mode.mission.operate",
 			"adapter": "slack",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -1117,7 +1117,7 @@
 		},
 		{
 			"adapterTestId": "AD-M-C11",
-			"sdkId": "mode.goal.operate",
+			"sdkId": "mode.mission.operate",
 			"adapter": "mcp",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -1133,7 +1133,7 @@
 		},
 		{
 			"adapterTestId": "AD-A-C11",
-			"sdkId": "mode.goal.operate",
+			"sdkId": "mode.mission.operate",
 			"adapter": "acp",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -1149,7 +1149,7 @@
 		},
 		{
 			"adapterTestId": "AD-L-C11",
-			"sdkId": "mode.goal.operate",
+			"sdkId": "mode.mission.operate",
 			"adapter": "daemonCli",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -6253,7 +6253,7 @@
 		},
 		{
 			"adapterTestId": "AD-T-Q04",
-			"sdkId": "goal.list/get",
+			"sdkId": "mission.list/get",
 			"adapter": "telegram",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -6269,7 +6269,7 @@
 		},
 		{
 			"adapterTestId": "AD-D-Q04",
-			"sdkId": "goal.list/get",
+			"sdkId": "mission.list/get",
 			"adapter": "discord",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -6285,7 +6285,7 @@
 		},
 		{
 			"adapterTestId": "AD-S-Q04",
-			"sdkId": "goal.list/get",
+			"sdkId": "mission.list/get",
 			"adapter": "slack",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -6301,7 +6301,7 @@
 		},
 		{
 			"adapterTestId": "AD-M-Q04",
-			"sdkId": "goal.list/get",
+			"sdkId": "mission.list/get",
 			"adapter": "mcp",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -6317,7 +6317,7 @@
 		},
 		{
 			"adapterTestId": "AD-A-Q04",
-			"sdkId": "goal.list/get",
+			"sdkId": "mission.list/get",
 			"adapter": "acp",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",
@@ -6333,7 +6333,7 @@
 		},
 		{
 			"adapterTestId": "AD-L-Q04",
-			"sdkId": "goal.list/get",
+			"sdkId": "mission.list/get",
 			"adapter": "daemonCli",
 			"disposition": "generic_safe",
 			"testFile": "packages/coding-agent/test/sdk-adapter-dispositions.test.ts",

@@ -71,7 +71,7 @@ export interface BashResult {
 const shellSessions = new Map<string, Shell>();
 const brokenShellSessions = new Set<string>();
 const retiringShellSessions = new Set<Shell>();
-// Cover pi-shell's normal cancellation kill waves without turning a stalled
+// Cover skc-shell's normal cancellation kill waves without turning a stalled
 // native cleanup into a multi-second JavaScript tool stall.
 const CANCEL_CLEANUP_WAIT_MS = 400;
 

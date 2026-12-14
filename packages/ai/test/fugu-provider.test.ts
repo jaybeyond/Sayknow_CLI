@@ -62,7 +62,7 @@ describe("Sakana Fugu provider support", () => {
 				}),
 		) as unknown as typeof fetch;
 
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-fugu-auth-"));
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-fugu-auth-"));
 		const store = await SqliteAuthCredentialStore.open(path.join(tempDir, "agent.db"));
 		try {
 			const authStorage = new AuthStorage(store);

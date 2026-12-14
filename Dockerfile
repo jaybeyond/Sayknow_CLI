@@ -3,25 +3,25 @@
 # sayknow-cli — pi image
 #
 # Stages:
-#   natives-builder — Rust + Bun → pi_natives.linux-<arch>.node
+#   natives-builder — Rust + Bun → skc_natives.linux-<arch>.node
 #   pi-base         — python + bun + natives + /usr/local/bin/skc shim
 #   pi-dev          — pi-base + build toolchain (build-essential, rustup)
 #   pi-runtime      — pi-base + pi source + bun install      (DEFAULT, runnable)
 #
 # Build:
-#     docker build -t sayknow-cli/pi:dev .                          # default = pi-runtime
+#     docker build -t sayknow-cli/skc:dev .                          # default = pi-runtime
 #     docker build --target pi-base -t sayknow-cli/pi-base:dev .    # base for derived images
 #
 # Run:
-#     docker run --rm sayknow-cli/pi:dev --help
-#     docker run --rm -it -v "$PWD":/work sayknow-cli/pi:dev cli    # interactive skc
+#     docker run --rm sayknow-cli/skc:dev --help
+#     docker run --rm -it -v "$PWD":/work sayknow-cli/skc:dev cli    # interactive skc
 #
 ###############################################################################
 
 ARG BUN_VERSION=1.3.14
 
 ############################
-# 1) natives-builder — Rust + Bun → pi_natives.linux-<arch>.node
+# 1) natives-builder — Rust + Bun → skc_natives.linux-<arch>.node
 ############################
 FROM rust:1.86-slim-bookworm AS natives-builder
 
@@ -60,7 +60,7 @@ RUN bun install --frozen-lockfile --ignore-scripts
 # is preserved across this COPY because it's never in the build context.
 COPY . /pi/
 
-# Layer 4 — compile pi-natives to a Linux N-API addon. Persistent caches keep
+# Layer 4 — compile skc-natives to a Linux N-API addon. Persistent caches keep
 # repeat builds incremental: cargo's package index + git-deps + the workspace
 # target dir.
 RUN --mount=type=cache,target=/root/.cargo/registry \
@@ -70,7 +70,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     rustup show; \
     bun --cwd=packages/natives run build; \
     mkdir -p /out; \
-    cp packages/natives/native/pi_natives.linux-*.node /out/
+    cp packages/natives/native/skc_natives.linux-*.node /out/
 
 ############################
 
@@ -78,7 +78,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
 # 2) pi-base — python + bun + natives + skc shim
 #
 # Sharable runtime base. `pi-runtime` below uses this stage and overrides
-# `PI_ROOT` to `/pi` because its source is baked in.
+# `SKC_ROOT` to `/pi` because its source is baked in.
 ############################
 FROM python:3.12-slim-bookworm AS pi-base
 
@@ -88,7 +88,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     BUN_INSTALL=/opt/bun \
-    PI_ROOT=/work/pi \
+    SKC_ROOT=/work/skc \
     PATH=/opt/bun/bin:/usr/local/bin:/usr/bin:/bin
 
 RUN apt-get update \
@@ -100,21 +100,21 @@ RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
     && /opt/bun/bin/bun --version
 
 
-# pi-natives addon: pi's loader probes /opt/bun/bin as a fallback path.
-COPY --from=natives-builder /out/pi_natives.linux-*.node /opt/bun/bin/
+# skc-natives addon: pi's loader probes /opt/bun/bin as a fallback path.
+COPY --from=natives-builder /out/skc_natives.linux-*.node /opt/bun/bin/
 
 
-# `skc` shim — runs the coding-agent CLI against $PI_ROOT via Bun. Derived
-# images override PI_ROOT to point at wherever their pi source lives.
+# `skc` shim — runs the coding-agent CLI against $SKC_ROOT via Bun. Derived
+# images override SKC_ROOT to point at wherever their pi source lives.
 RUN printf '%s\n' \
     '#!/usr/bin/env bash' \
     'set -euo pipefail' \
-    ': "${PI_ROOT:=/work/pi}"' \
-    'if [ ! -d "$PI_ROOT/packages/coding-agent" ]; then' \
-    '  echo "pi: PI_ROOT=$PI_ROOT does not look like a pi checkout" >&2' \
+    ': "${SKC_ROOT:=/work/skc}"' \
+    'if [ ! -d "$SKC_ROOT/packages/coding-agent" ]; then' \
+    '  echo "pi: SKC_ROOT=$SKC_ROOT does not look like a pi checkout" >&2' \
     '  exit 127' \
     'fi' \
-    'exec bun "$PI_ROOT/packages/coding-agent/src/cli.ts" "$@"' \
+    'exec bun "$SKC_ROOT/packages/coding-agent/src/cli.ts" "$@"' \
     > /usr/local/bin/skc \
     && chmod +x /usr/local/bin/skc
 
@@ -144,12 +144,12 @@ RUN curl -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh \
 ############################
 # 5) pi-runtime — pi-base + pi source + bun install (DEFAULT)
 #
-# A self-contained, runnable skc image. `docker run sayknow-cli/pi:dev --help`
+# A self-contained, runnable skc image. `docker run sayknow-cli/skc:dev --help`
 # Just Works without a host checkout.
 ############################
 FROM pi-base AS pi-runtime
 
-ENV PI_ROOT=/pi
+ENV SKC_ROOT=/pi
 WORKDIR /pi
 
 # Same manifests-only layered install pattern as natives-builder — `bun install`

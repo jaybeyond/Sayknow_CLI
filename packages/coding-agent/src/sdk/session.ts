@@ -64,7 +64,7 @@ import { withEmbeddedSkcUiSkills } from "../defaults/skc-ui-skills";
 import { initializeWithSettings } from "../discovery";
 import { disposeAllVmContexts, disposeVmContextsByOwner } from "../eval/js/context-manager";
 import { disposeAllKernelSessions, disposeKernelSessionsByOwner } from "../eval/py/executor";
-import { TtsrManager } from "../export/ttsr";
+import { StreamRulesManager } from "../export/stream-rules";
 import type { CustomCommandsLoadResult, LoadedCustomCommand } from "../extensibility/custom-commands";
 import type { CustomTool, CustomToolContext, CustomToolSessionEvent } from "../extensibility/custom-tools/types";
 import { CustomToolAdapter } from "../extensibility/custom-tools/wrapper";
@@ -91,12 +91,12 @@ import { loadActiveSubskillTools } from "../extensibility/skc-plugins/tools";
 import { createSkillNameFilter } from "../extensibility/skill-name-filter";
 import { loadSkills, type Skill, type SkillWarning, setActiveSkills } from "../extensibility/skills";
 import type { FileSlashCommand } from "../extensibility/slash-commands";
-import type { HindsightSessionState } from "../hindsight/state";
 import { initializeLocalRoot, LocalProtocolHandler, type LocalProtocolOptions } from "../internal-urls";
 import { buildMemoryToolDeveloperInstructions, getMemoryRoot } from "../memories";
 import { resolveMemoryBackend } from "../memory-backend";
-import btwUserPrompt from "../prompts/system/btw-user.md" with { type: "text" };
+import asideUserPrompt from "../prompts/system/aside-user.md" with { type: "text" };
 import asyncResultTemplate from "../prompts/tools/async-result.md" with { type: "text" };
+import type { RecallSessionState } from "../recall/state";
 import { AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
 import { MCPManager } from "../runtime-mcp";
 import { omitPluginMcpNameShadows, retainPluginMcpMandatoryNames } from "../runtime-mcp/plugin-mcp-name-filter";
@@ -424,8 +424,8 @@ export interface CreateAgentSessionOptions {
 	taskDepth?: number;
 	/** Current role-agent type/name for nested task sessions. */
 	currentAgentType?: string;
-	/** Parent Hindsight state to alias for subagent private memory backend compatibility. */
-	parentHindsightSessionState?: HindsightSessionState;
+	/** Parent Recall state to alias for subagent private memory backend compatibility. */
+	parentRecallSessionState?: RecallSessionState;
 	/** Pre-allocated agent identity for IRC routing. Default: "0-Main" for top-level, parentTaskPrefix-derived for sub. */
 	agentId?: string;
 	/** Language of the parent's latest user prompt; subagents answer in it. */
@@ -439,7 +439,7 @@ export interface CreateAgentSessionOptions {
 	/** Restriction policy paired with bashAllowedPrefixes. */
 	bashRestrictionProfile?: BashRestrictionProfile;
 	/** Optional per-session restriction for goal tool operations. */
-	goalToolAllowedOps?: readonly ("create" | "get" | "complete" | "resume" | "drop" | "pause")[];
+	missionToolAllowedOps?: readonly ("create" | "get" | "complete" | "resume" | "drop" | "pause")[];
 	/** Optional per-session allowlist for tools exposed through search_tool_bm25. */
 	discoverableToolAllowedNames?: readonly string[];
 	/**
@@ -802,8 +802,8 @@ function createCustomToolsExtension(tools: CustomTool[]): ExtensionFactory {
 				ctx,
 			),
 		);
-		api.on("ttsr_triggered", async (event, ctx) =>
-			runOnSession({ reason: "ttsr_triggered", rules: event.rules }, ctx),
+		api.on("stream_rule_triggered", async (event, ctx) =>
+			runOnSession({ reason: "stream_rule_triggered", rules: event.rules }, ctx),
 		);
 		api.on("todo_reminder", async (event, ctx) =>
 			runOnSession(
@@ -944,7 +944,7 @@ export function resolveIntentTracingEnabled(
 	hasUI: boolean,
 	progressObserved = false,
 ): boolean {
-	return (!!intentTracingSetting || $flag("PI_INTENT_TRACING")) && (hasUI || progressObserved);
+	return (!!intentTracingSetting || $flag("SKC_INTENT_TRACING")) && (hasUI || progressObserved);
 }
 
 const MCP_CONFIG_PATH_AND_MANAGER_ERROR = "mcpConfigPath and mcpManager are mutually exclusive";
@@ -1413,40 +1413,44 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		skills = skills.filter(skill => !isCanonicalSkcWorkflowSkill(skill.name) || allowsSkillName(skill.name));
 
 		// Discover rules and bucket them in one pass to avoid repeated scans over large rule sets.
-		const { ttsrManager, rulebookRules, alwaysApplyRules } = await logger.time("discoverTtsrRules", async () => {
-			const ttsrSettings = settings.getGroup("ttsr");
-			const ttsrManager = new TtsrManager(ttsrSettings);
-			const rulesResult =
-				options.rules !== undefined
-					? { items: options.rules, warnings: undefined }
-					: await loadCapability<Rule>(ruleCapability.id, { cwd });
-			const rulebookRules: Rule[] = [];
-			const alwaysApplyRules: Rule[] = [];
-			for (const rule of rulesResult.items) {
-				const isTtsrRule = rule.condition && rule.condition.length > 0 ? ttsrManager.addRule(rule) : false;
-				if (isTtsrRule) {
-					continue;
+		const { streamRulesManager, rulebookRules, alwaysApplyRules } = await logger.time(
+			"discoverStreamRuleRules",
+			async () => {
+				const streamRuleSettings = settings.getGroup("streamRules");
+				const streamRulesManager = new StreamRulesManager(streamRuleSettings);
+				const rulesResult =
+					options.rules !== undefined
+						? { items: options.rules, warnings: undefined }
+						: await loadCapability<Rule>(ruleCapability.id, { cwd });
+				const rulebookRules: Rule[] = [];
+				const alwaysApplyRules: Rule[] = [];
+				for (const rule of rulesResult.items) {
+					const isStreamRuleRule =
+						rule.condition && rule.condition.length > 0 ? streamRulesManager.addRule(rule) : false;
+					if (isStreamRuleRule) {
+						continue;
+					}
+					if (rule.alwaysApply === true) {
+						alwaysApplyRules.push(rule);
+						continue;
+					}
+					if (rule.description) {
+						rulebookRules.push(rule);
+					}
 				}
-				if (rule.alwaysApply === true) {
-					alwaysApplyRules.push(rule);
-					continue;
+				if (streamRulesManager.getSettings().enabled !== false) {
+					if ((existingSession.streamRuleMessageCount ?? 0) > 0) {
+						streamRulesManager.restoreMessageCount(existingSession.streamRuleMessageCount ?? 0);
+					}
+					if (existingSession.injectedStreamRuleRecords && existingSession.injectedStreamRuleRecords.length > 0) {
+						streamRulesManager.restoreInjected(existingSession.injectedStreamRuleRecords);
+					} else if (existingSession.injectedStreamRules.length > 0) {
+						streamRulesManager.restoreInjected(existingSession.injectedStreamRules);
+					}
 				}
-				if (rule.description) {
-					rulebookRules.push(rule);
-				}
-			}
-			if (ttsrManager.getSettings().enabled !== false) {
-				if ((existingSession.ttsrMessageCount ?? 0) > 0) {
-					ttsrManager.restoreMessageCount(existingSession.ttsrMessageCount ?? 0);
-				}
-				if (existingSession.injectedTtsrRuleRecords && existingSession.injectedTtsrRuleRecords.length > 0) {
-					ttsrManager.restoreInjected(existingSession.injectedTtsrRuleRecords);
-				} else if (existingSession.injectedTtsrRules.length > 0) {
-					ttsrManager.restoreInjected(existingSession.injectedTtsrRules);
-				}
-			}
-			return { ttsrManager, rulebookRules, alwaysApplyRules };
-		});
+				return { streamRulesManager, rulebookRules, alwaysApplyRules };
+			},
+		);
 
 		// Resolve contextFiles up-front (it's needed before tool creation). The
 		// workspace tree scan is slow on large repos and we MUST NOT block startup on
@@ -1546,7 +1550,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			getActiveSkillState: () => session?.getActiveSkillState(),
 			getActiveSkillPhase: () => session?.getActiveSkillPhase(),
 			getSonarAskStage: () => session?.getSonarAskStage(),
-			getHindsightSessionState: () => session?.getHindsightSessionState(),
+			getRecallSessionState: () => session?.getRecallSessionState(),
 			getResponseLanguage: () => session?.getResponseLanguage(),
 			get model() {
 				return agent?.state.model ?? model;
@@ -1561,7 +1565,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			getAgentId: () => resolvedAgentId,
 			bashAllowedPrefixes: options.bashAllowedPrefixes,
 			bashRestrictionProfile: options.bashRestrictionProfile,
-			goalToolAllowedOps: options.goalToolAllowedOps,
+			missionToolAllowedOps: options.missionToolAllowedOps,
 			discoverableToolAllowedNames: options.discoverableToolAllowedNames,
 			getToolByName: name => session?.getToolByName(name),
 			getToolForExecution: name => session?.getToolForExecution(name),
@@ -1570,10 +1574,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			getModelString: () => (hasExplicitModel && model ? formatModelString(model) : undefined),
 			getActiveModelString,
 			getPlanModeState: () => session?.getPlanModeState(),
-			getGoalModeState: () => session?.getGoalModeState(),
+			getMissionModeState: () => session?.getMissionModeState(),
 			getWorkflowGateEmitter: () => session?.getWorkflowGateEmitter(),
 			getAskAnswerSource: () => session?.getAskAnswerSource(),
-			getGoalRuntime: () => session?.goalRuntime,
+			getMissionRuntime: () => session?.missionRuntime,
 			getSdkPermissionMode: () => session?.sdkPermissionMode ?? "allow",
 			getClientBridge: () => session?.clientBridge,
 			getCompactContext: () => session.formatCompactContext(),
@@ -1904,11 +1908,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						spawnedBySkc,
 						sdkHostModeSupported: options.sdkHostModeSupported,
 						ensureProviderDaemon: options.ensureNotificationProviderDaemon,
-						runBtwTurn: async (question, signal) => {
+						runAsideTurn: async (question, signal) => {
 							if (!session) throw new Error("Ephemeral turns are unavailable.");
 							const { replyText } = await session.runEphemeralTurn({
-								purpose: "btw",
-								turn: { question, scope: session.createBtwConversationScope(btwUserPrompt) },
+								purpose: "aside",
+								turn: { question, scope: session.createAsideConversationScope(asideUserPrompt) },
 								signal,
 							});
 							return { replyText };
@@ -2189,9 +2193,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		for (const tool of builtinTools) {
 			toolRegistry.set(tool.name, tool);
 		}
-		const goalStateToolNames = ["goal"] as const;
-		if (settings.get("goal.enabled")) {
-			for (const name of goalStateToolNames) {
+		const missionStateToolNames = ["mission"] as const;
+		if (settings.get("mission.enabled")) {
+			for (const name of missionStateToolNames) {
 				if (toolRegistry.has(name)) continue;
 				const goalStateTool = await logger.time(`createTools:${name}:session`, BUILTIN_TOOLS[name], toolSession);
 				if (goalStateTool) {
@@ -2354,7 +2358,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			? [
 					...new Set([
 						...options.toolNames!.map(name => name.toLowerCase()),
-						...(settings.get("goal.enabled") && !explicitlyDisabledTools ? ["goal"] : []),
+						...(settings.get("mission.enabled") && !explicitlyDisabledTools ? ["mission"] : []),
 					]),
 				]
 			: toolNamesFromRegistry;
@@ -2845,7 +2849,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			initialPersistedMCPToolNames: selectableExplicitMCPToolNames,
 			initialPersistedDiscoveredBuiltinToolNames: explicitlyRequestedDiscoveredBuiltinToolNames,
 			defaultSelectedMCPServerNames: settings.get("mcp.discoveryDefaultServers") ?? [],
-			ttsrManager,
+			streamRulesManager,
 			obfuscator,
 			agentId: resolvedAgentId,
 			responseLanguage: options.responseLanguage,
@@ -2934,7 +2938,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						modelRegistry,
 						agentDir,
 						taskDepth,
-						parentHindsightSessionState: options.parentHindsightSessionState,
+						parentRecallSessionState: options.parentRecallSessionState,
 					}),
 				),
 			);

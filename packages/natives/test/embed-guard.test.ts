@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import { type CandidateAddon, verifyDefaultLanguageSet } from "../scripts/embed-guard";
 
-const candidate: CandidateAddon = { variant: "default", filename: "pi_natives.test.node" };
+const candidate: CandidateAddon = { variant: "default", filename: "skc_natives.test.node" };
 
 function verifier(options: {
 	platformTag?: string;
@@ -11,7 +11,7 @@ function verifier(options: {
 	inProcessLanguageSet?: string;
 	warnings?: string[];
 }) {
-	return verifyDefaultLanguageSet(candidate, "/tmp/pi_natives.test.node", {
+	return verifyDefaultLanguageSet(candidate, "/tmp/skc_natives.test.node", {
 		platformTag: options.platformTag ?? "darwin-arm64",
 		hostPlatformTag: options.hostPlatformTag ?? "darwin-arm64",
 		readBuildSidecar: async () => options.sidecar ?? null,
@@ -44,7 +44,7 @@ describe("embed native language-set guard", () => {
 		});
 
 		expect(warnings).toEqual([
-			"Warning: pi_natives.test.node has no build sidecar; skipping in-process languageSet check for non-host platform linux-x64.",
+			"Warning: skc_natives.test.node has no build sidecar; skipping in-process languageSet check for non-host platform linux-x64.",
 		]);
 	});
 });

@@ -12,9 +12,9 @@ import {
 	readArgsHaveTarget,
 	readArgsTargetInternalUrl,
 } from "../../modes/components/read-tool-group";
+import { StreamRulesNotificationComponent } from "../../modes/components/stream-rules-notification";
 import { TodoReminderComponent } from "../../modes/components/todo-reminder";
 import { ToolExecutionComponent, type ToolExecutionHandle } from "../../modes/components/tool-execution";
-import { TtsrNotificationComponent } from "../../modes/components/ttsr-notification";
 import { getSymbolTheme, theme } from "../../modes/theme/theme";
 import type { InteractiveModeContext, TodoPhase } from "../../modes/types";
 import type { PlanApprovalDetails } from "../../plan-mode/approved-plan";
@@ -148,7 +148,7 @@ export class EventController {
 			auto_compaction_end: e => this.#handleAutoCompactionEnd(e),
 			auto_retry_start: e => this.#handleAutoRetryStart(e),
 			auto_retry_end: e => this.#handleAutoRetryEnd(e),
-			ttsr_triggered: e => this.#handleTtsrTriggered(e),
+			stream_rule_triggered: e => this.#handleStreamRuleTriggered(e),
 			todo_reminder: e => this.#handleTodoReminder(e),
 			todo_auto_clear: e => this.#handleTodoAutoClear(e),
 			irc_message: e => this.#handleIrcMessage(e),
@@ -156,7 +156,7 @@ export class EventController {
 			notice: e => this.#handleNotice(e),
 			model_fallback_switched: e => this.#handleModelFallbackSwitched(e),
 			thinking_level_changed: async () => {},
-			goal_updated: async () => {},
+			mission_updated: async () => {},
 		} satisfies AgentSessionEventHandlers;
 	}
 
@@ -385,7 +385,7 @@ export class EventController {
 			// #followUpMessages (it ran before this emit), the array state is
 			// already correct — pendingMessagesContainer just needs to be
 			// re-rendered to match. Gated on tag presence so non-queued customs
-			// (ttsr-injection, irc:*, async-result, hookMessage) skip the
+			// (stream-rule-injection, irc:*, async-result, hookMessage) skip the
 			// rebuild; their dispatch path never registered a pending chip.
 			// Mirrors the user-role refresh at the bottom of this function.
 			if (event.message.role === "custom" && readPendingDisplayTag(event.message.details)) {
@@ -699,8 +699,8 @@ export class EventController {
 			let errorMessage: string | undefined;
 			const aborted = this.ctx.streamingMessage.stopReason === "aborted";
 			const silentlyAborted = aborted && isSilentAbort(this.ctx.streamingMessage.errorMessage);
-			const ttsrSilenced = aborted && this.ctx.session.isTtsrAbortPending;
-			if (aborted && !silentlyAborted && !ttsrSilenced) {
+			const streamRuleSilenced = aborted && this.ctx.session.isStreamRuleAbortPending;
+			if (aborted && !silentlyAborted && !streamRuleSilenced) {
 				// Real user-cancel / network / provider abort: surface the standard
 				// operator-facing label. AgentSession.#handleAgentEvent already stamped
 				// SILENT_ABORT_MARKER for the plan-compact transition before this
@@ -713,7 +713,7 @@ export class EventController {
 				});
 				this.ctx.streamingMessage.errorMessage = errorMessage;
 			}
-			if (silentlyAborted || ttsrSilenced) {
+			if (silentlyAborted || streamRuleSilenced) {
 				// Silence the streaming render by downgrading stopReason to "stop" for
 				// display only — does NOT mutate the persisted message's stopReason
 				// (the marker on errorMessage drives replay-side suppression).
@@ -1082,8 +1082,10 @@ export class EventController {
 		this.ctx.ui.requestRender();
 	}
 
-	async #handleTtsrTriggered(event: Extract<AgentSessionEvent, { type: "ttsr_triggered" }>): Promise<void> {
-		const component = new TtsrNotificationComponent(event.rules);
+	async #handleStreamRuleTriggered(
+		event: Extract<AgentSessionEvent, { type: "stream_rule_triggered" }>,
+	): Promise<void> {
+		const component = new StreamRulesNotificationComponent(event.rules);
 		component.setExpanded(this.ctx.toolOutputExpanded);
 		addChatChild(this.ctx, component);
 		this.#recordVisibleTranscriptMutation();
@@ -1195,7 +1197,7 @@ export class EventController {
 		// Skip when the turn was aborted (e.g. ask cancelled with Ctrl+C) or
 		// errored — those are not "Task complete" events. Mirrors the gate
 		// already used by #currentContextTokens, #handleMessageEnd, and the
-		// retry / TTSR / compaction skip paths across agent-session.ts.
+		// retry / Stream Rules / compaction skip paths across agent-session.ts.
 		const last = this.ctx.session.getLastAssistantMessage?.();
 		if (last?.stopReason === "aborted" || last?.stopReason === "error") return;
 

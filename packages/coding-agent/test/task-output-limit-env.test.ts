@@ -26,9 +26,9 @@ async function readTaskOutputLimits(
 ): Promise<TaskOutputLimits> {
 	const env = { ...process.env };
 	delete env.SKC_TASK_MAX_OUTPUT_BYTES;
-	delete env.PI_TASK_MAX_OUTPUT_BYTES;
+	delete env.SKC_TASK_MAX_OUTPUT_BYTES;
 	delete env.SKC_TASK_MAX_OUTPUT_LINES;
-	delete env.PI_TASK_MAX_OUTPUT_LINES;
+	delete env.SKC_TASK_MAX_OUTPUT_LINES;
 	Object.assign(env, overrides);
 
 	let tempRoot: string | undefined;
@@ -49,8 +49,8 @@ async function readTaskOutputLimits(
 		env.HOME = home;
 		env.SKC_CONFIG_DIR = ".skc";
 		env.SKC_CODING_AGENT_DIR = agentDir;
-		delete env.PI_CONFIG_DIR;
-		delete env.PI_CODING_AGENT_DIR;
+		delete env.SKC_CONFIG_DIR;
+		delete env.SKC_CODING_AGENT_DIR;
 	}
 
 	const script = `
@@ -96,8 +96,8 @@ describe("task output limit environment parsing", () => {
 	it("keeps compatibility aliases when canonical variables are absent", async () => {
 		expect(
 			await readTaskOutputLimits({
-				PI_TASK_MAX_OUTPUT_BYTES: "32000",
-				PI_TASK_MAX_OUTPUT_LINES: "125",
+				SKC_TASK_MAX_OUTPUT_BYTES: "32000",
+				SKC_TASK_MAX_OUTPUT_LINES: "125",
 			}),
 		).toEqual({ bytes: 32_000, lines: 125 });
 	});

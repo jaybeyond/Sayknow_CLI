@@ -93,7 +93,6 @@ export function createFixtureBrokerEnvironment(root: string, agentDir: string): 
 		XDG_CONFIG_HOME: path.join(root, "config"),
 		SKC_AGENT_DIR: agentDir,
 		SKC_CODING_AGENT_DIR: agentDir,
-		PI_CODING_AGENT_DIR: agentDir,
 		// Pin the child temp root inside the owned fixture root so os.tmpdir() writes
 		// stay under the root and are removed by fixture cleanup. Never forward the
 		// runner's TEMP/TMP/TMPDIR, or child temp files escape and survive teardown.

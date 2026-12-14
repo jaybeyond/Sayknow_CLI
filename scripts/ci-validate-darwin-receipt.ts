@@ -37,7 +37,7 @@ async function loadNativeIdentity(): Promise<{ packageVersion: string; versionSe
 	if (nativePackage.name !== "@sayknow-cli/natives" || !isString(nativePackage.version) || nativePackage.version.trim().length === 0) {
 		throw new Error("darwin-receipt-invalid: @sayknow-cli/natives package version is unavailable");
 	}
-	const versionSentinelExport = `__piNativesV${nativePackage.version.replace(/[^A-Za-z0-9]/g, "_")}`;
+	const versionSentinelExport = `__skcNativesV${nativePackage.version.replace(/[^A-Za-z0-9]/g, "_")}`;
 	const nativeIndex = await Bun.file(path.join(repoRoot, "packages/natives/native/index.js")).text();
 	if (!nativeIndex.includes(`export const ${versionSentinelExport} = nativeBindings.${versionSentinelExport};`)) {
 		throw new Error("darwin-receipt-invalid: native version sentinel is not exported by the loader wrapper");

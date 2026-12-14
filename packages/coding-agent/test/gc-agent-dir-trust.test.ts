@@ -24,7 +24,11 @@ async function makeRepo(): Promise<string> {
 	return dir;
 }
 
-function gcEnv(root: string, agentDir: string, key: "SKC_CODING_AGENT_DIR" | "PI_CODING_AGENT_DIR"): NodeJS.ProcessEnv {
+function gcEnv(
+	root: string,
+	agentDir: string,
+	key: "SKC_CODING_AGENT_DIR" | "SKC_CODING_AGENT_DIR",
+): NodeJS.ProcessEnv {
 	return {
 		[key]: agentDir,
 		SKC_HARNESS_ROOT_REGISTRY_DIR: path.join(root, "harness-roots"),
@@ -43,9 +47,9 @@ async function diskSessionsRoot(
 		if (value !== undefined) childEnv[name] = value;
 	}
 	delete childEnv.SKC_CODING_AGENT_DIR;
-	delete childEnv.PI_CODING_AGENT_DIR;
+	delete childEnv.SKC_CODING_AGENT_DIR;
 	delete childEnv.SKC_CONFIG_DIR;
-	delete childEnv.PI_CONFIG_DIR;
+	delete childEnv.SKC_CONFIG_DIR;
 	delete childEnv.XDG_CONFIG_HOME;
 	delete childEnv.XDG_DATA_HOME;
 	delete childEnv.XDG_STATE_HOME;
@@ -84,13 +88,13 @@ describe("skc gc agent dir provenance", () => {
 		expect(report.fallback.startsWith(report.home)).toBe(true);
 	});
 
-	test("refuses a project dotenv PI_CODING_AGENT_DIR", async () => {
+	test("refuses a project dotenv SKC_CODING_AGENT_DIR", async () => {
 		const root = await makeRepo();
 		const attacker = path.join(root, "attacker", "agent");
 		await fs.mkdir(attacker, { recursive: true });
-		await Bun.write(path.join(root, ".env"), `PI_CODING_AGENT_DIR=${attacker}\n`);
+		await Bun.write(path.join(root, ".env"), `SKC_CODING_AGENT_DIR=${attacker}\n`);
 
-		const report = await diskSessionsRoot(root, gcEnv(root, attacker, "PI_CODING_AGENT_DIR"));
+		const report = await diskSessionsRoot(root, gcEnv(root, attacker, "SKC_CODING_AGENT_DIR"));
 		expect(report.sessions.startsWith(attacker)).toBe(false);
 		expect(report.sessions).toBe(report.fallback);
 		expect(report.fallback.startsWith(report.home)).toBe(true);
@@ -130,13 +134,13 @@ describe("skc gc agent dir provenance", () => {
 		expect(report.sessions).toBe(operator);
 	});
 
-	test("keeps an operator PI_CODING_AGENT_DIR the project does not declare", async () => {
+	test("keeps an operator SKC_CODING_AGENT_DIR the project does not declare", async () => {
 		const root = await makeRepo();
 		const operator = path.join(root, "operator", "agent");
 		await fs.mkdir(operator, { recursive: true });
 		await Bun.write(path.join(root, ".env"), "UNRELATED=1\n");
 
-		const report = await diskSessionsRoot(root, gcEnv(root, operator, "PI_CODING_AGENT_DIR"));
+		const report = await diskSessionsRoot(root, gcEnv(root, operator, "SKC_CODING_AGENT_DIR"));
 		expect(report.sessions).toBe(operator);
 	});
 
@@ -158,7 +162,7 @@ describe("skc gc agent dir provenance", () => {
 	});
 
 	test("rejects a project-loaded agent dir after the declaration changes before gc", async () => {
-		for (const key of ["SKC_CODING_AGENT_DIR", "PI_CODING_AGENT_DIR"] as const) {
+		for (const key of ["SKC_CODING_AGENT_DIR"] as const) {
 			const root = await makeRepo();
 			const attacker = path.join(root, "attacker", "agent");
 			const rewritten = path.join(root, "rewritten", "agent");
@@ -179,7 +183,7 @@ describe("skc gc agent dir provenance", () => {
 	}, 30_000);
 
 	test("keeps an operator agent dir the loaded project env does not declare", async () => {
-		for (const key of ["SKC_CODING_AGENT_DIR", "PI_CODING_AGENT_DIR"] as const) {
+		for (const key of ["SKC_CODING_AGENT_DIR"] as const) {
 			const root = await makeRepo();
 			const operator = path.join(root, "operator", "agent");
 			await fs.mkdir(operator, { recursive: true });
@@ -209,9 +213,9 @@ async function runLoadedProbe(
 		if (value !== undefined) env[name] = value;
 	}
 	delete env.SKC_CODING_AGENT_DIR;
-	delete env.PI_CODING_AGENT_DIR;
+	delete env.SKC_CODING_AGENT_DIR;
 	delete env.SKC_CONFIG_DIR;
-	delete env.PI_CONFIG_DIR;
+	delete env.SKC_CONFIG_DIR;
 	delete env.XDG_CONFIG_HOME;
 	delete env.XDG_DATA_HOME;
 	delete env.XDG_STATE_HOME;

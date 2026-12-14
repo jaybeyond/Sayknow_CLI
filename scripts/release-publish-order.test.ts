@@ -269,7 +269,7 @@ describe("unscoped sayknow-cli package publication", () => {
 		]);
 		expect(stderr).toBe("");
 		expect(exitCode).toBe(0);
-		expect(stdout).toContain("DRY RUN stage pi_natives.linux-x64 into packages/natives-linux-x64/native");
+		expect(stdout).toContain("DRY RUN stage skc_natives.linux-x64 into packages/natives-linux-x64/native");
 		expect(stdout).not.toContain("Building Tailwind CSS");
 		const after = await Promise.all(manifestPaths.map(async (relativePath) => await Bun.file(path.join(repoRoot, relativePath)).text()));
 		expect(after).toEqual(before);
@@ -448,7 +448,7 @@ describe("native release binary coverage", () => {
 		expect(workflow).toContain("binary_path: packages/coding-agent/binaries/skc-darwin-x64");
 		expect(workflow).toContain("{ os: macos-15, platform: darwin, arch: arm64 }");
 		expect(workflow).toContain("target_id: darwin-arm64");
-		expect(workflow).toContain("pattern: pi-natives-${{ matrix.platform }}-${{ matrix.arch }}*");
+		expect(workflow).toContain("pattern: skc-natives-${{ matrix.platform }}-${{ matrix.arch }}*");
 	});
 
 	test("tag publication consumes approved artifacts before publishing npm and the GitHub Release", async () => {

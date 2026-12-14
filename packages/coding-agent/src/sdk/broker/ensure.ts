@@ -232,7 +232,6 @@ function brokerSpawnEnvironment(command: SdkInternalSpawnCommand, override?: Nod
 	const environment = { ...(override ?? command.env) };
 	delete environment.BUN_OPTIONS;
 	if (command.kind === "bun-source") {
-		delete environment.PI_COMPILED;
 		delete environment.SKC_COMPILED;
 	}
 	return environment;

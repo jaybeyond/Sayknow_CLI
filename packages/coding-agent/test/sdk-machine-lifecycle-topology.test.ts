@@ -127,7 +127,13 @@ async function acpGlobal(
 ) {
 	const child = Bun.spawn([process.execPath, cliEntrypoint, "--mode", "acp"], {
 		cwd: repo,
-		env: { ...process.env, SKC_CODING_AGENT_DIR: agentDir, SKC_AGENT_DIR: agentDir, PI_NO_TITLE: "1", NO_COLOR: "1" },
+		env: {
+			...process.env,
+			SKC_CODING_AGENT_DIR: agentDir,
+			SKC_AGENT_DIR: agentDir,
+			SKC_NO_TITLE: "1",
+			NO_COLOR: "1",
+		},
 		stdin: "pipe",
 		stdout: "pipe",
 		stderr: "pipe",

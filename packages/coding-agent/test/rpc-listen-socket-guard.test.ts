@@ -43,7 +43,7 @@ function spawnRpcSocketServer(socketPath: string) {
 		],
 		{
 			cwd: dir,
-			env: { ...cliEnv.env, SKC_HARNESS_STATE_ROOT: dir, NO_COLOR: "1", PI_NOTIFICATIONS: "off" },
+			env: { ...cliEnv.env, SKC_HARNESS_STATE_ROOT: dir, NO_COLOR: "1", SKC_TERMINAL_NOTIFICATIONS: "off" },
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
@@ -60,7 +60,7 @@ beforeEach(async () => {
 	await mkdir(agentDir, { recursive: true });
 	await writeFile(path.join(agentDir, "models.yml"), fixtureModelsYaml);
 	cliEnv.env.SKC_CODING_AGENT_DIR = agentDir;
-	cliEnv.env.PI_CODING_AGENT_DIR = agentDir;
+	cliEnv.env.SKC_CODING_AGENT_DIR = agentDir;
 });
 
 afterEach(async () => {

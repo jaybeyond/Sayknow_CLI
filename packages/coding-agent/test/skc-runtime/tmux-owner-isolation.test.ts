@@ -185,13 +185,13 @@ describe("tmux owner isolation", () => {
 	});
 
 	it("invokes a compiled bootstrap with only the internal flag", () => {
-		const prior = process.env.PI_COMPILED;
-		process.env.PI_COMPILED = "1";
+		const prior = process.env.SKC_COMPILED;
+		process.env.SKC_COMPILED = "1";
 		try {
 			expect(tmuxOwnerIsolationBootstrapArgv()).toEqual([process.execPath, ownerIsolationFlag]);
 		} finally {
-			if (prior === undefined) delete process.env.PI_COMPILED;
-			else process.env.PI_COMPILED = prior;
+			if (prior === undefined) delete process.env.SKC_COMPILED;
+			else process.env.SKC_COMPILED = prior;
 		}
 	});
 

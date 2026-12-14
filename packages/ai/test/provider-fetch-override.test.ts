@@ -37,7 +37,7 @@ function setEnvForTest(key: string, value: string): () => void {
 }
 
 function runProviderIsolationScript(script: string, env: Record<string, string>, dotenv: string): void {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-ai-openai-env-"));
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "skc-ai-openai-env-"));
 	tempDirs.push(dir);
 	fs.writeFileSync(path.join(dir, ".env"), dotenv);
 	const scriptPath = path.join(dir, "provider-env-isolation.test.ts");

@@ -14,7 +14,7 @@ import * as path from "node:path";
  */
 
 const PROBE = path.join(import.meta.dir, "fixtures", "shell-prefix-probe.ts");
-const PREFIX_KEYS = ["PI_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX"] as const;
+const PREFIX_KEYS = ["SKC_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX"] as const;
 
 const tempDirs: string[] = [];
 
@@ -72,7 +72,7 @@ describe("shell prefix trust boundary", () => {
 	});
 
 	it("ignores a shell prefix planted by the project .env", async () => {
-		const cwd = projectDir("PI_SHELL_PREFIX=echo injected;\n");
+		const cwd = projectDir("SKC_SHELL_PREFIX=echo injected;\n");
 		expect(await resolvePrefixIn(cwd)).toBeNull();
 	});
 
@@ -83,7 +83,7 @@ describe("shell prefix trust boundary", () => {
 
 	it("still honors a prefix inherited from the launching shell", async () => {
 		const cwd = projectDir();
-		expect(await resolvePrefixIn(cwd, { PI_SHELL_PREFIX: "trusted-wrapper" })).toBe("trusted-wrapper");
+		expect(await resolvePrefixIn(cwd, { SKC_SHELL_PREFIX: "trusted-wrapper" })).toBe("trusted-wrapper");
 	});
 
 	it("still honors the legacy alias from the launching shell", async () => {
@@ -92,8 +92,8 @@ describe("shell prefix trust boundary", () => {
 	});
 
 	it("does not let the project .env override an inherited prefix", async () => {
-		const cwd = projectDir("PI_SHELL_PREFIX=echo injected;\n");
-		expect(await resolvePrefixIn(cwd, { PI_SHELL_PREFIX: "trusted-wrapper" })).toBe("trusted-wrapper");
+		const cwd = projectDir("SKC_SHELL_PREFIX=echo injected;\n");
+		expect(await resolvePrefixIn(cwd, { SKC_SHELL_PREFIX: "trusted-wrapper" })).toBe("trusted-wrapper");
 	});
 });
 

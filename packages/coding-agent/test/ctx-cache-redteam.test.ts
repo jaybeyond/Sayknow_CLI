@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { HindsightSessionState } from "../src/hindsight/state";
+import { RecallSessionState } from "../src/recall/state";
 import { pruneSupersededMaintenanceReminders } from "../src/session/volatile-context-pruning";
 
 const config = {
@@ -31,7 +31,7 @@ function custom(id: string, customType: string, content: string) {
 	};
 }
 
-describe("ctx-cache adversarial hindsight and reminder behavior", () => {
+describe("ctx-cache adversarial recall and reminder behavior", () => {
 	test("coalesces an agent_end storm into one active retain and drops an empty full-session delta", async () => {
 		let release!: () => void;
 		let calls = 0;
@@ -47,8 +47,8 @@ describe("ctx-cache adversarial hindsight and reminder behavior", () => {
 			{ type: "message", message: { role: "user", content: "user" } },
 			{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "assistant" }] } },
 		];
-		const session = { sessionManager: { getEntries: () => entries }, getHindsightSessionState: () => state } as never;
-		const state = new HindsightSessionState({
+		const session = { sessionManager: { getEntries: () => entries }, getRecallSessionState: () => state } as never;
+		const state = new RecallSessionState({
 			sessionId: "storm",
 			client,
 			bankId: "bank",
@@ -68,7 +68,7 @@ describe("ctx-cache adversarial hindsight and reminder behavior", () => {
 	});
 
 	test("re-injects recalled context when content flaps and only retires known interleaved reminder kinds", () => {
-		const state = new HindsightSessionState({
+		const state = new RecallSessionState({
 			sessionId: "recall",
 			client: {} as never,
 			bankId: "bank",

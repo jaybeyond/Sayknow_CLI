@@ -76,7 +76,7 @@ describe("composer bash policy", () => {
 	it.each([
 		"bun test packages/coding-agent/test/tools/composer-bash-policy.test.ts",
 		"bun run check:types",
-		"cargo test -p pi-natives",
+		"cargo test -p skc-natives",
 		"git status --short --branch",
 		"git rev-parse HEAD",
 		"npm --version",

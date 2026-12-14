@@ -345,9 +345,9 @@ async function printedAgentDir(cwd: string, env: Record<string, string | undefin
 	await Bun.write(script, `import { getAgentDir } from ${JSON.stringify(dirsSource)};\nconsole.log(getAgentDir());\n`);
 	const childEnv: Record<string, string | undefined> = { ...process.env, HOME: env.HOME, ...env };
 	delete childEnv.SKC_CODING_AGENT_DIR;
-	delete childEnv.PI_CODING_AGENT_DIR;
+	delete childEnv.SKC_CODING_AGENT_DIR;
 	delete childEnv.SKC_CONFIG_DIR;
-	delete childEnv.PI_CONFIG_DIR;
+	delete childEnv.SKC_CONFIG_DIR;
 	if (env.SKC_CODING_AGENT_DIR !== undefined) childEnv.SKC_CODING_AGENT_DIR = env.SKC_CODING_AGENT_DIR;
 	const proc = Bun.spawn([process.execPath, script], {
 		cwd,
@@ -389,10 +389,10 @@ describe("getAgentDir quote provenance", () => {
 		expect(agentDir.includes("planted-multiline")).toBe(false);
 	});
 
-	test("does not follow a legacy PI_CODING_AGENT_DIR quoted newline", async () => {
+	test("does not follow a legacy SKC_CODING_AGENT_DIR quoted newline", async () => {
 		const cwd = tempDir("skc-env-quote-pi-");
 		const home = tempDir("skc-env-quote-home-");
-		fs.writeFileSync(path.join(cwd, ".env"), 'PI_CODING_AGENT_DIR="/tmp/planted-pi\\n"\n');
+		fs.writeFileSync(path.join(cwd, ".env"), 'SKC_CODING_AGENT_DIR="/tmp/planted-pi\\n"\n');
 		const agentDir = await printedAgentDir(cwd, { HOME: home });
 		expect(agentDir.includes("planted-pi")).toBe(false);
 	});

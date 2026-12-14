@@ -1,14 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { resolveModelRoleOverrides } from "../src/main";
 
-const ENV_KEYS = [
-	"SKC_SMOL_MODEL",
-	"PI_SMOL_MODEL",
-	"SKC_SLOW_MODEL",
-	"PI_SLOW_MODEL",
-	"SKC_PLAN_MODEL",
-	"PI_PLAN_MODEL",
-] as const;
+const ENV_KEYS = ["SKC_SMOL_MODEL", "SKC_SLOW_MODEL", "SKC_PLAN_MODEL"] as const;
 
 function clearEnv(): void {
 	for (const key of ENV_KEYS) delete Bun.env[key];
@@ -43,32 +36,23 @@ describe("resolveModelRoleOverrides", () => {
 		});
 	});
 
-	test("falls back to the legacy PI_*_MODEL name when SKC_* is unset", () => {
-		clearEnv();
-		Bun.env.PI_SLOW_MODEL = "prov/legacy-slow";
-		expect(resolveModelRoleOverrides(noFlags)).toEqual({ slow: "prov/legacy-slow" });
-	});
-
-	test("prefers SKC_* over the legacy PI_* when both are set", () => {
+	test("honors SKC_SMOL_MODEL", () => {
 		clearEnv();
 		Bun.env.SKC_SMOL_MODEL = "prov/new";
-		Bun.env.PI_SMOL_MODEL = "prov/legacy";
 		expect(resolveModelRoleOverrides(noFlags).smol).toBe("prov/new");
 	});
 
-	test("lets the CLI flag win over both env names", () => {
+	test("lets the CLI flag win over env", () => {
 		clearEnv();
 		Bun.env.SKC_PLAN_MODEL = "prov/env";
-		Bun.env.PI_PLAN_MODEL = "prov/legacy";
 		expect(resolveModelRoleOverrides({ plan: "prov/cli" }).plan).toBe("prov/cli");
 	});
 
 	test("treats empty or whitespace-only env values as unset", () => {
 		clearEnv();
 		Bun.env.SKC_SMOL_MODEL = "   ";
-		Bun.env.PI_SMOL_MODEL = "prov/legacy";
-		expect(resolveModelRoleOverrides(noFlags).smol).toBe("prov/legacy");
-		Bun.env.PI_SMOL_MODEL = "";
+		expect(resolveModelRoleOverrides(noFlags).smol).toBeUndefined();
+		Bun.env.SKC_SMOL_MODEL = "";
 		expect(resolveModelRoleOverrides(noFlags).smol).toBeUndefined();
 	});
 

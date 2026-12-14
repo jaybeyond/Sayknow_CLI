@@ -563,7 +563,7 @@ describe("pi-native managed gateway credential failure marking", () => {
 				});
 			},
 		});
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-auth-gateway-managed-"));
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-auth-gateway-managed-"));
 		const store = await SqliteAuthCredentialStore.open(path.join(tempDir, "auth.db"));
 		const storage = new AuthStorage(store);
 		const provider = "gateway-managed-test";
@@ -646,7 +646,7 @@ describe("pi-native managed gateway credential failure marking", () => {
 				);
 			},
 		});
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-auth-gateway-translated-retry-"));
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-auth-gateway-translated-retry-"));
 		const store = await SqliteAuthCredentialStore.open(path.join(tempDir, "auth.db"));
 		const storage = new AuthStorage(store);
 		const provider = "gateway-translated-retry-test";
@@ -700,7 +700,7 @@ describe("pi-native managed gateway credential failure marking", () => {
 			},
 			SYNC_THROW_SOURCE,
 		);
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-auth-gateway-sync-throw-"));
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-auth-gateway-sync-throw-"));
 		const store = await SqliteAuthCredentialStore.open(path.join(tempDir, "auth.db"));
 		const storage = new AuthStorage(store);
 		const provider = "gateway-sync-throw-test";

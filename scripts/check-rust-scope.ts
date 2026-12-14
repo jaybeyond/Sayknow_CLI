@@ -24,23 +24,23 @@ const repoRoot = path.join(import.meta.dir, "..");
 
 const RUST_SCOPE_ALLOWLIST: readonly RustScopeEntry[] = [
 	{
-		dir: "crates/pi-natives",
-		packageName: "pi-natives",
+		dir: "crates/skc-natives",
+		packageName: "skc-natives",
 		rationale: "N-API addon boundary for native, CPU-bound, blocking I/O, and OS integration primitives.",
 	},
 	{
-		dir: "crates/pi-shell",
-		packageName: "pi-shell",
+		dir: "crates/skc-shell",
+		packageName: "skc-shell",
 		rationale: "Embedded shell, PTY, and process-management runtime used behind native bindings.",
 	},
 	{
-		dir: "crates/pi-ast",
-		packageName: "pi-ast",
+		dir: "crates/skc-ast",
+		packageName: "skc-ast",
 		rationale: "Tree-sitter parsing and summarization hot paths shared by native code.",
 	},
 	{
-		dir: "crates/pi-iso",
-		packageName: "pi-iso",
+		dir: "crates/skc-iso",
+		packageName: "skc-iso",
 		rationale: "Native filesystem isolation backends such as clone, reflink, overlay, and ProjFS.",
 	},
 	{

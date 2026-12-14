@@ -55,7 +55,7 @@ export interface NotificationSettingsSnapshot {
 		botToken?: string;
 		chatId?: string;
 		activation?: Record<string, unknown>;
-		btw: {
+		aside: {
 			enabled: boolean;
 		};
 		rich: {
@@ -144,7 +144,7 @@ export function parseNotificationSettingsSnapshot(rawConfig?: unknown): Notifica
 	const root = notificationSettingsObject(rawConfig);
 	const notifications = notificationSettingsObject(root.notifications);
 	const telegram = notificationSettingsObject(notifications.telegram);
-	const btw = notificationSettingsObject(telegram.btw);
+	const aside = notificationSettingsObject(telegram.aside);
 	const rich = notificationSettingsObject(telegram.rich);
 	const richDraft = notificationSettingsObject(telegram.richDraft);
 	const toolActivity = notificationSettingsObject(telegram.toolActivity);
@@ -160,8 +160,8 @@ export function parseNotificationSettingsSnapshot(rawConfig?: unknown): Notifica
 			botToken: notificationSettingsString(telegram.botToken),
 			chatId: notificationSettingsString(telegram.chatId),
 			...(Object.keys(activation).length === 0 ? {} : { activation }),
-			btw: {
-				enabled: notificationSettingsBoolean(btw.enabled, true),
+			aside: {
+				enabled: notificationSettingsBoolean(aside.enabled, true),
 			},
 			rich: {
 				enabled: notificationSettingsBoolean(rich.enabled, true),
@@ -229,7 +229,7 @@ export interface NotificationConfig {
 	 */
 	sessionScope: "all" | "primary";
 	idleTimeoutMs: number;
-	btw: {
+	aside: {
 		enabled: boolean;
 	};
 	rich: {
@@ -271,7 +271,7 @@ export function getNotificationConfig(settings: NotificationSettingsReader): Not
 		sessionScope: snapshot.sessionScope,
 		idleTimeoutMs: snapshot.idleTimeoutMs,
 		rich: snapshot.telegram.rich,
-		btw: snapshot.telegram.btw,
+		aside: snapshot.telegram.aside,
 		richDraft: snapshot.telegram.richDraft,
 		toolActivity: snapshot.telegram.toolActivity,
 		streaming: snapshot.telegram.streaming,

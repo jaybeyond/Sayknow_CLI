@@ -109,7 +109,7 @@ describe("bash resource lifecycle red-team", () => {
 	// U6 owns the JS-layer lifecycle contract: cancelled persistent shell sessions
 	// remain reachable to disposeAllShellSessions during bounded native cleanup,
 	// then leave the registry after native settle. Descendant/grandchild reaping is
-	// delegated to pi-shell and verified by native unit U3; this JS test exercises
+	// delegated to skc-shell and verified by native unit U3; this JS test exercises
 	// the integration again after U3 merges and the dev native addon is rebuilt.
 	it("keeps a cancelled persistent shell disposable through bounded native cleanup", async () => {
 		if (process.platform === "win32") return;

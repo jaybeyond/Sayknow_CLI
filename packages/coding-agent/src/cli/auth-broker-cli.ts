@@ -187,7 +187,7 @@ async function runLogin(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 }
 
 async function runLocalLogin(provider: OAuthProvider): Promise<void> {
-	// Spawn the pi-ai CLI in-process — it handles the per-provider OAuth dance
+	// Spawn the skc-ai CLI in-process — it handles the per-provider OAuth dance
 	// and persists into the same SQLite store the broker uses.
 	const piAiCli = Bun.fileURLToPath(import.meta.resolve("@sayknow-cli/ai/cli"));
 	const proc = Bun.spawn({
@@ -198,7 +198,7 @@ async function runLocalLogin(provider: OAuthProvider): Promise<void> {
 	});
 	const exitCode = await proc.exited;
 	if (exitCode !== 0) {
-		throw new Error(`pi-ai login exited with code ${exitCode}`);
+		throw new Error(`skc-ai login exited with code ${exitCode}`);
 	}
 }
 

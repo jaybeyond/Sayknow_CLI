@@ -585,33 +585,33 @@ async function cmdRelease(version: string): Promise<void> {
 	console.log("  All lockstep package, Cargo workspace, and @sayknow-cli catalog versions match");
 	console.log();
 
-	// 3b. Rename the pi-natives version sentinel so any `.node` left on disk from
+	// 3b. Rename the skc-natives version sentinel so any `.node` left on disk from
 	// a previous release physically cannot expose the symbol the new `index.js`
 	// expects. The JS loader derives `VERSION_SENTINEL_EXPORT` from `package.json`
 	// at runtime, so the only thing that has to move on the Rust side is the
-	// `js_name = "__piNativesV…"` literal. `gen-enums.ts` regenerates the matching
+	// `js_name = "__skcNativesV…"` literal. `gen-enums.ts` regenerates the matching
 	// entries in `packages/natives/native/{index.d.ts,index.js}` on the next napi
 	// build, but bump them here too so the committed surface tracks the version
 	// without waiting for a local rebuild on the release host.
-	console.log(`Bumping pi-natives version sentinel to v${version}…`);
+	console.log(`Bumping skc-natives version sentinel to v${version}…`);
 	const sentinelJsId = version.replace(/[^A-Za-z0-9]/g, "_");
-	const sentinelName = `__piNativesV${sentinelJsId}`;
+	const sentinelName = `__skcNativesV${sentinelJsId}`;
 	const sentinelFiles = [
-		"crates/pi-natives/src/lib.rs",
+		"crates/skc-natives/src/lib.rs",
 		"packages/natives/native/index.d.ts",
 		"packages/natives/native/index.js",
 	];
 	for (const sentinelFile of sentinelFiles) {
 		const raw = await Bun.file(sentinelFile).text();
-		const updated = raw.replaceAll(/__piNativesV[A-Za-z0-9_]+/g, sentinelName);
-		if (updated === raw && !raw.includes(sentinelName)) throw new Error(`Cannot find a pi-natives version sentinel in ${sentinelFile}`);
+		const updated = raw.replaceAll(/__skcNativesV[A-Za-z0-9_]+/g, sentinelName);
+		if (updated === raw && !raw.includes(sentinelName)) throw new Error(`Cannot find a skc-natives version sentinel in ${sentinelFile}`);
 		await Bun.write(sentinelFile, updated);
 	}
-	const libRs = await Bun.file("crates/pi-natives/src/lib.rs").text();
+	const libRs = await Bun.file("crates/skc-natives/src/lib.rs").text();
 	if (!libRs.includes(`js_name = "${sentinelName}"`)) {
 		console.error(
-			`Error: pi-natives version sentinel did not move to ${sentinelName} in crates/pi-natives/src/lib.rs. ` +
-				"The `__piNativesV…` literal may have been removed or renamed; restore it before releasing.",
+			`Error: skc-natives version sentinel did not move to ${sentinelName} in crates/skc-natives/src/lib.rs. ` +
+				"The `__skcNativesV…` literal may have been removed or renamed; restore it before releasing.",
 		);
 		process.exit(1);
 	}
@@ -647,7 +647,7 @@ async function cmdRelease(version: string): Promise<void> {
 
 	// 4d. Regenerate the telegram-daemon-generation-guard manifest so the
 	// committed manifest keeps tracking `packages/natives/native/index.d.ts`,
-	// whose `__piNativesV…` version sentinel the bump just rewrote. It only
+	// whose `__skcNativesV…` version sentinel the bump just rewrote. It only
 	// re-records digests of the already-bumped, reviewed tree; the protected
 	// daemon declaration digests are unchanged by a version bump.
 	console.log("Regenerating telegram-daemon-generation-guard manifest…");

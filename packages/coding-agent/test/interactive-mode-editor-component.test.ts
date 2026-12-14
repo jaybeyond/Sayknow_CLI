@@ -122,7 +122,7 @@ describe("InteractiveMode.setEditorComponent", () => {
 			serviceTier: undefined,
 			models: {},
 			configuredModelChains: {},
-			injectedTtsrRules: [],
+			injectedStreamRules: [],
 			selectedMCPToolNames: [],
 			hasPersistedMCPToolSelection: false,
 			mode: "none",

@@ -67,7 +67,7 @@ describe("getDisplayChangelogEntries", () => {
 		expect(`${top.major}.${top.minor}.${top.patch}`).toBe(VERSION);
 	});
 
-	it("ignores cwd and SKC_PACKAGE_DIR / PI_PACKAGE_DIR overrides for the displayed changelog", async () => {
+	it("ignores cwd and SKC_PACKAGE_DIR / SKC_PACKAGE_DIR overrides for the displayed changelog", async () => {
 		const tempDir = await makeTempDir();
 		const decoyContent = [
 			"# Changelog",
@@ -83,12 +83,12 @@ describe("getDisplayChangelogEntries", () => {
 
 		const originalCwd = process.cwd();
 		const originalSkcPackageDir = process.env.SKC_PACKAGE_DIR;
-		const originalPiPackageDir = process.env.PI_PACKAGE_DIR;
+		const originalPiPackageDir = process.env.SKC_PACKAGE_DIR;
 
 		try {
 			process.chdir(tempDir);
 			process.env.SKC_PACKAGE_DIR = tempDir;
-			process.env.PI_PACKAGE_DIR = tempDir;
+			process.env.SKC_PACKAGE_DIR = tempDir;
 
 			const entries = getDisplayChangelogEntries();
 
@@ -101,8 +101,8 @@ describe("getDisplayChangelogEntries", () => {
 			process.chdir(originalCwd);
 			if (originalSkcPackageDir === undefined) delete process.env.SKC_PACKAGE_DIR;
 			else process.env.SKC_PACKAGE_DIR = originalSkcPackageDir;
-			if (originalPiPackageDir === undefined) delete process.env.PI_PACKAGE_DIR;
-			else process.env.PI_PACKAGE_DIR = originalPiPackageDir;
+			if (originalPiPackageDir === undefined) delete process.env.SKC_PACKAGE_DIR;
+			else process.env.SKC_PACKAGE_DIR = originalPiPackageDir;
 		}
 	});
 });

@@ -56,7 +56,7 @@ describe("editToolRenderer", () => {
 		const component = new ToolExecutionComponent(
 			"edit",
 			{
-				input: ["*** Begin Patch", "§crates/pi-natives/src/shell.rs", "»EOF", "pub fn streaming_preview() {"].join(
+				input: ["*** Begin Patch", "§crates/skc-natives/src/shell.rs", "»EOF", "pub fn streaming_preview() {"].join(
 					"\n",
 				),
 			},
@@ -66,7 +66,7 @@ describe("editToolRenderer", () => {
 		);
 
 		const rendered = Bun.stripANSI(component.render(160).join("\n"));
-		expect(rendered).toContain("crates/pi-natives/src/shell.rs");
+		expect(rendered).toContain("crates/skc-natives/src/shell.rs");
 		expect(rendered).toContain("»EOF");
 		expect(rendered).toContain("pub fn streaming_preview() {");
 		expect(rendered).not.toContain("*** Begin Patch");

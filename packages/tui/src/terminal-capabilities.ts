@@ -48,7 +48,7 @@ export class TerminalInfo {
 }
 
 export function isNotificationSuppressed(): boolean {
-	const value = $env.PI_NOTIFICATIONS;
+	const value = $env.SKC_TERMINAL_NOTIFICATIONS;
 	if (!value) return false;
 	return value === "off" || value === "0" || value === "false";
 }
@@ -125,7 +125,7 @@ export function isCursorNeutralImagePermittedInFallback(): boolean {
 }
 
 function getForcedImageProtocol(): ImageProtocol | null | undefined {
-	const raw = $pickenv("SKC_FORCE_IMAGE_PROTOCOL", "PI_FORCE_IMAGE_PROTOCOL")?.trim().toLowerCase();
+	const raw = $pickenv("SKC_FORCE_IMAGE_PROTOCOL")?.trim().toLowerCase();
 	if (!raw) return undefined;
 	if (raw === "kitty") return ImageProtocol.Kitty;
 	if (raw === "iterm2" || raw === "iterm") return ImageProtocol.Iterm2;
@@ -135,7 +135,7 @@ function getForcedImageProtocol(): ImageProtocol | null | undefined {
 }
 
 /**
- * Returns whether PI_FORCE_IMAGE_PROTOCOL explicitly configures the image
+ * Returns whether SKC_FORCE_IMAGE_PROTOCOL explicitly configures the image
  * protocol, including an explicit "off". An explicit configuration is
  * authoritative: runtime capability probes must not override it.
  */

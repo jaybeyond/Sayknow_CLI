@@ -23,7 +23,7 @@ describe("AuthStorage OAuth refresh race", () => {
 	let events: CredentialDisabledEvent[] = [];
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-auth-oauth-race-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-auth-oauth-race-"));
 		store = await SqliteAuthCredentialStore.open(path.join(tempDir, "agent.db"));
 		events = [];
 		authStorage = new AuthStorage(store, {

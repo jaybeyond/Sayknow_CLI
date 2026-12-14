@@ -9,7 +9,7 @@ import { openRecoveryFsRoot } from "../native/index.js";
 const temporaryDirectories: string[] = [];
 
 async function temporaryDirectory(): Promise<string> {
-	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pi-recovery-fs-"));
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "skc-recovery-fs-"));
 	temporaryDirectories.push(directory);
 	return directory;
 }

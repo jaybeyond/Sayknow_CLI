@@ -80,7 +80,6 @@ export const TAB_METADATA: Record<SettingTab, { label: string; icon: `tab.${stri
 /** Status line segment identifiers */
 export type StatusLineSegmentId =
 	| "sayknow"
-	| "pi" // legacy custom alias; public presets use sayknow
 	| "model"
 	| "mode"
 	| "path"
@@ -229,7 +228,7 @@ const EMPTY_MODEL_SELECTOR_RECORD: Record<string, ModelSelectorValue> = {};
 const MODEL_SELECTOR_VALUE_SCHEMA = { type: "model-selector-value" } as const;
 const DEFAULT_CYCLE_ORDER: string[] = ["default"];
 const EMPTY_MODEL_TAGS_RECORD: ModelTagsSettings = {};
-const HINDSIGHT_RECALL_TYPES_DEFAULT: string[] = ["world", "experience"];
+const SKC_RECALL_RECALL_TYPES_DEFAULT: string[] = ["world", "experience"];
 export const DEFAULT_BASH_INTERCEPTOR_RULES: BashInterceptorRule[] = [
 	{
 		pattern: "^\\s*(cat|head|tail|less|more)\\s+",
@@ -295,7 +294,7 @@ export const SETTINGS_SCHEMA = {
 	},
 	"notifications.telegram.chatId": { type: "string", default: undefined },
 	"notifications.telegram.activation": { type: "record", default: {} as Record<string, unknown> },
-	"notifications.telegram.btw.enabled": { type: "boolean", default: true },
+	"notifications.telegram.aside.enabled": { type: "boolean", default: true },
 	"notifications.telegram.streaming.enabled": { type: "boolean", default: true },
 	"notifications.telegram.rich.enabled": {
 		type: "boolean",
@@ -861,7 +860,7 @@ export const SETTINGS_SCHEMA = {
 			tab: "tools",
 			label: "Max inline tool-result size (KB)",
 			description:
-				"Absolute backstop cap on inline tool-result text, enforced after artifact spill for every tool (including read and tools that set their own partial artifact meta). Output above this size is force-saved as an artifact and truncated to head+tail. Default 12 KB (live A/B, gajae #5945); 0 disables.",
+				"Absolute backstop cap on inline tool-result text, enforced after artifact spill for every tool (including read and tools that set their own partial artifact meta). Output above this size is force-saved as an artifact and truncated to head+tail. Default 12 KB; 0 disables.",
 			options: [
 				{ value: "0", label: "Off", description: "Disabled; no absolute inline cap" },
 				{ value: "8", label: "8 KB", description: "~2K tokens" },
@@ -1920,57 +1919,57 @@ export const SETTINGS_SCHEMA = {
 	"memories.summaryInjectionTokenLimit": { type: "number", default: 5000 },
 
 	// Memory backend selector — picks between local memories pipeline,
-	// Hindsight remote memory, or off. Legacy `memories.enabled` keeps gating
+	// Recall remote memory, or off. Legacy `memories.enabled` keeps gating
 	// the local backend; see config/settings.ts migration for details.
 	"memory.backend": {
 		type: "enum",
-		values: ["off", "local", "hindsight"] as const,
+		values: ["off", "local", "recall"] as const,
 		default: "off",
 		ui: {
 			tab: "memory",
 			label: "Memory Backend",
-			description: "Off, local memory pipeline, or Hindsight remote memory",
+			description: "Off, local memory pipeline, or Recall remote memory",
 			options: [
 				{ value: "off", label: "Off", description: "No memory subsystem runs" },
 				{ value: "local", label: "Local", description: "Local rollout summarisation pipeline (memory_summary.md)" },
-				{ value: "hindsight", label: "Hindsight", description: "Vectorize Hindsight remote memory service" },
+				{ value: "recall", label: "Recall", description: "Vectorize Recall remote memory service" },
 			],
 		},
 	},
 
-	// Hindsight (https://hindsight.vectorize.io)
-	"hindsight.apiUrl": {
+	// Recall (https://recall.vectorize.io)
+	"recall.apiUrl": {
 		type: "string",
 		default: "http://localhost:8888",
 		ui: {
 			tab: "memory",
-			label: "Hindsight API URL",
-			description: "Hindsight server URL (Cloud or self-hosted)",
-			condition: "hindsightActive",
+			label: "Recall API URL",
+			description: "Recall server URL (Cloud or self-hosted)",
+			condition: "recallActive",
 		},
 	},
 
-	"hindsight.apiToken": { type: "string", default: undefined },
+	"recall.apiToken": { type: "string", default: undefined },
 
-	"hindsight.bankId": {
+	"recall.bankId": {
 		type: "string",
 		default: undefined,
 		ui: {
 			tab: "memory",
-			label: "Hindsight Bank ID",
+			label: "Recall Bank ID",
 			description: "Memory bank identifier (default: project name)",
-			condition: "hindsightActive",
+			condition: "recallActive",
 		},
 	},
 
-	"hindsight.bankIdPrefix": { type: "string", default: undefined },
-	"hindsight.scoping": {
+	"recall.bankIdPrefix": { type: "string", default: undefined },
+	"recall.scoping": {
 		type: "enum",
 		values: ["global", "per-project", "per-project-tagged"] as const,
 		default: "per-project-tagged",
 		ui: {
 			tab: "memory",
-			label: "Hindsight Scoping",
+			label: "Recall Scoping",
 			description:
 				"global = one shared bank; per-project = isolated bank per cwd; per-project-tagged = shared bank with project tags so global + project memories merge on recall",
 			options: [
@@ -1991,40 +1990,40 @@ export const SETTINGS_SCHEMA = {
 						"Shared bank, retains tagged with project:<cwd>. Recall surfaces project + untagged global memories together",
 				},
 			],
-			condition: "hindsightActive",
+			condition: "recallActive",
 		},
 	},
-	"hindsight.bankMission": { type: "string", default: undefined },
-	"hindsight.retainMission": { type: "string", default: undefined },
+	"recall.bankMission": { type: "string", default: undefined },
+	"recall.retainMission": { type: "string", default: undefined },
 
-	"hindsight.autoRecall": {
+	"recall.auto": {
 		type: "boolean",
 		default: true,
 		ui: {
 			tab: "memory",
-			label: "Hindsight Auto Recall",
+			label: "Recall Auto Recall",
 			description: "Recall memories on the first turn of each session",
-			condition: "hindsightActive",
+			condition: "recallActive",
 		},
 	},
-	"hindsight.autoRetain": {
+	"recall.autoRetain": {
 		type: "boolean",
 		default: true,
 		ui: {
 			tab: "memory",
-			label: "Hindsight Auto Retain",
+			label: "Recall Auto Retain",
 			description: "Retain transcript every N turns and at session boundaries",
-			condition: "hindsightActive",
+			condition: "recallActive",
 		},
 	},
 
-	"hindsight.retainMode": {
+	"recall.retainMode": {
 		type: "enum",
 		values: ["full-session", "last-turn"] as const,
 		default: "full-session",
 		ui: {
 			tab: "memory",
-			label: "Hindsight Retain Mode",
+			label: "Recall Retain Mode",
 			description: "full-session = upsert one document per session, last-turn = chunked",
 			options: [
 				{
@@ -2034,49 +2033,49 @@ export const SETTINGS_SCHEMA = {
 				},
 				{ value: "last-turn", label: "Last turn", description: "Chunked retention sliced by turn boundaries" },
 			],
-			condition: "hindsightActive",
+			condition: "recallActive",
 		},
 	},
-	"hindsight.retainEveryNTurns": { type: "number", default: 3 },
-	"hindsight.retainOverlapTurns": { type: "number", default: 2 },
-	"hindsight.retainContext": { type: "string", default: "skc" },
+	"recall.retainEveryNTurns": { type: "number", default: 3 },
+	"recall.retainOverlapTurns": { type: "number", default: 2 },
+	"recall.retainContext": { type: "string", default: "skc" },
 
-	"hindsight.recallBudget": {
+	"recall.budget": {
 		type: "enum",
 		values: ["low", "mid", "high"] as const,
 		default: "mid",
 	},
-	"hindsight.recallMaxTokens": { type: "number", default: 1024 },
-	"hindsight.recallContextTurns": { type: "number", default: 1 },
-	"hindsight.recallMaxQueryChars": { type: "number", default: 800 },
-	"hindsight.recallTypes": { type: "array", default: HINDSIGHT_RECALL_TYPES_DEFAULT },
+	"recall.maxTokens": { type: "number", default: 1024 },
+	"recall.contextTurns": { type: "number", default: 1 },
+	"recall.maxQueryChars": { type: "number", default: 800 },
+	"recall.types": { type: "array", default: SKC_RECALL_RECALL_TYPES_DEFAULT },
 
-	"hindsight.debug": { type: "boolean", default: false },
+	"recall.debug": { type: "boolean", default: false },
 
-	"hindsight.mentalModelsEnabled": {
+	"recall.mentalModelsEnabled": {
 		type: "boolean",
 		default: true,
 		ui: {
 			tab: "memory",
-			label: "Hindsight Mental Models",
+			label: "Recall Mental Models",
 			description:
-				"Read curated reflect summaries (mental models) into developer instructions at boot. Loads existing models on the bank: does not write. Pair with hindsight.mentalModelAutoSeed to also auto-create the built-in seed set.",
-			condition: "hindsightActive",
+				"Read curated reflect summaries (mental models) into developer instructions at boot. Loads existing models on the bank: does not write. Pair with recall.mentalModelAutoSeed to also auto-create the built-in seed set.",
+			condition: "recallActive",
 		},
 	},
-	"hindsight.mentalModelAutoSeed": {
+	"recall.mentalModelAutoSeed": {
 		type: "boolean",
 		default: true,
 		ui: {
 			tab: "memory",
-			label: "Hindsight Mental Model Auto-Seed",
+			label: "Recall Mental Model Auto-Seed",
 			description:
 				"At session start, create any built-in mental models (project-conventions, project-decisions, user-preferences) that do not yet exist on the bank.",
-			condition: "hindsightActive",
+			condition: "recallActive",
 		},
 	},
-	"hindsight.mentalModelRefreshIntervalMs": { type: "number", default: 5 * 60 * 1000 },
-	"hindsight.mentalModelMaxRenderChars": { type: "number", default: 16_000 },
+	"recall.mentalModelRefreshIntervalMs": { type: "number", default: 5 * 60 * 1000 },
+	"recall.mentalModelMaxRenderChars": { type: "number", default: 16_000 },
 
 	// Typed decisions
 	"decisions.enabled": {
@@ -2171,36 +2170,36 @@ export const SETTINGS_SCHEMA = {
 		keys: TASK_MODEL_SPECIALTY_IDS,
 	},
 
-	// TTSR
-	"ttsr.enabled": {
+	// Stream Rules
+	"streamRules.enabled": {
 		type: "boolean",
 		default: true,
 		ui: {
 			tab: "context",
-			label: "TTSR",
+			label: "Stream Rules",
 			description: "Time Traveling Stream Rules: interrupt agent when output matches patterns",
 		},
 	},
 
-	"ttsr.contextMode": {
+	"streamRules.contextMode": {
 		type: "enum",
 		values: ["discard", "keep"] as const,
 		default: "discard",
 		ui: {
 			tab: "context",
-			label: "TTSR Context Mode",
+			label: "Stream Rules Context Mode",
 			description:
-				"What to do with partial output when TTSR triggers. 'discard' (recommended) drops the aborted partial turn so it never accumulates in context. 'keep' retains every aborted partial turn, which grows the token footprint each time a rule fires: prefer 'discard' unless you specifically need the partial output.",
+				"What to do with partial output when Stream Rules triggers. 'discard' (recommended) drops the aborted partial turn so it never accumulates in context. 'keep' retains every aborted partial turn, which grows the token footprint each time a rule fires: prefer 'discard' unless you specifically need the partial output.",
 		},
 	},
 
-	"ttsr.interruptMode": {
+	"streamRules.interruptMode": {
 		type: "enum",
 		values: ["never", "prose-only", "tool-only", "always"] as const,
 		default: "always",
 		ui: {
 			tab: "context",
-			label: "TTSR Interrupt Mode",
+			label: "Stream Rules Interrupt Mode",
 			description: "When to interrupt mid-stream vs inject warning after completion",
 			options: [
 				{ value: "always", label: "always", description: "Interrupt on prose and tool streams" },
@@ -2211,23 +2210,23 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
-	"ttsr.repeatMode": {
+	"streamRules.repeatMode": {
 		type: "enum",
 		values: ["once", "after-gap"] as const,
 		default: "once",
 		ui: {
 			tab: "context",
-			label: "TTSR Repeat Mode",
+			label: "Stream Rules Repeat Mode",
 			description: "How rules can repeat: once per session or after a message gap",
 		},
 	},
 
-	"ttsr.repeatGap": {
+	"streamRules.repeatGap": {
 		type: "number",
 		default: 10,
 		ui: {
 			tab: "context",
-			label: "TTSR Repeat Gap",
+			label: "Stream Rules Repeat Gap",
 			description: "Messages before a rule can trigger again",
 			options: [
 				{ value: "5", label: "5 messages" },
@@ -3284,33 +3283,33 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
-	"goal.enabled": {
+	"mission.enabled": {
 		type: "boolean",
 		default: true,
 		ui: {
 			tab: "tasks",
-			label: "Goal Mode",
-			description: "Enable per-session goal mode and the hidden goal tool",
+			label: "Mission Mode",
+			description: "Enable per-session mission mode and the hidden mission tool",
 		},
 	},
 
-	"goal.statusInFooter": {
+	"mission.statusInFooter": {
 		type: "boolean",
 		default: true,
 		ui: {
 			tab: "tasks",
-			label: "Goal Status In Footer",
-			description: "Show goal usage alongside the goal indicator in the status line",
+			label: "Mission Status In Footer",
+			description: "Show mission usage alongside the mission indicator in the status line",
 		},
 	},
 
-	"goal.continuationModes": {
+	"mission.continuationModes": {
 		type: "array",
 		default: ["interactive"],
 		ui: {
 			tab: "tasks",
-			label: "Goal Continuation Modes",
-			description: "Run modes where active goals may auto-continue between turns",
+			label: "Mission Continuation Modes",
+			description: "Run modes where active missions may auto-continue between turns",
 		},
 	},
 
@@ -3573,9 +3572,9 @@ export const SETTINGS_SCHEMA = {
 
 	"skills.enableClaudeProject": { type: "boolean", default: DEFAULT_SKILL_DISCOVERY_SETTINGS.enableClaudeProject },
 
-	"skills.enablePiUser": { type: "boolean", default: DEFAULT_SKILL_DISCOVERY_SETTINGS.enablePiUser },
+	"skills.enableSkcUser": { type: "boolean", default: DEFAULT_SKILL_DISCOVERY_SETTINGS.enableSkcUser },
 
-	"skills.enablePiProject": { type: "boolean", default: DEFAULT_SKILL_DISCOVERY_SETTINGS.enablePiProject },
+	"skills.enableSkcProject": { type: "boolean", default: DEFAULT_SKILL_DISCOVERY_SETTINGS.enableSkcProject },
 
 	"skills.customDirectories": { type: "array", default: DEFAULT_SKILL_DISCOVERY_SETTINGS.customDirectories },
 
@@ -4381,7 +4380,7 @@ export interface CommitSettings {
 	changelogMaxDiffChars: number;
 }
 
-export interface TtsrSettings {
+export interface StreamRulesSettings {
 	enabled: boolean;
 	contextMode: "discard" | "keep";
 	interruptMode: "never" | "prose-only" | "tool-only" | "always";
@@ -4458,7 +4457,7 @@ export interface NotificationsSettings {
 	telegram: {
 		botToken: string | undefined;
 		chatId: string | undefined;
-		btw: {
+		aside: {
 			enabled: boolean;
 		};
 		rich: {
@@ -4535,7 +4534,7 @@ export interface GroupTypeMap {
 	branchSummary: BranchSummarySettings;
 	skills: SkillsSettings;
 	commit: CommitSettings;
-	ttsr: TtsrSettings;
+	streamRules: StreamRulesSettings;
 	exa: ExaSettings;
 	statusLine: StatusLineSettings;
 	thinkingBudgets: ThinkingBudgetsSettings;

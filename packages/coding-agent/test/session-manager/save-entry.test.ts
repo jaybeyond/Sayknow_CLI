@@ -76,7 +76,7 @@ describe("SessionManager.saveCustomEntry", () => {
 	it("normalizes optional undefined fields before live session-entry persistence", () => {
 		const session = SessionManager.inMemory();
 
-		session.appendModeChange("goal", {
+		session.appendModeChange("mission", {
 			goal: {
 				id: "goal-1",
 				objective: "finish issue",

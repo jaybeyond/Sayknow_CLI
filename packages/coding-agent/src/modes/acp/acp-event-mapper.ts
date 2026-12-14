@@ -335,13 +335,13 @@ export function mapAgentSessionEventToAcpSessionUpdates(
 					},
 				}),
 			];
-		case "ttsr_triggered":
+		case "stream_rule_triggered":
 			return [
 				toSessionNotification(sessionId, {
 					sessionUpdate: "session_info_update",
 					_meta: {
-						skcTtsrTriggered: true,
-						skcTtsrRuleCount: event.rules.length,
+						skcStreamRuleTriggered: true,
+						skcStreamRuleCount: event.rules.length,
 					},
 				}),
 			];
@@ -365,20 +365,20 @@ export function mapAgentSessionEventToAcpSessionUpdates(
 					_meta: { skcThinkingLevel: event.thinkingLevel ?? "off" },
 				}),
 			];
-		case "goal_updated":
+		case "mission_updated":
 			return [
 				toSessionNotification(sessionId, {
 					sessionUpdate: "session_info_update",
 					_meta: {
-						skcGoalActive: event.goal !== null,
+						skcMissionActive: event.goal !== null,
 						...(event.goal
 							? {
-									skcGoalId: event.goal.id,
-									skcGoalStatus: event.goal.status,
-									skcGoalObjective: event.goal.objective,
+									skcMissionId: event.goal.id,
+									skcMissionStatus: event.goal.status,
+									skcMissionObjective: event.goal.objective,
 								}
 							: {}),
-						...(event.state ? { skcGoalModeState: event.state } : {}),
+						...(event.state ? { skcMissionModeState: event.state } : {}),
 					},
 				}),
 			];

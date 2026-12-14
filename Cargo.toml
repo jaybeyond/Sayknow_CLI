@@ -28,8 +28,8 @@ panic = "unwind"
 strip = "debuginfo"
 [profile.ci]
 inherits = "release"
-# Override release's panic = "abort": the pi-natives blocking-task catch_unwind
-# guard (crates/pi-natives/src/task.rs) only converts panics to napi::Error when
+# Override release's panic = "abort": the skc-natives blocking-task catch_unwind
+# guard (crates/skc-natives/src/task.rs) only converts panics to napi::Error when
 # the shipped profile unwinds. `panic` is a profile-root-only setting and cannot
 # be scoped per-package, so it is set on every profile build-native.ts ships.
 panic = "unwind"
@@ -41,7 +41,7 @@ split-debuginfo = "off"
 
 [profile.local]
 inherits = "release"
-panic = "unwind" # keep the pi-natives catch_unwind guard effective (see [profile.ci])
+panic = "unwind" # keep the skc-natives catch_unwind guard effective (see [profile.ci])
 lto = "thin"
 codegen-units = 16
 incremental = true
@@ -173,9 +173,9 @@ too_many_lines = "allow"     # Arbitrary limits don't account for necessary comp
 # ──────────────────────────────────────────────────────────────────────────────
 # Internal Libraries
 # ──────────────────────────────────────────────────────────────────────────────
-pi-ast = { path = "crates/pi-ast" }
-pi-iso = { path = "crates/pi-iso" }
-pi-shell = { path = "crates/pi-shell" }
+skc-ast = { path = "crates/skc-ast" }
+skc-iso = { path = "crates/skc-iso" }
+skc-shell = { path = "crates/skc-shell" }
 brush-core = { path = "crates/brush-core-vendored" }
 brush-builtins = { path = "crates/brush-builtins-vendored" }
 

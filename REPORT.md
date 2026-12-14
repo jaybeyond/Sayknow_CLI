@@ -6,7 +6,7 @@ Severity breakdown: P1 ×5, P2 ×6, P3 ×2.
 
 ## Top 5 Prioritized
 
-1. **P1** — Full-transcript normalize/diff every frame; `PI_TUI_VIRTUAL_VIEWPORT` fast path opt-in — `packages/tui/src/tui.ts:1533-1756`
+1. **P1** — Full-transcript normalize/diff every frame; `SKC_TUI_VIRTUAL_VIEWPORT` fast path opt-in — `packages/tui/src/tui.ts:1533-1756`
 2. **P1** — Streaming markdown re-lexes full accumulated message per delta (O(n²)) — `packages/tui/src/components/markdown.ts:196-300`
 3. **P1** — Status line does synchronous git repo walk + full segment rebuild per frame; branch cache checked after the expensive call — `packages/coding-agent/src/modes/components/status-line.ts:325-1016`
 4. **P1** — Per-delta structuredClone + JSON.stringify of full tool args in tool-execution `updateArgs` / event-controller `message_update` — `packages/coding-agent/src/modes/controllers/event-controller.ts:375-469`
@@ -24,7 +24,7 @@ Every `message_update` delta calls `AssistantMessageComponent.updateContent` →
 ### 2. perf(tui): default render path normalizes/diffs full transcript every frame; fast path is opt-in — P1
 `packages/tui/src/tui.ts:1533-1756`
 
-`#doRender` renders the whole component tree (`this.render(width)`), then `#applyLineResetsAndTruncate` walks EVERY line of the transcript each frame (tui.ts:1565-1570 default branch; helper at tui.ts:1380-1386), and the diff loop scans `maxLines` from 0 (tui.ts:1743-1756). Per-line work is cached (`#lineNormalizationCache`), but the O(total-lines) map lookups + full-array diff run per frame — with streaming + a 16ms budget this is a steady per-frame cost proportional to session length. The mitigation exists (`PI_TUI_VIRTUAL_VIEWPORT`, tui.ts:1540-1563 reuses the previous normalized prefix and starts the diff at the window boundary) but defaults OFF, so real users on long sessions pay the O(n) cost. The prefix-stability check itself is also an O(offscreen) string compare per frame.
+`#doRender` renders the whole component tree (`this.render(width)`), then `#applyLineResetsAndTruncate` walks EVERY line of the transcript each frame (tui.ts:1565-1570 default branch; helper at tui.ts:1380-1386), and the diff loop scans `maxLines` from 0 (tui.ts:1743-1756). Per-line work is cached (`#lineNormalizationCache`), but the O(total-lines) map lookups + full-array diff run per frame — with streaming + a 16ms budget this is a steady per-frame cost proportional to session length. The mitigation exists (`SKC_TUI_VIRTUAL_VIEWPORT`, tui.ts:1540-1563 reuses the previous normalized prefix and starts the diff at the window boundary) but defaults OFF, so real users on long sessions pay the O(n) cost. The prefix-stability check itself is also an O(offscreen) string compare per frame.
 
 **Suggestion:** promote the virtual-viewport path to default after burn-in (metrics hooks already exist), and/or maintain a dirty-line watermark from components instead of comparing every line.
 
@@ -101,7 +101,7 @@ In RPC mode, `session.subscribe` forwards EVERY session event — including per-
 ### 13. perf(tui): render-loop debug flag checks and appendFileSync inside #doRender — P3
 `packages/tui/src/tui.ts:1687-1861`
 
-`#doRender` evaluates `$flag("PI_DEBUG_REDRAW")` per frame (:1687) and both `multiplexerViewportRepaint` (:1666-1670) and the truncation guard in the differential path (:1848-1861) call `fs.appendFileSync` when debugging is enabled — synchronous file I/O inside the frame writer. When the flag is off the cost is repeated env parsing per frame. More importantly, the last-resort truncation guard calls `visibleWidth(line)` on every changed line in the differential loop (:1846) — a Bun.stringWidth pass per changed line per frame on top of the normalization pass that already measured it.
+`#doRender` evaluates `$flag("SKC_DEBUG_REDRAW")` per frame (:1687) and both `multiplexerViewportRepaint` (:1666-1670) and the truncation guard in the differential path (:1848-1861) call `fs.appendFileSync` when debugging is enabled — synchronous file I/O inside the frame writer. When the flag is off the cost is repeated env parsing per frame. More importantly, the last-resort truncation guard calls `visibleWidth(line)` on every changed line in the differential loop (:1846) — a Bun.stringWidth pass per changed line per frame on top of the normalization pass that already measured it.
 
 **Suggestion:** cache the debug flag once at TUI construction; carry the measured width from `#normalizeLineForEmit` alongside the cached terminated string so the differential loop can compare against `width` without re-measuring.
 
@@ -119,7 +119,7 @@ In RPC mode, `session.subscribe` forwards EVERY session event — including per-
 
 Read-only architect audit of token/context efficiency: prompt assembly, tool-result payloads, history management, subagent forking, and token accounting. 13 evidence-backed findings; no files modified.
 
-Scope examined: packages/agent (agent-loop, append-only-context, compaction/, pruning, run-collector), packages/coding-agent (system-prompt, sdk, agent-session, messages, task/*, tools/output-meta, bash-executor, file-mentions, settings-schema, prompts/), packages/orchestration-token-benchmark, packages/stats, docs/ttsr-injection-lifecycle.md.
+Scope examined: packages/agent (agent-loop, append-only-context, compaction/, pruning, run-collector), packages/coding-agent (system-prompt, sdk, agent-session, messages, task/*, tools/output-meta, bash-executor, file-mentions, settings-schema, prompts/), packages/orchestration-token-benchmark, packages/stats, docs/stream-rules-injection-lifecycle.md.
 
 ## Top 5 Prioritized
 
@@ -152,7 +152,7 @@ The same file embeds the mtime-sorted workspace tree (project-prompt.md:27-33). 
 ### 3. history: goal-mode context re-injected verbatim every prompt with live counters, never pruned — P1
 `packages/coding-agent/src/session/agent-session.ts:5096-5099`
 
-When goal mode is active, `#promptWithMessage` pushes a fresh `goal-mode-context` custom message on every prompt (agent-session.ts:5096-5099 → `#buildGoalModeMessage` at 4829-4840). The template (prompts/goals/goal-mode-active.md) is ~230 words and contains `Tokens used: {{tokensUsed}}` / `Time used: {{timeUsedSeconds}}` — values that change every turn, so consecutive injections are never byte-identical and can't dedupe or cache.
+When mission mode is active, `#promptWithMessage` pushes a fresh `goal-mode-context` custom message on every prompt (agent-session.ts:5096-5099 → `#buildGoalModeMessage` at 4829-4840). The template (prompts/missions/mission-mode-active.md) is ~230 words and contains `Tokens used: {{tokensUsed}}` / `Time used: {{timeUsedSeconds}}` — values that change every turn, so consecutive injections are never byte-identical and can't dedupe or cache.
 
 Two compounding costs: (1) every prior turn's goal-context message stays in history — a 50-turn goal session carries ~50 near-duplicate ~300-token blocks (~15k tokens) of stale counters; pruning only targets toolResult/tool-argument entries (pruning.ts:444, 530), not repeated custom injections. Plan-mode context (agent-session.ts:4819-4827) has the same shape. (2) even the newest injection differs from the previous turn's, contributing fresh uncached input tokens each turn.
 
@@ -200,12 +200,12 @@ The receipt architecture is token-frugal on the parent side: `sanitizeTaskToolDe
 
 **Suggestion:** give role-agent children a purpose-trimmed system prompt (no workflow-surface/routing/soul blocks); reuse a shared cacheIdentity for same-batch children with identical toolsets; measure with the (currently unwired) TaskTokenLog cacheWrite/cacheRead per child.
 
-### 10. history: TTSR "keep" contextMode double-pays violating output; injections accumulate un-pruned; ttsr.enabled unenforced — P3
-`docs/ttsr-injection-lifecycle.md` §4 + `packages/coding-agent/src/session/agent-session.ts:2005-2010`
+### 10. history: Stream Rules "keep" contextMode double-pays violating output; injections accumulate un-pruned; streamRules.enabled unenforced — P3
+`docs/stream-rules-injection-lifecycle.md` §4 + `packages/coding-agent/src/session/agent-session.ts:2005-2010`
 
-`ttsr.contextMode: "keep"` leaves the aborted rule-violating partial assistant message in context and then appends the `<system-interrupt>` injection — paying for the bad output twice plus the retry regeneration. Independent of mode, hidden `ttsr-injection` custom messages accumulate: they persist as custom entries converted to user messages (messages.ts:330-341), outside pruning's reach. With `repeatMode: "after-gap"` (repeatGap 10, settings-schema.ts:1693-1695) the same rule can re-inject every ~10 turns while all prior copies remain. Also, `TtsrSettings.enabled` is loaded but never checked in runtime gating (doc "Setting caveat").
+`streamRules.contextMode: "keep"` leaves the aborted rule-violating partial assistant message in context and then appends the `<system-interrupt>` injection — paying for the bad output twice plus the retry regeneration. Independent of mode, hidden `stream-rule-injection` custom messages accumulate: they persist as custom entries converted to user messages (messages.ts:330-341), outside pruning's reach. With `repeatMode: "after-gap"` (repeatGap 10, settings-schema.ts:1693-1695) the same rule can re-inject every ~10 turns while all prior copies remain. Also, `StreamRulesSettings.enabled` is loaded but never checked in runtime gating (doc "Setting caveat").
 
-**Suggestion:** on re-injection of the same rule, supersede the previous injection message; honor `ttsr.enabled` in `checkDelta` gating; document the token cost of `contextMode: "keep"`.
+**Suggestion:** on re-injection of the same rule, supersede the previous injection message; honor `streamRules.enabled` in `checkDelta` gating; document the token cost of `contextMode: "keep"`.
 
 ### 11. prompt-assembly: append-only stable-prefix manager only auto-enabled for DeepSeek — P2
 `packages/coding-agent/src/sdk.ts:625-635`

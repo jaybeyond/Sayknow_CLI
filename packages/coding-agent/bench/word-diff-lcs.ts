@@ -7,7 +7,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import { spawnSync } from "node:child_process";
 import { renderDiff } from "../src/modes/components/diff";
-import { diffMentalModelContent } from "../src/hindsight/mental-models";
+import { diffMentalModelContent } from "../src/recall/mental-models";
 import { initTheme } from "../src/modes/theme/theme";
 
 type FixtureKind = "identical" | "single-token" | "prefix-suffix" | "whitespace" | "tabs" | "unicode" | "long-line";

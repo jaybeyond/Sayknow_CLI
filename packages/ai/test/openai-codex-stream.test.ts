@@ -18,11 +18,11 @@ const SUMMARY_SENTINEL = "SUMMARY_SENTINEL_SAFE_TO_SURFACE";
 const originalFetch = global.fetch;
 const originalAgentDir = getAgentDir();
 const originalWebSocket = global.WebSocket;
-const originalCodexWebSocketRetryBudget = Bun.env.PI_CODEX_WEBSOCKET_RETRY_BUDGET;
-const originalCodexWebSocketRetryDelayMs = Bun.env.PI_CODEX_WEBSOCKET_RETRY_DELAY_MS;
-const originalCodexWebSocketIdleTimeoutMs = Bun.env.PI_CODEX_WEBSOCKET_IDLE_TIMEOUT_MS;
-const originalCodexWebSocketFirstEventTimeoutMs = Bun.env.PI_CODEX_WEBSOCKET_FIRST_EVENT_TIMEOUT_MS;
-const originalCodexWebSocketV2 = Bun.env.PI_CODEX_WEBSOCKET_V2;
+const originalCodexWebSocketRetryBudget = Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_BUDGET;
+const originalCodexWebSocketRetryDelayMs = Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_DELAY_MS;
+const originalCodexWebSocketIdleTimeoutMs = Bun.env.SKC_OPENAI_CODE_WEBSOCKET_IDLE_TIMEOUT_MS;
+const originalCodexWebSocketFirstEventTimeoutMs = Bun.env.SKC_OPENAI_CODE_WEBSOCKET_FIRST_EVENT_TIMEOUT_MS;
+const originalCodexWebSocketV2 = Bun.env.SKC_CODEX_WEBSOCKET_V2;
 
 function restoreEnv(name: string, value: string | undefined): void {
 	if (value === undefined) {
@@ -36,11 +36,11 @@ afterEach(() => {
 	global.fetch = originalFetch;
 	global.WebSocket = originalWebSocket;
 	setAgentDir(originalAgentDir);
-	restoreEnv("PI_CODEX_WEBSOCKET_RETRY_BUDGET", originalCodexWebSocketRetryBudget);
-	restoreEnv("PI_CODEX_WEBSOCKET_RETRY_DELAY_MS", originalCodexWebSocketRetryDelayMs);
-	restoreEnv("PI_CODEX_WEBSOCKET_IDLE_TIMEOUT_MS", originalCodexWebSocketIdleTimeoutMs);
-	restoreEnv("PI_CODEX_WEBSOCKET_FIRST_EVENT_TIMEOUT_MS", originalCodexWebSocketFirstEventTimeoutMs);
-	restoreEnv("PI_CODEX_WEBSOCKET_V2", originalCodexWebSocketV2);
+	restoreEnv("SKC_OPENAI_CODE_WEBSOCKET_RETRY_BUDGET", originalCodexWebSocketRetryBudget);
+	restoreEnv("SKC_OPENAI_CODE_WEBSOCKET_RETRY_DELAY_MS", originalCodexWebSocketRetryDelayMs);
+	restoreEnv("SKC_OPENAI_CODE_WEBSOCKET_IDLE_TIMEOUT_MS", originalCodexWebSocketIdleTimeoutMs);
+	restoreEnv("SKC_OPENAI_CODE_WEBSOCKET_FIRST_EVENT_TIMEOUT_MS", originalCodexWebSocketFirstEventTimeoutMs);
+	restoreEnv("SKC_CODEX_WEBSOCKET_V2", originalCodexWebSocketV2);
 	vi.restoreAllMocks();
 });
 
@@ -2349,8 +2349,8 @@ describe("openai-codex streaming", () => {
 			"utf8",
 		).toBase64();
 		const token = `aaa.${payload}.bbb`;
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_BUDGET = "0";
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_DELAY_MS = "1";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_BUDGET = "0";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_DELAY_MS = "1";
 		const sse = `${[
 			`data: ${JSON.stringify({ type: "response.content_part.added", part: { type: "output_text", text: "" } })}`,
 			`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "Hello" })}`,
@@ -3570,7 +3570,7 @@ describe("openai-codex streaming", () => {
 	it("uses websocket v2 beta header when v2 mode is enabled", async () => {
 		const tempDir = TempDir.createSync("@pi-codex-stream-");
 		setAgentDir(tempDir.path());
-		Bun.env.PI_CODEX_WEBSOCKET_V2 = "1";
+		Bun.env.SKC_CODEX_WEBSOCKET_V2 = "1";
 
 		const payload = Buffer.from(
 			JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc_test" } }),
@@ -3628,8 +3628,8 @@ describe("openai-codex streaming", () => {
 	it("falls back to SSE when a prewarmed websocket never produces a first event", async () => {
 		const tempDir = TempDir.createSync("@pi-codex-stream-");
 		setAgentDir(tempDir.path());
-		Bun.env.PI_CODEX_WEBSOCKET_FIRST_EVENT_TIMEOUT_MS = "10";
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_BUDGET = "0";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_FIRST_EVENT_TIMEOUT_MS = "10";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_BUDGET = "0";
 
 		const payload = Buffer.from(
 			JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc_test" } }),
@@ -3773,8 +3773,8 @@ describe("openai-codex streaming", () => {
 	it("retries websocket stream closes before surfacing transport errors", async () => {
 		const tempDir = TempDir.createSync("@pi-codex-stream-");
 		setAgentDir(tempDir.path());
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_BUDGET = "1";
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_DELAY_MS = "1";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_BUDGET = "1";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_DELAY_MS = "1";
 
 		const payload = Buffer.from(
 			JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc_test" } }),
@@ -3847,8 +3847,8 @@ describe("openai-codex streaming", () => {
 	it("falls back to SSE when websocket becomes unavailable before stream start", async () => {
 		const tempDir = TempDir.createSync("@pi-codex-stream-");
 		setAgentDir(tempDir.path());
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_BUDGET = "0";
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_DELAY_MS = "1";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_BUDGET = "0";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_DELAY_MS = "1";
 
 		const payload = Buffer.from(
 			JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acc_test" } }),
@@ -4172,8 +4172,8 @@ describe("openai-codex streaming", () => {
 			"utf8",
 		).toBase64();
 		const token = `aaa.${payload}.bbb`;
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_BUDGET = "0";
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_DELAY_MS = "1";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_BUDGET = "0";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_DELAY_MS = "1";
 
 		const sse = `${[
 			`data: ${JSON.stringify({ type: "response.output_item.added", item: { type: "message", id: "msg_sse", role: "assistant", status: "in_progress", content: [] } })}`,
@@ -4239,8 +4239,8 @@ describe("openai-codex streaming", () => {
 			"utf8",
 		).toBase64();
 		const token = `aaa.${payload}.bbb`;
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_BUDGET = "0";
-		Bun.env.PI_CODEX_WEBSOCKET_RETRY_DELAY_MS = "1";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_BUDGET = "0";
+		Bun.env.SKC_OPENAI_CODE_WEBSOCKET_RETRY_DELAY_MS = "1";
 
 		const sse = `${[
 			`data: ${JSON.stringify({ type: "response.output_item.added", item: { type: "message", id: "msg_sse_replay", role: "assistant", status: "in_progress", content: [] } })}`,
@@ -4754,9 +4754,9 @@ describe("openai-codex streaming", () => {
 describe("openai-codex semantic clocks (fake timers)", () => {
 	const clockEnvNames = [
 		"SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS",
-		"PI_STREAM_IDLE_TIMEOUT_MS",
-		"PI_OPENAI_STREAM_IDLE_TIMEOUT_MS",
-		"PI_STREAM_FIRST_EVENT_TIMEOUT_MS",
+		"SKC_STREAM_IDLE_TIMEOUT_MS",
+		"SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS",
+		"SKC_STREAM_FIRST_EVENT_TIMEOUT_MS",
 	] as const;
 	const savedClockEnv = new Map<string, string | undefined>();
 
@@ -5021,7 +5021,7 @@ describe("openai-codex semantic clocks (fake timers)", () => {
 
 	it("a shorter common first-event env still wins over the Codex 300s floor", async () => {
 		vi.useFakeTimers();
-		Bun.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS = "45000";
+		Bun.env.SKC_STREAM_FIRST_EVENT_TIMEOUT_MS = "45000";
 		installTimedFetch([{ atMs: 1_000, events: [created] }], 10_000);
 		const response = streamModel(sseModel(), createCodexTestContext(), { apiKey: createCodexTestToken() }).result();
 		const settled = trackSettled(response);
@@ -5039,8 +5039,8 @@ describe("openai-codex semantic clocks (fake timers)", () => {
 
 	it("disabled common first-event env does not fall back to the idle timer", async () => {
 		vi.useFakeTimers();
-		Bun.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS = "0";
-		Bun.env.PI_STREAM_IDLE_TIMEOUT_MS = "20000";
+		Bun.env.SKC_STREAM_FIRST_EVENT_TIMEOUT_MS = "0";
+		Bun.env.SKC_STREAM_IDLE_TIMEOUT_MS = "20000";
 		const controller = new AbortController();
 		installTimedFetch([{ atMs: 1_000, events: [created] }], 10_000);
 		const response = streamOpenAICodexResponses(sseModel(), createCodexTestContext(), {

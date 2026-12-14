@@ -55,7 +55,7 @@ packages/ai/test/.temp-images/
 .skc/voyage/
 .skc/verification/
 .skc/logs/
-.skc/rlm/
+.skc/lab/
 .skc/state/
 .skc/_session-*/
 .skc/metrics.json

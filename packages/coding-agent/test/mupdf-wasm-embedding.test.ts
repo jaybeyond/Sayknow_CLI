@@ -121,14 +121,14 @@ describe("mupdf wasm embedding in a compiled binary (upstream #5433)", () => {
 			expect(compileExit, compileStderr.slice(0, 2000)).toBe(0);
 
 			// The fixture binary bundles the product import graph, which loads the
-			// pi_natives addon at startup. Unlike release builds it does not go
+			// skc_natives addon at startup. Unlike release builds it does not go
 			// through the embed-native pipeline, so satisfy the loader's
 			// cwd fallback by placing the locally built addon next to the binary.
 			// This keeps the assertion focused on what the test proves: the mupdf
 			// wasm asset resolves from inside the bunfs.
 			//
 			// Use the loader's own filename list so CI-built x64 variants
-			// (`pi_natives.<tag>-baseline.node` / `-modern.node`) satisfy the check
+			// (`skc_natives.<tag>-baseline.node` / `-modern.node`) satisfy the check
 			// as well as the unsuffixed local build. The binary picks its variant at
 			// runtime (AVX2 detection), so every built variant is staged next to it.
 			const platformTag = `${process.platform}-${process.arch}`;

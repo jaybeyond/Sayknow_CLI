@@ -16,7 +16,7 @@ It follows the architecture terms from `docs/natives-architecture.md`:
 - `packages/natives/package.json`
 - `packages/natives/native/index.js`
 - `packages/natives/native/loader-state.js`
-- `crates/pi-natives/Cargo.toml`
+- `crates/skc-natives/Cargo.toml`
 
 ## Build pipeline overview
 
@@ -34,7 +34,7 @@ Root scripts include `build:native` as `bun --cwd=packages/natives run build`.
 `build-native.ts` invokes the `@napi-rs/cli` binary directly from `node_modules/.bin` with:
 
 - `napi build`
-- `--manifest-path crates/pi-natives/Cargo.toml`
+- `--manifest-path crates/skc-natives/Cargo.toml`
 - `--package-json-path packages/natives/package.json`
 - `--platform`
 - `--no-js`
@@ -42,14 +42,14 @@ Root scripts include `build:native` as `bun --cwd=packages/natives run build`.
 - `--profile local` for non-CI local native builds, otherwise `--profile ci`
 - optional `--target <CROSS_TARGET>`
 
-`crates/pi-natives/Cargo.toml` declares `crate-type = ["cdylib"]`; napi-rs emits `.node` artifacts plus generated `index.d.ts` in an isolated temporary output directory under `packages/natives/native/.build/`.
+`crates/skc-natives/Cargo.toml` declares `crate-type = ["cdylib"]`; napi-rs emits `.node` artifacts plus generated `index.d.ts` in an isolated temporary output directory under `packages/natives/native/.build/`.
 
 ### 3) Artifact install
 
 After napi-rs succeeds, `build-native.ts`:
 
 1. resolves the built addon in the isolated output directory;
-2. normalizes its name to `pi_natives.<platform>-<arch>(-variant).node` when needed;
+2. normalizes its name to `skc_natives.<platform>-<arch>(-variant).node` when needed;
 3. installs the addon into `packages/natives/native/` with temp-file + rename semantics;
 4. copies generated `index.js` and `index.d.ts` into `packages/natives/native/` when present;
 5. runs `generateEnumExports()` to append enum runtime objects to `native/index.js`.
@@ -75,8 +75,8 @@ Non-x64 uses a single default artifact with no variant suffix.
 
 ### Output filenames
 
-- x64: `pi_natives.<platform>-<arch>-modern.node` or `...-baseline.node`
-- non-x64: `pi_natives.<platform>-<arch>.node`
+- x64: `skc_natives.<platform>-<arch>-modern.node` or `...-baseline.node`
+- non-x64: `skc_natives.<platform>-<arch>.node`
 
 Runtime x64 candidate order also includes the unsuffixed default filename after the selected variant candidates.
 
@@ -112,8 +112,8 @@ Runtime x64 candidate order also includes the unsuffixed default filename after 
    - x64 cross-build without `TARGET_VARIANT` → hard error;
    - x64 local build without override → detect host AVX2.
 3. **CPU policy**: set `RUSTFLAGS` for the resolved variant unless the caller already provided one.
-4. **Compile**: run napi-rs against `crates/pi-natives` into an isolated output directory.
-5. **Locate artifact**: accept the canonical filename or a single napi-rs-generated `pi_natives.<platform>-<arch>*.node` candidate.
+4. **Compile**: run napi-rs against `crates/skc-natives` into an isolated output directory.
+5. **Locate artifact**: accept the canonical filename or a single napi-rs-generated `skc_natives.<platform>-<arch>*.node` candidate.
 6. **Install**: copy/rename addon into `packages/natives/native`.
 7. **Install generated bindings**: copy `index.js`/`index.d.ts` if needed.
 8. **Patch enums**: append generated enum runtime exports.

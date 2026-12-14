@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { getAgentDir, getSessionsDir, setAgentDir, TempDir } from "@sayknow-cli/utils";
 import { closeDb } from "../src/db";
 
-const originalConfigDir = process.env.PI_CONFIG_DIR;
+const originalConfigDir = process.env.SKC_CONFIG_DIR;
 const originalAgentDir = getAgentDir();
 let tempDir: TempDir | null = null;
 
@@ -16,14 +16,14 @@ const hostileFolder = "fold\nFORGED-FOLDER\u001b]52;c;aTI5\u0007";
 beforeEach(() => {
 	tempDir = TempDir.createSync(path.join(os.homedir(), "skc-stats-console-"));
 	const configDir = path.relative(os.homedir(), tempDir.join("config"));
-	process.env.PI_CONFIG_DIR = configDir;
+	process.env.SKC_CONFIG_DIR = configDir;
 	setAgentDir(path.join(os.homedir(), configDir, "agent"));
 });
 
 afterEach(() => {
 	closeDb();
-	if (originalConfigDir === undefined) delete process.env.PI_CONFIG_DIR;
-	else process.env.PI_CONFIG_DIR = originalConfigDir;
+	if (originalConfigDir === undefined) delete process.env.SKC_CONFIG_DIR;
+	else process.env.SKC_CONFIG_DIR = originalConfigDir;
 	setAgentDir(originalAgentDir);
 	tempDir?.removeSync();
 	tempDir = null;

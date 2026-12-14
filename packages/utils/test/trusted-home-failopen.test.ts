@@ -70,7 +70,7 @@ function runProbe(cwd: string, envHome: string | undefined): ProbeResult {
 	}
 	delete env.SKC_CODING_AGENT_DIR;
 	delete env.SKC_CONFIG_DIR;
-	delete env.PI_CONFIG_DIR;
+	delete env.SKC_CONFIG_DIR;
 	// Both platform home variables start cleared so the opposite-platform
 	// variable (or a dotenv value overlaid into it) cannot redirect the
 	// resolution; only the authoritative one is set when requested.
@@ -185,7 +185,7 @@ function runProbeWithoutPasswdEntry(cwd: string, envHome: string | undefined): P
 	}
 	delete env.SKC_CODING_AGENT_DIR;
 	delete env.SKC_CONFIG_DIR;
-	delete env.PI_CONFIG_DIR;
+	delete env.SKC_CONFIG_DIR;
 	delete env.USERPROFILE;
 	if (envHome === undefined) delete env.HOME;
 	else env.HOME = envHome;

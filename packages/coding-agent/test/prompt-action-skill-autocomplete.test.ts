@@ -14,7 +14,7 @@ function createProvider() {
 			{ name: "skill:mode", description: "Mode skill" },
 			{ name: "skill:octo", description: "Multi-worker octo orchestration" },
 			{ name: "init", description: "Generate octo AGENTS.md for current codebase" },
-			{ name: "goal", description: "Toggle octo goal mode for this session" },
+			{ name: "goal", description: "Toggle octo mission mode for this session" },
 		],
 		basePath: "/tmp",
 		keybindings: { getKeys: () => [], getDisplayString: () => "" } as unknown as KeybindingsManager,

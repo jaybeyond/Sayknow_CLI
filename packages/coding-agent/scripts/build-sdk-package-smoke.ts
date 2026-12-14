@@ -37,7 +37,7 @@ async function runSmoke(): Promise<Surface> {
 		const stagedNativeDir = path.join(stagedLinuxX64Dir, "native");
 		await fs.mkdir(stagedNativeDir, { recursive: true });
 		for (const entry of await fs.readdir(path.join(nativesPackageDir, "native"))) {
-			if (entry.startsWith("pi_natives.linux-x64") && entry.endsWith(".node")) {
+			if (entry.startsWith("skc_natives.linux-x64") && entry.endsWith(".node")) {
 				await fs.copyFile(path.join(nativesPackageDir, "native", entry), path.join(stagedNativeDir, entry));
 			}
 		}

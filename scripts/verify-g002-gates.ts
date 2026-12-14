@@ -22,7 +22,7 @@ const ALLOWED_PRIVATE_PACKAGE_VERSIONS = new Map<string, string>([
 ]);
 const ALLOWED_UNSCOPED_PACKAGE_NAMES = new Set<string>(["sayknow-cli"]);
 const ALLOWED_PACKAGE_BINARIES = new Map<string, readonly string[]>([
-	["@sayknow-cli/ai", ["pi-ai"]],
+	["@sayknow-cli/ai", ["skc-ai"]],
 	["@sayknow-cli/coding-agent", ["skc"]],
 	["sayknow-cli", ["skc"]],
 	["@sayknow-cli/stats", ["skc-stats"]],

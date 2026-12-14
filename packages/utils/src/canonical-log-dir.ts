@@ -45,7 +45,7 @@ function trustedValue(name: string, input: CanonicalLogDirInput): string | undef
 export function resolveCanonicalLogsDir(input: CanonicalLogDirInput): string {
 	const configDirName =
 		sanitizeConfigDirName(trustedValue("SKC_CONFIG_DIR", input)) ??
-		sanitizeConfigDirName(trustedValue("PI_CONFIG_DIR", input)) ??
+		sanitizeConfigDirName(trustedValue("SKC_CONFIG_DIR", input)) ??
 		DEFAULT_CONFIG_DIR_NAME;
 	const xdgStateHome =
 		input.xdgEligible && (process.platform === "linux" || process.platform === "darwin")

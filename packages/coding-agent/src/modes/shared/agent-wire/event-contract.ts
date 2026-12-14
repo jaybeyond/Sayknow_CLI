@@ -45,7 +45,7 @@ const AGENT_SESSION_EVENT_TYPE_REGISTRY: Record<AgentWireEventType, true> = {
 	auto_compaction_end: true,
 	auto_retry_start: true,
 	auto_retry_end: true,
-	ttsr_triggered: true,
+	stream_rule_triggered: true,
 	todo_reminder: true,
 	todo_auto_clear: true,
 	irc_message: true,
@@ -53,7 +53,7 @@ const AGENT_SESSION_EVENT_TYPE_REGISTRY: Record<AgentWireEventType, true> = {
 	notice: true,
 	model_fallback_switched: true,
 	thinking_level_changed: true,
-	goal_updated: true,
+	mission_updated: true,
 };
 
 /** Every agent-session event type, derived from the exhaustive registry. */

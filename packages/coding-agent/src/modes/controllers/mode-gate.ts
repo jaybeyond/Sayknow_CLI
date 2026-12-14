@@ -1,4 +1,4 @@
-export type ExclusiveMode = "goal" | "plan";
+export type ExclusiveMode = "mission" | "plan";
 
 /** Owns the mutual-exclusion state for interactive goal and plan modes. */
 export class ModeGate {

@@ -7,11 +7,11 @@ import * as fs from "node:fs/promises";
 const repoRoot = path.join(import.meta.dir, "..");
 const ZERO_SHA = /^0+$/;
 const PACKAGE_SCOPES = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
-// roboskc (python/roboskc, python/skc-rpc) is a fork-only Python service kept
+// skc-bot (python/skc-bot, python/skc-rpc) is a fork-only Python service kept
 // outside the SDK's `python-*` phase: its lint/test tasks run as ordinary
 // matrix shards and install their own editable packages first.
 const PYTHON_DEV_SETUP =
-	"python3 -m pip install --user --upgrade 'pip>=24' 'setuptools>=69' wheel && python3 -m pip install --user -e python/skc-rpc -e 'python/roboskc[dev]'";
+	"python3 -m pip install --user --upgrade 'pip>=24' 'setuptools>=69' wheel && python3 -m pip install --user -e python/skc-rpc -e 'python/skc-bot[dev]'";
 // The coding-agent package has hundreds of test files; keep affected validation
 // below the shard timeout by splitting package-wide/full-workspace TypeScript
 // suites across the matrix. Dev keeps the default; Main CI full mode overrides
@@ -67,7 +67,7 @@ const NATIVE_BUILD_KEYS: ReadonlySet<string> = new Set(["native-build", "native-
 // replace, direct-basename test selection and owner fallback tasks.
 const BEHAVIORAL_OWNER_TESTS: Readonly<Record<string, readonly string[]>> = {
 	"artifacts/architecture-2383-eval.json": ["packages/ai/test/anthropic-cache-eval.integration.test.ts"],
-	"crates/pi-natives/src/path_identity.rs": ["packages/natives/test/path-identity-posix.test.ts"],
+	"crates/skc-natives/src/path_identity.rs": ["packages/natives/test/path-identity-posix.test.ts"],
 	"packages/coding-agent/src/main.ts": ["packages/coding-agent/test/startup-update-contract.test.ts"],
 };
 
@@ -278,9 +278,9 @@ function addPythonTasks(tasks: Map<string, Task>): void {
 	add(tasks, "python-test", "Python SDK tests", ["bun", "run", "test:py-sdk"], undefined, { rust: false, nextest: false, nativeConsumer: true, nativeProducer: false }, "python");
 	add(tasks, "python-build-smoke", "Python SDK build smoke", ["bun", "run", "ci:test:py-sdk-build"], undefined, { rust: false, nextest: false, nativeConsumer: false, nativeProducer: false }, "python");
 }
-function addRoboskcPythonTasks(tasks: Map<string, Task>): void {
-	add(tasks, "roboskc-lint", "roboskc Python lint", ["bash", "-lc", `${PYTHON_DEV_SETUP} && python3 -m ruff check python && python3 -m ruff format --check python/roboskc`]);
-	add(tasks, "roboskc-test", "roboskc Python tests", ["bash", "-lc", `${PYTHON_DEV_SETUP} && python3 -m pytest -x --import-mode=importlib python/skc-rpc/tests python/roboskc/tests`]);
+function addSkcBotPythonTasks(tasks: Map<string, Task>): void {
+	add(tasks, "skc-bot-lint", "skc-bot Python lint", ["bash", "-lc", `${PYTHON_DEV_SETUP} && python3 -m ruff check python && python3 -m ruff format --check python/skc-bot`]);
+	add(tasks, "skc-bot-test", "skc-bot Python tests", ["bash", "-lc", `${PYTHON_DEV_SETUP} && python3 -m pytest -x --import-mode=importlib python/skc-rpc/tests python/skc-bot/tests`]);
 }
 async function resolvePlannedTasks(paths: readonly string[]): Promise<Task[]> {
 	if (isForceFullMode()) return planFullTasks(await getWorkspacePackages());
@@ -784,8 +784,8 @@ export function planTasks(paths: readonly string[], packages: readonly Workspace
 		addPythonTasks(tasks);
 		addNativeBuild(tasks);
 	}
-	if (paths.some(isRoboskcPythonPath)) {
-		addRoboskcPythonTasks(tasks);
+	if (paths.some(isSkcBotPythonPath)) {
+		addSkcBotPythonTasks(tasks);
 	}
 	if (rustChanged) {
 		add(tasks, "rust-check", "Rust check", ["bun", "run", "check:rs"]);
@@ -864,8 +864,8 @@ export function planTargetedTasks(paths: readonly string[], packages: readonly W
 			addPythonTasks(tasks);
 			continue;
 		}
-		if (isRoboskcPythonPath(changedPath)) {
-			addRoboskcPythonTasks(tasks);
+		if (isSkcBotPythonPath(changedPath)) {
+			addSkcBotPythonTasks(tasks);
 			continue;
 		}
 		if (isInstallPath(changedPath)) {
@@ -1185,12 +1185,12 @@ function isPythonPath(changedPath: string): boolean {
 	return changedPath.startsWith("python/skc-sdk/");
 }
 
-// roboskc's own Python sources (plus the skc-rpc package it imports). Its web
+// skc-bot's own Python sources (plus the skc-rpc package it imports). Its web
 // frontend is a bun workspace planned like any other package, and its static
 // assets schedule no Python validation.
-function isRoboskcPythonPath(changedPath: string): boolean {
+function isSkcBotPythonPath(changedPath: string): boolean {
 	if (changedPath.startsWith("python/skc-rpc/")) return true;
-	return changedPath.startsWith("python/roboskc/") && !changedPath.startsWith("python/roboskc/web/") && !changedPath.startsWith("python/roboskc/assets/");
+	return changedPath.startsWith("python/skc-bot/") && !changedPath.startsWith("python/skc-bot/web/") && !changedPath.startsWith("python/skc-bot/assets/");
 }
 
 function isRustPath(changedPath: string): boolean {
@@ -1314,7 +1314,7 @@ function assertInventory(inventory: BuildInventory): void {
 	unique(inventory.cargo.map(unit => unit.id), "Cargo id");
 	unique(inventory.cargo.map(unit => unit.manifestPath), "Cargo manifest path");
 	const nativeSources = inventory.cargo.filter(unit => unit.nativeAddonSource);
-	if (nativeSources.length !== 1 || nativeSources[0]?.id !== "pi-natives") throw new Error("inventory-invalid: pi-natives must be the sole native addon source");
+	if (nativeSources.length !== 1 || nativeSources[0]?.id !== "skc-natives") throw new Error("inventory-invalid: skc-natives must be the sole native addon source");
 	const counts = new Map<string, number>();
 	for (const unit of inventory.cargo) counts.set(unit.name, (counts.get(unit.name) ?? 0) + 1);
 	if (Array.from(counts.values()).some(count => count > 1) && !inventory.emergency.cargoWorkspaceBuild) throw new Error("inventory-invalid: duplicate Cargo names require workspace emergency");

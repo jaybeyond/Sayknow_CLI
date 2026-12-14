@@ -4,15 +4,14 @@ import { $env, logger } from "@sayknow-cli/utils";
 import type { PromptTemplate } from "../config/prompt-templates";
 import type { Settings } from "../config/settings";
 import { EditTool } from "../edit";
-import { isTruthyPythonFlag } from "../eval/py/env";
 import { checkPythonKernelAvailability } from "../eval/py/kernel";
 import type { Skill } from "../extensibility/skills";
-import type { GoalModeState, GoalRuntime } from "../goals";
-import { GoalTool } from "../goals/tools/goal-tool";
-import type { HindsightSessionState } from "../hindsight/state";
 import { LspTool } from "../lsp";
+import type { MissionModeState, MissionRuntime } from "../missions";
+import { MissionTool } from "../missions/tools/mission-tool";
 import type { WorkflowGateEmitter } from "../modes/shared/agent-wire/workflow-gate-broker";
 import type { PlanModeState } from "../plan-mode/state";
+import type { RecallSessionState } from "../recall/state";
 import type { AgentRegistry } from "../registry/agent-registry";
 import type {
 	ForkContextSeed,
@@ -71,8 +70,8 @@ import { WriteTool } from "./write";
 import { YieldTool } from "./yield";
 
 export * from "../edit";
-export * from "../goals";
 export * from "../lsp";
+export * from "../missions";
 export * from "../session/streaming-output";
 export * from "../task";
 export * from "../web/search";
@@ -283,8 +282,8 @@ export interface ToolSession {
 	getSessionId?: () => string | null;
 	/** Whether local:// must use external managed scratch instead of artifacts/local. */
 	isManagedSessionDestination?: () => boolean;
-	/** Get Hindsight runtime state for this agent session. */
-	getHindsightSessionState?: () => HindsightSessionState | undefined;
+	/** Get Recall runtime state for this agent session. */
+	getRecallSessionState?: () => RecallSessionState | undefined;
 	/** Language of the latest user prompt (for subagent inheritance). */
 	getResponseLanguage?: () => DetectedLanguage | undefined;
 	/** Agent identity used for IRC routing. Returns the registry id (e.g. "0-Main", "0-AuthLoader"). */
@@ -331,8 +330,8 @@ export interface ToolSession {
 	serviceTier?: ServiceTier;
 	/** Plan mode state (if active) */
 	getPlanModeState?: () => PlanModeState | undefined;
-	/** Goal mode state (if active or paused) */
-	getGoalModeState?: () => GoalModeState | undefined;
+	/** Mission mode state (if active or paused) */
+	getMissionModeState?: () => MissionModeState | undefined;
 	/** SDK workflow-gate emitter, when a remote gate responder is connected. */
 	getWorkflowGateEmitter?: () => WorkflowGateEmitter | undefined;
 	/** Host-private Voyage proof dispatch authority; never populated from tool input. */
@@ -344,9 +343,9 @@ export interface ToolSession {
 	 */
 	getAskAnswerSource?: () => AskAnswerSource | undefined;
 	/** Optional per-session restriction for goal tool operations. */
-	goalToolAllowedOps?: readonly ("create" | "get" | "complete" | "resume" | "drop" | "pause")[];
+	missionToolAllowedOps?: readonly ("create" | "get" | "complete" | "resume" | "drop" | "pause")[];
 	/** Goal runtime for the active agent session. */
-	getGoalRuntime?: () => GoalRuntime | undefined;
+	getMissionRuntime?: () => MissionRuntime | undefined;
 	/** Bridge to the connected client (e.g. ACP editor host). Tools should route fs/terminal/permission requests through this when available. */
 	/** Live ACP/SDK approval mode. Task children copy this at spawn; absent means `allow`. */
 	getSdkPermissionMode?: () => "prompt" | "allow" | "deny";
@@ -450,7 +449,7 @@ export function computeEssentialBuiltinNames(settings: Settings): string[] {
  * Public callable factory map. External callers may invoke `BUILTIN_TOOLS.read(session)` or
  * `BUILTIN_TOOLS[name](session)` to construct a public coding-harness tool directly.
  *
- * Hindsight memory helpers are intentionally excluded: memory is a private backend
+ * Recall memory helpers are intentionally excluded: memory is a private backend
  * integration, not a public sayknow-cli tool surface.
  */
 export interface BuiltinCapabilityCatalogEntry {
@@ -514,10 +513,10 @@ export const BUILTIN_TOOLS: Record<string, ToolFactory> = {
 	telegram_send: TelegramSendTool.createIf,
 	write: s => new WriteTool(s),
 	skill: SkillTool.createIf,
-	goal: s => new GoalTool(s),
+	mission: s => new MissionTool(s),
 };
 
-const GOAL_MODE_TOOL_NAMES = [] as const;
+const MISSION_MODE_TOOL_NAMES = [] as const;
 
 export const HIDDEN_TOOLS: Record<string, ToolFactory> = {
 	yield: s => new YieldTool(s),
@@ -542,9 +541,8 @@ export interface EvalBackendsAllowance {
  * - `mix` / `both` → both backends (`{ py: true, js: true }`)
  *
  * Returns `null` when `SKC_PY` is unset, empty, or holds an unrecognized
- * token, so the caller can fall back to the legacy `PI_PY` / `PI_JS` flags or
- * per-key settings. This matches the documented contract that invalid values
- * are ignored.
+ * token, so the caller can defer to per-key settings. This matches the
+ * documented contract that invalid values are ignored.
  */
 export function parseSkcPy(env: Record<string, string | undefined>): { py: boolean; js: boolean } | null {
 	const raw = env.SKC_PY;
@@ -569,29 +567,13 @@ export function parseSkcPy(env: Record<string, string | undefined>): { py: boole
 }
 
 /**
- * Parse legacy `PI_PY` / `PI_JS` boolean flags. Each is a boolean flag; unset
- * means "not specified, defer to settings". Returns `null` when neither is set
- * so the caller can fall through to `readEvalBackendsAllowance` per key.
- */
-function parseLegacyEvalEnvFlags(env: Record<string, string | undefined>): EvalBackendsAllowance | null {
-	const pyEnv = env.PI_PY;
-	const jsEnv = env.PI_JS;
-	if (pyEnv === undefined && jsEnv === undefined) return null;
-	return {
-		python: pyEnv === undefined ? true : isTruthyPythonFlag(pyEnv),
-		js: jsEnv === undefined ? true : isTruthyPythonFlag(jsEnv),
-	};
-}
-
-/**
- * Resolve eval-backend allowance from environment only. `SKC_PY` wins when set
- * to a recognized token; otherwise the legacy `PI_PY` / `PI_JS` flags apply.
+ * Resolve eval-backend allowance from environment only (`SKC_PY`).
  * Returns `null` when no env override is set so the caller can defer to settings.
  */
 export function resolveEvalBackendsFromEnv(env: Record<string, string | undefined>): EvalBackendsAllowance | null {
 	const skc = parseSkcPy(env);
 	if (skc) return { python: skc.py, js: skc.js };
-	return parseLegacyEvalEnvFlags(env);
+	return null;
 }
 
 /** Read per-backend allowance from settings (defaults true). */
@@ -604,8 +586,7 @@ export function readEvalBackendsAllowance(session: ToolSession): EvalBackendsAll
 
 /**
  * Materialize the active eval backend allowance. `SKC_PY` takes precedence
- * over the legacy `PI_PY` / `PI_JS` env flags, which in turn override the
- * per-key settings (defaults true). When no env override is set, settings win.
+ * over per-key settings (defaults true). When no env override is set, settings win.
  */
 export function resolveEvalBackends(session: ToolSession): EvalBackendsAllowance {
 	return resolveEvalBackendsFromEnv($env) ?? readEvalBackendsAllowance(session);
@@ -625,13 +606,13 @@ export async function createTools(session: ToolSession, toolNames?: string[]): P
 	const enableLsp = session.enableLsp ?? true;
 	let requestedTools =
 		toolNames && toolNames.length > 0 ? [...new Set(toolNames.map(name => name.toLowerCase()))] : undefined;
-	const goalEnabled = session.settings.get("goal.enabled");
-	const goalStateToolNames = [...GOAL_MODE_TOOL_NAMES];
-	if (goalEnabled && requestedTools && !requestedTools.includes("goal")) {
-		requestedTools = [...requestedTools, "goal"];
+	const missionEnabled = session.settings.get("mission.enabled");
+	const missionStateToolNames = [...MISSION_MODE_TOOL_NAMES];
+	if (missionEnabled && requestedTools && !requestedTools.includes("mission")) {
+		requestedTools = [...requestedTools, "mission"];
 	}
-	if (goalEnabled && requestedTools) {
-		for (const name of goalStateToolNames) {
+	if (missionEnabled && requestedTools) {
+		for (const name of missionStateToolNames) {
 			if (!requestedTools.includes(name)) requestedTools.push(name);
 		}
 	}
@@ -706,8 +687,8 @@ export async function createTools(session: ToolSession, toolNames?: string[]): P
 		allToolsByRequestName.set(name.toLowerCase(), [name, factory]);
 	}
 	const isToolAllowed = (name: string) => {
-		if (name === "goal") return goalEnabled;
-		if (goalStateToolNames.includes(name as (typeof GOAL_MODE_TOOL_NAMES)[number])) return goalEnabled;
+		if (name === "goal") return missionEnabled;
+		if (missionStateToolNames.includes(name as (typeof MISSION_MODE_TOOL_NAMES)[number])) return missionEnabled;
 		if (name === "lsp") return enableLsp && session.settings.get("lsp.enabled");
 		if (name === "bash") return true;
 		if (name === "eval") return allowEval;

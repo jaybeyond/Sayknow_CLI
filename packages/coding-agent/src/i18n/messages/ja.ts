@@ -56,7 +56,7 @@ export const ja: Partial<Record<MsgKey, string>> = {
 	"help.appDescription": "Sayknow-CLI: AI コーディングアシスタント",
 
 	"statusline.plan": "計画",
-	"statusline.goal": "目標",
+	"statusline.mission": "目標",
 	"statusline.paused": "一時停止",
 	"statusline.subscription": "サブスク",
 

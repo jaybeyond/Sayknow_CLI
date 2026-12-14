@@ -79,7 +79,7 @@ const expectedDomainErrors: Readonly<Record<string, string>> = {
 	"queue.message.move": "invalid_position",
 	"queue.message.update": "invalid_message",
 	"transcript.body": "resource_gone",
-	"goal.list/get": "resource_gone",
+	"mission.list/get": "resource_gone",
 	// session.last_assistant is intentionally absent: without readable assistant
 	// text it returns an empty observation (ok: true, page.items: [null]) (#5821).
 	"resource.body": "resource_gone",
@@ -162,7 +162,7 @@ function inputFor(operation: Operation, secret = false): Record<string, unknown>
 		case "compaction.auto.set":
 		case "retry.auto.set":
 			return { on: true };
-		case "mode.goal.operate":
+		case "mode.mission.operate":
 			return { op: "get" };
 		case "todo.replace":
 			return { items: [] };

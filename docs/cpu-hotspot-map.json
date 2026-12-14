@@ -2,7 +2,7 @@
   "schema": "skc.hotspot-map/1",
   "generatedBy": "voyage G001+G002",
   "spec": ".skc/specs/sonar-cpu-hotspots-rust-optimization.md",
-  "method": "static structural ranking (algorithmic complexity x trigger frequency); CPU self-time to be measured by the agreed profiling corpus during optimization. Already-native pi-natives surfaces excluded.",
+  "method": "static structural ranking (algorithmic complexity x trigger frequency); CPU self-time to be measured by the agreed profiling corpus during optimization. Already-native skc-natives surfaces excluded.",
   "alreadyNativeExcluded": [
     "grep",
     "fd/glob",
@@ -30,10 +30,10 @@
       "complexity": "O(W * P * L^2): W windows over file lines x P pattern lines x per-line similarity (levenshtein L^2)",
       "trigger": "every fuzzy edit and apply_patch when exact match fails",
       "nativeCandidate": true,
-      "recommendedAction": "Rust N-API: whole fuzzy block (window scan + similarity) in pi-natives",
+      "recommendedAction": "Rust N-API: whole fuzzy block (window scan + similarity) in skc-natives",
       "evidence": "fuzzyScoreAt sums similarity() per pattern line per window; findMatch scans all windows",
       "status": "resolved",
-      "resolution": "v1: native fuzzy match in pi-natives"
+      "resolution": "v1: native fuzzy match in skc-natives"
     },
     {
       "id": "H02",
@@ -87,7 +87,7 @@
       "id": "H05",
       "rank": 5,
       "package": "coding-agent",
-      "file": "packages/coding-agent/src/hindsight/mental-models.ts",
+      "file": "packages/coding-agent/src/recall/mental-models.ts",
       "lines": "348-373",
       "symbol": "longestCommonSubsequence",
       "category": "algorithmic-lcs",

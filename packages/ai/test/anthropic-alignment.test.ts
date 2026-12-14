@@ -1019,7 +1019,7 @@ describe("Anthropic request fingerprint alignment", () => {
 	});
 
 	it("loads Foundry mTLS and CA material from file paths", async () => {
-		const tmpDir = path.join(os.tmpdir(), `pi-ai-foundry-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+		const tmpDir = path.join(os.tmpdir(), `skc-ai-foundry-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 		fs.mkdirSync(tmpDir, { recursive: true });
 		const caPath = path.join(tmpDir, "ca.pem");
 		const certPath = path.join(tmpDir, "client-cert.pem");

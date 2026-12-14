@@ -57,8 +57,8 @@ function runtimeSkillSettings(overrides: Record<string, unknown> = {}): Settings
 	return Settings.isolated({
 		"skill.enabled": true,
 		"skills.enabled": true,
-		"skills.enablePiProject": true,
-		"skills.enablePiUser": true,
+		"skills.enableSkcProject": true,
+		"skills.enableSkcUser": true,
 		...overrides,
 	});
 }
@@ -110,7 +110,7 @@ describe("SkillDiscoveryTool", () => {
 		const originalHome = process.env.HOME;
 		process.env.HOME = home;
 		try {
-			const projectOnly = runtimeSkillSettings({ "skills.enablePiUser": false });
+			const projectOnly = runtimeSkillSettings({ "skills.enableSkcUser": false });
 			const discovery = await new SkillDiscoveryTool(createSession(cwd, { settings: projectOnly })).execute("call", {
 				source: "project",
 			});
@@ -129,7 +129,7 @@ describe("SkillDiscoveryTool", () => {
 			await expect(tool.execute("call", { name: "home-helper" })).rejects.toThrow(/unknown skill/);
 			expect(sent).toHaveLength(0);
 
-			const userEnabled = runtimeSkillSettings({ "skills.enablePiProject": false });
+			const userEnabled = runtimeSkillSettings({ "skills.enableSkcProject": false });
 			const userDiscovery = await new SkillDiscoveryTool(createSession(cwd, { settings: userEnabled })).execute(
 				"call",
 				{ source: "user" },
@@ -245,7 +245,7 @@ describe("SkillDiscoveryTool", () => {
 		process.env.HOME = home;
 		try {
 			const settings = runtimeSkillSettings({
-				"skills.enablePiUser": false,
+				"skills.enableSkcUser": false,
 				"skills.customDirectories": ["~/vendor-skills"],
 				"skills.ignoredSkills": ["vendor-ignored"],
 			});
@@ -337,20 +337,20 @@ describe("SkillDiscoveryTool", () => {
 		await makeSkill(path.join(cwd, ".skc", "skills"), "project-helper", "Project helper skill");
 
 		// Requested scope is fully disabled: empty result carries a scope notice.
-		const userOff = runtimeSkillSettings({ "skills.enablePiUser": false });
+		const userOff = runtimeSkillSettings({ "skills.enableSkcUser": false });
 		const userScope = await new SkillDiscoveryTool(createSession(cwd, { settings: userOff })).execute("call", {
 			source: "user",
 		});
 		expect(userScope.details?.candidates).toEqual([]);
-		expect(userScope.details?.notice).toContain("`skills.enablePiUser` is false");
+		expect(userScope.details?.notice).toContain("`skills.enableSkcUser` is false");
 
 		// A disabled scope is mentioned even under source "all" when nothing was found.
-		const projectOff = runtimeSkillSettings({ "skills.enablePiProject": false });
+		const projectOff = runtimeSkillSettings({ "skills.enableSkcProject": false });
 		const allScope = await new SkillDiscoveryTool(createSession(cwd, { settings: projectOff })).execute("call", {
 			query: "no-such-skill-anywhere",
 		});
 		expect(allScope.details?.candidates).toEqual([]);
-		expect(allScope.details?.notice).toContain("`skills.enablePiProject` is false");
+		expect(allScope.details?.notice).toContain("`skills.enableSkcProject` is false");
 
 		// Fully enabled policy with a non-matching query: genuinely empty, no notice.
 		const enabled = runtimeSkillSettings();
@@ -373,17 +373,13 @@ describe("SkillDiscoveryTool", () => {
 		const home = await fs.mkdtemp(path.join(os.tmpdir(), "skc-user-root-home-"));
 		const originalHome = process.env.HOME;
 		const originalSkcConfigDir = process.env.SKC_CONFIG_DIR;
-		const originalPiConfigDir = process.env.PI_CONFIG_DIR;
 		const originalCodingAgentDir = process.env.SKC_CODING_AGENT_DIR;
-		const originalPiCodingAgentDir = process.env.PI_CODING_AGENT_DIR;
 		const originalXdgConfigHome = process.env.XDG_CONFIG_HOME;
 
 		try {
 			process.env.HOME = home;
 			process.env.SKC_CONFIG_DIR = "/absolute-looking-skc";
-			process.env.PI_CONFIG_DIR = ".decoy-pi";
 			process.env.SKC_CODING_AGENT_DIR = path.join(home, ".decoy-agent");
-			process.env.PI_CODING_AGENT_DIR = path.join(home, ".decoy-pi-agent");
 			process.env.XDG_CONFIG_HOME = path.join(home, ".xdg-decoy");
 
 			await makeSkill(
@@ -432,12 +428,8 @@ describe("SkillDiscoveryTool", () => {
 			else process.env.HOME = originalHome;
 			if (originalSkcConfigDir === undefined) delete process.env.SKC_CONFIG_DIR;
 			else process.env.SKC_CONFIG_DIR = originalSkcConfigDir;
-			if (originalPiConfigDir === undefined) delete process.env.PI_CONFIG_DIR;
-			else process.env.PI_CONFIG_DIR = originalPiConfigDir;
 			if (originalCodingAgentDir === undefined) delete process.env.SKC_CODING_AGENT_DIR;
 			else process.env.SKC_CODING_AGENT_DIR = originalCodingAgentDir;
-			if (originalPiCodingAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-			else process.env.PI_CODING_AGENT_DIR = originalPiCodingAgentDir;
 			if (originalXdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
 			else process.env.XDG_CONFIG_HOME = originalXdgConfigHome;
 			await fs.rm(cwd, { recursive: true, force: true });
@@ -445,16 +437,14 @@ describe("SkillDiscoveryTool", () => {
 		}
 	});
 
-	it("uses the default and PI_CONFIG_DIR canonical user roots", async () => {
+	it("uses the default and SKC_CONFIG_DIR canonical user roots", async () => {
 		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "skc-user-canonical-cwd-"));
 		const home = await fs.mkdtemp(path.join(os.tmpdir(), "skc-user-canonical-home-"));
 		const originalHome = process.env.HOME;
 		const originalSkcConfigDir = process.env.SKC_CONFIG_DIR;
-		const originalPiConfigDir = process.env.PI_CONFIG_DIR;
 		try {
 			process.env.HOME = home;
 			delete process.env.SKC_CONFIG_DIR;
-			delete process.env.PI_CONFIG_DIR;
 			await makeSkill(
 				path.join(home, ".skc", "agent", "skills"),
 				"default-canonical",
@@ -471,7 +461,7 @@ describe("SkillDiscoveryTool", () => {
 				expect.objectContaining({ name: "default-canonical", description: "Default canonical user skill" }),
 			]);
 
-			process.env.PI_CONFIG_DIR = ".pi-config";
+			process.env.SKC_CONFIG_DIR = ".pi-config";
 			await makeSkill(path.join(home, ".pi-config", "agent", "skills"), "pi-canonical", "PI canonical user skill");
 			result = await new SkillDiscoveryTool(createSession(cwd, { settings: runtimeSkillSettings() })).execute(
 				"call",
@@ -488,8 +478,6 @@ describe("SkillDiscoveryTool", () => {
 			else process.env.HOME = originalHome;
 			if (originalSkcConfigDir === undefined) delete process.env.SKC_CONFIG_DIR;
 			else process.env.SKC_CONFIG_DIR = originalSkcConfigDir;
-			if (originalPiConfigDir === undefined) delete process.env.PI_CONFIG_DIR;
-			else process.env.PI_CONFIG_DIR = originalPiConfigDir;
 			await fs.rm(cwd, { recursive: true, force: true });
 			await fs.rm(home, { recursive: true, force: true });
 		}
@@ -563,7 +551,7 @@ describe("SkillDiscoveryTool", () => {
 			await makeSkill(skillsDir, "zulu", "Sort zulu", "Zulu body.");
 
 			const userOnly = await new SkillDiscoveryTool(
-				createSession(cwd, { settings: runtimeSkillSettings({ "skills.enablePiProject": false }) }),
+				createSession(cwd, { settings: runtimeSkillSettings({ "skills.enableSkcProject": false }) }),
 			).execute("call", { query: "lower-only" });
 			expect(userOnly.details?.candidates).toEqual([
 				expect.objectContaining({ name: "alpha", path: userAlphaPath, source: "user" }),
@@ -632,7 +620,7 @@ describe("SkillDiscoveryTool", () => {
 		const originalHome = process.env.HOME;
 		process.env.HOME = home;
 		try {
-			const projectDisabled = runtimeSkillSettings({ "skills.enablePiProject": false });
+			const projectDisabled = runtimeSkillSettings({ "skills.enableSkcProject": false });
 			let result = await new SkillDiscoveryTool(createSession(cwd, { settings: projectDisabled })).execute(
 				"call",
 				{},
@@ -644,7 +632,7 @@ describe("SkillDiscoveryTool", () => {
 				).execute("call", { name: "project-helper" }),
 			).rejects.toThrow(/unknown skill/);
 
-			const userDisabled = runtimeSkillSettings({ "skills.enablePiUser": false });
+			const userDisabled = runtimeSkillSettings({ "skills.enableSkcUser": false });
 			result = await new SkillDiscoveryTool(createSession(cwd, { settings: userDisabled })).execute("call", {});
 			expect(result.details?.candidates.map(candidate => candidate.name)).toEqual(["project-helper"]);
 			await expect(
@@ -680,11 +668,9 @@ describe("SkillDiscoveryTool", () => {
 		const home = await fs.mkdtemp(path.join(os.tmpdir(), "skc-retired-user-skills-home-"));
 		const originalHome = process.env.HOME;
 		const originalSkcConfigDir = process.env.SKC_CONFIG_DIR;
-		const originalPiConfigDir = process.env.PI_CONFIG_DIR;
 		try {
 			process.env.HOME = home;
 			process.env.SKC_CONFIG_DIR = ".skc";
-			delete process.env.PI_CONFIG_DIR;
 			const userRoot = path.join(home, ".skc", "agent", "skills");
 			const retiredNames = Object.values(RETIRED_WORKFLOW_IDS);
 			const retiredPaths = new Map<string, string>();
@@ -729,8 +715,6 @@ describe("SkillDiscoveryTool", () => {
 			else process.env.HOME = originalHome;
 			if (originalSkcConfigDir === undefined) delete process.env.SKC_CONFIG_DIR;
 			else process.env.SKC_CONFIG_DIR = originalSkcConfigDir;
-			if (originalPiConfigDir === undefined) delete process.env.PI_CONFIG_DIR;
-			else process.env.PI_CONFIG_DIR = originalPiConfigDir;
 			await fs.rm(cwd, { recursive: true, force: true });
 			await fs.rm(home, { recursive: true, force: true });
 		}

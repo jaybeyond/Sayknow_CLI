@@ -179,7 +179,7 @@ FAKE_SERVER = textwrap.dedent(
             emit_event({"type": "auto_retry_end", "success": True, "attempt": 1})
             emit_event({"type": "retry_fallback_applied", "from": "a", "to": "b", "role": "primary"})
             emit_event({"type": "retry_fallback_succeeded", "model": "b", "role": "primary"})
-            emit_event({"type": "ttsr_triggered", "rules": [{"id": "rule-1"}]})
+            emit_event({"type": "stream_rule_triggered", "rules": [{"id": "rule-1"}]})
             emit_event(
                 {
                     "type": "todo_reminder",
@@ -1046,7 +1046,7 @@ class RpcClientTests(unittest.TestCase):
             client.on_auto_retry_end(lambda event: seen.append(event.type))
             client.on_retry_fallback_applied(lambda event: seen.append(event.type))
             client.on_retry_fallback_succeeded(lambda event: seen.append(event.type))
-            client.on_ttsr_triggered(lambda event: seen.append(event.type))
+            client.on_stream_rule_triggered(lambda event: seen.append(event.type))
             client.on_todo_reminder(lambda event: seen.append(event.type))
             client.on_todo_auto_clear(lambda event: seen.append(event.type))
 
@@ -1067,7 +1067,7 @@ class RpcClientTests(unittest.TestCase):
             "auto_retry_end",
             "retry_fallback_applied",
             "retry_fallback_succeeded",
-            "ttsr_triggered",
+            "stream_rule_triggered",
             "todo_reminder",
             "todo_auto_clear",
         ]:

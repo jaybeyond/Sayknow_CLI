@@ -2476,7 +2476,7 @@ function sameArtifactTree(
 	const { platform = process.platform, phase = "strict" } = policy;
 	const entryKey = (entry: NativeDirectoryTreeSnapshot["entries"][number]): string => {
 		// Detaching the root directory changes its ctime without changing the preserved artifact tree;
-		// root identity and mtime are checked above. pi-iso also accepts Windows plain directories by
+		// root identity and mtime are checked above. skc-iso also accepts Windows plain directories by
 		// stable file id and kind only because NTFS can lazily update their metadata while enumeration
 		// trails an open handle. All other platforms and nested directories compare every captured field.
 		if (phase === "migration" && entry.kind === "directory" && (entry.relativePath === "" || platform === "win32"))

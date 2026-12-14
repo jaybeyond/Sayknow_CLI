@@ -10,14 +10,7 @@ import { relativePathEscapesRoot, TempDir } from "@sayknow-cli/utils";
 import { resetShellConfigCache } from "@sayknow-cli/utils/shell-config";
 
 const HOST_PYTHON = Bun.which("python3") ?? Bun.which("python");
-const ENV_KEYS = [
-	"VIRTUAL_ENV",
-	"CONDA_PREFIX",
-	"NODE_ENV",
-	"BUN_ENV",
-	"SKC_PYTHON_SKIP_CHECK",
-	"PI_PYTHON_SKIP_CHECK",
-] as const;
+const ENV_KEYS = ["VIRTUAL_ENV", "CONDA_PREFIX", "NODE_ENV", "BUN_ENV", "SKC_PYTHON_SKIP_CHECK"] as const;
 
 /** Seeded xorshift32 generator; fast-check is not a fork dependency. */
 function xorshift(seed: number): (bound: number) => number {

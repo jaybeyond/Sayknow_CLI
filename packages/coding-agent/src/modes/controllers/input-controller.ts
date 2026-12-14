@@ -195,7 +195,7 @@ export class InputController {
 			case "app.session.fork":
 				return this.ctx.session.messages.length > 0;
 			case "app.plan.toggle":
-				return this.ctx.planModeController.enabled && !this.ctx.goalModeController.enabled;
+				return this.ctx.planModeController.enabled && !this.ctx.missionModeController.enabled;
 			case "app.history.search":
 				return (this.ctx.historyStorage?.getRecent(1).length ?? 0) > 0;
 			case "app.stt.toggle":
@@ -208,8 +208,8 @@ export class InputController {
 			case "app.mode.cycle":
 				return (
 					Boolean(this.ctx.settings.get("plan.enabled")) &&
-					!this.ctx.goalModeController.enabled &&
-					!this.ctx.goalModeController.paused
+					!this.ctx.missionModeController.enabled &&
+					!this.ctx.missionModeController.paused
 				);
 			case "app.queue.togglePane":
 				return true;
@@ -434,7 +434,7 @@ export class InputController {
 			if (!this.#matchesInterruptKey(data)) {
 				return undefined;
 			}
-			if (this.ctx.hasActiveBtw() && this.ctx.handleBtwEscape()) {
+			if (this.ctx.hasActiveAside() && this.ctx.handleAsideEscape()) {
 				this.#resetEscapeGestures();
 				return { consume: true };
 			}
@@ -483,7 +483,7 @@ export class InputController {
 		this.ctx.editor.shouldBypassAutocompleteOnEscape = () => {
 			const bypassAutocomplete = Boolean(
 				this.ctx.loadingAnimation ||
-					this.ctx.hasActiveBtw() ||
+					this.ctx.hasActiveAside() ||
 					(this.#isSteerConsumePending() && this.ctx.session.hasQueuedSteering) ||
 					this.ctx.session.isStreaming ||
 					this.ctx.session.isCompacting ||
@@ -501,18 +501,18 @@ export class InputController {
 		};
 		this.#installGlobalInterruptListener();
 
-		// An open btw panel must stay dismissable with Esc even while another
+		// An open aside panel must stay dismissable with Esc even while another
 		// controller (auto-compaction, auto-retry, manual compaction, etc.) has
 		// temporarily replaced editor.onEscape. This priority hook is never
 		// swapped out, so it always wins for the interrupt key.
 		this.ctx.editor.onInterruptPriority = () => {
-			if (!this.ctx.hasActiveBtw()) return false;
-			const consumed = this.ctx.handleBtwEscape();
+			if (!this.ctx.hasActiveAside()) return false;
+			const consumed = this.ctx.handleAsideEscape();
 			if (consumed) this.#resetEscapeGestures();
 			return consumed;
 		};
 		this.ctx.editor.onEscape = () => {
-			if (this.ctx.hasActiveBtw() && this.ctx.handleBtwEscape()) {
+			if (this.ctx.hasActiveAside() && this.ctx.handleAsideEscape()) {
 				this.#resetEscapeGestures();
 				return;
 			}
@@ -896,10 +896,10 @@ export class InputController {
 		// Past the launch card: give the mouse back to the terminal and stop offering its rows.
 		if (text) this.ctx.endWelcomeInteraction?.();
 		if ((!isSettingsInitialized() || settings.get("emojiAutocomplete")) && text) text = expandEmoticons(text);
-		if (this.ctx.hasActiveBtw()) {
+		if (this.ctx.hasActiveAside()) {
 			if (!text) return;
 			if (!text.startsWith("/")) {
-				const result = await this.ctx.handleBtwFollowUp(text);
+				const result = await this.ctx.handleAsideFollowUp(text);
 				if (result === "accepted" && this.#canModifyComposer(composer)) {
 					this.ctx.editor.setText("");
 					this.ctx.pendingImages = [];
@@ -908,7 +908,7 @@ export class InputController {
 			}
 		}
 
-		if (/^\/btw(?:\s|$)/.test(text)) {
+		if (/^\/aside(?:\s|$)/.test(text)) {
 			const slashResult = await executeBuiltinSlashCommand(text, {
 				ctx: this.ctx,
 				handleBackgroundCommand: () => this.handleBackgroundCommand(),
@@ -1536,10 +1536,10 @@ export class InputController {
 	async handleFollowUp(): Promise<void> {
 		const text = this.ctx.editor.getText().trim();
 		if (!text) return;
-		// While /btw is open, plain text stays in the side chat. Slash-origin
+		// While /aside is open, plain text stays in the side chat. Slash-origin
 		// input keeps normal dispatch so commands remain available.
-		if (this.ctx.hasActiveBtw() && !text.startsWith("/")) {
-			if ((await this.ctx.handleBtwFollowUp(text)) === "accepted") {
+		if (this.ctx.hasActiveAside() && !text.startsWith("/")) {
+			if ((await this.ctx.handleAsideFollowUp(text)) === "accepted") {
 				this.ctx.editor.setText("");
 			}
 			return;
@@ -1599,7 +1599,7 @@ export class InputController {
 		if (this.ctx.sessionManager.getSessionName()) return;
 		const sessionId = this.ctx.sessionManager.getSessionId();
 		if (this.#autoTitleInFlightSessionId === sessionId) return;
-		if ($pickenv("SKC_NO_TITLE", "PI_NO_TITLE")) return;
+		if ($pickenv("SKC_NO_TITLE")) return;
 		if (this.ctx.session.messages.some((m: AgentMessage) => m.role === "user")) return;
 		// Keep locally intercepted command arguments away from the title model.
 		if (this.ctx.session.isLocallyHandledSlashCommand(text)) return;
@@ -1685,8 +1685,8 @@ export class InputController {
 			this.ctx.showWarning("Agent is idle; nothing to background");
 			return;
 		}
-		if (this.ctx.hasActiveBtw()) {
-			this.ctx.handleBtwEscape();
+		if (this.ctx.hasActiveAside()) {
+			this.ctx.handleAsideEscape();
 		}
 
 		this.ctx.isBackgrounded = true;

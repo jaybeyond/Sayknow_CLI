@@ -7,7 +7,7 @@
  * then produced a misleading "Task complete" desktop toast for a turn that
  * never actually completed. The fix mirrors the `stopReason !== "aborted"`
  * pattern already used by `#currentContextTokens`, `#handleMessageEnd`, and
- * the retry / TTSR / compaction skip paths in `agent-session.ts`.
+ * the retry / Stream Rules / compaction skip paths in `agent-session.ts`.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";

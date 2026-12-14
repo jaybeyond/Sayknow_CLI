@@ -22,7 +22,7 @@ the committed summary and roadmap.
   provider-specific computer-use API.
 - **Action set:** the exact OpenAI computer-use primitives — `screenshot`,
   `click`, `double_click`, `move`, `drag`, `scroll`, `type`, `keypress`, `wait`.
-- **Implementation:** built fresh in the Rust `pi-natives` crate (napi),
+- **Implementation:** built fresh in the Rust `skc-natives` crate (napi),
   exposed through `packages/natives` to a new
   `packages/coding-agent/src/tools/computer.ts`, kept deliberately lower-level
   than the existing `browser` tool (coordinate/input primitives only, no web
@@ -48,20 +48,20 @@ the committed summary and roadmap.
 
 ## Capture + coordinate contract (shipped)
 
-`crates/pi-natives/src/computer/coords.rs` implements the pure, framework-free
+`crates/skc-natives/src/computer/coords.rs` implements the pure, framework-free
 core: `NormalizedDisplay` maps a screenshot-space pixel `(x, y)` to a macOS
 logical point via per-axis scale and the display's logical origin, rejecting
 out-of-bounds and non-finite inputs. It is unit-tested (scale 1.0/2.0,
 fractional and anisotropic scale, non-zero origins, edges, out-of-bounds,
 invalid scale) and requires no display or granted permissions.
 
-`crates/pi-natives/src/computer/capture.rs` (macOS) implements the read-only
+`crates/skc-natives/src/computer/capture.rs` (macOS) implements the read-only
 `screenshot` primitive: it captures the primary display via CoreGraphics into a
 PNG and derives the `NormalizedDisplay` scale from captured physical pixels vs
 logical bounds, surfacing a missing Screen Recording grant as
 `CaptureError::CaptureFailed` (never a silent black frame). Verified live: a
 real, non-uniform primary-display capture decodes as a PNG with matching
-dimensions (`cargo test -p pi-natives --ignored captures_non_uniform_primary_display`).
+dimensions (`cargo test -p skc-natives --ignored captures_non_uniform_primary_display`).
 
 ## Delivery roadmap
 

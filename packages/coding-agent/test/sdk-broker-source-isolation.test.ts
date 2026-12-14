@@ -52,7 +52,6 @@ it("starts a fresh detached source broker without loading hostile cwd bunfig or 
 				env: {
 					...process.env,
 					BUN_OPTIONS: "--no-env-file --config=/dev/null",
-					PI_COMPILED: "1",
 					SKC_COMPILED: "1",
 					PATH: `${hostileBin}${path.delimiter}${process.env.PATH ?? ""}`,
 				},
@@ -87,7 +86,6 @@ it("starts a fresh detached source broker without loading hostile cwd bunfig or 
 			env: {
 				...process.env,
 				BUN_OPTIONS: "--no-env-file --config=/dev/null",
-				PI_COMPILED: "1",
 				SKC_COMPILED: "1",
 				PATH: `${hostileBin}${path.delimiter}${process.env.PATH ?? ""}`,
 			},

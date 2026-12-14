@@ -16,15 +16,15 @@ export interface RuleFrontmatter {
 	description?: string;
 	globs?: string[];
 	alwaysApply?: boolean;
-	/** New key for TTSR match conditions. */
+	/** New key for Stream Rules match conditions. */
 	condition?: string | string[];
-	/** New key for TTSR stream scope. */
+	/** New key for Stream Rules stream scope. */
 	scope?: string | string[];
-	/** Per-rule TTSR interrupt mode override. */
+	/** Per-rule Stream Rules interrupt mode override. */
 	interruptMode?: "never" | "prose-only" | "tool-only" | "always";
-	/** Per-rule TTSR repeat mode override. */
+	/** Per-rule Stream Rules repeat mode override. */
 	repeatMode?: "once" | "after-gap";
-	/** Per-rule TTSR repeat gap override. */
+	/** Per-rule Stream Rules repeat gap override. */
 	repeatGap?: number;
 
 	[key: string]: unknown;
@@ -46,15 +46,15 @@ export interface Rule {
 	alwaysApply?: boolean;
 	/** Description (for agent-requested rules) */
 	description?: string;
-	/** Regex condition(s) that can trigger TTSR interruption. */
+	/** Regex condition(s) that can trigger Stream Rules interruption. */
 	condition?: string[];
 	/** Optional stream scope tokens (for example: text, thinking, tool:edit(*.ts)). */
 	scope?: string[];
-	/** Per-rule TTSR interrupt mode override (falls back to global ttsr.interruptMode). */
+	/** Per-rule Stream Rules interrupt mode override (falls back to global streamRules.interruptMode). */
 	interruptMode?: "never" | "prose-only" | "tool-only" | "always";
-	/** Per-rule TTSR repeat mode override (falls back to global ttsr.repeatMode). */
+	/** Per-rule Stream Rules repeat mode override (falls back to global streamRules.repeatMode). */
 	repeatMode?: "once" | "after-gap";
-	/** Per-rule TTSR repeat gap override (falls back to global ttsr.repeatGap). */
+	/** Per-rule Stream Rules repeat gap override (falls back to global streamRules.repeatGap). */
 	repeatGap?: number;
 	/** Source metadata */
 	_source: SourceMeta;
@@ -186,12 +186,11 @@ function isLikelyFileGlob(value: string): boolean {
  *
  * - `condition` accepts string or string[]
  * - `scope` accepts string or string[]
- * - legacy `ttsr_trigger` / `ttsrTrigger` are accepted as a `condition` fallback
  * - condition tokens that look like file globs become scope shorthands:
  *   `*.rs` => `tool:edit(*.rs)`, `tool:write(*.rs)` and a catch-all condition `.*`
  */
 export function parseRuleConditionAndScope(frontmatter: RuleFrontmatter): Pick<Rule, "condition" | "scope"> {
-	const rawCondition = frontmatter.condition ?? frontmatter.ttsr_trigger ?? frontmatter.ttsrTrigger;
+	const rawCondition = frontmatter.condition;
 	const parsedCondition = normalizeRuleField(rawCondition);
 	const parsedScope = normalizeScopeField(frontmatter.scope);
 

@@ -155,7 +155,7 @@ function executorQa(
 		evidence: "executor QA covered the requested contract with durable proof artifacts",
 		e2eCommands: ["bun test fixture"],
 		redTeamCommands: ["bun test fixture"],
-		changedPaths: overrides.computerTouching === true ? ["crates/pi-natives/src/computer/executor.rs"] : undefined,
+		changedPaths: overrides.computerTouching === true ? ["crates/skc-natives/src/computer/executor.rs"] : undefined,
 		computerTouching: overrides.computerTouching,
 		artifactRefs: overrides.artifacts ?? [
 			artifact("native screenshot"),
@@ -239,7 +239,7 @@ async function checkpoint(root: string, qa: Record<string, unknown>): Promise<st
 
 async function seedComputerChange(
 	root: string,
-	file = "crates/pi-natives/src/computer/executor.rs",
+	file = "crates/skc-natives/src/computer/executor.rs",
 	content = "// computer change\n",
 ): Promise<void> {
 	await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });

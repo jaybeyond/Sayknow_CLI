@@ -36,7 +36,7 @@ export function assertRequiredSymbols(source: string, required: readonly string[
 function assertDefaultLanguageSet(filename: string, languageSet: string | undefined, source: string): void {
 	if (languageSet !== "default") {
 		throw new Error(
-			`Refusing to embed ${filename}: native addon ${source} languageSet is ${JSON.stringify(languageSet)}, expected "default". Rebuild without PI_NATIVE_FULL_LANGS=1.`,
+			`Refusing to embed ${filename}: native addon ${source} languageSet is ${JSON.stringify(languageSet)}, expected "default". Rebuild without SKC_NATIVE_FULL_LANGS=1.`,
 		);
 	}
 }

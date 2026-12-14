@@ -22,16 +22,16 @@ const sidebarTheme = {
 	boxSharp: { vertical: "|" },
 } satisfies IrcSidebarTheme;
 
-const originalForceProtocol = Bun.env.PI_FORCE_IMAGE_PROTOCOL;
-const originalAllowPassthrough = Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH;
+const originalForceProtocol = Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
+const originalAllowPassthrough = Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH;
 const originalImageProtocol = TERMINAL.imageProtocol;
 const terminal = TERMINAL as unknown as { imageProtocol: ImageProtocol | null };
 
 afterEach(() => {
-	if (originalForceProtocol === undefined) delete Bun.env.PI_FORCE_IMAGE_PROTOCOL;
-	else Bun.env.PI_FORCE_IMAGE_PROTOCOL = originalForceProtocol;
-	if (originalAllowPassthrough === undefined) delete Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH;
-	else Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = originalAllowPassthrough;
+	if (originalForceProtocol === undefined) delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
+	else Bun.env.SKC_FORCE_IMAGE_PROTOCOL = originalForceProtocol;
+	if (originalAllowPassthrough === undefined) delete Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH;
+	else Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = originalAllowPassthrough;
 	terminal.imageProtocol = originalImageProtocol;
 });
 
@@ -125,8 +125,8 @@ it("lets untouched components follow automatic expansion", () => {
 
 it("replaces generic SIXEL output while the IRC sidebar is visible and restores passthrough when hidden", () => {
 	terminal.imageProtocol = ImageProtocol.Sixel;
-	Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-	Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+	Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+	Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 	const sixel = "\x1bPqcustom-image\x1b\\";
 	const component = new ToolExecutionComponent("custom", {}, {}, undefined, uiStub);
 	component.updateResult({ content: [{ type: "text", text: `before\n${sixel}\nafter` }], isError: false }, false);

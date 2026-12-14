@@ -48,13 +48,13 @@ describe("probeWindowsJobMemory", () => {
 
 	it("rejects stale same-version bindings without the memory probe capability", () => {
 		const bindings = {
-			__piNativesVCurrent: () => undefined,
-			__piNativesPublishOutcomeV1: () => undefined,
+			__skcNativesVCurrent: () => undefined,
+			__skcNativesPublishOutcomeV1: () => undefined,
 			renameNoReplacePath: () => undefined,
 		};
 		expect(() =>
 			validateLoadedBindings(
-				{ versionSentinelExport: "__piNativesVCurrent", packageVersion: "current" },
+				{ versionSentinelExport: "__skcNativesVCurrent", packageVersion: "current" },
 				bindings,
 				"cached-addon.node",
 			),

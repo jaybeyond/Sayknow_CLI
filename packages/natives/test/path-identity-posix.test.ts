@@ -74,7 +74,7 @@ function treeQuarantineName(entry: { relativePath: string; dev: string; ino: str
 		Buffer.from([0]),
 		Buffer.from(entry.ino),
 	]);
-	return `.pi-tree-detached-${createHash("sha256").update(material).digest("hex")}`;
+	return `.skc-tree-detached-${createHash("sha256").update(material).digest("hex")}`;
 }
 
 afterEach(async () => {
@@ -86,7 +86,7 @@ afterEach(async () => {
 describe.skipIf(process.platform === "win32")("POSIX native path identity", () => {
 	it("rejects an existing directory whose canonical byte path is not UTF-8", async () => {
 		if (process.platform === "darwin") return;
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const nonUtf8Path = Buffer.concat([Buffer.from(`${root}${path.sep}`), Buffer.from([0x66, 0x80])]);
 		await fs.mkdir(nonUtf8Path);
@@ -95,7 +95,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	});
 
 	it("classifies group-readable files as failing owner-only verification", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const file = path.join(root, "state.json");
 		await fs.writeFile(file, "{}", { mode: 0o644 });
@@ -105,7 +105,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	});
 
 	it("applies and verifies exact owner-only modes without changing regular-file bytes", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const directory = path.join(root, "managed");
 		const file = path.join(directory, "state.json");
@@ -124,7 +124,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	});
 
 	it.skipIf(process.platform !== "darwin")("uses native ACL APIs for owner-only access", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const file = path.join(root, "state.json");
 		await fs.writeFile(file, "{}", { mode: 0o644 });
@@ -134,7 +134,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	});
 
 	it("reports a wrong expected kind without mutating the opened directory", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const directory = path.join(root, "managed");
 		await fs.mkdir(directory, { mode: 0o755 });
@@ -146,7 +146,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 		expect((await fs.stat(directory)).mode & 0o777).toBe(0o755);
 	});
 	it("rejects a FIFO without blocking on open", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const fifo = path.join(root, "state.fifo");
 		const created = Bun.spawnSync(["mkfifo", fifo]);
@@ -155,7 +155,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 		expect(verifyOwnerOnlyPathSecurity(fifo, "file")).toEqual({ ok: false, code: "not_directory" });
 	});
 	it("rejects an unauthorized exact-unlink identity without deleting a replacement", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const file = path.join(root, "replacement.jsonl");
 		await fs.writeFile(file, "replacement");
@@ -174,7 +174,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	});
 
 	it("retains a same-object content mutation when its authorized digest is stale", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const file = path.join(root, "state.jsonl");
 		await fs.writeFile(file, "original");
@@ -197,7 +197,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"detaches an identity-bound directory to the preauthorized durable destination",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const directory = path.join(root, "artifact");
 			const child = path.join(directory, "state.json");
@@ -228,7 +228,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"keeps the detached authority when post-detach full-file digest verification succeeds",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const original = path.join(root, "state.jsonl");
 			const detached = path.join(root, ".skc-delete-state");
@@ -254,7 +254,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"refuses a preauthorized quarantine collision without replacing either directory",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const directory = path.join(root, "artifact");
 			const quarantine = path.join(root, ".skc-delete-preauthorized");
@@ -280,7 +280,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"restores a detached regular file only when its full identity remains authorized",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const original = path.join(root, "state.jsonl");
 			const detached = path.join(root, ".skc-delete-state");
@@ -306,7 +306,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"refuses exact restore collisions without clobbering the retained detached file",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const original = path.join(root, "state.jsonl");
 			const detached = path.join(root, ".skc-delete-state");
@@ -334,7 +334,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"refuses restoring a detached regular-file replacement with a stale digest",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const original = path.join(root, "state.jsonl");
 			const detached = path.join(root, ".skc-delete-state");
@@ -365,7 +365,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	);
 
 	it("rejects an ancestor replaced by a symlink after authorization", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const parent = path.join(root, "managed");
 		const target = path.join(root, "target");
@@ -390,7 +390,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	});
 
 	it("rejects final and ancestor symlinks without changing their targets", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 		temporaryDirectories.push(root);
 		const target = path.join(root, "target");
 		const alias = path.join(root, "alias");
@@ -421,7 +421,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"retains the caller-planned root after a tree snapshot failure",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const detached = path.join(root, ".skc-delete-planned");
 			const originalFile = path.join(detached, "nested", "state.json");
@@ -459,7 +459,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"validates all nested siblings before quarantining an earlier sibling",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const detached = path.join(root, ".skc-delete-planned");
 			const earlier = path.join(detached, "a-earlier.jsonl");
@@ -487,7 +487,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"replays a prior child-removal prefix against the original durable snapshot",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const detached = path.join(root, ".skc-delete-planned");
 			const nested = path.join(detached, "nested");
@@ -515,7 +515,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"rejects a child that collides with a persisted quarantine hash",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const detached = path.join(root, ".skc-delete-planned");
 			const child = path.join(detached, "state.jsonl");
@@ -540,7 +540,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
 		"replays a near-NAME_MAX child through its bounded deterministic quarantine name",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const detached = path.join(root, ".skc-delete-planned");
 			const childName = "x".repeat(255);
@@ -561,7 +561,7 @@ describe.skipIf(process.platform === "win32")("POSIX native path identity", () =
 	it.skipIf(process.platform !== "darwin")(
 		"detects and repairs an adversarial extended ACL without changing bytes",
 		async () => {
-			const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-posix-"));
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-posix-"));
 			temporaryDirectories.push(root);
 			const file = path.join(root, "state.json");
 			await fs.writeFile(file, '{"preserve":true}', { mode: 0o600 });

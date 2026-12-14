@@ -59,7 +59,7 @@ When the user says "agent" or asks why the agent behaves a certain way, they mea
 | `packages/natives` | Native text/image/grep bindings |
 | `packages/stats` | Local observability dashboard (`skc stats`) |
 | `packages/utils` | Shared utilities |
-| `crates/pi-natives` | Rust native helpers |
+| `crates/skc-natives` | Rust native helpers |
 
 ## Code quality
 

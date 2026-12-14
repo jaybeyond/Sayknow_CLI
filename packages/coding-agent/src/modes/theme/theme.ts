@@ -89,7 +89,7 @@ export type SymbolKey =
 	// Icons
 	| "icon.model"
 	| "icon.plan"
-	| "icon.goal"
+	| "icon.mission"
 	| "icon.pause"
 	| "icon.folder"
 	| "icon.scratchFolder"
@@ -101,7 +101,7 @@ export type SymbolKey =
 	| "icon.context"
 	| "icon.cost"
 	| "icon.time"
-	| "icon.pi"
+	| "icon.skc"
 	| "icon.agents"
 	| "icon.cache"
 	| "icon.input"
@@ -259,7 +259,7 @@ const UNICODE_SYMBOLS: SymbolMap = {
 	// Icons
 	"icon.model": "⬢",
 	"icon.plan": "☰",
-	"icon.goal": "◎",
+	"icon.mission": "◎",
 	"icon.pause": "⏸",
 	"icon.folder": "▸",
 	"icon.scratchFolder": "◌",
@@ -271,7 +271,7 @@ const UNICODE_SYMBOLS: SymbolMap = {
 	"icon.context": "◫",
 	"icon.cost": "$",
 	"icon.time": "⏱",
-	"icon.pi": "🐙",
+	"icon.skc": "🐙",
 	"icon.agents": "⧉",
 	"icon.cache": "◇",
 	"icon.input": "⤵",
@@ -480,7 +480,7 @@ const NERD_SYMBOLS: SymbolMap = {
 	// pick:  | alt:  
 	"icon.plan": "\uf2d2",
 	// pick:  (nf-fa-bullseye) | alt:  (nf-md-target) ◎ ⌖
-	"icon.goal": "\uf140",
+	"icon.mission": "\uf140",
 	// pick:  (nf-fa-pause) | alt: ⏸ ||
 	"icon.pause": "\uf04c",
 	// pick:  | alt:  
@@ -504,7 +504,7 @@ const NERD_SYMBOLS: SymbolMap = {
 	// pick:  | alt: ◷ ◴
 	"icon.time": "\uf017",
 	// pick:  | alt: π ∏ ∑
-	"icon.pi": "\ue22c",
+	"icon.skc": "\ue22c",
 	// pick:  | alt: 
 	"icon.agents": "\uf0c0",
 	// pick:  | alt:  
@@ -691,7 +691,7 @@ const ASCII_SYMBOLS: SymbolMap = {
 	// Icons
 	"icon.model": "[M]",
 	"icon.plan": "plan",
-	"icon.goal": "goal",
+	"icon.mission": "goal",
 	"icon.pause": "||",
 	"icon.folder": "[D]",
 	"icon.scratchFolder": "[T]",
@@ -703,7 +703,7 @@ const ASCII_SYMBOLS: SymbolMap = {
 	"icon.context": "ctx:",
 	"icon.cost": "$",
 	"icon.time": "t:",
-	"icon.pi": "SKC",
+	"icon.skc": "SKC",
 	"icon.agents": "AG",
 	"icon.cache": "cache",
 	"icon.input": "in:",
@@ -1470,7 +1470,7 @@ export class Theme {
 		return {
 			model: this.#symbols["icon.model"],
 			plan: this.#symbols["icon.plan"],
-			goal: this.#symbols["icon.goal"],
+			mission: this.#symbols["icon.mission"],
 			pause: this.#symbols["icon.pause"],
 			folder: this.#symbols["icon.folder"],
 			scratchFolder: this.#symbols["icon.scratchFolder"],
@@ -1482,7 +1482,7 @@ export class Theme {
 			context: this.#symbols["icon.context"],
 			cost: this.#symbols["icon.cost"],
 			time: this.#symbols["icon.time"],
-			pi: this.#symbols["icon.pi"],
+			skc: this.#symbols["icon.skc"],
 			agents: this.#symbols["icon.agents"],
 			cache: this.#symbols["icon.cache"],
 			input: this.#symbols["icon.input"],

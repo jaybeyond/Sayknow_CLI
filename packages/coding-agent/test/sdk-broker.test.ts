@@ -57,7 +57,6 @@ it("isolates source SDK children and preserves compiled self-spawn", () => {
 	const sourceEnvironment = {
 		...process.env,
 		BUN_OPTIONS: "--inspect",
-		PI_COMPILED: "1",
 		SKC_COMPILED: "1",
 	};
 	const source = resolveSdkInternalSpawnCommandForTest("broker-internal", { environment: sourceEnvironment });
@@ -71,7 +70,7 @@ it("isolates source SDK children and preserves compiled self-spawn", () => {
 		"broker-internal",
 	]);
 	expect(source.env.BUN_OPTIONS).toBeUndefined();
-	expect(source.env.PI_COMPILED).toBeUndefined();
+	expect(source.env.SKC_COMPILED).toBeUndefined();
 	expect(source.env.SKC_COMPILED).toBeUndefined();
 	expect(source.cwd).toBe(path.resolve(import.meta.dir, "../src/sdk/broker"));
 	expect(resolveSdkInternalSpawnCommand("broker-internal")).toMatchObject({
@@ -79,7 +78,7 @@ it("isolates source SDK children and preserves compiled self-spawn", () => {
 		file: process.execPath,
 	});
 
-	const environment = { PATH: process.env.PATH, BUN_OPTIONS: "--inspect", PI_COMPILED: "spoofed" };
+	const environment = { PATH: process.env.PATH, BUN_OPTIONS: "--inspect", SKC_COMPILED: "spoofed" };
 	const markerPath = "/$bunfs/root/internal-source-marker-2178-abcd.txt";
 	const compiled = resolveSdkInternalSpawnCommandForTest("session-host-internal", {
 		execPath: process.execPath,
@@ -91,7 +90,7 @@ it("isolates source SDK children and preserves compiled self-spawn", () => {
 		kind: "compiled",
 		file: process.execPath,
 		args: ["sdk", "session-host-internal"],
-		env: { PATH: process.env.PATH, PI_COMPILED: "spoofed" },
+		env: { PATH: process.env.PATH, SKC_COMPILED: "spoofed" },
 	});
 	expect(compiled.env.BUN_OPTIONS).toBeUndefined();
 	const windowsMarkerPath = "C:/~BUN/root/internal-source-marker-2178-abcd.txt";
@@ -106,7 +105,7 @@ it("isolates source SDK children and preserves compiled self-spawn", () => {
 		kind: "compiled",
 		file: process.execPath,
 		args: ["sdk", "broker-internal"],
-		env: { PATH: process.env.PATH, PI_COMPILED: "spoofed" },
+		env: { PATH: process.env.PATH, SKC_COMPILED: "spoofed" },
 	});
 });
 
@@ -118,7 +117,6 @@ it("treats explicit broker env as a complete allowlist and still scrubs runtime 
 		PATH: process.env.PATH,
 		OWNED_SENTINEL: "kept",
 		BUN_OPTIONS: "--inspect",
-		PI_COMPILED: "spoofed",
 		SKC_COMPILED: "spoofed",
 	});
 	expect(environment).toEqual({ PATH: process.env.PATH, OWNED_SENTINEL: "kept" });

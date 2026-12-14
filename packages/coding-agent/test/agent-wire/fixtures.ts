@@ -68,7 +68,7 @@ export const EVENT_FIXTURES: Record<AgentWireEventType, AgentSessionEvent> = {
 		errorMessage: RAW_SECRET,
 	}),
 	auto_retry_end: ev({ type: "auto_retry_end", success: true, attempt: 1 }),
-	ttsr_triggered: ev({ type: "ttsr_triggered", rules: [{ id: "r1" }, { id: "r2" }] }),
+	stream_rule_triggered: ev({ type: "stream_rule_triggered", rules: [{ id: "r1" }, { id: "r2" }] }),
 	todo_reminder: ev({ type: "todo_reminder", todos: [], attempt: 1, maxAttempts: 3 }),
 	todo_auto_clear: ev({ type: "todo_auto_clear" }),
 	irc_message: ev({ type: "irc_message", message: { type: "custom", text: RAW_SECRET } }),
@@ -95,5 +95,5 @@ export const EVENT_FIXTURES: Record<AgentWireEventType, AgentSessionEvent> = {
 		attemptsUsed: 3,
 	}),
 	thinking_level_changed: ev({ type: "thinking_level_changed", thinkingLevel: "high" }),
-	goal_updated: ev({ type: "goal_updated", goal: { objective: RAW_SECRET } }),
+	mission_updated: ev({ type: "mission_updated", goal: { objective: RAW_SECRET } }),
 };

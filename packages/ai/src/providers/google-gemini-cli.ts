@@ -887,7 +887,7 @@ export function buildRequest(
 	// - The original SKC code used resolvedToolChoice.resolvedLevel to gate
 	//   VALIDATED, but the real IDE doesn't check tool choice resolution —
 	//   it sends VALIDATED whenever tools exist and toolChoice != "none"
-	// - omp reference: packages/ai/src/providers/google-gemini-cli.ts
+	// - reference: packages/ai/src/providers/google-gemini-cli.ts
 	//   `antigravityClaudeToolConfig` guard pattern
 	if (
 		isAntigravity &&
@@ -917,7 +917,7 @@ export function buildRequest(
 	// - preambleConfig: { mode: "SYSTEM_INSTRUCTION_MODE_REPLACE" } is the
 	//   mechanism the real IDE uses to deliver system instructions. Without it,
 	//   the server may append (not replace) the system prompt.
-	// - omp reference: `sessionSystemInstructionSent` Map was omp's approach;
+	// - reference: `sessionSystemInstructionSent` Map was the prior approach;
 	//   we chose stateless injection for simplicity and safety.
 	if (isAntigravity && shouldInjectAntigravitySystemInstruction(model.id)) {
 		const existingParts = request.systemInstruction?.parts ?? [];

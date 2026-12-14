@@ -84,12 +84,12 @@ import type { ToolExecutionHandle } from "./components/tool-execution";
 import { StatusLineComponent } from "./components/tool-status-header";
 import { composeToolText } from "./components/tool-transcript-format";
 import { type RecentSession, WelcomeComponent, type WelcomeLogoMode } from "./components/welcome";
-import { BtwController } from "./controllers/btw-controller";
+import { AsideController } from "./controllers/aside-controller";
 import { CommandController } from "./controllers/command-controller";
 import { EventController } from "./controllers/event-controller";
 import { ExtensionUiController } from "./controllers/extension-ui-controller";
-import { GoalModeController } from "./controllers/goal-mode-controller";
 import { InputController } from "./controllers/input-controller";
+import { MissionModeController } from "./controllers/mission-mode-controller";
 import { ModeGate } from "./controllers/mode-gate";
 import { PlanModeController } from "./controllers/plan-mode-controller";
 import { SelectorController } from "./controllers/selector-controller";
@@ -329,8 +329,8 @@ export interface InteractiveModeOptions {
 	initialMessages?: string[];
 }
 
-export function selectShutdownDraft(editorText: string, hasActiveBtw: boolean): string {
-	return hasActiveBtw ? "" : editorText;
+export function selectShutdownDraft(editorText: string, hasActiveAside: boolean): string {
+	return hasActiveAside ? "" : editorText;
 }
 
 export class OAuthAuthorizationUrlState {
@@ -366,7 +366,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
 	todoContainer: Container;
-	btwContainer: Container;
+	asideContainer: Container;
 	editor: CustomEditor;
 	editorContainer: Container;
 	hookWidgetContainerAbove: Container;
@@ -446,7 +446,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	mcpManager?: import("../runtime-mcp").MCPManager;
 	readonly #toolUiContextSetter: (uiContext: ExtensionUIContext, hasUI: boolean) => void;
 
-	readonly #btwController: BtwController;
+	readonly #asideController: AsideController;
 	readonly #commandController: CommandController;
 	readonly #todoCommandController: TodoCommandController;
 	readonly #eventController: EventController;
@@ -455,7 +455,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	readonly #selectorController: SelectorController;
 	readonly #uiHelpers: UiHelpers;
 	readonly #modeGate = new ModeGate();
-	readonly #goalModeController: GoalModeController;
+	readonly #missionModeController: MissionModeController;
 	readonly #planModeController: PlanModeController;
 	#sttController: SttModeController | undefined;
 	#resizeHandler?: () => void;
@@ -470,8 +470,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#planModeController;
 	}
 
-	get goalModeController(): GoalModeController {
-		return this.#goalModeController;
+	get missionModeController(): MissionModeController {
+		return this.#missionModeController;
 	}
 
 	#jobsObserver?: JobsObserver;
@@ -499,8 +499,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.session = session;
 		this.sessionManager = session.sessionManager;
 		this.session.setSdkPlanModeHandler(async on => {
-			if (on && (this.#goalModeController.enabled || this.#goalModeController.paused)) {
-				throw Object.assign(new Error("mode.plan.set could not enter plan mode while goal mode is active."), {
+			if (on && (this.#missionModeController.enabled || this.#missionModeController.paused)) {
+				throw Object.assign(new Error("mode.plan.set could not enter plan mode while mission mode is active."), {
 					code: "conflict",
 				});
 			}
@@ -538,7 +538,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.keybindings.setDisplayContext(this.#keyDisplayContext);
 		const thisMode = this;
-		this.#goalModeController = new GoalModeController({
+		this.#missionModeController = new MissionModeController({
 			session: this.session,
 			sessionManager: this.sessionManager,
 			modeGate: this.#modeGate,
@@ -623,7 +623,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.pendingMessagesContainer = new Container();
 		this.statusContainer = new Container();
 		this.todoContainer = new Container();
-		this.btwContainer = new Container();
+		this.asideContainer = new Container();
 		this.editor = new CustomEditor(getEditorTheme());
 		configureDefaultComposerChrome(this.editor);
 		this.#applyComposerHints(this.editor);
@@ -686,7 +686,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#resolvedSlashCommands = [...this.#baseSlashCommands, ...this.#rebuildSkillSlashCommands()];
 
 		this.#uiHelpers = new UiHelpers(this);
-		this.#btwController = new BtwController(this);
+		this.#asideController = new AsideController(this);
 		this.#extensionUiController = new ExtensionUiController(this);
 		this.#eventController = new EventController(this);
 		this.#commandController = new CommandController(this);
@@ -790,7 +790,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.ui.addChild(this.pendingMessagesContainer);
 		this.ui.addChild(this.statusContainer);
 		this.ui.addChild(this.todoContainer);
-		this.ui.addChild(this.btwContainer);
+		this.ui.addChild(this.asideContainer);
 		this.ui.addChild(this.statusLine); // Main status rail + hook statuses; composer chrome is rendered by the editor.
 		this.ui.addChild(this.hookWidgetContainerAbove);
 		this.ui.addChild(this.editorContainer);
@@ -1129,8 +1129,8 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	async getUserInput(): Promise<SubmittedUserInput> {
 		this.#hasEnteredInputLoop = true;
-		if (this.session.getGoalModeState()?.mode === "exiting") {
-			await this.#goalModeController.beforeGetUserInput();
+		if (this.session.getMissionModeState()?.mode === "exiting") {
+			await this.#missionModeController.beforeGetUserInput();
 		}
 		const early = this.#earlyStartupSubmissions.shift();
 		if (early) {
@@ -1141,7 +1141,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.onInputCallback = undefined;
 			resolve(input);
 		};
-		this.#goalModeController.scheduleContinuation();
+		this.#missionModeController.scheduleContinuation();
 		return promise;
 	}
 
@@ -1188,7 +1188,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		};
 		this.#pendingSubmittedInput = submission;
 		if (!submission.customType) {
-			this.#goalModeController.onUserSubmission();
+			this.#missionModeController.onUserSubmission();
 			const imageCount = submission.images?.length ?? 0;
 			this.optimisticUserMessageSignature = `${submission.text}\u0000${imageCount}`;
 			this.#pendingSubmissionDispose = this.recordLocalSubmission(submission.text, imageCount);
@@ -1222,7 +1222,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#pendingSubmissionDispose?.();
 		this.#pendingSubmissionDispose = undefined;
 		this.#pendingWorkingMessage = undefined;
-		this.#goalModeController.onPendingSubmissionFinished(submission.customType);
+		this.#missionModeController.onPendingSubmissionFinished(submission.customType);
 		if (this.loadingAnimation) {
 			this.loadingAnimation.stop();
 			this.loadingAnimation = undefined;
@@ -1253,7 +1253,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#pendingSubmittedInput = undefined;
 			this.#pendingSubmissionDispose = undefined;
 		}
-		this.#goalModeController.onPendingSubmissionFinished(input.customType);
+		this.#missionModeController.onPendingSubmissionFinished(input.customType);
 
 		if (wasPendingSubmission && !this.session.isStreaming && !this.streamingComponent) {
 			this.optimisticUserMessageSignature = undefined;
@@ -1298,7 +1298,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.pendingMessagesContainer,
 			this.statusContainer,
 			this.todoContainer,
-			this.btwContainer,
+			this.asideContainer,
 		].reduce((rows, container) => rows + this.#renderShortContainerRowsForWelcomeReservation(width, container), 0);
 
 		const pinnedRows = [
@@ -1523,8 +1523,8 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	#updateGoalModeStatus(): void {
 		const status =
-			this.#goalModeController.enabled || this.#goalModeController.paused
-				? { enabled: this.#goalModeController.enabled, paused: this.#goalModeController.paused }
+			this.#missionModeController.enabled || this.#missionModeController.paused
+				? { enabled: this.#missionModeController.enabled, paused: this.#missionModeController.paused }
 				: undefined;
 		this.statusLine.setGoalModeStatus(status);
 		this.updateEditorChrome();
@@ -1532,13 +1532,13 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	async #handleGoalSessionEvent(event: AgentSessionEvent): Promise<void> {
-		await this.#goalModeController.handleSessionEvent(event);
+		await this.#missionModeController.handleSessionEvent(event);
 	}
 
 	/** Restore mode state from session entries on resume. */
 	async #restoreModeFromSession(): Promise<void> {
 		const sessionContext = this.sessionManager.buildSessionContext();
-		if (await this.#goalModeController.restoreFromSession(sessionContext)) return;
+		if (await this.#missionModeController.restoreFromSession(sessionContext)) return;
 		await this.#planModeController.restoreFromSession(sessionContext);
 	}
 
@@ -1560,7 +1560,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#sttController.dispose(this);
 			this.#sttController = undefined;
 		}
-		this.#goalModeController.cancelContinuation();
+		this.#missionModeController.cancelContinuation();
 		this.#extensionUiController.clearExtensionTerminalInputListeners();
 		this.#extensionUiController.clearHookWidgets();
 		for (const unsubscribe of this.#eventBusUnsubscribers) {
@@ -1598,12 +1598,12 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (this.#isShuttingDown) return;
 		this.#isShuttingDown = true;
 
-		// `/btw` owns the shared composer while its panel is open. Never persist a
+		// `/aside` owns the shared composer while its panel is open. Never persist a
 		// side-chat draft or pending side-chat images into the main-session draft.
-		const hadActiveBtw = this.#btwController.hasOpenPanel();
-		const draftText = selectShutdownDraft(this.editor.getText(), hadActiveBtw);
-		if (hadActiveBtw) this.pendingImages = [];
-		this.#btwController.dispose();
+		const hadActiveAside = this.#asideController.hasOpenPanel();
+		const draftText = selectShutdownDraft(this.editor.getText(), hadActiveAside);
+		if (hadActiveAside) this.pendingImages = [];
+		this.#asideController.dispose();
 
 		// Flush pending session writes before shutdown.
 		await this.sessionManager.flush();
@@ -1959,7 +1959,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	#prepareSessionSwitch(cleanupPreviousSessionUi?: () => void): void {
-		this.#btwController.dispose();
+		this.#asideController.dispose();
 		if (cleanupPreviousSessionUi) cleanupPreviousSessionUi();
 		else this.#extensionUiController.clearExtensionTerminalInputListeners();
 		this.#planModeController.clearReview();
@@ -1985,7 +1985,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	handleForkCommand(): Promise<void> {
-		this.#btwController.dispose();
+		this.#asideController.dispose();
 		return this.#commandController.handleForkCommand();
 	}
 
@@ -2384,7 +2384,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	handleResumeSession(sessionPath: string, options?: { requireIdle?: boolean }): Promise<boolean> {
 		return this.#selectorController.handleResumeSession(sessionPath, options, () => {
-			this.#btwController.dispose();
+			this.#asideController.dispose();
 			this.resetObserverRegistry();
 		});
 	}
@@ -2434,20 +2434,20 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#inputController.handleImagePaste();
 	}
 
-	handleBtwCommand(question: string): Promise<void> {
-		return this.#btwController.start(question);
+	handleAsideCommand(question: string): Promise<void> {
+		return this.#asideController.start(question);
 	}
 
-	hasActiveBtw(): boolean {
-		return this.#btwController.hasOpenPanel();
+	hasActiveAside(): boolean {
+		return this.#asideController.hasOpenPanel();
 	}
 
-	handleBtwFollowUp(question: string): Promise<"accepted" | "busy" | "closed" | "rejected"> {
-		return this.#btwController.submitFollowUp(question);
+	handleAsideFollowUp(question: string): Promise<"accepted" | "busy" | "closed" | "rejected"> {
+		return this.#asideController.submitFollowUp(question);
 	}
 
-	handleBtwEscape(): boolean {
-		return this.#btwController.handleEscape();
+	handleAsideEscape(): boolean {
+		return this.#asideController.handleEscape();
 	}
 
 	cycleThinkingLevel(): void {

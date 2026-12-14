@@ -249,8 +249,8 @@ export class ProcessTerminal implements Terminal {
 	#stdinBuffer?: StdinBuffer;
 	#stdinDataHandler?: (data: string | Buffer) => void;
 	#dead = false;
-	#writeLogPath = $pickenv("SKC_TUI_WRITE_LOG", "PI_TUI_WRITE_LOG") || "";
-	#detachLogPath = $env.PI_TUI_TERMINAL_DETACH_LOG || "";
+	#writeLogPath = $pickenv("SKC_TUI_WRITE_LOG") || "";
+	#detachLogPath = $env.SKC_TUI_TERMINAL_DETACH_LOG || "";
 	#windowsVTInputRestore?: () => void;
 	#stdoutErrorHandler?: (err: Error) => void;
 	#stdoutErrorHandlerCleanupTimer?: Timer;

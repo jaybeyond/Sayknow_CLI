@@ -108,7 +108,7 @@ User-facing `/branch` flow (`SelectorController.showUserMessageSelector` → `Ag
 
 `buildSessionContext()` (in `session-manager.ts`) resolves the active root→leaf path and builds effective LLM context state:
 
-- Tracks latest thinking/model/service-tier/mode/TTSR/MCP-selection state on path.
+- Tracks latest thinking/model/service-tier/mode/Stream Rules/MCP-selection state on path.
 - Handles latest compaction on path:
   - emits compaction summary first
   - replays kept messages from `firstKeptEntryId` to compaction point

@@ -371,7 +371,7 @@ async function readSettingsAmbiguityThreshold(
 }
 
 function modernSettingsPath(): string {
-	const configDir = process.env.SKC_CODING_AGENT_DIR?.trim() || process.env.PI_CODING_AGENT_DIR?.trim();
+	const configDir = process.env.SKC_CODING_AGENT_DIR?.trim() || process.env.SKC_CODING_AGENT_DIR?.trim();
 	if (configDir) return path.join(configDir, "config.yml");
 	return path.join(getConfigRootDir(), "agent", "config.yml");
 }

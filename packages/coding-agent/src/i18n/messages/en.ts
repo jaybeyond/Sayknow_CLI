@@ -83,7 +83,7 @@ export const en = {
 
 	// ── Status line ──
 	"statusline.plan": "Plan",
-	"statusline.goal": "Goal",
+	"statusline.mission": "Mission",
 	"statusline.paused": "paused",
 	"statusline.subscription": "subscription",
 

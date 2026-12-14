@@ -4,7 +4,7 @@ import { renderMetrics } from "@sayknow-cli/tui/metrics";
 import { VirtualTerminal } from "./virtual-terminal";
 
 /**
- * Deterministic `PI_TUI_METRICS` repro for the subagent-await UI perf work.
+ * Deterministic `SKC_TUI_METRICS` repro for the subagent-await UI perf work.
  *
  * The flicker/CPU problem is mechanical: when a streaming `subagent` await panel
  * sits ABOVE the viewport and its lines change, the TUI must full-repaint
@@ -60,7 +60,7 @@ function setup(): { term: VirtualTerminal; tui: TUI; component: MutableLines } {
 	return { term, tui, component };
 }
 
-describe("subagent await panel above-viewport redraw cost (PI_TUI_METRICS)", () => {
+describe("subagent await panel above-viewport redraw cost (SKC_TUI_METRICS)", () => {
 	let prevTmux: string | undefined;
 	let prevSty: string | undefined;
 	let prevZellij: string | undefined;

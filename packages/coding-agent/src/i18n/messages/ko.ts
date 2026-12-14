@@ -69,7 +69,7 @@ export const ko: Partial<Record<MsgKey, string>> = {
 	"help.appDescription": "Sayknow-CLI: AI 코딩 어시스턴트",
 
 	"statusline.plan": "계획",
-	"statusline.goal": "목표",
+	"statusline.mission": "목표",
 	"statusline.paused": "일시정지",
 	"statusline.subscription": "구독",
 

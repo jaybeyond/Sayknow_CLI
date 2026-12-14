@@ -499,7 +499,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 		discoveredAgents: AgentDefinition[],
 		sessionRepositoryBinding: RepositoryBinding,
 	) {
-		this.#blockedAgent = $pickenv("SKC_BLOCKED_AGENT", "PI_BLOCKED_AGENT");
+		this.#blockedAgent = $pickenv("SKC_BLOCKED_AGENT");
 		this.#discoveredAgents = discoveredAgents;
 		this.#sessionRepositoryBinding = sessionRepositoryBinding;
 	}
@@ -1786,7 +1786,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						promptTemplates,
 						localProtocolOptions,
 						parentArtifactManager,
-						parentHindsightSessionState: this.session.getHindsightSessionState?.(),
+						parentRecallSessionState: this.session.getRecallSessionState?.(),
 						responseLanguage: this.session.getResponseLanguage?.(),
 						parentTelemetry: this.session.getTelemetry?.(),
 						forkContextSeed,
@@ -1868,7 +1868,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 						promptTemplates,
 						localProtocolOptions,
 						parentArtifactManager,
-						parentHindsightSessionState: this.session.getHindsightSessionState?.(),
+						parentRecallSessionState: this.session.getRecallSessionState?.(),
 						responseLanguage: this.session.getResponseLanguage?.(),
 						parentTelemetry: this.session.getTelemetry?.(),
 						forkContextSeed,

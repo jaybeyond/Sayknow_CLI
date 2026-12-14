@@ -41,11 +41,11 @@ export interface PythonExecutorOptions {
 	/**
 	 * Effective artifacts directory for the current session. Subagents share
 	 * the parent's directory, so this can differ from `sessionFile`'s sibling
-	 * dir. When present, exported to the kernel as `PI_ARTIFACTS_DIR` and
-	 * preferred over `PI_SESSION_FILE`-derived paths.
+	 * dir. When present, exported to the kernel as `SKC_ARTIFACTS_DIR` and
+	 * preferred over `SKC_EVAL_SESSION_FILE`-derived paths.
 	 */
 	artifactsDir?: string;
-	/** Runtime resolution/provisioning options (RLM managed workspace venv, package seeding). */
+	/** Runtime resolution/provisioning options (Lab managed workspace venv, package seeding). */
 	runtimeOptions?: PythonRuntimeOptions;
 	/** Artifact path/id for full output storage */
 	artifactPath?: string;
@@ -265,12 +265,12 @@ function buildKernelEnv(options: {
 	bridge?: { url: string; capability: string };
 }): Record<string, string> | undefined {
 	const env: Record<string, string> = {};
-	if (options.sessionFile) env.PI_SESSION_FILE = options.sessionFile;
-	if (options.artifactsDir) env.PI_ARTIFACTS_DIR = options.artifactsDir;
+	if (options.sessionFile) env.SKC_EVAL_SESSION_FILE = options.sessionFile;
+	if (options.artifactsDir) env.SKC_ARTIFACTS_DIR = options.artifactsDir;
 	if (options.bridge && options.bridgeSessionId) {
-		env.PI_TOOL_BRIDGE_URL = options.bridge.url;
-		env.PI_TOOL_BRIDGE_CAPABILITY = options.bridge.capability;
-		env.PI_TOOL_BRIDGE_SESSION = options.bridgeSessionId;
+		env.SKC_TOOL_BRIDGE_URL = options.bridge.url;
+		env.SKC_TOOL_BRIDGE_CAPABILITY = options.bridge.capability;
+		env.SKC_TOOL_BRIDGE_SESSION = options.bridgeSessionId;
 	}
 	return Object.keys(env).length > 0 ? env : undefined;
 }

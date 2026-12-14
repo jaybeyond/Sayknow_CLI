@@ -160,7 +160,7 @@ describe("ACP event mapper", () => {
 		expect(thinking[0]!.update._meta).toEqual({ skcThinkingLevel: "high" });
 		const goal = mapAgentSessionEventToAcpSessionUpdates(
 			{
-				type: "goal_updated",
+				type: "mission_updated",
 				goal: {
 					id: "goal-1",
 					objective: "Finish ACP support",
@@ -174,10 +174,10 @@ describe("ACP event mapper", () => {
 			"session-1",
 		);
 		expect(goal[0]!.update._meta).toMatchObject({
-			skcGoalActive: true,
-			skcGoalId: "goal-1",
-			skcGoalStatus: "active",
-			skcGoalObjective: "Finish ACP support",
+			skcMissionActive: true,
+			skcMissionId: "goal-1",
+			skcMissionStatus: "active",
+			skcMissionObjective: "Finish ACP support",
 		});
 		expectAcpNotifications([...thinking, ...goal]);
 	});

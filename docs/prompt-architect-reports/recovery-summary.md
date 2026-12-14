@@ -41,10 +41,10 @@ The system-prompt agent read essentially the full assigned target set and sample
 - system prompts, goals, memories, ci-green, autoresearch, `packages/ai` aborted-turn prompt
 - `packages/coding-agent/src/system-prompt.ts`
 - `packages/coding-agent/src/task/executor.ts`
-- `packages/coding-agent/src/goals/runtime.ts`
+- `packages/coding-agent/src/missions/runtime.ts`
 - `packages/utils/src/prompt.ts`
 - `packages/coding-agent/src/session/agent-session.ts`
-- multiple searches for template variables, plan-mode prompt usage, TTSR reminders, skill/rule interpolation, memory templates, and context-file names
+- multiple searches for template variables, plan-mode prompt usage, Stream Rules reminders, skill/rule interpolation, memory templates, and context-file names
 
 No `report_finding` or `yield` call happened before stalls/429, so there is no recoverable system-prompt verdict.
 

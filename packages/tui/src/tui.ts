@@ -392,7 +392,7 @@ export function shouldProbeKittyPassthrough(env: NodeJS.ProcessEnv = Bun.env): b
 }
 
 function useLegacyMultiplexerFullRender(env: Record<string, string | undefined> = Bun.env): boolean {
-	return envFlagEnabled(env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER);
+	return envFlagEnabled(env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER);
 }
 
 function isViewportSensitiveHost(
@@ -769,13 +769,13 @@ export class TUI extends Container {
 	#lastObservedWidth = 0;
 	// Trailing debounce for the settled width repair. Instance-local: taken from
 	// options.widthSettleMs when provided (deterministic harnesses pass 0 to
-	// disable), otherwise from SKC_TUI_WIDTH_SETTLE_MS / PI_TUI_WIDTH_SETTLE_MS,
+	// disable), otherwise from SKC_TUI_WIDTH_SETTLE_MS / SKC_TUI_WIDTH_SETTLE_MS,
 	// otherwise 1000. Sampled once at construction.
 	#widthSettleMs: number = TUI.#readWidthSettleMs();
 	static readonly #WIDTH_SETTLE_MS = 1000;
 
 	static #readWidthSettleMs(): number {
-		const raw = Bun.env.SKC_TUI_WIDTH_SETTLE_MS ?? Bun.env.PI_TUI_WIDTH_SETTLE_MS;
+		const raw = Bun.env.SKC_TUI_WIDTH_SETTLE_MS ?? Bun.env.SKC_TUI_WIDTH_SETTLE_MS;
 		if (raw === undefined || raw === "") return TUI.#WIDTH_SETTLE_MS;
 		const parsed = Number.parseInt(raw, 10);
 		return Number.isFinite(parsed) && parsed >= 0 ? parsed : TUI.#WIDTH_SETTLE_MS;
@@ -809,17 +809,17 @@ export class TUI extends Container {
 	#kittyProbeBuffer = "";
 	#kittyProbeTimeout?: NodeJS.Timeout;
 	#kittyProbeUnsubscribe?: () => void;
-	#showHardwareCursor = $pickflag("SKC_HARDWARE_CURSOR", "PI_HARDWARE_CURSOR");
+	#showHardwareCursor = $pickflag("SKC_HARDWARE_CURSOR");
 	#debugRedraw = TUI.#readDebugRedrawFlag();
 	// macOS: steady-block cursor anchors CJK IME overlays; disable with SKC_TUI_IME_CURSOR=0.
 	readonly #useImeBlockCursor = $flag("SKC_TUI_IME_CURSOR", process.platform === "darwin");
 	// showHardwareCursor=false but cursor is shown for IME anchoring (macOS).
 	#imeCursorActive = false;
-	#clearOnShrink = $pickflag("SKC_CLEAR_ON_SHRINK", "PI_CLEAR_ON_SHRINK"); // Clear empty rows when content shrinks (default: off)
+	#clearOnShrink = $pickflag("SKC_CLEAR_ON_SHRINK"); // Clear empty rows when content shrinks (default: off)
 	// Default-on: reuse the previous normalized off-screen prefix and only normalize/diff the
 	// visible window, bounding per-frame work on huge transcripts. Output stays byte-identical;
-	// set PI_TUI_VIRTUAL_VIEWPORT=0 to restore legacy full-transcript normalization.
-	#virtualViewport = $flag("PI_TUI_VIRTUAL_VIEWPORT", true);
+	// set SKC_TUI_VIRTUAL_VIEWPORT=0 to restore legacy full-transcript normalization.
+	#virtualViewport = $flag("SKC_TUI_VIRTUAL_VIEWPORT", true);
 	#maxLinesRendered = 0; // Line count from last render, used for viewport calculation
 	#fullRedrawCount = 0;
 	#stopped = false;
@@ -862,7 +862,7 @@ export class TUI extends Container {
 
 	static #readDebugRedrawFlag(): boolean {
 		TUI.#renderCounters.debugRedrawEnvReads += 1;
-		return $pickflag("SKC_DEBUG_REDRAW", "PI_DEBUG_REDRAW");
+		return $pickflag("SKC_DEBUG_REDRAW");
 	}
 
 	#appendDebugRedrawLog(message: string): void {
@@ -928,7 +928,7 @@ export class TUI extends Container {
 			 * Trailing debounce for the settled width repair, in ms. `0` disables the
 			 * settled repair (deterministic harnesses need this — a wall-clock-timed
 			 * full replay lands at nondeterministic logical positions). Defaults to
-			 * `SKC_TUI_WIDTH_SETTLE_MS` / `PI_TUI_WIDTH_SETTLE_MS`, then 1000.
+			 * `SKC_TUI_WIDTH_SETTLE_MS` / `SKC_TUI_WIDTH_SETTLE_MS`, then 1000.
 			 */
 			widthSettleMs?: number;
 		} = {},
@@ -1969,7 +1969,7 @@ export class TUI extends Container {
 	 * high speed" resize storm. Windows Terminal/ConPTY can also visibly jump to
 	 * the transcript top during streaming redraws, so viewport-repaint sessions
 	 * keep force off and let `#doRender` repaint only the live viewport. Set
-	 * `PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER=1` to restore the legacy tmux redraw.
+	 * `SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER=1` to restore the legacy tmux redraw.
 	 *
 	 * Spurious resize events (SIGWINCH with unchanged dimensions — iTerm2 tab
 	 * switches and window focus changes, the self-sent SIGWINCH after resume)
@@ -3228,7 +3228,7 @@ export class TUI extends Container {
 		const heightChanged = this.#previousHeight !== 0 && this.#previousHeight !== height;
 
 		// Normalize/truncate lines for emission. The virtual viewport is default-on;
-		// PI_TUI_VIRTUAL_VIEWPORT=0 opts out. When enabled, reuse the previous frame's
+		// SKC_TUI_VIRTUAL_VIEWPORT=0 opts out. When enabled, reuse the previous frame's
 		// normalized prefix when the off-screen raw prefix is unchanged (raw value equality
 		// short-circuit for cached components), so only the visible window is
 		// re-normalized and the diff starts at the window. Output is byte-identical to the
@@ -3799,7 +3799,7 @@ export class TUI extends Container {
 		buffer += seq;
 		buffer += "\x1b[?2026l"; // End synchronized output
 
-		if ($pickflag("SKC_TUI_DEBUG", "PI_TUI_DEBUG")) {
+		if ($pickflag("SKC_TUI_DEBUG")) {
 			const debugData = [
 				`firstChanged: ${firstChanged}`,
 				`viewportTop: ${viewportTop}`,

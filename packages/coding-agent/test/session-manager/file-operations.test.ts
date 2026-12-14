@@ -543,7 +543,7 @@ describe("SessionManager temp cwd session dirs", () => {
 	// Restore the exact override env, then rebuild the resolver: re-pinning a
 	// fallback path would point later tests at the real user agent dir.
 	const originalSkcAgentDirEnv = process.env.SKC_CODING_AGENT_DIR;
-	const originalPiAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+	const originalPiAgentDirEnv = process.env.SKC_CODING_AGENT_DIR;
 
 	function managedDirectoryName(cwd: string): string {
 		const sessionsRoot = getSessionsDir();
@@ -572,8 +572,8 @@ describe("SessionManager temp cwd session dirs", () => {
 	afterEach(() => {
 		if (originalSkcAgentDirEnv === undefined) delete process.env.SKC_CODING_AGENT_DIR;
 		else process.env.SKC_CODING_AGENT_DIR = originalSkcAgentDirEnv;
-		if (originalPiAgentDirEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = originalPiAgentDirEnv;
+		if (originalPiAgentDirEnv === undefined) delete process.env.SKC_CODING_AGENT_DIR;
+		else process.env.SKC_CODING_AGENT_DIR = originalPiAgentDirEnv;
 		resetAgentDirFromEnvironment();
 		fs.rmSync(testAgentDir, { recursive: true, force: true });
 	});

@@ -10,12 +10,12 @@ const SIXEL_PLACEHOLDER_PREFIX = "__SKC_SIXEL_SEQUENCE_";
  * Returns whether SIXEL passthrough is explicitly enabled.
  *
  * Both gates must be enabled to preserve SIXEL control sequences:
- * - PI_FORCE_IMAGE_PROTOCOL=sixel
- * - PI_ALLOW_SIXEL_PASSTHROUGH=1
+ * - SKC_FORCE_IMAGE_PROTOCOL=sixel
+ * - SKC_ALLOW_SIXEL_PASSTHROUGH=1
  */
 export function isSixelPassthroughEnabled(): boolean {
-	const forcedProtocol = $pickenv("SKC_FORCE_IMAGE_PROTOCOL", "PI_FORCE_IMAGE_PROTOCOL")?.trim().toLowerCase();
-	return forcedProtocol === "sixel" && $pickflag("SKC_ALLOW_SIXEL_PASSTHROUGH", "PI_ALLOW_SIXEL_PASSTHROUGH");
+	const forcedProtocol = $pickenv("SKC_FORCE_IMAGE_PROTOCOL")?.trim().toLowerCase();
+	return forcedProtocol === "sixel" && $pickflag("SKC_ALLOW_SIXEL_PASSTHROUGH");
 }
 /** Returns true when the text contains a SIXEL start sequence. */
 export function containsSixelSequence(text: string): boolean {

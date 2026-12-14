@@ -3,7 +3,7 @@ import { type Component, renderMetrics, TUI } from "@sayknow-cli/tui";
 import { makeRecordedSession, runReplay } from "./replay-harness";
 import { VirtualTerminal } from "./virtual-terminal";
 
-const FLAG = "PI_TUI_VIRTUAL_VIEWPORT";
+const FLAG = "SKC_TUI_VIRTUAL_VIEWPORT";
 const OVERSCAN = 8;
 
 class MutableLines implements Component {

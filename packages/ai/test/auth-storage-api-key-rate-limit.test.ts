@@ -11,7 +11,7 @@ describe("AuthStorage api-key usage-limit fallback", () => {
 	let authStorage: AuthStorage | null = null;
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-auth-api-key-rate-limit-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-auth-api-key-rate-limit-"));
 		store = await SqliteAuthCredentialStore.open(path.join(tempDir, "agent.db"));
 		authStorage = new AuthStorage(store);
 		await authStorage.set("zai", [

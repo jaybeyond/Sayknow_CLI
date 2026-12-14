@@ -36,8 +36,8 @@ describe("TUI render helper counters", () => {
 	let monotonicNow = 0;
 
 	beforeEach(() => {
-		previousDebugRedraw = Bun.env.PI_DEBUG_REDRAW;
-		delete Bun.env.PI_DEBUG_REDRAW;
+		previousDebugRedraw = Bun.env.SKC_DEBUG_REDRAW;
+		delete Bun.env.SKC_DEBUG_REDRAW;
 		monotonicNow = 0;
 		TUI.resetRenderCountersForTest();
 		vi.spyOn(performance, "now").mockImplementation(() => {
@@ -50,13 +50,13 @@ describe("TUI render helper counters", () => {
 		vi.restoreAllMocks();
 		TUI.resetRenderCountersForTest();
 		if (previousDebugRedraw === undefined) {
-			delete Bun.env.PI_DEBUG_REDRAW;
+			delete Bun.env.SKC_DEBUG_REDRAW;
 		} else {
-			Bun.env.PI_DEBUG_REDRAW = previousDebugRedraw;
+			Bun.env.SKC_DEBUG_REDRAW = previousDebugRedraw;
 		}
 	});
 
-	it("caches PI_DEBUG_REDRAW and does not append debug logs when disabled", async () => {
+	it("caches SKC_DEBUG_REDRAW and does not append debug logs when disabled", async () => {
 		const term = new VirtualTerminal(40, 8);
 		const component = new MutableLinesComponent(["one", "two"]);
 		const tui = new TUI(term);

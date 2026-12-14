@@ -69,7 +69,7 @@ async function loadConfig(agentDir: string, kind: ChatDaemonKind): Promise<ChatD
 				richDraft: { enabled: false },
 				toolActivity: { enabled: false },
 				topics: { nameTemplate: undefined },
-				btw: { enabled: true },
+				aside: { enabled: true },
 				streaming: { enabled: true },
 			})
 		) {
@@ -104,7 +104,7 @@ async function loadConfig(agentDir: string, kind: ChatDaemonKind): Promise<ChatD
 			richDraft: { enabled: false },
 			toolActivity: { enabled: false },
 			topics: { nameTemplate: undefined },
-			btw: { enabled: true },
+			aside: { enabled: true },
 			streaming: { enabled: true },
 		})
 	) {

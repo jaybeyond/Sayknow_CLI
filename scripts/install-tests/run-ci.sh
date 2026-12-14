@@ -69,7 +69,7 @@ stage_linux_x64_optional_package() {
 	local target_dir="packages/natives-linux-x64/native"
 	rm -rf "$target_dir"
 	mkdir -p "$target_dir"
-	cp packages/natives/native/pi_natives.linux-x64*.node "$target_dir"/
+	cp packages/natives/native/skc_natives.linux-x64*.node "$target_dir"/
 }
 
 section "Tarball install smoke"

@@ -44,7 +44,7 @@ describe("recipe description metadata", () => {
 	});
 
 	it("package.json script keys, names, and workspace paths cannot close the recipe frame", async () => {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "gjc-recipe-escape-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-recipe-escape-"));
 		tempDirs.push(dir);
 		const packageDir = path.join("packages", "lib>runner");
 		await fs.mkdir(path.join(dir, packageDir), { recursive: true });
@@ -70,7 +70,7 @@ describe("recipe description metadata", () => {
 	});
 
 	it("still shows ordinary script names, unicode, and workspace paths", async () => {
-		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "gjc-recipe-plain-"));
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-recipe-plain-"));
 		tempDirs.push(dir);
 		await fs.mkdir(path.join(dir, "packages", "pkg-a"), { recursive: true });
 		await Bun.write(path.join(dir, "bun.lock"), "");

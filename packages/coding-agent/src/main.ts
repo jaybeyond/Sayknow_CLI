@@ -1082,11 +1082,11 @@ async function buildSessionOptions(
 }
 
 /**
- * Research-mode (RLM) preset hook. Lets `skc rlm` augment the session options
+ * Research-mode (Lab) preset hook. Lets `skc lab` augment the session options
  * (system prompt, restricted toolset, custom python tool) and assert the tool
  * boundary once the session's tool registry is fully assembled.
  */
-export interface RlmPreset {
+export interface LabPreset {
 	applyOptions: (options: CreateAgentSessionOptions, settings: Settings) => void;
 	onSessionCreated?: (session: AgentSession) => void | Promise<void>;
 }
@@ -1098,7 +1098,7 @@ export interface RunRootCommandDependencies {
 	discoverAuthStorage?: typeof discoverAuthStorage;
 	runAcpMode?: (options?: { agentDir?: string }) => Promise<void>;
 	settings?: Settings;
-	rlmPreset?: RlmPreset;
+	labPreset?: LabPreset;
 	suppressProcessExit?: boolean;
 	startupUpdate?: { check: () => Promise<string | undefined> };
 	initTheme?: typeof initTheme;
@@ -1137,9 +1137,9 @@ export interface ModelRoleOverrides {
  */
 export function resolveModelRoleOverrides(parsed: Pick<Args, "smol" | "slow" | "plan">): ModelRoleOverrides {
 	const overrides: ModelRoleOverrides = {};
-	const smol = parsed.smol ?? $pickenv("SKC_SMOL_MODEL", "PI_SMOL_MODEL");
-	const slow = parsed.slow ?? $pickenv("SKC_SLOW_MODEL", "PI_SLOW_MODEL");
-	const plan = parsed.plan ?? $pickenv("SKC_PLAN_MODEL", "PI_PLAN_MODEL");
+	const smol = parsed.smol ?? $pickenv("SKC_SMOL_MODEL");
+	const slow = parsed.slow ?? $pickenv("SKC_SLOW_MODEL");
+	const plan = parsed.plan ?? $pickenv("SKC_PLAN_MODEL");
 	if (smol) overrides.smol = smol;
 	if (slow) overrides.slow = slow;
 	if (plan) overrides.plan = plan;
@@ -1159,11 +1159,9 @@ export function applyTerminalControlFlagsToEnv(
 ): void {
 	if (parsed.noPty) {
 		env.SKC_NO_PTY = "1";
-		env.PI_NO_PTY = "1";
 	}
 	if (parsed.noTitle || parsed.mode === "acp") {
 		env.SKC_NO_TITLE = "1";
-		env.PI_NO_TITLE = "1";
 	}
 }
 export async function runRootCommand(
@@ -1490,8 +1488,8 @@ export async function runRootCommand(
 	sessionOptions.settings = settingsInstance;
 	const hasRootStartupProfile = Boolean(settingsInstance.get("modelProfile.default") || parsedArgs.mpreset);
 
-	// Research-mode (RLM) preset: augment session options before session creation.
-	deps.rlmPreset?.applyOptions(sessionOptions, settingsInstance);
+	// Research-mode (Lab) preset: augment session options before session creation.
+	deps.labPreset?.applyOptions(sessionOptions, settingsInstance);
 	const acpStartupOptions = mode === "acp" ? resolveAcpStartupOptions(parsedArgs, sessionOptions) : undefined;
 
 	// Handle CLI --api-key as runtime override (not persisted)
@@ -1574,15 +1572,15 @@ export async function runRootCommand(
 		);
 		applyCliRuntimeApiKeyOverride(authStorage, parsedArgs.apiKey, session.model);
 
-		// Research-mode (RLM) preset: hard tool-boundary assertion after the registry is assembled.
-		if (deps.rlmPreset?.onSessionCreated) {
+		// Research-mode (Lab) preset: hard tool-boundary assertion after the registry is assembled.
+		if (deps.labPreset?.onSessionCreated) {
 			try {
-				await deps.rlmPreset.onSessionCreated(session);
+				await deps.labPreset.onSessionCreated(session);
 			} catch (error) {
 				try {
 					await session.dispose();
 				} catch {
-					logger.warn("Failed to dispose session after RLM post-create error");
+					logger.warn("Failed to dispose session after Lab post-create error");
 				}
 				throw error;
 			}
@@ -1666,9 +1664,9 @@ export async function runRootCommand(
 					process.stdout.write(`${chalk.dim(`Model scope: ${modelList} ${chalk.gray("(Alt+N to cycle)")}`)}\n`);
 				}
 
-				if ($pickenv("SKC_TIMING", "PI_TIMING")) {
+				if ($pickenv("SKC_TIMING")) {
 					logger.printTimings();
-					exitForTiming = $pickenv("SKC_TIMING", "PI_TIMING") === "x";
+					exitForTiming = $pickenv("SKC_TIMING") === "x";
 				}
 
 				if (!exitForTiming) {
@@ -1716,7 +1714,7 @@ export async function runRootCommand(
 					initialImages,
 					suppressProcessExit: deps.suppressProcessExit,
 				});
-				if ($pickenv("SKC_TIMING", "PI_TIMING")) {
+				if ($pickenv("SKC_TIMING")) {
 					logger.printTimings();
 				}
 			} finally {

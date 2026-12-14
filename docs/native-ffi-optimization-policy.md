@@ -1,7 +1,7 @@
 # ADR: Native FFI Optimization Policy
 
 - Status: Accepted
-- Scope: `crates/pi-natives` algorithmic ports proposed for performance reasons
+- Scope: `crates/skc-natives` algorithmic ports proposed for performance reasons
 - Related: [`porting-to-natives.md`](./porting-to-natives.md), [`natives-architecture.md`](./natives-architecture.md), [`natives-binding-contract.md`](./natives-binding-contract.md), [`cpu-hotspot-map.json`](./cpu-hotspot-map.json), [`hotspot-map-successor.md`](./hotspot-map-successor.md)
 
 ## Decision

@@ -109,7 +109,7 @@ describe("issue #1979 Korean assistant prose wrap", () => {
 		const statusContainer = new Container();
 		statusContainer.addChild(new Text("widget: ready", 1, 0));
 		const todoContainer = new Container();
-		const btwContainer = new Container();
+		const asideContainer = new Container();
 		const statusLine = new Text("status: connected", 1, 0);
 		const hookWidgetContainerAbove = new Container();
 		const editorContainer = new Container();
@@ -133,7 +133,7 @@ describe("issue #1979 Korean assistant prose wrap", () => {
 		tui.addChild(pendingMessagesContainer);
 		tui.addChild(statusContainer);
 		tui.addChild(todoContainer);
-		tui.addChild(btwContainer);
+		tui.addChild(asideContainer);
 		tui.addChild(statusLine);
 		tui.addChild(hookWidgetContainerAbove);
 		tui.addChild(editorContainer);

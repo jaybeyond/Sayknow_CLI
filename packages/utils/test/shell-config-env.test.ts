@@ -15,7 +15,6 @@ import { getShellConfig, resetShellConfigCache } from "../src/procmgr";
 
 const KEYS = [
 	"SKC_BASH_NO_LOGIN",
-	"PI_BASH_NO_LOGIN",
 	"CLAUDE_BASH_NO_LOGIN",
 	// Inherited into the spawn env otherwise, which would confound assertions.
 	"CI",
@@ -72,8 +71,8 @@ describe("login shell args (SKC_BASH_NO_LOGIN)", () => {
 		expect(configWith({ SKC_BASH_NO_LOGIN: "1" }).args).toEqual(["-c"]);
 	});
 
-	it("honors the legacy PI_BASH_NO_LOGIN alias", () => {
-		expect(configWith({ PI_BASH_NO_LOGIN: "1" }).args).toEqual(["-c"]);
+	it("honors the legacy SKC_BASH_NO_LOGIN alias", () => {
+		expect(configWith({ SKC_BASH_NO_LOGIN: "1" }).args).toEqual(["-c"]);
 	});
 
 	it("honors the legacy CLAUDE_BASH_NO_LOGIN alias", () => {
@@ -84,8 +83,8 @@ describe("login shell args (SKC_BASH_NO_LOGIN)", () => {
 		expect(configWith({ SKC_BASH_NO_LOGIN: value }).args).toEqual(["-l", "-c"]);
 	});
 
-	it("resolves SKC-first: an explicit SKC_BASH_NO_LOGIN=0 beats a truthy legacy alias", () => {
-		expect(configWith({ SKC_BASH_NO_LOGIN: "0", PI_BASH_NO_LOGIN: "1" }).args).toEqual(["-l", "-c"]);
+	it("resolves explicit SKC_BASH_NO_LOGIN=0 as login shell", () => {
+		expect(configWith({ SKC_BASH_NO_LOGIN: "0" }).args).toEqual(["-l", "-c"]);
 	});
 
 	it("accepts case-insensitive truthy spellings", () => {

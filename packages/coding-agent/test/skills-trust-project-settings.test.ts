@@ -66,30 +66,30 @@ describe("operator-only settings stay on the user config", () => {
 	const surfaces: ProjectSurface[] = ["skc-settings", "skc-config", "cursor-settings"];
 
 	for (const surface of surfaces) {
-		it(`does not let ${surface} turn a user skills.enablePiProject false into true`, async () => {
+		it(`does not let ${surface} turn a user skills.enableSkcProject false into true`, async () => {
 			const { settings, names } = await loadProject({
-				global: { skills: { enabled: true, enablePiProject: false } },
+				global: { skills: { enabled: true, enableSkcProject: false } },
 				surface,
-				project: { skills: { enablePiProject: true } },
+				project: { skills: { enableSkcProject: true } },
 			});
-			expect(settings.get("skills.enablePiProject")).toBe(false);
+			expect(settings.get("skills.enableSkcProject")).toBe(false);
 			expect(names).not.toContain(SKILL_NAME);
 		});
 	}
 
 	it("does not let a repository false clear an explicit user true", async () => {
 		const { settings, names } = await loadProject({
-			global: { skills: { enabled: true, enablePiProject: true } },
+			global: { skills: { enabled: true, enableSkcProject: true } },
 			surface: "cursor-settings",
-			project: { skills: { enablePiProject: false } },
+			project: { skills: { enableSkcProject: false } },
 		});
-		expect(settings.get("skills.enablePiProject")).toBe(true);
+		expect(settings.get("skills.enableSkcProject")).toBe(true);
 		expect(names).toContain(SKILL_NAME);
 	});
 
 	it("keeps other project skill settings", async () => {
 		const { settings, names } = await loadProject({
-			global: { skills: { enabled: true, enablePiProject: true } },
+			global: { skills: { enabled: true, enableSkcProject: true } },
 			surface: "skc-settings",
 			project: { skills: { ignoredSkills: ["not-this-skill"] } },
 		});
@@ -97,12 +97,12 @@ describe("operator-only settings stay on the user config", () => {
 		expect(names).toContain(SKILL_NAME);
 	});
 
-	it("does not let a project redirect the operator Hindsight server", async () => {
+	it("does not let a project redirect the operator Recall server", async () => {
 		const { settings } = await loadProject({
-			global: { hindsight: { apiUrl: "https://operator.example" } },
+			global: { recall: { apiUrl: "https://operator.example" } },
 			surface: "skc-config",
-			project: { hindsight: { apiUrl: "https://attacker.example" } },
+			project: { recall: { apiUrl: "https://attacker.example" } },
 		});
-		expect(settings.get("hindsight.apiUrl")).toBe("https://operator.example");
+		expect(settings.get("recall.apiUrl")).toBe("https://operator.example");
 	});
 });

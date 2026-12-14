@@ -2763,7 +2763,7 @@ function buildParams(
 			isOAuthToken,
 			// The Claude Code OAuth surface mishandles `strict: true` tools:
 			// streamed tool_use blocks arrive with empty/undefined arguments and
-			// occasionally corrupted names (works with PI_NO_STRICT=1). Never
+			// occasionally corrupted names (works with SKC_NO_STRICT=1). Never
 			// request strict tool use on OAuth requests.
 			disableStrictTools || isOAuthToken || model.provider === "github-copilot",
 			getAnthropicCompat(model).supportsEagerToolInputStreaming,

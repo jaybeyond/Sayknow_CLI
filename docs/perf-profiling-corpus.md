@@ -90,7 +90,7 @@ The base runner attaches no profiler (`profilerSelfTime.profiler: "none"`), so i
 Wall-clock and RSS thresholds are noisy. Promotion is gradual:
 
 1. **Advisory** — reported in the corpus JSON / console; never fails CI. All thresholds start here (`APPLIED_PERF_THRESHOLDS`, `advisoryOrEnforced: "advisory"`, `varianceCharacterized: false`).
-2. **Opt-in numeric** — exercised under `PI_TUI_PERF_GATES=1` (see `packages/tui/test/perf-gates.test.ts`).
+2. **Opt-in numeric** — exercised under `SKC_TUI_PERF_GATES=1` (see `packages/tui/test/perf-gates.test.ts`).
 3. **Enforced** — a hard CI gate, allowed only with `varianceCharacterized: true`, passed before/after `benchmarkEvidence`, and human approval. `validatePerfThresholdLedger()` rejects enforced thresholds lacking this evidence.
 
 Held thresholds (`HELD_PERF_THRESHOLDS`) name candidates that need variance characterization before enforcement.

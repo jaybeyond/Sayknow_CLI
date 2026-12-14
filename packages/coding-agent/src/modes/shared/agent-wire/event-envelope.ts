@@ -67,7 +67,7 @@ export function agentSessionEventType(event: AgentSessionEvent): AgentWireEventT
 		case "auto_compaction_end":
 		case "auto_retry_start":
 		case "auto_retry_end":
-		case "ttsr_triggered":
+		case "stream_rule_triggered":
 		case "todo_reminder":
 		case "todo_auto_clear":
 		case "irc_message":
@@ -75,7 +75,7 @@ export function agentSessionEventType(event: AgentSessionEvent): AgentWireEventT
 		case "notice":
 		case "model_fallback_switched":
 		case "thinking_level_changed":
-		case "goal_updated":
+		case "mission_updated":
 			return event.type;
 		default:
 			return assertNever(event);

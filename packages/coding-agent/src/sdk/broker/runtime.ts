@@ -68,7 +68,6 @@ function internalEnvironment(environment: NodeJS.ProcessEnv, source: boolean): N
 	const isolated = { ...environment };
 	delete isolated.BUN_OPTIONS;
 	if (source) {
-		delete isolated.PI_COMPILED;
 		delete isolated.SKC_COMPILED;
 	}
 	return isolated;

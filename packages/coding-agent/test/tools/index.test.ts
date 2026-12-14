@@ -19,11 +19,8 @@ const PY_ENV_KEYS = [
 	"PI_PY",
 	"PI_JS",
 	"SKC_PYTHON_SKIP_CHECK",
-	"PI_PYTHON_SKIP_CHECK",
 	"SKC_PYTHON_IPC_TRACE",
-	"PI_PYTHON_IPC_TRACE",
 	"SKC_PYTHON_INTEGRATION",
-	"PI_PYTHON_INTEGRATION",
 ] as const;
 
 function snapshotPyEnv(): Map<string, string | undefined> {
@@ -42,7 +39,7 @@ let testPyEnv = new Map<string, string | undefined>();
 beforeEach(() => {
 	testPyEnv = snapshotPyEnv();
 	clearPyEnvKeys();
-	Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+	Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 });
 afterEach(() => restorePyEnv(testPyEnv));
 
@@ -302,10 +299,10 @@ describe("createTools", () => {
 		expect(requestedTools.map(t => t.name)).toEqual(["read", "goal", "resolve"]);
 	});
 
-	it("excludes the unified goal tool only when goal mode is disabled", async () => {
+	it("excludes the unified goal tool only when mission mode is disabled", async () => {
 		const session = createTestSession({
 			settings: createSettingsWithOverrides({
-				"goal.enabled": false,
+				"mission.enabled": false,
 			}),
 		});
 
@@ -315,14 +312,14 @@ describe("createTools", () => {
 		const requestedTools = await createTools(session, ["read", "goal"]);
 		expect(requestedTools.map(t => t.name)).toEqual(["read", "resolve"]);
 	});
-	it("auto-includes the unified goal tool when goal mode is enabled", async () => {
+	it("auto-includes the unified goal tool when mission mode is enabled", async () => {
 		const session = createTestSession({
 			settings: createSettingsWithOverrides({
-				"goal.enabled": true,
+				"mission.enabled": true,
 			}),
-			getGoalModeState: () => createActiveGoalState(),
-			getGoalRuntime: () =>
-				({}) as NonNullable<ToolSession["getGoalRuntime"]> extends () => infer Runtime ? Runtime : never,
+			getMissionModeState: () => createActiveGoalState(),
+			getMissionRuntime: () =>
+				({}) as NonNullable<ToolSession["getMissionRuntime"]> extends () => infer Runtime ? Runtime : never,
 		});
 		const tools = await createTools(session, ["read"]);
 		const names = tools.map(t => t.name);
@@ -333,10 +330,10 @@ describe("createTools", () => {
 	it("exposes the unified goal tool even when no goal is active", async () => {
 		const session = createTestSession({
 			settings: createSettingsWithOverrides({
-				"goal.enabled": true,
+				"mission.enabled": true,
 			}),
-			getGoalRuntime: () =>
-				({}) as NonNullable<ToolSession["getGoalRuntime"]> extends () => infer Runtime ? Runtime : never,
+			getMissionRuntime: () =>
+				({}) as NonNullable<ToolSession["getMissionRuntime"]> extends () => infer Runtime ? Runtime : never,
 		});
 		const tools = await createTools(session, ["read"]);
 		const names = tools.map(t => t.name);
@@ -419,35 +416,15 @@ describe("resolveEvalBackendsFromEnv", () => {
 		expect(resolveEvalBackendsFromEnv({})).toBeNull();
 	});
 
-	it("prefers SKC_PY over legacy PI_PY/PI_JS", () => {
-		// SKC_PY=py (python only) wins even though PI_JS would enable js.
-		expect(resolveEvalBackendsFromEnv({ SKC_PY: "py", PI_JS: "1" })).toEqual({ python: true, js: false });
+	it("resolves recognized SKC_PY tokens", () => {
+		expect(resolveEvalBackendsFromEnv({ SKC_PY: "py" })).toEqual({ python: true, js: false });
+		expect(resolveEvalBackendsFromEnv({ SKC_PY: "js" })).toEqual({ python: false, js: true });
+		expect(resolveEvalBackendsFromEnv({ SKC_PY: "both" })).toEqual({ python: true, js: true });
 	});
 
-	it("falls back to legacy PI_PY/PI_JS when SKC_PY is unset", () => {
-		expect(resolveEvalBackendsFromEnv({ PI_PY: "1", PI_JS: "0" })).toEqual({ python: true, js: false });
-		expect(resolveEvalBackendsFromEnv({ PI_PY: "0", PI_JS: "1" })).toEqual({ python: false, js: true });
-	});
-
-	it("falls back to legacy flags when SKC_PY is an unrecognized token", () => {
-		expect(resolveEvalBackendsFromEnv({ SKC_PY: "bogus", PI_PY: "1" })).toEqual({ python: true, js: true });
-	});
-
-	it("treats an unset legacy flag as true (defer-to-settings semantics)", () => {
-		// Only PI_PY set: python follows it, js defaults true.
-		expect(resolveEvalBackendsFromEnv({ PI_PY: "0" })).toEqual({ python: false, js: true });
-		expect(resolveEvalBackendsFromEnv({ PI_JS: "0" })).toEqual({ python: true, js: false });
-	});
-
-	it("honors truthy legacy values 1/true/yes case-insensitively", () => {
-		expect(resolveEvalBackendsFromEnv({ PI_PY: "true", PI_JS: "YES" })).toEqual({
-			python: true,
-			js: true,
-		});
-	});
-
-	it("treats non-truthy legacy values as false", () => {
-		expect(resolveEvalBackendsFromEnv({ PI_PY: "no", PI_JS: "0" })).toEqual({ python: false, js: false });
+	it("ignores unrecognized SKC_PY tokens and retired PI_PY/PI_JS flags", () => {
+		expect(resolveEvalBackendsFromEnv({ SKC_PY: "bogus" })).toBeNull();
+		expect(resolveEvalBackendsFromEnv({ PI_PY: "1", PI_JS: "0" })).toBeNull();
 	});
 });
 
@@ -499,24 +476,14 @@ describe("resolveEvalBackends (session integration)", () => {
 		expect(resolveEvalBackends(session)).toEqual({ python: false, js: true });
 	});
 
-	it("SKC_PY wins over legacy PI_PY/PI_JS when both are set", () => {
-		clearPyEnvKeys();
-		Bun.env.SKC_PY = "js";
-		Bun.env.PI_PY = "1";
-		Bun.env.PI_JS = "0";
-		const session = createTestSession();
-		// SKC says js only; PI says py only. SKC wins → python false, js true.
-		expect(resolveEvalBackends(session)).toEqual({ python: false, js: true });
-	});
-
-	it("legacy PI_PY/PI_JS still apply when SKC_PY is unset", () => {
+	it("ignores retired PI_PY/PI_JS flags and defers to settings when SKC_PY is unset", () => {
 		clearPyEnvKeys();
 		Bun.env.PI_PY = "1";
 		Bun.env.PI_JS = "0";
 		const session = createTestSession({
 			settings: createSettingsWithOverrides({ "eval.py": false, "eval.js": true }),
 		});
-		expect(resolveEvalBackends(session)).toEqual({ python: true, js: false });
+		expect(resolveEvalBackends(session)).toEqual({ python: false, js: true });
 	});
 });
 
@@ -531,15 +498,6 @@ describe("resolvePythonSkipCheck", () => {
 		expect(resolvePythonSkipCheck({ SKC_PYTHON_SKIP_CHECK: "yes" })).toBe(true);
 	});
 
-	it("falls back to PI_PYTHON_SKIP_CHECK", () => {
-		expect(resolvePythonSkipCheck({ PI_PYTHON_SKIP_CHECK: "1" })).toBe(true);
-	});
-
-	it("prefers SKC over PI but either truthy wins (OR)", () => {
-		expect(resolvePythonSkipCheck({ SKC_PYTHON_SKIP_CHECK: "1", PI_PYTHON_SKIP_CHECK: "0" })).toBe(true);
-		expect(resolvePythonSkipCheck({ SKC_PYTHON_SKIP_CHECK: "0", PI_PYTHON_SKIP_CHECK: "1" })).toBe(true);
-	});
-
 	it("is case-insensitive and ignores whitespace", () => {
 		expect(resolvePythonSkipCheck({ SKC_PYTHON_SKIP_CHECK: "  YES  " })).toBe(true);
 	});
@@ -551,19 +509,19 @@ describe("resolvePythonSkipCheck", () => {
 });
 
 describe("resolvePythonIpcTrace", () => {
-	it("is false when neither is set", () => {
+	it("is false when unset", () => {
 		expect(resolvePythonIpcTrace({})).toBe(false);
 	});
 
-	it("honors SKC_PYTHON_IPC_TRACE first, then PI_PYTHON_IPC_TRACE", () => {
+	it("honors SKC_PYTHON_IPC_TRACE", () => {
 		expect(resolvePythonIpcTrace({ SKC_PYTHON_IPC_TRACE: "1" })).toBe(true);
-		expect(resolvePythonIpcTrace({ PI_PYTHON_IPC_TRACE: "true" })).toBe(true);
-		expect(resolvePythonIpcTrace({ SKC_PYTHON_IPC_TRACE: "0", PI_PYTHON_IPC_TRACE: "1" })).toBe(true);
+		expect(resolvePythonIpcTrace({ SKC_PYTHON_IPC_TRACE: "true" })).toBe(true);
+		expect(resolvePythonIpcTrace({ SKC_PYTHON_IPC_TRACE: "0" })).toBe(false);
 	});
 });
 
-describe("resolvePythonIntegrationGate (OR semantics)", () => {
-	it("is false when neither is set", () => {
+describe("resolvePythonIntegrationGate", () => {
+	it("is false when unset", () => {
 		expect(resolvePythonIntegrationGate({})).toBe(false);
 	});
 
@@ -571,20 +529,12 @@ describe("resolvePythonIntegrationGate (OR semantics)", () => {
 		expect(resolvePythonIntegrationGate({ SKC_PYTHON_INTEGRATION: "1" })).toBe(true);
 	});
 
-	it("is true when PI_PYTHON_INTEGRATION=1", () => {
-		expect(resolvePythonIntegrationGate({ PI_PYTHON_INTEGRATION: "1" })).toBe(true);
-	});
-
-	it("SKC=0, PI=1 is still true (OR semantics, not SKC-gated)", () => {
-		expect(resolvePythonIntegrationGate({ SKC_PYTHON_INTEGRATION: "0", PI_PYTHON_INTEGRATION: "1" })).toBe(true);
-	});
-
-	it("both 0 is false", () => {
-		expect(resolvePythonIntegrationGate({ SKC_PYTHON_INTEGRATION: "0", PI_PYTHON_INTEGRATION: "0" })).toBe(false);
+	it("is false when SKC_PYTHON_INTEGRATION=0", () => {
+		expect(resolvePythonIntegrationGate({ SKC_PYTHON_INTEGRATION: "0" })).toBe(false);
 	});
 
 	it("accepts truthy tokens true/yes case-insensitively", () => {
 		expect(resolvePythonIntegrationGate({ SKC_PYTHON_INTEGRATION: "TRUE" })).toBe(true);
-		expect(resolvePythonIntegrationGate({ PI_PYTHON_INTEGRATION: "yes" })).toBe(true);
+		expect(resolvePythonIntegrationGate({ SKC_PYTHON_INTEGRATION: "yes" })).toBe(true);
 	});
 });

@@ -31,11 +31,11 @@ function treeQuarantineName(entry: { relativePath: string; dev: string; ino: str
 		Buffer.from([0]),
 		Buffer.from(entry.ino),
 	]);
-	return `.pi-tree-detached-${createHash("sha256").update(material).digest("hex")}`;
+	return `.skc-tree-detached-${createHash("sha256").update(material).digest("hex")}`;
 }
 
 async function temporaryDirectory(): Promise<string> {
-	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-windows-"));
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-windows-"));
 	temporaryDirectories.push(directory);
 	return directory;
 }

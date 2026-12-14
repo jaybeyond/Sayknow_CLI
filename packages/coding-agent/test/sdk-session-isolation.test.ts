@@ -21,7 +21,7 @@ import { getSessionsDir, Snowflake } from "@sayknow-cli/utils";
 import { discoverAuthStorage } from "../src/sdk/session";
 import { AgentStorage } from "../src/session/agent-storage";
 
-function createTtsrRule(name: string): Rule {
+function createStreamRuleRule(name: string): Rule {
 	return {
 		name,
 		path: `/tmp/${name}.md`,
@@ -787,12 +787,12 @@ describe("createAgentSession session storage isolation", () => {
 
 		expect(LocalProtocolHandler.resolveOptions()).toBeUndefined();
 	});
-	it("wires the discovered TTSR manager into the created session", async () => {
-		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `pi-sdk-ttsr-${Snowflake.next()}-`));
+	it("wires the discovered Stream Rules manager into the created session", async () => {
+		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `pi-sdk-streamRules-${Snowflake.next()}-`));
 		tempDirs.push(tempDir);
 		const cwd = path.join(tempDir, `project-${Snowflake.next()}`);
 		const agentDir = path.join(tempDir, "agent");
-		const rule = createTtsrRule("sdk-ttsr-rule");
+		const rule = createStreamRuleRule("sdk-streamRules-rule");
 		fs.mkdirSync(cwd, { recursive: true });
 
 		const { session } = await createAgentSession({
@@ -810,10 +810,10 @@ describe("createAgentSession session storage isolation", () => {
 		});
 
 		try {
-			expect(session.ttsrManager).toBeDefined();
-			expect(session.ttsrManager?.checkDelta("forbidden", { source: "text" }).map(match => match.name)).toEqual([
-				rule.name,
-			]);
+			expect(session.streamRulesManager).toBeDefined();
+			expect(
+				session.streamRulesManager?.checkDelta("forbidden", { source: "text" }).map(match => match.name),
+			).toEqual([rule.name]);
 		} finally {
 			await session.dispose();
 		}

@@ -67,7 +67,7 @@ function makeSession(contextUsage: ContextUsage): AgentSession {
 		isStreaming: false,
 		isFastModeActive: () => false,
 		getAsyncJobSnapshot: () => ({ running: [] }),
-		getGoalModeState: () => undefined,
+		getMissionModeState: () => undefined,
 		// This lightweight session stubs the pinned ContextUsage snapshot contract.
 		getContextUsage: () => contextUsage,
 		getAutoCompactionThresholdTokens: () =>

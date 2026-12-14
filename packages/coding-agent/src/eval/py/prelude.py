@@ -199,12 +199,12 @@ if "__skc_prelude_loaded__" not in globals():
             output('explore_0', offset=10, limit=20)  # Lines 10-29
             output('explore_0', 'reviewer_1')  # Read multiple outputs
         """
-        # Prefer PI_ARTIFACTS_DIR so subagents resolve through the parent's
-        # shared artifacts dir; fall back to deriving from PI_SESSION_FILE
+        # Prefer SKC_ARTIFACTS_DIR so subagents resolve through the parent's
+        # shared artifacts dir; fall back to deriving from SKC_EVAL_SESSION_FILE
         # for legacy callers / top-level sessions where the two coincide.
-        artifacts_dir = os.environ.get("PI_ARTIFACTS_DIR")
+        artifacts_dir = os.environ.get("SKC_ARTIFACTS_DIR")
         if not artifacts_dir:
-            session_file = os.environ.get("PI_SESSION_FILE")
+            session_file = os.environ.get("SKC_EVAL_SESSION_FILE")
             if not session_file:
                 _emit_status("output", error="No session file available")
                 raise RuntimeError("No session - output artifacts unavailable")
@@ -453,10 +453,10 @@ if "__skc_prelude_loaded__" not in globals():
 
     if all(
         _k in os.environ
-        for _k in ("PI_TOOL_BRIDGE_URL", "PI_TOOL_BRIDGE_CAPABILITY", "PI_TOOL_BRIDGE_SESSION")
+        for _k in ("SKC_TOOL_BRIDGE_URL", "SKC_TOOL_BRIDGE_CAPABILITY", "SKC_TOOL_BRIDGE_SESSION")
     ):
         tool = _ToolProxy(
-            os.environ["PI_TOOL_BRIDGE_URL"],
-            os.environ["PI_TOOL_BRIDGE_CAPABILITY"],
-            os.environ["PI_TOOL_BRIDGE_SESSION"],
+            os.environ["SKC_TOOL_BRIDGE_URL"],
+            os.environ["SKC_TOOL_BRIDGE_CAPABILITY"],
+            os.environ["SKC_TOOL_BRIDGE_SESSION"],
         )

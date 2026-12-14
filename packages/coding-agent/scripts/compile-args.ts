@@ -14,7 +14,7 @@ export const compileAutoloadDisableFlags = [
 	"--no-compile-autoload-package-json",
 ];
 
-const compiledDefineFlags = ['process.env.PI_COMPILED="true"'];
+const compiledDefineFlags = ['process.env.SKC_COMPILED="true"'];
 const releaseDefineFlags = [...compiledDefineFlags, 'process.env.SKC_BUILD_CHANNEL="release"'];
 const devDefineFlags = [...compiledDefineFlags, 'process.env.SKC_BUILD_CHANNEL="dev"'];
 

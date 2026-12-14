@@ -2099,7 +2099,7 @@ export class SelectorController {
 		}
 
 		// Close the side-chat composer before the picker takes the editor area.
-		if (this.ctx.hasActiveBtw()) this.ctx.handleBtwEscape();
+		if (this.ctx.hasActiveAside()) this.ctx.handleAsideEscape();
 
 		this.showSelector(done => {
 			let selectionInFlight = false;

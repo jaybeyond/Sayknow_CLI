@@ -102,9 +102,9 @@ describe("TUI glitch audit (reported glitch classes)", () => {
 
 	beforeEach(() => {
 		previousTmux = Bun.env.TMUX;
-		previousLegacy = Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+		previousLegacy = Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
 		delete Bun.env.TMUX;
-		delete Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+		delete Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
 		// Defeat the 16ms render throttle deterministically (advance > the throttle
 		// per call) so each requestRender actually executes the intended frame.
 		monotonicNow = 0;
@@ -119,8 +119,8 @@ describe("TUI glitch audit (reported glitch classes)", () => {
 		if (renderMetrics.enabled) renderMetrics.disable();
 		if (previousTmux === undefined) delete Bun.env.TMUX;
 		else Bun.env.TMUX = previousTmux;
-		if (previousLegacy === undefined) delete Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
-		else Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = previousLegacy;
+		if (previousLegacy === undefined) delete Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+		else Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = previousLegacy;
 	});
 
 	it("flicker: append-only streaming stays differential (0 storms, only the first frame is a full redraw)", async () => {
@@ -205,7 +205,7 @@ describe("TUI glitch audit (reported glitch classes)", () => {
 
 	it("no alternate-buffer sequences in a multiplexer full-clear path (uses 2J, never alt-buffer)", async () => {
 		Bun.env.TMUX = "1";
-		Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = "1";
+		Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = "1";
 		const term = new VirtualTerminal(40, 6, { isProcessTerminal: true });
 		const tui = new TUI(term);
 		tui.start();

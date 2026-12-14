@@ -411,13 +411,13 @@
 			"types": "./src/memory-backend/*.ts",
 			"import": "./src/memory-backend/*.ts"
 		},
-		"./hindsight": {
-			"types": "./src/hindsight/index.ts",
-			"import": "./src/hindsight/index.ts"
+		"./recall": {
+			"types": "./src/recall/index.ts",
+			"import": "./src/recall/index.ts"
 		},
-		"./hindsight/*": {
-			"types": "./src/hindsight/*.ts",
-			"import": "./src/hindsight/*.ts"
+		"./recall/*": {
+			"types": "./src/recall/*.ts",
+			"import": "./src/recall/*.ts"
 		},
 		"./modes": {
 			"types": "./src/modes/index.ts",

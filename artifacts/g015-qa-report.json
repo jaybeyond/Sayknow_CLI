@@ -1,7 +1,7 @@
 {
 	"schemaVersion": 1,
 	"kind": "api-package-test-report",
-	"story": "G015 cached PI_DEBUG_REDRAW + carried line-width metadata",
+	"story": "G015 cached SKC_DEBUG_REDRAW + carried line-width metadata",
 	"status": "passed",
 	"e2eStatus": "passed",
 	"redTeamStatus": "passed",
@@ -10,7 +10,7 @@
 			"id": "DEBUG-OFF-ZERO-COST",
 			"status": "passed",
 			"details": {
-				"scenario": "Unset PI_DEBUG_REDRAW across diff, viewport repaint, full render, and multiplexer resize paths",
+				"scenario": "Unset SKC_DEBUG_REDRAW across diff, viewport repaint, full render, and multiplexer resize paths",
 				"expectedBehavior": "At most construction-time env read and no debug append writes",
 				"counters": {
 					"debugRedrawEnvReads": 0,
@@ -24,7 +24,7 @@
 			"id": "DEBUG-ON-LOGS",
 			"status": "passed",
 			"details": {
-				"scenario": "PI_DEBUG_REDRAW enabled before TUI construction",
+				"scenario": "SKC_DEBUG_REDRAW enabled before TUI construction",
 				"expectedBehavior": "Debug append counter and captured log content are non-empty",
 				"counters": {
 					"debugRedrawEnvReads": 1,
@@ -32,8 +32,8 @@
 					"differentialGuardVisibleWidthCalls": 0
 				},
 				"writes": [
-					"[2026-10-22T13:51:30.360Z] fullRender: terminal width changed (-1 -> 20) (prev=0, new=2, height=4)\n",
-					"[2026-10-22T13:51:30.387Z] fullRender: terminal width changed (-1 -> 20) (prev=0, new=2, height=4)\n"
+					"[2026-12-14T02:13:26.801Z] fullRender: terminal width changed (-1 -> 20) (prev=0, new=2, height=4)\n",
+					"[2026-12-14T02:13:26.833Z] fullRender: terminal width changed (-1 -> 20) (prev=0, new=2, height=4)\n"
 				]
 			}
 		},
@@ -75,8 +75,8 @@
 			"details": {
 				"scenario": "Legacy full normalization reference vs default cached/viewport path for append, wide line, resize",
 				"expectedBehavior": "Viewport and terminal write bytes match exactly",
-				"referenceWrites": 11,
-				"candidateWrites": 11
+				"referenceWrites": 15,
+				"candidateWrites": 15
 			}
 		},
 		{
@@ -121,7 +121,7 @@
 	"contractCoverage": [
 		{
 			"contractRef": "G015-1",
-			"obligation": "PI_DEBUG_REDRAW is cached at construction; frame paths do not re-read env and do not write debug logs when disabled.",
+			"obligation": "SKC_DEBUG_REDRAW is cached at construction; frame paths do not re-read env and do not write debug logs when disabled.",
 			"status": "passed",
 			"surfaceEvidenceRefs": [
 				"package-debug-off"
@@ -132,7 +132,7 @@
 		},
 		{
 			"contractRef": "G015-2",
-			"obligation": "PI_DEBUG_REDRAW enabled still emits redraw debug logs with content.",
+			"obligation": "SKC_DEBUG_REDRAW enabled still emits redraw debug logs with content.",
 			"status": "passed",
 			"surfaceEvidenceRefs": [
 				"package-debug-on"
@@ -181,14 +181,14 @@
 			"id": "package-debug-off",
 			"contractRef": "G015-1",
 			"surface": "package",
-			"invocation": "TUI render frames with PI_DEBUG_REDRAW unset",
+			"invocation": "TUI render frames with SKC_DEBUG_REDRAW unset",
 			"verdict": "passed"
 		},
 		{
 			"id": "package-debug-on",
 			"contractRef": "G015-2",
 			"surface": "package",
-			"invocation": "TUI render with PI_DEBUG_REDRAW=1 and appendFileSync spy",
+			"invocation": "TUI render with SKC_DEBUG_REDRAW=1 and appendFileSync spy",
 			"verdict": "passed"
 		},
 		{
@@ -217,11 +217,11 @@
 		{
 			"id": "DEBUG-OFF-ZERO-COST",
 			"contractRef": "G015-1",
-			"scenario": "Unset PI_DEBUG_REDRAW across diff, viewport repaint, full render, and multiplexer resize paths",
+			"scenario": "Unset SKC_DEBUG_REDRAW across diff, viewport repaint, full render, and multiplexer resize paths",
 			"expectedBehavior": "At most construction-time env read and no debug append writes",
 			"verdict": "passed",
 			"details": {
-				"scenario": "Unset PI_DEBUG_REDRAW across diff, viewport repaint, full render, and multiplexer resize paths",
+				"scenario": "Unset SKC_DEBUG_REDRAW across diff, viewport repaint, full render, and multiplexer resize paths",
 				"expectedBehavior": "At most construction-time env read and no debug append writes",
 				"counters": {
 					"debugRedrawEnvReads": 0,
@@ -234,11 +234,11 @@
 		{
 			"id": "DEBUG-ON-LOGS",
 			"contractRef": "G015-2",
-			"scenario": "PI_DEBUG_REDRAW enabled before TUI construction",
+			"scenario": "SKC_DEBUG_REDRAW enabled before TUI construction",
 			"expectedBehavior": "Debug append counter and captured log content are non-empty",
 			"verdict": "passed",
 			"details": {
-				"scenario": "PI_DEBUG_REDRAW enabled before TUI construction",
+				"scenario": "SKC_DEBUG_REDRAW enabled before TUI construction",
 				"expectedBehavior": "Debug append counter and captured log content are non-empty",
 				"counters": {
 					"debugRedrawEnvReads": 1,
@@ -246,8 +246,8 @@
 					"differentialGuardVisibleWidthCalls": 0
 				},
 				"writes": [
-					"[2026-10-22T13:51:30.360Z] fullRender: terminal width changed (-1 -> 20) (prev=0, new=2, height=4)\n",
-					"[2026-10-22T13:51:30.387Z] fullRender: terminal width changed (-1 -> 20) (prev=0, new=2, height=4)\n"
+					"[2026-12-14T02:13:26.801Z] fullRender: terminal width changed (-1 -> 20) (prev=0, new=2, height=4)\n",
+					"[2026-12-14T02:13:26.833Z] fullRender: terminal width changed (-1 -> 20) (prev=0, new=2, height=4)\n"
 				]
 			}
 		},
@@ -298,8 +298,8 @@
 			"details": {
 				"scenario": "Legacy full normalization reference vs default cached/viewport path for append, wide line, resize",
 				"expectedBehavior": "Viewport and terminal write bytes match exactly",
-				"referenceWrites": 11,
-				"candidateWrites": 11
+				"referenceWrites": 15,
+				"candidateWrites": 15
 			}
 		},
 		{

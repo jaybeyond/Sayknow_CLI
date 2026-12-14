@@ -56,8 +56,8 @@ function runtimeSkillSettings(): Settings {
 	return Settings.isolated({
 		"skill.enabled": true,
 		"skills.enabled": true,
-		"skills.enablePiProject": true,
-		"skills.enablePiUser": true,
+		"skills.enableSkcProject": true,
+		"skills.enableSkcUser": true,
 	});
 }
 
@@ -215,13 +215,11 @@ describe("SkillTool", () => {
 		const home = await fs.mkdtemp(path.join(os.tmpdir(), "skill-tool-runtime-home-"));
 		const originalHome = process.env.HOME;
 		const originalSkcConfigDir = process.env.SKC_CONFIG_DIR;
-		const originalPiConfigDir = process.env.PI_CONFIG_DIR;
 		let unrelated: Skill | undefined;
 		let preloaded: Skill | undefined;
 		try {
 			process.env.HOME = home;
 			process.env.SKC_CONFIG_DIR = ".skc";
-			delete process.env.PI_CONFIG_DIR;
 			const runtimePath = await makeRuntimeSkill(
 				path.join(home, ".skc", "agent", "skills"),
 				"runtime-helper",
@@ -255,8 +253,6 @@ describe("SkillTool", () => {
 			else process.env.HOME = originalHome;
 			if (originalSkcConfigDir === undefined) delete process.env.SKC_CONFIG_DIR;
 			else process.env.SKC_CONFIG_DIR = originalSkcConfigDir;
-			if (originalPiConfigDir === undefined) delete process.env.PI_CONFIG_DIR;
-			else process.env.PI_CONFIG_DIR = originalPiConfigDir;
 			if (unrelated) await fs.rm(unrelated.baseDir, { recursive: true, force: true });
 			if (preloaded) await fs.rm(preloaded.baseDir, { recursive: true, force: true });
 			await fs.rm(cwd, { recursive: true, force: true });
@@ -269,20 +265,16 @@ describe("SkillTool", () => {
 		const home = await fs.mkdtemp(path.join(os.tmpdir(), "skill-tool-runtime-precedence-home-"));
 		const originalHome = process.env.HOME;
 		const originalSkcConfigDir = process.env.SKC_CONFIG_DIR;
-		const originalPiConfigDir = process.env.PI_CONFIG_DIR;
 		const originalCodingAgentDir = process.env.SKC_CODING_AGENT_DIR;
-		const originalPiCodingAgentDir = process.env.PI_CODING_AGENT_DIR;
 		const originalXdgConfigHome = process.env.XDG_CONFIG_HOME;
 		let loaded: Skill | undefined;
 		try {
 			process.env.HOME = home;
 			delete process.env.SKC_CONFIG_DIR;
-			delete process.env.PI_CONFIG_DIR;
 			const skcAgentDecoyDir = path.join(home, "skc-agent-decoy");
 			const piAgentDecoyDir = path.join(home, "pi-agent-decoy");
 			const xdgConfigHome = path.join(home, "xdg-decoy");
 			process.env.SKC_CODING_AGENT_DIR = skcAgentDecoyDir;
-			process.env.PI_CODING_AGENT_DIR = piAgentDecoyDir;
 			process.env.XDG_CONFIG_HOME = xdgConfigHome;
 			const defaultCanonicalPath = await makeRuntimeSkill(
 				path.join(home, ".skc", "agent", "skills"),
@@ -298,7 +290,6 @@ describe("SkillTool", () => {
 			expect(defaultResult.details?.path).toBe(defaultCanonicalPath);
 
 			process.env.SKC_CONFIG_DIR = ".configured-skc";
-			process.env.PI_CONFIG_DIR = ".configured-pi";
 			const configuredRoot = path.join(home, ".configured-skc");
 			const canonicalPath = await makeRuntimeSkill(
 				path.join(configuredRoot, "agent", "skills"),
@@ -392,33 +383,19 @@ describe("SkillTool", () => {
 				expect(captured.at(-1)?.message.content).toContain(body);
 				expect(result.details?.path).toBe(expectedPath);
 			}
-			delete process.env.SKC_CONFIG_DIR;
-			const piCanonicalPath = await makeRuntimeSkill(
-				path.join(home, ".configured-pi", "agent", "skills"),
-				"pi-canonical",
-				"PI canonical",
-				"PI canonical body.",
-			);
-			const piResult = await tool.execute("call-pi", { name: "pi-canonical" });
-			expect(captured.at(-1)?.message.content).toContain("PI canonical body.");
-			expect(piResult.details?.path).toBe(piCanonicalPath);
 			const capturedBeforeDecoys = captured.length;
 			for (const name of ["skc-direct-decoy", "pi-direct-decoy", "xdg-decoy"]) {
 				await expect(tool.execute(`call-${name}`, { name })).rejects.toThrow(/unknown skill/);
 			}
 			expect(captured).toHaveLength(capturedBeforeDecoys);
-			expect([skcDecoyPath, piDecoyPath, xdgDecoyPath]).not.toContain(piResult.details?.path);
+			expect([skcDecoyPath, piDecoyPath, xdgDecoyPath]).not.toContain(canonicalPath);
 		} finally {
 			if (originalHome === undefined) delete process.env.HOME;
 			else process.env.HOME = originalHome;
 			if (originalSkcConfigDir === undefined) delete process.env.SKC_CONFIG_DIR;
 			else process.env.SKC_CONFIG_DIR = originalSkcConfigDir;
-			if (originalPiConfigDir === undefined) delete process.env.PI_CONFIG_DIR;
-			else process.env.PI_CONFIG_DIR = originalPiConfigDir;
 			if (originalCodingAgentDir === undefined) delete process.env.SKC_CODING_AGENT_DIR;
 			else process.env.SKC_CODING_AGENT_DIR = originalCodingAgentDir;
-			if (originalPiCodingAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-			else process.env.PI_CODING_AGENT_DIR = originalPiCodingAgentDir;
 			if (originalXdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
 			else process.env.XDG_CONFIG_HOME = originalXdgConfigHome;
 			if (loaded) await fs.rm(loaded.baseDir, { recursive: true, force: true });

@@ -55,8 +55,8 @@ describe("CLI help load order", () => {
 				HOME: home,
 				XDG_CONFIG_HOME: xdg,
 				XDG_DATA_HOME: xdg,
-				PI_CODING_AGENT_DIR: agentDir,
-				PI_NO_TITLE: "1",
+				SKC_CODING_AGENT_DIR: agentDir,
+				SKC_NO_TITLE: "1",
 				NO_COLOR: "1",
 			},
 		});
@@ -92,8 +92,8 @@ describe("CLI help load order", () => {
 				HOME: home,
 				XDG_CONFIG_HOME: xdg,
 				XDG_DATA_HOME: xdg,
-				PI_CODING_AGENT_DIR: agentDir,
-				PI_NO_TITLE: "1",
+				SKC_CODING_AGENT_DIR: agentDir,
+				SKC_NO_TITLE: "1",
 				NO_COLOR: "1",
 				// Strip provider credentials so any accidental provider call would fail
 				// loudly, and point network at a black hole so help can never reach out.
@@ -146,8 +146,7 @@ describe("CLI help load order", () => {
 				XDG_CONFIG_HOME: xdg,
 				XDG_DATA_HOME: xdg,
 				SKC_CODING_AGENT_DIR: agentDir,
-				PI_CODING_AGENT_DIR: agentDir,
-				PI_NO_TITLE: "1",
+				SKC_NO_TITLE: "1",
 				NO_COLOR: "1",
 			},
 		});
@@ -164,7 +163,7 @@ describe("CLI help load order", () => {
 		expect(stdout).toContain("$ skc contribute-pr");
 		expect(stdout).not.toContain("--no-spawn");
 		expect(stdout).not.toContain("--spawn-worker");
-		expect(combined).not.toContain("Failed to load pi_natives native addon");
+		expect(combined).not.toContain("Failed to load skc_natives native addon");
 	}, 15_000);
 
 	it("lists representative commands in root --help", async () => {
@@ -190,8 +189,7 @@ describe("CLI help load order", () => {
 				XDG_CONFIG_HOME: xdg,
 				XDG_DATA_HOME: xdg,
 				SKC_CODING_AGENT_DIR: agentDir,
-				PI_CODING_AGENT_DIR: agentDir,
-				PI_NO_TITLE: "1",
+				SKC_NO_TITLE: "1",
 				NO_COLOR: "1",
 			},
 		});
@@ -248,8 +246,8 @@ describe("CLI help load order", () => {
 				HOME: home,
 				XDG_CONFIG_HOME: xdg,
 				XDG_DATA_HOME: xdg,
-				PI_CODING_AGENT_DIR: agentDir,
-				PI_NO_TITLE: "1",
+				SKC_CODING_AGENT_DIR: agentDir,
+				SKC_NO_TITLE: "1",
 				NO_COLOR: "1",
 			},
 		});
@@ -288,8 +286,8 @@ describe("CLI help load order", () => {
 					HOME: home,
 					XDG_CONFIG_HOME: xdg,
 					XDG_DATA_HOME: xdg,
-					PI_CODING_AGENT_DIR: agentDir,
-					PI_NO_TITLE: "1",
+					SKC_CODING_AGENT_DIR: agentDir,
+					SKC_NO_TITLE: "1",
 					NO_COLOR: "1",
 				},
 			});
@@ -329,8 +327,7 @@ describe("CLI help load order", () => {
 				XDG_CONFIG_HOME: xdg,
 				XDG_DATA_HOME: xdg,
 				SKC_CODING_AGENT_DIR: agentDir,
-				PI_CODING_AGENT_DIR: agentDir,
-				PI_NO_TITLE: "1",
+				SKC_NO_TITLE: "1",
 				NO_COLOR: "1",
 			},
 		});

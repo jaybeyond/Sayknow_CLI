@@ -32,11 +32,11 @@ leak-timeout = "500ms"
 path = "junit.xml"
 
 [[profile.ci.overrides]]
-filter = 'package(pi-shell) & (test(=shell::tests::timeout_builtin_reaps_reparented_same_group_grandchild_and_preserves_sibling) | test(=shell::tests::cancelled_command_reaps_reparented_same_group_grandchild) | test(=process::tests::descendants_includes_freshly_spawned_child))'
+filter = 'package(skc-shell) & (test(=shell::tests::timeout_builtin_reaps_reparented_same_group_grandchild_and_preserves_sibling) | test(=shell::tests::cancelled_command_reaps_reparented_same_group_grandchild) | test(=process::tests::descendants_includes_freshly_spawned_child))'
 test-group = "process-lifecycle"
 slow-timeout = { period = "120s", terminate-after = 2 }
 
 [[profile.ci.overrides]]
-filter = 'package(pi-natives) & (test(=pty::tests::bounded_reader_channel_reports_success_for_high_output) | test(=pty::tests::dropped_session_core_kills_and_reaps_mid_run_child) | test(=pty::tests::dropped_js_pty_session_kills_and_reaps_mid_run_child) | test(=pty::tests::kill_path_reaps_sigterm_trapping_child) | test(=pty::tests::background_grandchild_holding_slave_is_reaped_and_unrelated_sibling_survives))'
+filter = 'package(skc-natives) & (test(=pty::tests::bounded_reader_channel_reports_success_for_high_output) | test(=pty::tests::dropped_session_core_kills_and_reaps_mid_run_child) | test(=pty::tests::dropped_js_pty_session_kills_and_reaps_mid_run_child) | test(=pty::tests::kill_path_reaps_sigterm_trapping_child) | test(=pty::tests::background_grandchild_holding_slave_is_reaped_and_unrelated_sibling_survives))'
 test-group = "process-lifecycle"
 slow-timeout = { period = "120s", terminate-after = 2 }

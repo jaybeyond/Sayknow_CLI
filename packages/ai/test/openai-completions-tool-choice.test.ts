@@ -204,7 +204,7 @@ describe("OpenAI completions empty-tool choice serialization", () => {
 		parameters: z.object({ text: z.string() }),
 	};
 
-	it("omits both tools and tool_choice when /btw passes empty tools + toolChoice none", async () => {
+	it("omits both tools and tool_choice when /aside passes empty tools + toolChoice none", async () => {
 		// Mirrors AgentSession.runEphemeralTurn: context.tools = [] is explicit
 		// (prevents tool-catalog leakage in IRC replies) and toolChoice = "none".
 		// `[]` is truthy, so buildParams used to land in the `if (context.tools)`
@@ -226,8 +226,8 @@ describe("OpenAI completions empty-tool choice serialization", () => {
 		expect(body.tool_choice).toBeUndefined();
 	});
 
-	it("omits both tools and tool_choice when /btw passes empty tools + has tool history", async () => {
-		// The critical /btw scenario: session already has tool history (prior agentic
+	it("omits both tools and tool_choice when /aside passes empty tools + has tool history", async () => {
+		// The critical /aside scenario: session already has tool history (prior agentic
 		// turn) AND context.tools = []. After the .length guard skips the first branch,
 		// the caller-opted-out case must NOT fall through to the hasToolHistory sentinel
 		// — that would still emit `"tools": []` and cause the same Bedrock rejection.
@@ -246,7 +246,7 @@ describe("OpenAI completions empty-tool choice serialization", () => {
 						isError: false,
 						timestamp: Date.now(),
 					},
-					{ role: "user", content: "btw what is X", timestamp: Date.now() },
+					{ role: "user", content: "aside what is X", timestamp: Date.now() },
 				],
 				tools: [], // explicit opt-out, as AgentSession.runEphemeralTurn does
 			},

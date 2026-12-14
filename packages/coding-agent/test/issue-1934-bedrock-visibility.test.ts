@@ -44,7 +44,6 @@ async function runRegistry(
 			XDG_CACHE_HOME: path.join(root, "xdg-cache"),
 			SKC_CONFIG_DIR: path.join(root, "skc-config"),
 			SKC_CODING_AGENT_DIR: path.join(root, "agent"),
-			PI_CODING_AGENT_DIR: path.join(root, "agent"),
 			AWS_EC2_METADATA_DISABLED: "true",
 			AWS_SHARED_CREDENTIALS_FILE: path.join(root, "credentials"),
 			AWS_CONFIG_FILE: path.join(root, "config"),

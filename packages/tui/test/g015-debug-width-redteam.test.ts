@@ -79,7 +79,7 @@ function makeReport() {
 	return {
 		schemaVersion: 1,
 		kind: "api-package-test-report",
-		story: "G015 cached PI_DEBUG_REDRAW + carried line-width metadata",
+		story: "G015 cached SKC_DEBUG_REDRAW + carried line-width metadata",
 		status: failed.length === 0 ? "passed" : "failed",
 		e2eStatus: failed.length === 0 ? "passed" : "failed",
 		redTeamStatus: failed.length === 0 ? "passed" : "failed",
@@ -91,14 +91,14 @@ function makeReport() {
 			{
 				contractRef: "G015-1",
 				obligation:
-					"PI_DEBUG_REDRAW is cached at construction; frame paths do not re-read env and do not write debug logs when disabled.",
+					"SKC_DEBUG_REDRAW is cached at construction; frame paths do not re-read env and do not write debug logs when disabled.",
 				status: passed.includes("DEBUG-OFF-ZERO-COST") ? "passed" : "failed",
 				surfaceEvidenceRefs: ["package-debug-off"],
 				adversarialCaseRefs: ["DEBUG-OFF-ZERO-COST"],
 			},
 			{
 				contractRef: "G015-2",
-				obligation: "PI_DEBUG_REDRAW enabled still emits redraw debug logs with content.",
+				obligation: "SKC_DEBUG_REDRAW enabled still emits redraw debug logs with content.",
 				status: passed.includes("DEBUG-ON-LOGS") ? "passed" : "failed",
 				surfaceEvidenceRefs: ["package-debug-on"],
 				adversarialCaseRefs: ["DEBUG-ON-LOGS"],
@@ -133,14 +133,14 @@ function makeReport() {
 				id: "package-debug-off",
 				contractRef: "G015-1",
 				surface: "package",
-				invocation: "TUI render frames with PI_DEBUG_REDRAW unset",
+				invocation: "TUI render frames with SKC_DEBUG_REDRAW unset",
 				verdict: passed.includes("DEBUG-OFF-ZERO-COST") ? "passed" : "failed",
 			},
 			{
 				id: "package-debug-on",
 				contractRef: "G015-2",
 				surface: "package",
-				invocation: "TUI render with PI_DEBUG_REDRAW=1 and appendFileSync spy",
+				invocation: "TUI render with SKC_DEBUG_REDRAW=1 and appendFileSync spy",
 				verdict: passed.includes("DEBUG-ON-LOGS") ? "passed" : "failed",
 			},
 			{
@@ -188,8 +188,8 @@ function makeReport() {
 }
 
 beforeEach(() => {
-	delete Bun.env.PI_DEBUG_REDRAW;
-	delete Bun.env.PI_TUI_VIRTUAL_VIEWPORT;
+	delete Bun.env.SKC_DEBUG_REDRAW;
+	delete Bun.env.SKC_TUI_VIRTUAL_VIEWPORT;
 	delete process.env.TMUX;
 	delete process.env.TMUX_PANE;
 	setDefaultTabWidth(originalTabWidth);
@@ -198,8 +198,8 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.restoreAllMocks();
-	delete Bun.env.PI_DEBUG_REDRAW;
-	delete Bun.env.PI_TUI_VIRTUAL_VIEWPORT;
+	delete Bun.env.SKC_DEBUG_REDRAW;
+	delete Bun.env.SKC_TUI_VIRTUAL_VIEWPORT;
 	delete process.env.TMUX;
 	delete process.env.TMUX_PANE;
 	setDefaultTabWidth(originalTabWidth);
@@ -236,7 +236,7 @@ describe("G015 debug flag cache and carried width red-team", () => {
 			id: "DEBUG-OFF-ZERO-COST",
 			status: "passed",
 			details: {
-				scenario: "Unset PI_DEBUG_REDRAW across diff, viewport repaint, full render, and multiplexer resize paths",
+				scenario: "Unset SKC_DEBUG_REDRAW across diff, viewport repaint, full render, and multiplexer resize paths",
 				expectedBehavior: "At most construction-time env read and no debug append writes",
 				counters,
 				appendSpyCalls: appendSpy.mock.calls.length,
@@ -248,7 +248,7 @@ describe("G015 debug flag cache and carried width red-team", () => {
 	});
 
 	it("DEBUG-ON-LOGS", async () => {
-		Bun.env.PI_DEBUG_REDRAW = "1";
+		Bun.env.SKC_DEBUG_REDRAW = "1";
 		const writes: string[] = [];
 		vi.spyOn(fs, "appendFileSync").mockImplementation((_path, data) => {
 			writes.push(String(data));
@@ -265,7 +265,7 @@ describe("G015 debug flag cache and carried width red-team", () => {
 			id: "DEBUG-ON-LOGS",
 			status: "passed",
 			details: {
-				scenario: "PI_DEBUG_REDRAW enabled before TUI construction",
+				scenario: "SKC_DEBUG_REDRAW enabled before TUI construction",
 				expectedBehavior: "Debug append counter and captured log content are non-empty",
 				counters,
 				writes,
@@ -327,7 +327,7 @@ describe("G015 debug flag cache and carried width red-team", () => {
 
 	it("PARITY", async () => {
 		async function runScenario(virtualViewport: "0" | "1") {
-			Bun.env.PI_TUI_VIRTUAL_VIEWPORT = virtualViewport;
+			Bun.env.SKC_TUI_VIRTUAL_VIEWPORT = virtualViewport;
 			const component = new MutableLinesComponent(["alpha", "beta", "gamma"]);
 			const term = new VirtualTerminal(16, 5);
 			await withTui(term, component, async tui => {

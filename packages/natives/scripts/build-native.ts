@@ -8,7 +8,7 @@ import { resolveNativeBuildOutputPaths } from "./native-build-paths";
 import { resolveCargoToolchainPath } from "./rust-toolchain-path";
 
 const repoRoot = path.join(import.meta.dir, "../../..");
-const rustDir = path.join(repoRoot, "crates/pi-natives");
+const rustDir = path.join(repoRoot, "crates/skc-natives");
 const nativeDir = path.join(import.meta.dir, "../native");
 const packageJsonPath = path.join(import.meta.dir, "../package.json");
 
@@ -17,7 +17,7 @@ const targetPlatform = Bun.env.TARGET_PLATFORM || process.platform;
 const targetArch = Bun.env.TARGET_ARCH || process.arch;
 const configuredVariantRaw = Bun.env.TARGET_VARIANT;
 const isCrossCompile = Boolean(crossTarget) || targetPlatform !== process.platform || targetArch !== process.arch;
-const languageSet = Bun.env.PI_NATIVE_FULL_LANGS === "1" ? "full" : "default";
+const languageSet = Bun.env.SKC_NATIVE_FULL_LANGS === "1" ? "full" : "default";
 
 type X64Variant = "modern" | "baseline";
 
@@ -110,7 +110,7 @@ async function resolveBuiltAddonPath(outputDir: string, canonicalFilename: strin
 	}
 
 	const generatedCandidates = entries.filter(entry => {
-		if (!entry.startsWith(`pi_natives.${targetPlatform}-${targetArch}`) || !entry.endsWith(".node")) {
+		if (!entry.startsWith(`skc_natives.${targetPlatform}-${targetArch}`) || !entry.endsWith(".node")) {
 			return false;
 		}
 		return true;
@@ -204,7 +204,7 @@ export function resolveNativeBuildProfile(options: {
 		) {
 			return options.explicitProfile;
 		}
-		throw new Error(`Unsupported PI_NATIVE_PROFILE: ${options.explicitProfile}. Expected "local", "ci", or "dist".`);
+		throw new Error(`Unsupported SKC_NATIVE_PROFILE: ${options.explicitProfile}. Expected "local", "ci", or "dist".`);
 	}
 
 	return !options.isCI && !options.isCrossCompile ? "local" : "ci";
@@ -214,7 +214,7 @@ const isCI = Boolean(Bun.env.CI);
 const profileLabel = resolveNativeBuildProfile({
 	isCI,
 	isCrossCompile,
-	explicitProfile: Bun.env.PI_NATIVE_PROFILE,
+	explicitProfile: Bun.env.SKC_NATIVE_PROFILE,
 });
 const profileSuffix = ` (${profileLabel})`;
 
@@ -248,7 +248,7 @@ const napiArgs = [
 if (crossTarget) napiArgs.push("--target", crossTarget);
 if (languageSet === "full") napiArgs.push("--", "--features", "full-langs");
 
-console.log(`Building pi-natives for ${targetPlatform}-${targetArch}${variantSuffix}${profileSuffix}…`);
+console.log(`Building skc-natives for ${targetPlatform}-${targetArch}${variantSuffix}${profileSuffix}…`);
 
 // Resolve napi bin directly: `bunx @napi-rs/cli` can pick up the wrong bin on
 // systems where `cli` exists on PATH (e.g. Mono's /usr/bin/cli on Ubuntu).

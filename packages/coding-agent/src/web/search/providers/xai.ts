@@ -68,7 +68,7 @@ function asTrimmed(value: string | undefined): string | undefined {
 }
 
 function getModel(): string {
-	return asTrimmed($env.PI_XAI_WEB_SEARCH_MODEL) ?? asTrimmed($env.XAI_WEB_SEARCH_MODEL) ?? DEFAULT_MODEL;
+	return asTrimmed($env.SKC_XAI_WEB_SEARCH_MODEL) ?? asTrimmed($env.XAI_WEB_SEARCH_MODEL) ?? DEFAULT_MODEL;
 }
 
 /** Test seam: the xAI search base URL as resolved from trusted env. */

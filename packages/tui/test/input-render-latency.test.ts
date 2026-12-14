@@ -156,7 +156,7 @@ describe("keyboard input render latency under streaming load", () => {
 			`[input-latency][advisory] p50=${p50.toFixed(2)}ms p95=${p95.toFixed(2)}ms max=${max.toFixed(2)}ms (n=${samples.length})`,
 		);
 		// Advisory: only enforced when explicitly opted in for calibrated runs.
-		if ($flag("PI_TUI_INPUT_LATENCY_GATE")) {
+		if ($flag("SKC_TUI_INPUT_LATENCY_GATE")) {
 			expect(p95).toBeLessThan(16);
 		}
 		expect(Number.isFinite(p95)).toBe(true);

@@ -109,15 +109,15 @@ function toRuntimeSkill(skill: CapabilitySkill, source: RuntimeSkillDiscoverySou
 }
 function sourceEnabled(source: RuntimeSkillDiscoverySource, policy: SkillsSettings | undefined): boolean {
 	if (policy?.enabled !== true) return false;
-	if (source === "project") return policy.enablePiProject === true;
-	if (source === "user") return policy.enablePiUser === true;
+	if (source === "project") return policy.enableSkcProject === true;
+	if (source === "user") return policy.enableSkcUser === true;
 	return false;
 }
 
 /**
  * `skills.customDirectories` are an explicit user-level opt-in, so they are
  * searched whenever filesystem skills are enabled, independent of the
- * `enablePiUser` scan of the default home directories — the same rule
+ * `enableSkcUser` scan of the default home directories — the same rule
  * `loadSkills()` applies when it builds the session skill list.
  */
 function getCustomSkillDirs(policy: SkillsSettings | undefined, home: string): string[] {

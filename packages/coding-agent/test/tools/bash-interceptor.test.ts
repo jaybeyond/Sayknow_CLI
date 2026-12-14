@@ -299,7 +299,7 @@ describe("BashTool restricted role-agent allowlist", () => {
 			await disposeAllShellSessions();
 			await fs.writeFile(path.join(root, "sample.txt"), "hello\n");
 			const snapshotPath = path.join(root, "snapshot.sh");
-			await fs.writeFile(snapshotPath, "export PI_READ_ONLY_SNAPSHOT=from_snapshot\n");
+			await fs.writeFile(snapshotPath, "export SKC_READ_ONLY_SNAPSHOT=from_snapshot\n");
 			vi.spyOn(Settings.prototype, "getShellConfig").mockReturnValue({
 				shell: bashPath,
 				args: ["-l", "-c"],

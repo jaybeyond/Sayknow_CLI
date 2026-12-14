@@ -11,7 +11,7 @@ import { tryEnforceStrictSchema } from "./normalize";
  * see `openai-completions`, `openai-responses`, `OpenAI code provider-responses`, and
  * the strict candidate selection in `anthropic`.
  */
-export const NO_STRICT = $pickflag("SKC_NO_STRICT", "PI_NO_STRICT");
+export const NO_STRICT = $pickflag("SKC_NO_STRICT");
 
 /**
  * Consolidated helper for OpenAI-style strict schema enforcement.

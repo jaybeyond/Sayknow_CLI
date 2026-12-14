@@ -92,7 +92,7 @@ export interface InteractiveModeContext {
 	pendingMessagesContainer: Container;
 	statusContainer: Container;
 	todoContainer: Container;
-	btwContainer: Container;
+	asideContainer: Container;
 	editor: CustomEditor;
 	editorContainer: Container;
 	hookWidgetContainerAbove: Container;
@@ -358,10 +358,10 @@ export interface InteractiveModeContext {
 	handleDequeue(): void;
 	handleBackgroundCommand(): void;
 	handleImagePaste(): Promise<boolean>;
-	handleBtwCommand(question: string): Promise<void>;
-	handleBtwFollowUp(question: string): Promise<"accepted" | "busy" | "closed" | "rejected">;
-	hasActiveBtw(): boolean;
-	handleBtwEscape(): boolean;
+	handleAsideCommand(question: string): Promise<void>;
+	handleAsideFollowUp(question: string): Promise<"accepted" | "busy" | "closed" | "rejected">;
+	hasActiveAside(): boolean;
+	handleAsideEscape(): boolean;
 	cycleThinkingLevel(): void;
 	cycleRoleModel(options?: { temporary?: boolean }): Promise<void>;
 	toggleToolOutputExpansion(): void;
@@ -380,8 +380,8 @@ export interface InteractiveModeContext {
 		import("./controllers/plan-mode-controller").PlanModeController,
 		"enabled" | "paused" | "planFilePath" | "handleCommand" | "handleApproval" | "flushPendingModelSwitch"
 	>;
-	goalModeController: Pick<
-		import("./controllers/goal-mode-controller").GoalModeController,
+	missionModeController: Pick<
+		import("./controllers/mission-mode-controller").MissionModeController,
 		"enabled" | "paused" | "handleCommand"
 	>;
 	setHookWidget(key: string, content: ExtensionWidgetContent, options?: ExtensionWidgetOptions): void;

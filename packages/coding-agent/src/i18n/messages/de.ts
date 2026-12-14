@@ -55,7 +55,7 @@ export const de: Partial<Record<MsgKey, string>> = {
 	"help.usefulCommands": "NÜTZLICHE BEFEHLE",
 	"help.appDescription": "Sayknow-CLI: ein KI-Programmierassistent",
 	"statusline.plan": "Plan",
-	"statusline.goal": "Ziel",
+	"statusline.mission": "Ziel",
 	"statusline.paused": "pausiert",
 	"statusline.subscription": "Abo",
 	"common.yes": "Ja",

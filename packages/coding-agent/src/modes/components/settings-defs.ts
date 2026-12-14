@@ -72,9 +72,9 @@ export type SettingDef = BooleanSettingDef | EnumSettingDef | SubmenuSettingDef 
 
 const CONDITIONS: Record<string, () => boolean> = {
 	hasImageProtocol: () => !!TERMINAL.imageProtocol,
-	hindsightActive: () => {
+	recallActive: () => {
 		try {
-			return Settings.instance.get("memory.backend") === "hindsight";
+			return Settings.instance.get("memory.backend") === "recall";
 		} catch {
 			return false;
 		}

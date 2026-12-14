@@ -106,7 +106,7 @@
 	"symbols": {
 		"preset": "unicode",
 		"overrides": {
-			"icon.pi": "🐙",
+			"icon.skc": "🐙",
 			"status.running": "◐",
 			"md.bullet": "▸"
 		}

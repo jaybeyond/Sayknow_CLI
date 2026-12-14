@@ -29,7 +29,7 @@
 	"main": "./src/index.ts",
 	"types": "./src/index.ts",
 	"bin": {
-		"pi-ai": "./src/cli.ts"
+		"skc-ai": "./src/cli.ts"
 	},
 	"scripts": {
 		"check": "biome check . && bun run check:types",

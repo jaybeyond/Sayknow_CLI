@@ -30,7 +30,7 @@ import {
 	Snowflake,
 	toError,
 } from "@sayknow-cli/utils";
-import type { TtsrInjectionRecord } from "../export/ttsr";
+import type { StreamRuleInjectionRecord } from "../export/stream-rules";
 import type { ManagedLegacyLocalMigrationSource } from "../internal-urls/local-protocol";
 import { assertSafePathComponent } from "../skc-runtime/session-layout";
 import { writeTextAtomic } from "../skc-runtime/state-writer";
@@ -375,15 +375,15 @@ export interface LabelEntry extends SessionEntryBase {
 	label: string | undefined;
 }
 
-/** TTSR injection entry - tracks which time-traveling rules have been injected this session. */
-export interface TtsrInjectionEntry extends SessionEntryBase {
-	type: "ttsr_injection";
+/** Stream Rules injection entry - tracks which time-traveling rules have been injected this session. */
+export interface StreamRuleInjectionEntry extends SessionEntryBase {
+	type: "stream_rule_injection";
 	/** Names of rules that were injected */
 	injectedRules: string[];
 	/** Rich rule injection records with repeat state. */
-	injectedRuleRecords?: TtsrInjectionRecord[];
-	/** TTSR manager message count when this injection was recorded. */
-	ttsrMessageCount?: number;
+	injectedRuleRecords?: StreamRuleInjectionRecord[];
+	/** Stream Rules manager message count when this injection was recorded. */
+	streamRuleMessageCount?: number;
 }
 
 /** Persisted MCP discovery selection state for a session branch. */
@@ -464,7 +464,7 @@ export type SessionEntry =
 	| CustomEntry
 	| CustomMessageEntry
 	| LabelEntry
-	| TtsrInjectionEntry
+	| StreamRuleInjectionEntry
 	| MCPToolSelectionEntry
 	| DiscoveredBuiltinToolSelectionEntry
 	| SessionInitEntry
@@ -757,12 +757,12 @@ export interface SessionContext {
 	/** Configured fallback chains for model roles on the active branch. */
 	configuredModelChains: Record<string, ConfiguredModelChain>;
 
-	/** Names of TTSR rules that have been injected this session */
-	injectedTtsrRules: string[];
-	/** Rich TTSR rule injection records for repeat resume. */
-	injectedTtsrRuleRecords?: TtsrInjectionRecord[];
-	/** TTSR manager message count for repeat resume. */
-	ttsrMessageCount?: number;
+	/** Names of Stream Rules rules that have been injected this session */
+	injectedStreamRules: string[];
+	/** Rich Stream Rules rule injection records for repeat resume. */
+	injectedStreamRuleRecords?: StreamRuleInjectionRecord[];
+	/** Stream Rules manager message count for repeat resume. */
+	streamRuleMessageCount?: number;
 
 	/** MCP tool names selected through discovery for this session branch. */
 	selectedMCPToolNames: string[];
@@ -1314,9 +1314,9 @@ export function buildSessionContext(
 			models: {},
 			configuredModelChains: {},
 
-			injectedTtsrRules: [],
-			injectedTtsrRuleRecords: [],
-			ttsrMessageCount: 0,
+			injectedStreamRules: [],
+			injectedStreamRuleRecords: [],
+			streamRuleMessageCount: 0,
 
 			selectedMCPToolNames: [],
 			hasPersistedMCPToolSelection: false,
@@ -1340,9 +1340,9 @@ export function buildSessionContext(
 			models: {},
 			configuredModelChains: {},
 
-			injectedTtsrRules: [],
-			injectedTtsrRuleRecords: [],
-			ttsrMessageCount: 0,
+			injectedStreamRules: [],
+			injectedStreamRuleRecords: [],
+			streamRuleMessageCount: 0,
 			selectedMCPToolNames: [],
 			hasPersistedMCPToolSelection: false,
 			hasPersistedDiscoveredBuiltinToolSelection: false,
@@ -1369,9 +1369,9 @@ export function buildSessionContext(
 	const configuredModelChains: Record<string, ConfiguredModelChain> = {};
 
 	let compaction: CompactionEntry | null = null;
-	const injectedTtsrRulesSet = new Set<string>();
-	const injectedTtsrRuleRecords = new Map<string, TtsrInjectionRecord>();
-	let ttsrMessageCount = 0;
+	const injectedStreamRulesSet = new Set<string>();
+	const injectedStreamRuleRecords = new Map<string, StreamRuleInjectionRecord>();
+	let streamRuleMessageCount = 0;
 
 	let selectedMCPToolNames: string[] = [];
 	let hasPersistedMCPToolSelection = false;
@@ -1420,20 +1420,20 @@ export function buildSessionContext(
 			}
 		} else if (entry.type === "compaction") {
 			compaction = entry;
-		} else if (entry.type === "ttsr_injection") {
-			// Collect injected TTSR rule names and richer records when present.
+		} else if (entry.type === "stream_rule_injection") {
+			// Collect injected Stream Rules rule names and richer records when present.
 			for (const ruleName of entry.injectedRules) {
-				injectedTtsrRulesSet.add(ruleName);
-				if (!injectedTtsrRuleRecords.has(ruleName)) {
-					injectedTtsrRuleRecords.set(ruleName, { name: ruleName, lastInjectedAt: 0 });
+				injectedStreamRulesSet.add(ruleName);
+				if (!injectedStreamRuleRecords.has(ruleName)) {
+					injectedStreamRuleRecords.set(ruleName, { name: ruleName, lastInjectedAt: 0 });
 				}
 			}
 			for (const record of entry.injectedRuleRecords ?? []) {
-				injectedTtsrRulesSet.add(record.name);
-				injectedTtsrRuleRecords.set(record.name, record);
+				injectedStreamRulesSet.add(record.name);
+				injectedStreamRuleRecords.set(record.name, record);
 			}
-			if (typeof entry.ttsrMessageCount === "number" && Number.isFinite(entry.ttsrMessageCount)) {
-				ttsrMessageCount = entry.ttsrMessageCount;
+			if (typeof entry.streamRuleMessageCount === "number" && Number.isFinite(entry.streamRuleMessageCount)) {
+				streamRuleMessageCount = entry.streamRuleMessageCount;
 			}
 		} else if (entry.type === "mcp_tool_selection") {
 			selectedMCPToolNames = [...entry.selectedToolNames];
@@ -1451,7 +1451,7 @@ export function buildSessionContext(
 		}
 	}
 
-	const injectedTtsrRules = Array.from(injectedTtsrRulesSet);
+	const injectedStreamRules = Array.from(injectedStreamRulesSet);
 	for (const [role, model] of Object.entries(models)) {
 		if (role in configuredModelChains) continue;
 		configuredModelChains[role] = {
@@ -1462,7 +1462,7 @@ export function buildSessionContext(
 		};
 	}
 
-	const injectedTtsrRuleRecordsArray = Array.from(injectedTtsrRuleRecords.values());
+	const injectedStreamRuleRecordsArray = Array.from(injectedStreamRuleRecords.values());
 
 	// Build messages and collect corresponding entries
 	// When there's a compaction, we need to:
@@ -1563,9 +1563,9 @@ export function buildSessionContext(
 		models,
 		configuredModelChains,
 
-		injectedTtsrRules,
-		injectedTtsrRuleRecords: injectedTtsrRuleRecordsArray,
-		ttsrMessageCount,
+		injectedStreamRules,
+		injectedStreamRuleRecords: injectedStreamRuleRecordsArray,
+		streamRuleMessageCount,
 
 		selectedMCPToolNames,
 		selectedDiscoveredBuiltinToolNames,
@@ -1590,9 +1590,9 @@ function cloneSessionContext(context: SessionContext): SessionContext {
 			]),
 		),
 
-		injectedTtsrRules: [...context.injectedTtsrRules],
-		injectedTtsrRuleRecords: context.injectedTtsrRuleRecords?.map(record => ({ ...record })),
-		ttsrMessageCount: context.ttsrMessageCount,
+		injectedStreamRules: [...context.injectedStreamRules],
+		injectedStreamRuleRecords: context.injectedStreamRuleRecords?.map(record => ({ ...record })),
+		streamRuleMessageCount: context.streamRuleMessageCount,
 
 		selectedMCPToolNames: [...context.selectedMCPToolNames],
 		selectedDiscoveredBuiltinToolNames: context.selectedDiscoveredBuiltinToolNames
@@ -2055,7 +2055,7 @@ function hasStrictSessionSchema(entries: FileEntry[]): boolean {
 				if (typeof value.targetId !== "string" || (value.label !== undefined && typeof value.label !== "string"))
 					return false;
 				break;
-			case "ttsr_injection":
+			case "stream_rule_injection":
 				if (!Array.isArray(value.injectedRules) || !value.injectedRules.every(rule => typeof rule === "string"))
 					return false;
 				break;
@@ -7646,7 +7646,7 @@ export class SessionManager {
 	}
 
 	// =========================================================================
-	// TTSR (Time Traveling Stream Rules)
+	// Stream Rules (Time Traveling Stream Rules)
 	// =========================================================================
 
 	/** Append MCP discovery selection authority without altering discovered built-in authority. */
@@ -7678,33 +7678,37 @@ export class SessionManager {
 	}
 
 	/**
-	 * Append a TTSR injection entry recording which rules were injected.
+	 * Append a Stream Rules injection entry recording which rules were injected.
 	 * @param ruleNames Names of rules that were injected
 	 * @returns Entry id
 	 */
-	appendTtsrInjection(ruleNames: string[], records?: TtsrInjectionRecord[], ttsrMessageCount?: number): string {
-		const entry: TtsrInjectionEntry = {
-			type: "ttsr_injection",
+	appendStreamRuleInjection(
+		ruleNames: string[],
+		records?: StreamRuleInjectionRecord[],
+		streamRuleMessageCount?: number,
+	): string {
+		const entry: StreamRuleInjectionEntry = {
+			type: "stream_rule_injection",
 			id: generateId(this.#byId),
 			parentId: this.#leafId,
 			timestamp: new Date().toISOString(),
 			injectedRules: ruleNames,
 			injectedRuleRecords: records,
-			ttsrMessageCount,
+			streamRuleMessageCount,
 		};
 		this.#appendEntry(entry);
 		return entry.id;
 	}
 
 	/**
-	 * Get all unique TTSR rule names that have been injected in the current branch.
-	 * Scans from root to current leaf for ttsr_injection entries.
+	 * Get all unique Stream Rules rule names that have been injected in the current branch.
+	 * Scans from root to current leaf for stream_rule_injection entries.
 	 */
-	getInjectedTtsrRules(): string[] {
+	getInjectedStreamRules(): string[] {
 		const path = this.getBranch();
 		const ruleNames = new Set<string>();
 		for (const entry of path) {
-			if (entry.type === "ttsr_injection") {
+			if (entry.type === "stream_rule_injection") {
 				for (const name of entry.injectedRules) {
 					ruleNames.add(name);
 				}

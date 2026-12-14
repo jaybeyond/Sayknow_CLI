@@ -57,9 +57,9 @@ describe("TUI terminal-state regressions", () => {
 		"ZELLIJ",
 		"SKC_TMUX_LAUNCHED",
 		"TERMUX_VERSION",
-		"PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
-		"PI_CLEAR_ON_SHRINK",
-		"PI_TUI_VIRTUAL_VIEWPORT",
+		"SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
+		"SKC_CLEAR_ON_SHRINK",
+		"SKC_TUI_VIRTUAL_VIEWPORT",
 	] as const;
 	let previousHostEnv = new Map<string, string | undefined>();
 	// Keep TUI's 16ms render throttle deterministic without sleeping a real frame per render.
@@ -232,7 +232,7 @@ describe("TUI terminal-state regressions", () => {
 
 		it("keeps scrollback admission suspended across a preserving forced contraction", async () => {
 			Bun.env.TMUX = "1";
-			Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = "1";
+			Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = "1";
 			const term = new VirtualTerminal(48, 8, { isProcessTerminal: true });
 			const tui = new TUI(term);
 			const marker = "forced-reflow-marker";
@@ -348,7 +348,7 @@ describe("TUI terminal-state regressions", () => {
 				Bun.env.SSH_CONNECTION = "203.0.113.10 54321 198.51.100.20 22";
 				Bun.env.TERM = "xterm-256color";
 				Bun.env.COLORTERM = "truecolor";
-				Bun.env.PI_TUI_VIRTUAL_VIEWPORT = "1";
+				Bun.env.SKC_TUI_VIRTUAL_VIEWPORT = "1";
 				const term = new VirtualTerminal(20, 5, { isProcessTerminal: true });
 				const tui = new TUI(term);
 				const component = new MutableLinesComponent(rows("line-", 12));
@@ -902,7 +902,7 @@ describe("TUI terminal-state regressions", () => {
 	describe("scrollback integrity", () => {
 		it("repaints only the visible viewport for offscreen changes in tmux", async () => {
 			Bun.env.TMUX = "1";
-			delete Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+			delete Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
 
 			const term = new VirtualTerminal(32, 5, { isProcessTerminal: true });
 			const tui = new TUI(term);
@@ -935,7 +935,7 @@ describe("TUI terminal-state regressions", () => {
 
 		it("keeps a legacy full-render kill switch for multiplexer viewport repaint", async () => {
 			Bun.env.TMUX = "1";
-			Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = "1";
+			Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER = "1";
 
 			const term = new VirtualTerminal(32, 5, { isProcessTerminal: true });
 			const tui = new TUI(term);
@@ -965,7 +965,7 @@ describe("TUI terminal-state regressions", () => {
 
 		it("refreshes newly visible rows after a tmux height increase", async () => {
 			Bun.env.TMUX = "1";
-			delete Bun.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+			delete Bun.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
 
 			const term = new VirtualTerminal(32, 5, { isProcessTerminal: true });
 			const tui = new TUI(term);

@@ -16,7 +16,7 @@ import type { AgentMessage } from "@sayknow-cli/agent-core";
 import type { CompactionPreparation, CompactionResult } from "@sayknow-cli/agent-core/compaction";
 import type { ImageContent, TextContent, ToolResultMessage } from "@sayknow-cli/ai";
 import type { Rule } from "../capability/rule";
-import type { Goal, GoalModeState } from "../goals/state";
+import type { Goal, MissionModeState } from "../missions/state";
 import type { BranchSummaryEntry, CompactionEntry, SessionEntry } from "../session/session-manager";
 import type { TodoItem } from "../tools/todo-write";
 
@@ -135,10 +135,10 @@ export interface SessionTreeEvent {
 }
 
 /** Union of all session event types */
-export interface GoalUpdatedEvent {
-	type: "goal_updated";
+export interface MissionUpdatedEvent {
+	type: "mission_updated";
 	goal: Goal | null;
-	state?: GoalModeState;
+	state?: MissionModeState;
 }
 
 export type SessionEvent =
@@ -153,7 +153,7 @@ export type SessionEvent =
 	| SessionShutdownEvent
 	| SessionBeforeTreeEvent
 	| SessionTreeEvent
-	| GoalUpdatedEvent;
+	| MissionUpdatedEvent;
 
 // ============================================================================
 // Agent / Turn Events
@@ -246,12 +246,12 @@ export interface AutoRetryEndEvent {
 }
 
 // ============================================================================
-// TTSR / Todo Reminders
+// Stream Rules / Todo Reminders
 // ============================================================================
 
-/** Fired when TTSR rule matching interrupts generation */
-export interface TtsrTriggeredEvent {
-	type: "ttsr_triggered";
+/** Fired when Stream Rules rule matching interrupts generation */
+export interface StreamRuleTriggeredEvent {
+	type: "stream_rule_triggered";
 	rules: Rule[];
 }
 

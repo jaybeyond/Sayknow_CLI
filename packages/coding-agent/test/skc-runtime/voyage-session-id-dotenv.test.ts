@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { SKC_SESSION_FILE_ENV, SKC_SESSION_ID_ENV } from "@sayknow-cli/coding-agent/skc-runtime/goal-mode-request";
+import { SKC_SESSION_FILE_ENV, SKC_SESSION_ID_ENV } from "@sayknow-cli/coding-agent/skc-runtime/mission-mode-request";
 import { sessionStateDir } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 
 const tempRoots: string[] = [];
@@ -91,7 +91,7 @@ function runCreateGoals(cwd: string, sessionFile: string, sessionId: string, ver
 }
 
 function requestPath(cwd: string, sessionId: string): string {
-	return path.join(sessionStateDir(cwd, sessionId), "goal-mode-request.json");
+	return path.join(sessionStateDir(cwd, sessionId), "mission-mode-request.json");
 }
 
 async function requestSessionId(cwd: string, sessionId: string): Promise<string | undefined> {

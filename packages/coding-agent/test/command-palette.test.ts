@@ -50,7 +50,7 @@ function createInputControllerContext(options: {
 			hasForegroundBashBackgroundRequestHandler: () => false,
 		},
 		chatContainer: { children: [] },
-		goalModeController: { enabled: false, paused: false, handleCommand: async () => {} },
+		missionModeController: { enabled: false, paused: false, handleCommand: async () => {} },
 		planModeController: { enabled: false, handleCommand: async () => {} },
 		showError: () => {},
 		showStatus: (status: string) => statuses.push(status),
@@ -59,7 +59,7 @@ function createInputControllerContext(options: {
 		skillCommands: new Map(),
 		pendingImages: options.pendingImages ?? [],
 		getSlashCommands: () => [{ name: "changelog", description: "Show changelog" }],
-		hasActiveBtw: () => false,
+		hasActiveAside: () => false,
 	} as unknown as InteractiveModeContext;
 	if (options.delegated) {
 		ctx.showCommandPalette = (_commands, _actions, execute) => {
@@ -207,7 +207,7 @@ describe("CommandPalette", () => {
 			historyStorage: { getRecent: () => [] },
 			skillCommands: new Map([["skill:demo", { description: "Demo skill" }]]),
 			getSlashCommands: () => liveCommands,
-			hasActiveBtw: () => false,
+			hasActiveAside: () => false,
 		} as unknown as InteractiveModeContext;
 		new InputController(ctx).openCommandPalette();
 		expect(overlay?.getEntries().map(entry => entry.label)).toEqual(
@@ -249,14 +249,14 @@ describe("CommandPalette", () => {
 				hasForegroundBashBackgroundRequestHandler: () => false,
 			},
 			chatContainer: { children: [] },
-			goalModeController: { enabled: false, paused: false, handleCommand: async () => {} },
+			missionModeController: { enabled: false, paused: false, handleCommand: async () => {} },
 			planModeController: { enabled: false, handleCommand: async () => order.push("execute") },
 			showError: () => {},
 			showStatus: () => {},
 			historyStorage: { getRecent: () => [] },
 			skillCommands: new Map(),
 			getSlashCommands: () => [{ name: "clear", description: "Clear the session" }],
-			hasActiveBtw: () => false,
+			hasActiveAside: () => false,
 		} as unknown as InteractiveModeContext;
 		new InputController(ctx).openCommandPalette();
 		for (const key of "cycle mode") overlay?.handleInput(key);
@@ -292,7 +292,7 @@ describe("CommandPalette", () => {
 			},
 			chatContainer: { children: [] },
 			pendingImages: [],
-			goalModeController: { enabled: false, paused: false, handleCommand: async () => {} },
+			missionModeController: { enabled: false, paused: false, handleCommand: async () => {} },
 			planModeController: { enabled: false, handleCommand: async () => {} },
 			handleChangelogCommand: async () => order.push("execute"),
 			showError: () => {},
@@ -300,7 +300,7 @@ describe("CommandPalette", () => {
 			historyStorage: { getRecent: () => [] },
 			skillCommands: new Map(),
 			getSlashCommands: () => [{ name: "changelog", description: "Show changelog" }],
-			hasActiveBtw: () => false,
+			hasActiveAside: () => false,
 		} as unknown as InteractiveModeContext;
 		new InputController(ctx).openCommandPalette();
 		for (const key of "/changelog") overlay?.handleInput(key);

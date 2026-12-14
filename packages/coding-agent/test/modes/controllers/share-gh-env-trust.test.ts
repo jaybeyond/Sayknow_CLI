@@ -969,7 +969,7 @@ OPENSSL_ENGINES=/project/openssl-engines
 		const spawns = await share({
 			bunfigPreload: true,
 			autoload: true,
-			dotenv: "BUN_OPTIONS=--preload=/definitely-not-a-real-gjc-preload.ts",
+			dotenv: "BUN_OPTIONS=--preload=/definitely-not-a-real-skc-preload.ts",
 		});
 		expectDestination(spawns, { BUN_OPTIONS: null });
 		expect(spawns.map(spawn => spawn.bunfigPreloadExecuted)).toEqual([false, false]);

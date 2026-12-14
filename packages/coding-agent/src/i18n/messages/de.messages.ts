@@ -51,7 +51,7 @@ export const deMsgs: Record<string, string> = {
 	"Directory does not exist:": "Verzeichnis existiert nicht:",
 	"Editor exited without saving; todos unchanged.": "Editor ohne Speichern beendet; Aufgaben unverändert.",
 	Error: "Fehler",
-	"Exit goal mode first.": "Beende zuerst den Zielmodus.",
+	"Exit mission mode first.": "Beende zuerst den Zielmodus.",
 	"Exit plan mode first.": "Beende zuerst den Planungsmodus.",
 	"Extension sendMessage failed:": "sendMessage der Erweiterung fehlgeschlagen:",
 	"Extension sendUserMessage failed:": "sendUserMessage der Erweiterung fehlgeschlagen:",
@@ -104,18 +104,18 @@ export const deMsgs: Record<string, string> = {
 	"GitHub CLI is not logged in. Run 'gh auth login' first.":
 		"GitHub CLI ist nicht angemeldet. Führe zuerst 'gh auth login' aus.",
 	"Goal dropped.": "Ziel verworfen.",
-	"Goal mode completed.": "Zielmodus abgeschlossen.",
-	"Goal mode disabled.": "Zielmodus deaktiviert.",
-	"Goal mode is already active. Use /goal to manage it, or /goal drop to start over.":
-		"Der Zielmodus ist bereits aktiv. Verwende /goal zur Verwaltung oder /goal drop für einen Neustart.",
-	"Goal mode is disabled. Enable it in settings (goal.enabled).":
-		"Der Zielmodus ist deaktiviert. Aktiviere ihn in den Einstellungen (goal.enabled).",
-	"Goal mode paused.": "Zielmodus pausiert.",
-	"Goal mode resumed.": "Zielmodus fortgesetzt.",
+	"Mission mode completed.": "Zielmodus abgeschlossen.",
+	"Mission mode disabled.": "Zielmodus deaktiviert.",
+	"Mission mode is already active. Use /mission to manage it, or /mission drop to start over.":
+		"Der Zielmodus ist bereits aktiv. Verwende /mission zur Verwaltung oder /mission drop für einen Neustart.",
+	"Mission mode is disabled. Enable it in settings (mission.enabled).":
+		"Der Zielmodus ist deaktiviert. Aktiviere ihn in den Einstellungen (mission.enabled).",
+	"Mission mode paused.": "Zielmodus pausiert.",
+	"Mission mode resumed.": "Zielmodus fortgesetzt.",
 	"Handoff cancelled": "Übergabe abgebrochen",
 	"Handoff document saved to:": "Übergabedokument gespeichert unter:",
 	"Handoff failed:": "Übergabe fehlgeschlagen:",
-	"Hindsight backend is not active for this session.": "Das Hindsight-Backend ist für diese Sitzung nicht aktiv.",
+	"Recall backend is not active for this session.": "Das Recall-Backend ist für diese Sitzung nicht aktiv.",
 	"Host name required. Usage: /ssh add <name> --host <host> ...":
 		"Hostname erforderlich. Verwendung: /ssh add <name> --host <host> ...",
 	"Host name required. Usage: /ssh remove <name> [--scope project|user]":
@@ -146,8 +146,8 @@ export const deMsgs: Record<string, string> = {
 	"Memory payload is empty; durable memory is unavailable or unconfirmed.":
 		"Speicher-Payload ist leer; dauerhafter Speicher ist nicht verfügbar oder unbestätigt.",
 	"Mental model not found:": "Mentales Modell nicht gefunden:",
-	"Mental models are disabled (hindsight.mentalModelsEnabled = false).":
-		"Mentale Modelle sind deaktiviert (hindsight.mentalModelsEnabled = false).",
+	"Mental models are disabled (recall.mentalModelsEnabled = false).":
+		"Mentale Modelle sind deaktiviert (recall.mentalModelsEnabled = false).",
 	"Mental-model cache reloaded.": "Cache der mentalen Modelle neu geladen.",
 	'Missing required value for "': 'Erforderlicher Wert fehlt für "',
 	"Missing value for --desc.": "Wert für --desc fehlt.",
@@ -162,7 +162,7 @@ export const deMsgs: Record<string, string> = {
 	"No OAuth login is waiting for a manual callback.": "Keine OAuth-Anmeldung wartet auf einen manuellen Callback.",
 	"No OAuth providers logged in. Use /login first.": "Keine OAuth-Anbieter angemeldet. Verwende zuerst /login.",
 	"No active goal to pause.": "Kein aktives Ziel zum Pausieren.",
-	"No active model available for /btw.": "Kein aktives Modell für /btw verfügbar.",
+	"No active model available for /aside.": "Kein aktives Modell für /aside verfügbar.",
 	"No active session file.": "Keine aktive Sitzungsdatei.",
 	"No active subagent sessions": "Keine aktiven Subagent-Sitzungen",
 	"No agent messages to copy yet.": "Noch keine Agentennachrichten zum Kopieren.",
@@ -220,8 +220,8 @@ export const deMsgs: Record<string, string> = {
 	"Refresh failed for": "Aktualisierung fehlgeschlagen für",
 	"Refresh queued for": "Aktualisierung eingereiht für",
 	"Refresh queued for mental model": "Aktualisierung für mentales Modell eingereiht",
-	"Reload failed (Hindsight backend not active or mental models disabled).":
-		"Neuladen fehlgeschlagen (Hindsight-Backend inaktiv oder mentale Modelle deaktiviert).",
+	"Reload failed (Recall backend not active or mental models disabled).":
+		"Neuladen fehlgeschlagen (Recall-Backend inaktiv oder mentale Modelle deaktiviert).",
 	"Reloaded session": "Sitzung neu geladen",
 	"Removed phase:": "Phase entfernt:",
 	"Removed:": "Entfernt:",
@@ -277,15 +277,15 @@ export const deMsgs: Record<string, string> = {
 	"Unsupported clipboard image format:": "Nicht unterstütztes Zwischenablage-Bildformat:",
 	"Unsupported pasted clipboard image file": "Nicht unterstützte eingefügte Zwischenablage-Bilddatei",
 	"Usage reporting is not configured for this session.": "Nutzungsberichte sind für diese Sitzung nicht konfiguriert.",
-	"Usage: /btw <question>": "Verwendung: /btw <Frage>",
+	"Usage: /aside <question>": "Verwendung: /aside <Frage>",
 	"Usage: /fast [on|off|status]": "Verwendung: /fast [on|off|status]",
-	"Usage: /memory <view|clear|reset|enqueue|rebuild|mm ...>":
-		"Verwendung: /memory <view|clear|reset|enqueue|rebuild|mm ...>",
-	"Usage: /memory mm <list|show|refresh|history|seed|reload|delete>":
-		"Verwendung: /memory mm <list|show|refresh|history|seed|reload|delete>",
-	"Usage: /memory mm delete <id>": "Verwendung: /memory mm delete <id>",
-	"Usage: /memory mm history <id>": "Verwendung: /memory mm history <id>",
-	"Usage: /memory mm show <id>": "Verwendung: /memory mm show <id>",
+	"Usage: /memory <view|clear|reset|enqueue|rebuild|models ...>":
+		"Verwendung: /memory <view|clear|reset|enqueue|rebuild|models ...>",
+	"Usage: /memory models <list|show|refresh|history|seed|reload|delete>":
+		"Verwendung: /memory models <list|show|refresh|history|seed|reload|delete>",
+	"Usage: /memory models delete <id>": "Verwendung: /memory models delete <id>",
+	"Usage: /memory models history <id>": "Verwendung: /memory models history <id>",
+	"Usage: /memory models show <id>": "Verwendung: /memory models show <id>",
 	"Usage: /move <path>": "Verwendung: /move <Pfad>",
 	"Nothing to summarize yet. Pass a title: /rename <title>":
 		"Noch nichts zum Zusammenfassen. Gib einen Titel an: /rename <Titel>",
@@ -302,10 +302,10 @@ export const deMsgs: Record<string, string> = {
 		"Warte, bis die aktuelle Antwort abgeschlossen ist, oder brich sie ab, bevor du verschiebst.",
 	Warning: "Warnung",
 	"Wrote todos to": "To-dos geschrieben in",
-	"mm delete failed:": "mm delete fehlgeschlagen:",
-	"mm history failed:": "mm history fehlgeschlagen:",
-	"mm list failed:": "mm list fehlgeschlagen:",
-	"mm refresh failed:": "mm refresh fehlgeschlagen:",
-	"mm seed failed:": "mm seed fehlgeschlagen:",
-	"mm show failed:": "mm show fehlgeschlagen:",
+	"models delete failed:": "models delete fehlgeschlagen:",
+	"models history failed:": "models history fehlgeschlagen:",
+	"models list failed:": "models list fehlgeschlagen:",
+	"models refresh failed:": "models refresh fehlgeschlagen:",
+	"models seed failed:": "models seed fehlgeschlagen:",
+	"models show failed:": "models show fehlgeschlagen:",
 };

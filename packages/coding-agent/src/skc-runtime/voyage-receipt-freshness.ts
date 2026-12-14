@@ -3,8 +3,8 @@ import { readSignoff } from "./voyage-key-aliases";
 import type {
 	VoyageCompletionVerification,
 	VoyageGoal,
-	VoyageGoalStatus,
 	VoyageLedgerEvent,
+	VoyageMissionStatus,
 	VoyagePlan,
 	VoyageReceiptKind,
 } from "./voyage-runtime";
@@ -189,7 +189,7 @@ function latestRelevantLedgerEventId(
 function planSnapshotForReceipt(input: {
 	plan: VoyagePlan;
 	goal: VoyageGoal;
-	beforeStatus: VoyageGoalStatus;
+	beforeStatus: VoyageMissionStatus;
 	targetGoalUpdatedAt: string;
 	receiptKind: VoyageReceiptKind;
 }): unknown {
@@ -228,7 +228,7 @@ export function computeVoyagePlanGeneration(input: {
 	ledger: readonly VoyageLedgerEvent[];
 	goal: VoyageGoal;
 	receiptKind: VoyageReceiptKind;
-	beforeStatus: VoyageGoalStatus;
+	beforeStatus: VoyageMissionStatus;
 	excludeEventId?: string;
 	targetGoalUpdatedAt?: string;
 }): {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_VOYAGE_OBJECTIVE } from "../../src/skc-runtime/goal-mode-request";
+import { DEFAULT_VOYAGE_OBJECTIVE } from "../../src/skc-runtime/mission-mode-request";
 import { isKnownVoyageObjective } from "../../src/skc-runtime/voyage-guard";
 
 describe("isKnownVoyageObjective", () => {

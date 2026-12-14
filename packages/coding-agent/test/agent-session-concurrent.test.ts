@@ -14,7 +14,7 @@ import { AsyncJobManager } from "@sayknow-cli/coding-agent/async";
 import type { Rule } from "@sayknow-cli/coding-agent/capability/rule";
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
-import { TtsrManager } from "@sayknow-cli/coding-agent/export/ttsr";
+import { StreamRulesManager } from "@sayknow-cli/coding-agent/export/stream-rules";
 import type { ExtensionRunner } from "@sayknow-cli/coding-agent/extensibility/extensions/runner";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
@@ -668,13 +668,13 @@ describe("AgentSession concurrent prompt guard", () => {
 	});
 });
 
-describe("AgentSession TTSR resume gate", () => {
+describe("AgentSession Stream Rules resume gate", () => {
 	let session: AgentSession;
 	let tempDir: string;
 	const authStorages: AuthStorage[] = [];
 
 	beforeEach(() => {
-		tempDir = path.join(os.tmpdir(), `pi-ttsr-gate-test-${Snowflake.next()}`);
+		tempDir = path.join(os.tmpdir(), `pi-streamRules-gate-test-${Snowflake.next()}`);
 		fs.mkdirSync(tempDir, { recursive: true });
 	});
 
@@ -740,7 +740,7 @@ describe("AgentSession TTSR resume gate", () => {
 		});
 	}
 
-	function pushAbortableTtsrStream(stream: AssistantMessageEventStream, signal: AbortSignal | undefined): void {
+	function pushAbortableStreamRuleStream(stream: AssistantMessageEventStream, signal: AbortSignal | undefined): void {
 		queueMicrotask(() => {
 			const partial = makeMsg("");
 			stream.push({ type: "start", partial });
@@ -766,19 +766,19 @@ describe("AgentSession TTSR resume gate", () => {
 		});
 	}
 
-	it("prompt() blocks until TTSR interrupt continuation completes", async () => {
+	it("prompt() blocks until Stream Rules interrupt continuation completes", async () => {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 		let streamCallCount = 0;
 		let continuationCompleted = false;
 
-		const ttsrManager = new TtsrManager({
+		const streamRulesManager = new StreamRulesManager({
 			enabled: true,
 			contextMode: "discard",
 			interruptMode: "always",
 			repeatMode: "once",
 			repeatGap: 10,
 		});
-		ttsrManager.addRule(testRule);
+		streamRulesManager.addRule(testRule);
 
 		const agent = new Agent({
 			getApiKey: () => "test-key",
@@ -789,8 +789,8 @@ describe("AgentSession TTSR resume gate", () => {
 				const signal = options?.signal;
 
 				if (streamCallCount === 1) {
-					// First stream: emit text that triggers TTSR, then respond to abort
-					pushAbortableTtsrStream(stream, signal);
+					// First stream: emit text that triggers Stream Rules, then respond to abort
+					pushAbortableStreamRuleStream(stream, signal);
 				} else {
 					// Continuation stream: complete normally after a delay
 					pushContinuationStream(stream, () => {
@@ -814,10 +814,10 @@ describe("AgentSession TTSR resume gate", () => {
 			sessionManager,
 			settings,
 			modelRegistry,
-			ttsrManager,
+			streamRulesManager,
 		});
 
-		// prompt() must block until the TTSR continuation completes
+		// prompt() must block until the Stream Rules continuation completes
 		await session.prompt("Write some Rust code");
 
 		// By the time prompt() returns, the continuation must have finished
@@ -826,20 +826,20 @@ describe("AgentSession TTSR resume gate", () => {
 		expect(session.isStreaming).toBe(false);
 	});
 
-	it("prompt() blocks until TTSR deferred continuation completes", async () => {
+	it("prompt() blocks until Stream Rules deferred continuation completes", async () => {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 		let streamCallCount = 0;
 		let continuationCompleted = false;
 
-		// interruptMode: "never" -> TTSR match queues deferred injection instead of aborting
-		const ttsrManager = new TtsrManager({
+		// interruptMode: "never" -> Stream Rules match queues deferred injection instead of aborting
+		const streamRulesManager = new StreamRulesManager({
 			enabled: true,
 			contextMode: "discard",
 			interruptMode: "never",
 			repeatMode: "once",
 			repeatGap: 10,
 		});
-		ttsrManager.addRule(testRule);
+		streamRulesManager.addRule(testRule);
 
 		const agent = new Agent({
 			getApiKey: () => "test-key",
@@ -867,7 +867,7 @@ describe("AgentSession TTSR resume gate", () => {
 						});
 					});
 				} else {
-					// Continuation stream after deferred TTSR injection
+					// Continuation stream after deferred Stream Rules injection
 					pushContinuationStream(stream, () => {
 						continuationCompleted = true;
 					});
@@ -889,10 +889,10 @@ describe("AgentSession TTSR resume gate", () => {
 			sessionManager,
 			settings,
 			modelRegistry,
-			ttsrManager,
+			streamRulesManager,
 		});
 
-		// prompt() must block until the deferred TTSR continuation completes
+		// prompt() must block until the deferred Stream Rules continuation completes
 		await session.prompt("Write some Rust code");
 
 		// By the time prompt() returns, the deferred continuation must have finished
@@ -901,17 +901,17 @@ describe("AgentSession TTSR resume gate", () => {
 		expect(session.isStreaming).toBe(false);
 	});
 
-	it("prompt() returns immediately when session is aborted during TTSR wait", async () => {
+	it("prompt() returns immediately when session is aborted during Stream Rules wait", async () => {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 
-		const ttsrManager = new TtsrManager({
+		const streamRulesManager = new StreamRulesManager({
 			enabled: true,
 			contextMode: "discard",
 			interruptMode: "always",
 			repeatMode: "once",
 			repeatGap: 10,
 		});
-		ttsrManager.addRule(testRule);
+		streamRulesManager.addRule(testRule);
 
 		const agent = new Agent({
 			getApiKey: () => "test-key",
@@ -960,10 +960,10 @@ describe("AgentSession TTSR resume gate", () => {
 			sessionManager,
 			settings,
 			modelRegistry,
-			ttsrManager,
+			streamRulesManager,
 		});
 
-		// Start prompt (will trigger TTSR and create resume gate)
+		// Start prompt (will trigger Stream Rules and create resume gate)
 		const promptPromise = session.prompt("Write some Rust code");
 		await waitFor(() => session.isStreaming);
 
@@ -974,20 +974,20 @@ describe("AgentSession TTSR resume gate", () => {
 		expect(session.isStreaming).toBe(false);
 	});
 
-	it("prompt() waits for TTSR continuation with tool calls to finish", async () => {
+	it("prompt() waits for Stream Rules continuation with tool calls to finish", async () => {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
 		let streamCallCount = 0;
 		let toolExecutionFinished = false;
 		let allTurnsCompleted = false;
 
-		const ttsrManager = new TtsrManager({
+		const streamRulesManager = new StreamRulesManager({
 			enabled: true,
 			contextMode: "discard",
 			interruptMode: "always",
 			repeatMode: "once",
 			repeatGap: 10,
 		});
-		ttsrManager.addRule(testRule);
+		streamRulesManager.addRule(testRule);
 
 		const mockTool: AgentTool = {
 			name: "mock_edit",
@@ -1036,8 +1036,8 @@ describe("AgentSession TTSR resume gate", () => {
 				const signal = options?.signal;
 
 				if (streamCallCount === 1) {
-					// First stream: emit text that triggers TTSR, then respond to abort
-					pushAbortableTtsrStream(stream, signal);
+					// First stream: emit text that triggers Stream Rules, then respond to abort
+					pushAbortableStreamRuleStream(stream, signal);
 				} else if (streamCallCount === 2) {
 					// Continuation: return assistant message with a tool call
 					queueMicrotask(() => {
@@ -1071,10 +1071,10 @@ describe("AgentSession TTSR resume gate", () => {
 			sessionManager,
 			settings,
 			modelRegistry,
-			ttsrManager,
+			streamRulesManager,
 		});
 
-		// prompt() must block until the TTSR continuation (including tool execution) completes.
+		// prompt() must block until the Stream Rules continuation (including tool execution) completes.
 		// Before the fix, prompt() returned after the continuation's first assistant message_end,
 		// while the agent was still executing tool calls in the background.
 		await session.prompt("Write some Rust code");
@@ -1090,14 +1090,14 @@ describe("AgentSession TTSR resume gate", () => {
 		let streamCallCount = 0;
 		let toolExecuted = false;
 
-		const ttsrManager = new TtsrManager({
+		const streamRulesManager = new StreamRulesManager({
 			enabled: true,
 			contextMode: "discard",
 			interruptMode: "never",
 			repeatMode: "once",
 			repeatGap: 10,
 		});
-		ttsrManager.addRule(testRule);
+		streamRulesManager.addRule(testRule);
 
 		const mockTool: AgentTool = {
 			name: "mock_edit",
@@ -1142,7 +1142,7 @@ describe("AgentSession TTSR resume gate", () => {
 				streamCallCount++;
 				const stream = new AssistantMessageEventStream();
 				if (streamCallCount === 1) {
-					// Emit a tool call whose argument delta matches the TTSR rule.
+					// Emit a tool call whose argument delta matches the Stream Rules rule.
 					queueMicrotask(() => {
 						const partial = makeToolCallMsg();
 						stream.push({ type: "start", partial });
@@ -1180,7 +1180,7 @@ describe("AgentSession TTSR resume gate", () => {
 			sessionManager,
 			settings,
 			modelRegistry,
-			ttsrManager,
+			streamRulesManager,
 		});
 
 		await session.prompt("Write some Rust code");
@@ -1212,14 +1212,14 @@ describe("AgentSession TTSR resume gate", () => {
 		let streamCallCount = 0;
 		let executedCount = 0;
 
-		const ttsrManager = new TtsrManager({
+		const streamRulesManager = new StreamRulesManager({
 			enabled: true,
 			contextMode: "discard",
 			interruptMode: "never",
 			repeatMode: "once",
 			repeatGap: 10,
 		});
-		ttsrManager.addRule(testRule);
+		streamRulesManager.addRule(testRule);
 
 		const mockTool: AgentTool = {
 			name: "mock_edit",
@@ -1316,7 +1316,7 @@ describe("AgentSession TTSR resume gate", () => {
 			sessionManager,
 			settings,
 			modelRegistry,
-			ttsrManager,
+			streamRulesManager,
 		});
 
 		await session.prompt("Write some Rust code");

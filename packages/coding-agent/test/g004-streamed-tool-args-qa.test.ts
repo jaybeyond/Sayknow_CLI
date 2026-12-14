@@ -85,7 +85,7 @@ function makeCtx(tools: Record<string, AgentTool> = {}) {
 		},
 		session: {
 			retryAttempt: 0,
-			isTtsrAbortPending: false,
+			isStreamRuleAbortPending: false,
 			getToolByName(name: string) {
 				return tools[name];
 			},

@@ -32,10 +32,10 @@ import type {
 	SessionStartEvent,
 	SessionSwitchEvent,
 	SessionTreeEvent,
+	StreamRuleTriggeredEvent,
 	TodoReminderEvent,
 	ToolCallEventResult,
 	ToolResultEventResult,
-	TtsrTriggeredEvent,
 	TurnEndEvent,
 	TurnStartEvent,
 } from "../shared-events";
@@ -281,8 +281,8 @@ export type {
 	AutoCompactionStartEvent,
 	AutoRetryEndEvent,
 	AutoRetryStartEvent,
+	StreamRuleTriggeredEvent,
 	TodoReminderEvent,
-	TtsrTriggeredEvent,
 	TurnEndEvent,
 	TurnStartEvent,
 } from "../shared-events";
@@ -387,7 +387,7 @@ export type HookEvent =
 	| AutoCompactionEndEvent
 	| AutoRetryStartEvent
 	| AutoRetryEndEvent
-	| TtsrTriggeredEvent
+	| StreamRuleTriggeredEvent
 	| TodoReminderEvent
 	| ToolCallEvent
 	| ToolResultEvent;
@@ -495,7 +495,7 @@ export interface HookAPI {
 	on(event: "auto_compaction_end", handler: HookHandler<AutoCompactionEndEvent>): void;
 	on(event: "auto_retry_start", handler: HookHandler<AutoRetryStartEvent>): void;
 	on(event: "auto_retry_end", handler: HookHandler<AutoRetryEndEvent>): void;
-	on(event: "ttsr_triggered", handler: HookHandler<TtsrTriggeredEvent>): void;
+	on(event: "stream_rule_triggered", handler: HookHandler<StreamRuleTriggeredEvent>): void;
 	on(event: "todo_reminder", handler: HookHandler<TodoReminderEvent>): void;
 	on(event: "tool_call", handler: HookHandler<ToolCallEvent, ToolCallEventResult>): void;
 	on(event: "tool_result", handler: HookHandler<ToolResultEvent, ToolResultEventResult>): void;

@@ -55,7 +55,7 @@ describe("executePython (per-call)", () => {
 	});
 
 	it("returns a cancelled timeout result when kernel startup exceeds the deadline", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-executor-per-call-");
 
 		PythonKernel.start = async options => await rejectOnStartupCancellation(options);
@@ -72,7 +72,7 @@ describe("executePython (per-call)", () => {
 	});
 
 	it("returns a cancelled timeout result when the startup budget expires before kernel creation", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-executor-per-call-");
 
 		let nowCalls = 0;
@@ -93,7 +93,7 @@ describe("executePython (per-call)", () => {
 	});
 
 	it("returns a cancelled result when caller aborts during kernel startup", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-executor-per-call-");
 		const startupStarted = Promise.withResolvers<void>();
 
@@ -118,7 +118,7 @@ describe("executePython (per-call)", () => {
 	});
 
 	it("shuts down kernel on timed-out cancellation", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-executor-per-call-");
 
 		let shutdownCalls = 0;

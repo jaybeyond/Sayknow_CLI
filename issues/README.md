@@ -23,7 +23,7 @@ Landed + verified (consensus: Architect REQUEST CHANGES → revision → Critic 
 - **11** fixed — `docs/rpc.md` workflow-gate section reconciled to `RpcWorkflowGate`.
 - **13** fixed — RPC stdin loop de-serialized: ordered commands run through a serial chain (causal order preserved) while `abort`/`abort_bash`/`abort_retry` run on an immediate fast lane; `abort_bash` now cancels a running `bash`; shutdown drains in-flight commands (bounded).
 - **08** fixed — added an env-gated (`SKC_RPC_REAL_BINARY=1`) real-binary integration lane that drives actual `skc --mode rpc` and checks the typed client against the live protocol (`context_usage`, correlated errors, negotiate floor, unknown-scope rejection); skips by default.
-- **12** already fixed on dev (`$pickenv("SKC_RPC_EMIT_TITLE","PI_RPC_EMIT_TITLE")`).
+- **12** already fixed on dev (`$pickenv("SKC_RPC_EMIT_TITLE")`).
 
 Deferred (designed; tracked as follow-ups, NOT claimed fixed):
 
@@ -46,4 +46,4 @@ Plan + consensus artifacts: `.skc/plans/blueprint/2026-06-13-1236-71f5/` (`pendi
 | [09](09-rpc-no-persistent-detached-session.md) | High | `packages/coding-agent/src/modes/rpc/rpc-mode.ts` + `python/skc-rpc/src/skc_rpc/client.py` | No persistent/detached session: skc exits on stdin EOF and `skc_rpc` runs a foreground child that dies with the client. No daemon/reattach. |
 | [10](10-rpc-no-session-registry.md) | High | `python/skc-rpc/src/skc_rpc/client.py` (new module) | No session registry to enumerate/discover/reattach running RPC sessions. |
 | [11](11-docs-rpc-workflow-gate-stale-contradictory.md) | Low | `docs/rpc.md` | The first "Workflow Gate Sub-Protocol" section contradicts the source-of-truth `RpcWorkflowGate` type and the later doc section (options shape, context fields, `gate_id` format). |
-| [12](12-rpc-emit-title-env-var-mismatch.md) | Low | `packages/coding-agent/src/modes/rpc/rpc-mode.ts` | Code reads `PI_RPC_EMIT_TITLE`; docs document `SKC_RPC_EMIT_TITLE`. The documented variable has no effect. |
+| [12](12-rpc-emit-title-env-var-mismatch.md) | Low | `packages/coding-agent/src/modes/rpc/rpc-mode.ts` | Code reads `SKC_RPC_EMIT_TITLE`; docs document `SKC_RPC_EMIT_TITLE`. The documented variable has no effect. |

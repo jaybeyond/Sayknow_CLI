@@ -79,7 +79,7 @@ describe("Kimi OAuth token lifetime and proactive credential refresh", () => {
 			);
 		}) as unknown as typeof fetch;
 
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-issue-957-"));
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-issue-957-"));
 		const store = await SqliteAuthCredentialStore.open(path.join(tempDir, "agent.db"));
 		const authStorage = new AuthStorage(store);
 		try {
@@ -119,7 +119,7 @@ describe("AuthStorage OAuth refresh skew", () => {
 	let authStorage: AuthStorage | undefined;
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-auth-refresh-skew-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-auth-refresh-skew-"));
 		store = await SqliteAuthCredentialStore.open(path.join(tempDir, "agent.db"));
 		authStorage = new AuthStorage(store);
 	});

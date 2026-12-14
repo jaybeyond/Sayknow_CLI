@@ -45,7 +45,7 @@ function querySurface(getModelProfiles: () => unknown[]) {
 	return {
 		getTranscriptEntries: () => [],
 		getContextSnapshot: () => ({}),
-		getGoalState: () => [],
+		getMissionState: () => [],
 		getTodoState: () => [],
 		getDiff: () => [],
 		getUsage: () => ({}),

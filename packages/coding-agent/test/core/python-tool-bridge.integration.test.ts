@@ -40,9 +40,9 @@ describe.skipIf(!SHOULD_RUN)("Python tool bridge integration", () => {
 		const kernel = await PythonKernel.start({
 			cwd: tempDir.path(),
 			env: {
-				PI_TOOL_BRIDGE_URL: bridge.url,
-				PI_TOOL_BRIDGE_CAPABILITY: capability,
-				PI_TOOL_BRIDGE_SESSION: sessionId,
+				SKC_TOOL_BRIDGE_URL: bridge.url,
+				SKC_TOOL_BRIDGE_CAPABILITY: capability,
+				SKC_TOOL_BRIDGE_SESSION: sessionId,
 			},
 		});
 		try {

@@ -12,7 +12,7 @@ function surface(transcript: unknown[] = []) {
 	return {
 		getTranscriptEntries: () => transcript,
 		getContextSnapshot: () => ({}),
-		getGoalState: () => [],
+		getMissionState: () => [],
 		getTodoState: () => [],
 		getDiff: () => [],
 		getUsage: () => ({}),

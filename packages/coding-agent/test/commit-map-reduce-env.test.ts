@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { shouldUseMapReduce } from "../src/commit/map-reduce";
 
-const KEYS = ["SKC_COMMIT_MAP_REDUCE", "PI_COMMIT_MAP_REDUCE"] as const;
+const KEYS = ["SKC_COMMIT_MAP_REDUCE"] as const;
 const original = new Map(KEYS.map(key => [key, Bun.env[key]] as const));
 const clear = (): void => {
 	for (const key of KEYS) delete Bun.env[key];
@@ -15,7 +15,7 @@ afterEach(() => {
 
 // `minFiles: 0` makes an empty diff (0 files) satisfy `fileCount >= minFiles`, so
 // shouldUseMapReduce would return true absent any env override — isolating the
-// SKC_COMMIT_MAP_REDUCE / PI_COMMIT_MAP_REDUCE gate.
+// SKC_COMMIT_MAP_REDUCE / SKC_COMMIT_MAP_REDUCE gate.
 const forceEligible = { minFiles: 0 };
 
 describe("shouldUseMapReduce env gating", () => {
@@ -30,16 +30,9 @@ describe("shouldUseMapReduce env gating", () => {
 		expect(shouldUseMapReduce("", forceEligible)).toBe(false);
 	});
 
-	it("falls back to legacy PI_COMMIT_MAP_REDUCE=false", () => {
-		clear();
-		Bun.env.PI_COMMIT_MAP_REDUCE = "false";
-		expect(shouldUseMapReduce("", forceEligible)).toBe(false);
-	});
-
-	it("resolves SKC-first: SKC=true is not overridden by PI=false", () => {
+	it("honors SKC_COMMIT_MAP_REDUCE=true", () => {
 		clear();
 		Bun.env.SKC_COMMIT_MAP_REDUCE = "true";
-		Bun.env.PI_COMMIT_MAP_REDUCE = "false";
 		expect(shouldUseMapReduce("", forceEligible)).toBe(true);
 	});
 });

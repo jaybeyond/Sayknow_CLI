@@ -83,7 +83,7 @@ Session files are JSONL: one JSON object per line.
   "version": 5,
   "id": "1f9d2a6b9c0d1234",
   "timestamp": "2026-02-16T10:20:30.000Z",
-  "cwd": "/work/pi",
+  "cwd": "/work/skc",
   "title": "optional session title",
   "titleSource": "auto",
   "parentSession": "optional lineage marker"
@@ -122,7 +122,7 @@ All non-header entries include:
 - `custom`
 - `custom_message`
 - `label`
-- `ttsr_injection`
+- `stream_rule_injection`
 - `session_init`
 - `mode_change`
 - `mcp_tool_selection`
@@ -285,11 +285,11 @@ Extension-provided message that does participate in LLM context. `content` can b
 
 `label: undefined` clears a label for `targetId`.
 
-### `ttsr_injection`
+### `stream_rule_injection`
 
 ```json
 {
-  "type": "ttsr_injection",
+  "type": "stream_rule_injection",
   "id": "c2d3e4f5",
   "parentId": "b2c3d4e5",
   "timestamp": "2026-02-16T10:28:00.000Z",
@@ -439,7 +439,7 @@ Algorithm:
    - `serviceTier` from latest `service_tier_change`
    - model map from `model_change` entries (`role ?? "default"`)
    - fallback `models.default` from assistant message provider/model if no explicit model change
-   - deduplicated `injectedTtsrRules` from all `ttsr_injection` entries
+   - deduplicated `injectedStreamRules` from all `stream_rule_injection` entries
    - selected MCP discovery tools from latest `mcp_tool_selection`
    - mode/modeData from latest `mode_change` (default mode `"none"`)
 4. Build message list:
@@ -451,7 +451,7 @@ Algorithm:
      - emit path entries starting at `firstKeptEntryId` up to the compaction boundary
      - emit entries after the compaction boundary
 
-`custom`, `session_init`, `service_tier_change`, `mcp_tool_selection`, and `ttsr_injection` entries do not inject model context directly.
+`custom`, `session_init`, `service_tier_change`, `mcp_tool_selection`, and `stream_rule_injection` entries do not inject model context directly.
 
 ## Persistence Guarantees and Failure Model
 

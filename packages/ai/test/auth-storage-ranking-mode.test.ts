@@ -101,7 +101,7 @@ describe("AuthStorage credentialRankingMode", () => {
 	}
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-auth-ranking-mode-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-auth-ranking-mode-"));
 		usageByAccount.clear();
 		// acct-soon: 5h window resets in 10m (soonest), but drains its 7d window faster.
 		usageByAccount.set(

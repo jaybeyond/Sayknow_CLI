@@ -41,7 +41,7 @@ async function withReports<T>(run: (reportsDir: string) => Promise<T>): Promise<
 	const originalHome = process.env.HOME;
 	const originalProfile = process.env.USERPROFILE;
 	const originalConfig = process.env.SKC_CONFIG_DIR;
-	const originalPiConfig = process.env.PI_CONFIG_DIR;
+	const originalPiConfig = process.env.SKC_CONFIG_DIR;
 	const originalAgentEnv = process.env.SKC_CODING_AGENT_DIR;
 	const originalLogDir = process.env.SKC_LOG_DIR;
 	const originalAgent = getAgentDir();
@@ -53,7 +53,7 @@ async function withReports<T>(run: (reportsDir: string) => Promise<T>): Promise<
 	process.env.HOME = home;
 	process.env.USERPROFILE = home;
 	process.env.SKC_CONFIG_DIR = "skc-report-mode";
-	process.env.PI_CONFIG_DIR = "skc-report-mode";
+	process.env.SKC_CONFIG_DIR = "skc-report-mode";
 	setAgentDir(agent);
 	process.env.SKC_LOG_DIR = logs;
 	try {
@@ -67,7 +67,7 @@ async function withReports<T>(run: (reportsDir: string) => Promise<T>): Promise<
 		iso.mockRestore();
 		homedir.mockRestore();
 		restoreVar("SKC_LOG_DIR", originalLogDir);
-		restoreVar("PI_CONFIG_DIR", originalPiConfig);
+		restoreVar("SKC_CONFIG_DIR", originalPiConfig);
 		restoreVar("SKC_CONFIG_DIR", originalConfig);
 		restoreVar("SKC_CODING_AGENT_DIR", originalAgentEnv);
 		setAgentDir(originalAgent);

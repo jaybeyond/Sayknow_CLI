@@ -14,7 +14,7 @@ const publicGuidanceFiles = [
 	"packages/coding-agent/src/prompts/tools/bash.md",
 	"packages/coding-agent/src/prompts/tools/irc.md",
 	"packages/coding-agent/src/prompts/tools/read.md",
-	"packages/coding-agent/src/hindsight/backend.ts",
+	"packages/coding-agent/src/recall/backend.ts",
 ];
 
 const publicDocsToolDir = path.join(repoRoot, "docs/tools");
@@ -42,7 +42,7 @@ describe("public memory tool surface", () => {
 		expect(Object.keys(BUILTIN_TOOLS)).not.toEqual(expect.arrayContaining(["memory", "recall", "retain", "reflect"]));
 
 		const tools = await createTools(
-			createToolSession(Settings.isolated({ "memory.backend": "hindsight", "tools.discoveryMode": "all" })),
+			createToolSession(Settings.isolated({ "memory.backend": "recall", "tools.discoveryMode": "all" })),
 			["memory", "recall", "retain", "reflect"],
 		);
 		expect(tools.map(tool => tool.name)).not.toEqual(
@@ -51,7 +51,7 @@ describe("public memory tool surface", () => {
 	});
 
 	it("does not register or publish memory helpers through public discovery", async () => {
-		const tools = await createTools(createToolSession(Settings.isolated({ "memory.backend": "hindsight" })), [
+		const tools = await createTools(createToolSession(Settings.isolated({ "memory.backend": "recall" })), [
 			"recall",
 			"retain",
 			"reflect",
@@ -78,10 +78,10 @@ describe("public memory tool surface", () => {
 		expect(offenders).toEqual([]);
 	});
 
-	it("keeps legacy Hindsight prompts out of the public guidance set", async () => {
+	it("keeps legacy Recall prompts out of the public guidance set", async () => {
 		for (const relativePath of legacyMemoryPromptFiles) {
 			const content = await fs.readFile(path.join(repoRoot, relativePath), "utf8");
-			expect(content).toContain("Compatibility-only legacy Hindsight helper");
+			expect(content).toContain("Compatibility-only legacy Recall helper");
 			expect(content).toContain("not part of the public sayknow-cli coding harness tool surface");
 		}
 	});

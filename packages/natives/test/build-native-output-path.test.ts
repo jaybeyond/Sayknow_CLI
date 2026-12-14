@@ -17,7 +17,7 @@ function toolchainEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
 	delete env.TARGET_ARCH;
 	delete env.TARGET_PLATFORM;
 	delete env.TARGET_VARIANT;
-	delete env.PI_NATIVE_PROFILE;
+	delete env.SKC_NATIVE_PROFILE;
 	delete env.CARGO;
 	return {
 		...env,
@@ -65,7 +65,7 @@ async function withSentinel(sentinel: string, body: () => Promise<void>): Promis
 
 it("rejects TARGET_ARCH values that would install the addon outside nativeDir", async () => {
 	const targetArch = `../../../skc-native-victim-${crypto.randomUUID()}`;
-	const sentinel = path.join(nativeDir, `pi_natives.${process.platform}-${targetArch}.node`);
+	const sentinel = path.join(nativeDir, `skc_natives.${process.platform}-${targetArch}.node`);
 	expect(path.relative(nativeDir, sentinel).startsWith("..")).toBe(true);
 	await withSentinel(sentinel, async () => {
 		const result = await runBuildScript({ TARGET_ARCH: targetArch });
@@ -95,7 +95,7 @@ it("rejects CROSS_TARGET values that would create the build directory outside na
 
 it("rejects TARGET_PLATFORM values that would install the addon outside nativeDir", async () => {
 	const targetPlatform = `../../../skc-native-plat-${crypto.randomUUID()}`;
-	const sentinel = path.join(nativeDir, `pi_natives.${targetPlatform}-arm64.node`);
+	const sentinel = path.join(nativeDir, `skc_natives.${targetPlatform}-arm64.node`);
 	expect(path.relative(nativeDir, sentinel).startsWith("..")).toBe(true);
 	await withSentinel(sentinel, async () => {
 		const result = await runBuildScript({ TARGET_PLATFORM: targetPlatform, TARGET_ARCH: "arm64" });
@@ -150,7 +150,7 @@ function referenceLayout(
 		canonicalAddonPath: pathApi.resolve(
 			pathApi.join(
 				input.nativeDir,
-				`pi_natives.${input.targetPlatform}-${input.targetArch}${input.variantSuffix}.node`,
+				`skc_natives.${input.targetPlatform}-${input.targetArch}${input.variantSuffix}.node`,
 			),
 		),
 	};

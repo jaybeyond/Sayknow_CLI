@@ -81,8 +81,8 @@ export function buildSanitizedEffectiveSkillConfigContext(input: EffectiveSkillC
 		`Skill discovery booleans: ${[
 			formatBoolean("enabled", settings.enabled),
 			formatBoolean("enableSkillCommands", settings.enableSkillCommands),
-			formatBoolean("enablePiUser", settings.enablePiUser),
-			formatBoolean("enablePiProject", settings.enablePiProject),
+			formatBoolean("enableSkcUser", settings.enableSkcUser),
+			formatBoolean("enableSkcProject", settings.enableSkcProject),
 			formatBoolean("enableCodexUser", settings.enableCodexUser),
 			formatBoolean("enableClaudeUser", settings.enableClaudeUser),
 			formatBoolean("enableClaudeProject", settings.enableClaudeProject),
@@ -768,7 +768,7 @@ export async function buildActiveVoyagePromptContext(input: UserPromptSubmitStat
 	const normalizedPrompt = input.prompt?.replace(/\\?"/g, '"');
 	const isBypassPrompt = Boolean(
 		(normalizedPrompt && isVoyageBypassPrompt(normalizedPrompt)) ||
-			(input.prompt && /goal[\s\S]{0,80}complete/i.test(input.prompt)),
+			(input.prompt && /(?:mission|goal)[\s\S]{0,80}complete/i.test(input.prompt)),
 	);
 	if (isBypassPrompt) {
 		const diagnostic = await verifyVoyageDurableCompletionState({

@@ -64,7 +64,7 @@ beforeEach(async () => {
 	await mkdir(agentDir, { recursive: true });
 	await writeFile(path.join(agentDir, "models.yml"), fixtureModelsYaml);
 	cliEnv.env.SKC_CODING_AGENT_DIR = agentDir;
-	cliEnv.env.PI_CODING_AGENT_DIR = agentDir;
+	cliEnv.env.SKC_CODING_AGENT_DIR = agentDir;
 });
 
 afterEach(async () => {
@@ -119,7 +119,7 @@ function spawnRpc(socketPath: string) {
 		],
 		{
 			cwd: workspace,
-			env: { ...cliEnv.env, SKC_HARNESS_STATE_ROOT: workspace, NO_COLOR: "1", PI_NOTIFICATIONS: "off" },
+			env: { ...cliEnv.env, SKC_HARNESS_STATE_ROOT: workspace, NO_COLOR: "1", SKC_TERMINAL_NOTIFICATIONS: "off" },
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
@@ -152,7 +152,7 @@ describe("RpcClient UDS transport", () => {
 			],
 			{
 				cwd: workspace,
-				env: { ...cliEnv.env, SKC_HARNESS_STATE_ROOT: workspace, NO_COLOR: "1", PI_NOTIFICATIONS: "off" },
+				env: { ...cliEnv.env, SKC_HARNESS_STATE_ROOT: workspace, NO_COLOR: "1", SKC_TERMINAL_NOTIFICATIONS: "off" },
 				stdin: "ignore",
 				stdout: "pipe",
 				stderr: "pipe",
@@ -327,7 +327,7 @@ describe("RpcClient UDS transport", () => {
 			"auto_retry_start",
 			"auto_retry_end",
 			"thinking_level_changed",
-			"goal_updated",
+			"mission_updated",
 		] as const;
 		let serverSocket: net.Socket | undefined;
 		const server = await new Promise<net.Server>((resolve, reject) => {
@@ -416,7 +416,7 @@ describe("RpcClient UDS transport", () => {
 			provider: "rpc-test",
 			model: "rpc-test-model",
 			sessionDir,
-			env: { ...cliEnv.env, SKC_HARNESS_STATE_ROOT: workspace, NO_COLOR: "1", PI_NOTIFICATIONS: "off" },
+			env: { ...cliEnv.env, SKC_HARNESS_STATE_ROOT: workspace, NO_COLOR: "1", SKC_TERMINAL_NOTIFICATIONS: "off" },
 		});
 		try {
 			// The usage text lands on stdout; the client must report the child's exit code and

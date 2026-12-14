@@ -127,7 +127,7 @@ describe("advisory performance baselines", () => {
 		await runTranscriptAppendBaseline(10_000, "10k");
 	}, 60000);
 
-	if ($flag("PI_TUI_PERF_GATES")) {
+	if ($flag("SKC_TUI_PERF_GATES")) {
 		it("records line normalization/diff baselines for a 100k-line transcript append", async () => {
 			await runTranscriptAppendBaseline(100_000, "100k");
 		}, 120000);

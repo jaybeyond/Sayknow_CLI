@@ -13,7 +13,7 @@ function generator(seed: number): () => number {
 }
 
 async function temporaryAgentDir(): Promise<string> {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "gjc-ledger-terminal-monotonic-"));
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ledger-terminal-monotonic-"));
 	roots.push(root);
 	return root;
 }

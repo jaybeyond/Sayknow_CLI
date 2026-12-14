@@ -249,7 +249,7 @@ function context(
 			},
 		],
 		getTranscriptBody: (entryId: string) => (entryId === "entry-1" ? "Fixture transcript body" : undefined),
-		getGoalState: () => ({ enabled: true, goal: { id: "goal-1", objective: "Fixture goal", status: "active" } }),
+		getMissionState: () => ({ enabled: true, goal: { id: "goal-1", objective: "Fixture goal", status: "active" } }),
 		getTodoState: () => [{ name: "Fixture", tasks: [{ content: "Fixture todo", status: "pending" }] }],
 		getQueuedMessages: () => [{ id: "queue-1", text: "Fixture queued", mode: "followUp" }],
 		cycleModel: async () => ({ model: { id: "fixture-model" }, thinkingLevel: "low" }),
@@ -3132,7 +3132,7 @@ test("SDK endpoint applies typed skill, plan, goal, and config controls with obs
 	const ctx = {
 		...context(cwd, sessionId),
 		getSkillState: () => activeSkills,
-		getGoalState: () => goal,
+		getMissionState: () => goal,
 		invokeSkill: async (name: string, args?: string) => {
 			if (name !== "fixture-skill")
 				throw Object.assign(new Error(`Skill ${name} was not found.`), { code: "invalid_input" });
@@ -3143,7 +3143,7 @@ test("SDK endpoint applies typed skill, plan, goal, and config controls with obs
 			plan = on ? { enabled: true, planFilePath: "local://PLAN.md" } : undefined;
 			return plan;
 		},
-		operateGoal: async (op: string, objective?: string) => {
+		operateMission: async (op: string, objective?: string) => {
 			if (op === "create") {
 				goal = { enabled: true, goal: { objective: objective ?? "", status: "active" } };
 				return goal;
@@ -3161,7 +3161,7 @@ test("SDK endpoint applies typed skill, plan, goal, and config controls with obs
 			"getExtensions",
 			"invokeSkill",
 			"setPlanMode",
-			"operateGoal",
+			"operateMission",
 		],
 	};
 	const configWrites: Array<[string, unknown]> = [];
@@ -3215,7 +3215,7 @@ test("SDK endpoint applies typed skill, plan, goal, and config controls with obs
 		await request("goal", {
 			type: "control_request",
 			id: "goal",
-			operation: "mode.goal.operate",
+			operation: "mode.mission.operate",
 			input: { op: "create", objective: "Ship it" },
 		}),
 	).toMatchObject({ ok: true });

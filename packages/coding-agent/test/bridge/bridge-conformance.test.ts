@@ -18,7 +18,7 @@ describe("bridge protocol conformance", () => {
 	it("AC-1/AC-9: has a finite full-surface event and command catalog", () => {
 		expect(AGENT_SESSION_EVENT_TYPES).toContain("agent_start");
 		expect(AGENT_SESSION_EVENT_TYPES).toContain("message_update");
-		expect(AGENT_SESSION_EVENT_TYPES).toContain("goal_updated");
+		expect(AGENT_SESSION_EVENT_TYPES).toContain("mission_updated");
 		expect(new Set(AGENT_SESSION_EVENT_TYPES).size).toBe(AGENT_SESSION_EVENT_TYPES.length);
 		expect(RPC_COMMAND_TYPES).toContain("prompt");
 		expect(RPC_COMMAND_TYPES).toContain("bash");

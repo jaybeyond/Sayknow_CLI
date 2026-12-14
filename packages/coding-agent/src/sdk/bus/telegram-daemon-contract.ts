@@ -46,8 +46,9 @@ export const NOTIFICATION_PROTOCOL_VERSION = 3;
  * Generation 32 pauses getUpdates with backoff while Telegram rejects the bot
  * token and records the rejection for `skc notify health`, so an upgraded host
  * reloads a predecessor that would otherwise poll a revoked token every second.
+ * Generation 33 adopts the SKC brand cutover (renamed native crates and `/aside`).
  */
-export const DAEMON_GENERATION = 32;
+export const DAEMON_GENERATION = 33;
 
 /**
  * Serving-compatibility boundary for daemon lifecycle requests. Epoch 1 covers

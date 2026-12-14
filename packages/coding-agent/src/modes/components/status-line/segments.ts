@@ -71,14 +71,6 @@ const sayknowSegment: StatusLineSegment = {
 	},
 };
 
-// Legacy custom-config alias only. Public presets must use `sayknow`.
-const legacyPiSegment: StatusLineSegment = {
-	id: "pi",
-	render(_ctx) {
-		return sayknowSegment.render(_ctx);
-	},
-};
-
 const modelSegment: StatusLineSegment = {
 	id: "model",
 	render(ctx) {
@@ -135,10 +127,10 @@ function formatGoalUsage(current: number): string {
 }
 
 function renderGoalMode(ctx: SegmentContext, mode: { enabled: boolean; paused: boolean }): RenderedSegment {
-	const goal = ctx.session.getGoalModeState()?.goal;
+	const goal = ctx.session.getMissionModeState()?.goal;
 	const status = goal?.status ?? (mode.paused ? "paused" : "active");
 
-	let icon: string = theme.icon.goal;
+	let icon: string = theme.icon.mission;
 	let color: ThemeColor = "accent";
 	switch (status) {
 		case "paused":
@@ -157,8 +149,8 @@ function renderGoalMode(ctx: SegmentContext, mode: { enabled: boolean; paused: b
 			break;
 	}
 
-	const parts: string[] = [withIcon(icon, t("statusline.goal"))];
-	const showUsage = ctx.session.settings.get("goal.statusInFooter") === true;
+	const parts: string[] = [withIcon(icon, t("statusline.mission"))];
+	const showUsage = ctx.session.settings.get("mission.statusInFooter") === true;
 	if (showUsage && goal) {
 		parts.push(formatGoalUsage(goal.tokensUsed));
 	}
@@ -571,7 +563,6 @@ const usageSegment: StatusLineSegment = {
 
 export const SEGMENTS: Record<StatusLineSegmentId, StatusLineSegment> = {
 	sayknow: sayknowSegment,
-	pi: legacyPiSegment,
 	model: modelSegment,
 	mode: modeSegment,
 	path: pathSegment,

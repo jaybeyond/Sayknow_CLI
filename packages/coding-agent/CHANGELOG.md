@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- Complete SKC-native brand cutover (no legacy aliases):
+  - Renamed `/goal` (Goal Mode, `goal` tool, `goal.*` settings, `goal_updated` events) to `/mission` (`mission` tool, `mission.*` settings, `mission_updated` events) while keeping Voyage ledger goals and Sonar `"goal"` ambiguity scoring intact.
+  - Renamed `skc rlm` to `skc lab` (`.skc/_session-<id>/lab/`).
+  - Renamed `/btw` (`notifications.telegram.btw.enabled`, `btw:` request IDs) to `/aside` (`notifications.telegram.aside.enabled`, `aside:` request IDs).
+  - Renamed `hindsight.*` settings (`HINDSIGHT_*` env vars, `memory.backend: "hindsight"`, `/memory mm`) to `recall.*` (`SKC_RECALL_*`, `memory.backend: "recall"`, `/memory models`).
+  - Renamed `ttsr.*` settings (`ttsr_injection` / `ttsr_triggered` events) to `streamRules.*` (`stream_rule_injection` / `stream_rule_triggered`).
+  - Migrated all `PI_*` environment variables to `SKC_*` (`SKC_TERMINAL_NOTIFICATIONS`, `SKC_EVAL_SESSION_FILE`, `SKC_OPENAI_CODE_*`, `SKC_COMPILED`, etc.), renamed `icon.pi` to `icon.skc`, removed the legacy `"pi"` status-line segment, and renamed `skills.enablePi*` to `skills.enableSkc*`.
+  - Renamed internal Rust crates and native artifacts from `pi-{natives,shell,ast,iso}` (`pi_natives.*.node`, `__piNatives*`) to `skc-{natives,shell,ast,iso}` (`skc_natives.*.node`, `__skcNatives*`), `@sayknow-cli/ai` CLI bin from `pi-ai` to `skc-ai`, and `python/roboskc` (`Dockerfile.roboskc*`) to `python/skc-bot` (`Dockerfile.skc-bot*`).
+
 ## [0.8.14] - 2026-12-13
 
 ### Fixed

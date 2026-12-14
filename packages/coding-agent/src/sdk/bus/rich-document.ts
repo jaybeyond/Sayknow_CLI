@@ -2,7 +2,7 @@ import { Marked, type Token, type Tokens } from "marked";
 
 export type RichEligibility = { kind: "eligible" } | { kind: "ineligible" };
 
-type MathToken = Token & { type: "btw_math"; expression: string };
+type MathToken = Token & { type: "aside_math"; expression: string };
 
 const MAX_SCALARS = 32_768;
 const MAX_UTF8_BYTES = 131_072;
@@ -131,7 +131,7 @@ const marked = new Marked({
 	silent: false,
 	extensions: [
 		{
-			name: "btw_math",
+			name: "aside_math",
 			level: "inline",
 			start(src) {
 				const dollar = src.indexOf("$");
@@ -146,14 +146,14 @@ const marked = new Marked({
 					while (closing < src.length && (src[closing] !== "$" || isEscaped(src, closing))) closing++;
 					const expression = src.slice(1, closing);
 					if (closing < src.length && isValidMathExpression(expression, false))
-						return { type: "btw_math", raw: src.slice(0, closing + 1), expression };
+						return { type: "aside_math", raw: src.slice(0, closing + 1), expression };
 				}
 				if (src.startsWith("\\(")) {
 					let closing = 2;
 					while (closing < src.length && (!src.startsWith("\\)", closing) || isEscaped(src, closing))) closing++;
 					const expression = src.slice(2, closing);
 					if (closing < src.length && isValidMathExpression(expression, false))
-						return { type: "btw_math", raw: src.slice(0, closing + 2), expression };
+						return { type: "aside_math", raw: src.slice(0, closing + 2), expression };
 				}
 				return undefined;
 			},
@@ -165,7 +165,7 @@ function recognizeText(tokens: Token[], depth: number): boolean {
 	if (depth > MAX_DEPTH) return false;
 	for (const token of tokens) {
 		switch (token.type) {
-			case "btw_math":
+			case "aside_math":
 				if (depth > 2 || !isValidMathExpression((token as MathToken).expression, false)) return false;
 				break;
 			case "text":
@@ -206,7 +206,7 @@ function recognizeTable(token: Tokens.Table, count: { value: number }): boolean 
 	return count.value <= MAX_BLOCKS;
 }
 
-/** Conservatively recognize `/btw` Markdown that can be represented as rich content. */
+/** Conservatively recognize `/aside` Markdown that can be represented as rich content. */
 export function parseRichEligibility(markdown: string): RichEligibility {
 	try {
 		if (
@@ -240,7 +240,7 @@ export function parseRichEligibility(markdown: string): RichEligibility {
 					const inline = token.type === "paragraph" ? token.tokens : [token];
 					if (inline === undefined || !validateInlineMath(token.text) || !recognizeText(inline, 0))
 						return { kind: "ineligible" };
-					structured ||= inline.some(part => part.type === "btw_math");
+					structured ||= inline.some(part => part.type === "aside_math");
 					count.value++;
 				}
 			} else if (token.type === "table") {

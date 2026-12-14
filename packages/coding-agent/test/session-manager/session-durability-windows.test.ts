@@ -157,7 +157,7 @@ describe("managed session Windows durability", () => {
 		expect(await fs.readFile(binding, "utf8")).toBe(expected);
 	});
 
-	it("uses native Windows root metadata, tolerates pi-iso directory metadata drift, and rejects same-size content drift", async () => {
+	it("uses native Windows root metadata, tolerates skc-iso directory metadata drift, and rejects same-size content drift", async () => {
 		const root = temporaryDirectory("skc-native-root-authority-");
 		temporaryDirectories.push(root);
 		const artifacts = path.join(root, "artifacts");

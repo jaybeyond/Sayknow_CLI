@@ -10,7 +10,7 @@ import * as path from "node:path";
 import { $env, $which, getPythonEnvDir, relativePathEscapesRoot } from "@sayknow-cli/utils";
 import { isProjectControlledPath } from "../../lsp/path-trust";
 
-export const RLM_MANAGED_PYTHON_PACKAGES: readonly string[] = ["numpy", "pandas", "matplotlib", "polars"];
+export const LAB_MANAGED_PYTHON_PACKAGES: readonly string[] = ["numpy", "pandas", "matplotlib", "polars"];
 
 export interface PythonRuntimeOptions {
 	/** Create/use <cwd>/.skc/python-env when no BYO venv/conda env is present. */
@@ -90,7 +90,7 @@ const DEFAULT_ENV_DENYLIST = new Set([
 	"MISTRAL_API_KEY",
 ]);
 
-const DEFAULT_ENV_ALLOW_PREFIXES = ["LC_", "XDG_", "PI_"];
+const DEFAULT_ENV_ALLOW_PREFIXES = ["LC_", "XDG_", "SKC_PYTHON_", "SKC_TOOL_BRIDGE_", "SKC_EVAL_", "SKC_ARTIFACTS_"];
 
 const CASE_INSENSITIVE_ENV = process.platform === "win32";
 const BASE_ENV_ALLOWLIST = new Set([...DEFAULT_ENV_ALLOWLIST, ...WINDOWS_ENV_ALLOWLIST]);
@@ -365,7 +365,7 @@ export async function ensurePythonRuntime(
 				return runtimeFromVenv(candidate.venvPath, candidate.pythonPath, candidate.binDir, env);
 			}
 		}
-		await ensureWorkspaceManagedVenv(cwd, baseEnv, options.seedPackages ?? RLM_MANAGED_PYTHON_PACKAGES);
+		await ensureWorkspaceManagedVenv(cwd, baseEnv, options.seedPackages ?? LAB_MANAGED_PYTHON_PACKAGES);
 	}
 	return resolvePythonRuntime(cwd, baseEnv, options);
 }

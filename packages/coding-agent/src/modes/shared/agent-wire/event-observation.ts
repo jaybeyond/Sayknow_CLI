@@ -216,7 +216,7 @@ export function observeAgentSessionEvent(event: AgentSessionEvent): AgentWireOwn
 				semantic: true,
 				coalesceKey: null,
 			});
-		case "ttsr_triggered":
+		case "stream_rule_triggered":
 			return obs(event, {
 				kind: "rpc_ttsr",
 				signal: "error",
@@ -280,7 +280,7 @@ export function observeAgentSessionEvent(event: AgentSessionEvent): AgentWireOwn
 				semantic: false,
 				coalesceKey: null,
 			});
-		case "goal_updated":
+		case "mission_updated":
 			return obs(event, {
 				kind: "rpc_goal",
 				signal: null,

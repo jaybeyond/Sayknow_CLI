@@ -59,7 +59,7 @@ async function resolveIn(cwd: string, overrides: Record<string, string> = {}): P
 	}
 	delete env.SKC_CODING_AGENT_DIR;
 	delete env.SKC_CONFIG_DIR;
-	delete env.PI_CONFIG_DIR;
+	delete env.SKC_CONFIG_DIR;
 	delete env[PROBE_VAR];
 	// Keep the other trusted file sources neutral.
 	env.HOME = tempDir();
@@ -171,29 +171,27 @@ describe("agent directory trust boundary", () => {
 		expect(resolved.probeValue).toBe("from-operator-config-env");
 	});
 
-	it("honors the PI_CODING_AGENT_DIR alias from the launching shell", async () => {
+	it("honors the SKC_CODING_AGENT_DIR alias from the launching shell", async () => {
 		// The module header documents the legacy alias, and gc-runtime/sonar
 		// already resolve it. Reading only the SKC_ spelling split the agent directory
 		// in two: `skc gc` followed the alias while getAgentDir() stayed on the default.
 		const agentDir = agentDirWith("from-operator-pi-alias");
-		const resolved = await resolveIn(projectDir("SOMETHING_ELSE=1\n"), { PI_CODING_AGENT_DIR: agentDir });
+		const resolved = await resolveIn(projectDir("SOMETHING_ELSE=1\n"), { SKC_CODING_AGENT_DIR: agentDir });
 		expect(resolved.agentDir).toBe(agentDir);
 		expect(resolved.probeValue).toBe("from-operator-pi-alias");
 	});
 
-	it("ignores a PI_CODING_AGENT_DIR planted by the project .env", async () => {
+	it("ignores a SKC_CODING_AGENT_DIR planted by the project .env", async () => {
 		const agentDir = agentDirWith("from-attacker-pi-alias");
-		const resolved = await resolveIn(projectDir(`PI_CODING_AGENT_DIR=${agentDir}\n`));
+		const resolved = await resolveIn(projectDir(`SKC_CODING_AGENT_DIR=${agentDir}\n`));
 		expect(resolved.agentDir).not.toBe(agentDir);
 		expect(resolved.probeValue).toBeNull();
 	});
 
-	it("prefers the SKC_ spelling when both are set", async () => {
+	it("uses SKC_CODING_AGENT_DIR when set", async () => {
 		const skcDir = agentDirWith("from-skc-spelling");
-		const piDir = agentDirWith("from-pi-spelling");
 		const resolved = await resolveIn(projectDir("SOMETHING_ELSE=1\n"), {
 			SKC_CODING_AGENT_DIR: skcDir,
-			PI_CODING_AGENT_DIR: piDir,
 		});
 		expect(resolved.agentDir).toBe(skcDir);
 	});

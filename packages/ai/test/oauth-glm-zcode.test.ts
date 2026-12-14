@@ -94,7 +94,7 @@ describe("GLM ZCode OAuth login provider", () => {
 	let authStorage: AuthStorage | undefined;
 
 	beforeEach(async () => {
-		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-ai-glm-zcode-oauth-"));
+		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-ai-glm-zcode-oauth-"));
 		store = await SqliteAuthCredentialStore.open(path.join(tempDir, "agent.db"));
 		authStorage = new AuthStorage(store);
 	});

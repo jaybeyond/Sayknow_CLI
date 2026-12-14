@@ -80,8 +80,8 @@ export function createLightweightDaemonSettings(input: {
 					return snapshot.telegram.botToken;
 				case "notifications.telegram.chatId":
 					return snapshot.telegram.chatId;
-				case "notifications.telegram.btw.enabled":
-					return snapshot.telegram.btw.enabled;
+				case "notifications.telegram.aside.enabled":
+					return snapshot.telegram.aside.enabled;
 				case "notifications.telegram.streaming.enabled":
 					return snapshot.telegram.streaming.enabled;
 				case "notifications.discord.botToken":
@@ -236,7 +236,7 @@ export async function runDaemonInternal(argv: string[], deps: RunDaemonInternalD
 		richDraft: cfg.richDraft,
 		toolActivity: cfg.toolActivity,
 		topics: cfg.topics,
-		btw: cfg.btw,
+		aside: cfg.aside,
 		pid: deps.processPid ?? process.pid,
 		control: createDaemonControlHooks(settings as Settings),
 	});

@@ -42,8 +42,8 @@ describe("maintenance custom-message pruning", () => {
 
 	it("preserves queued goal continuations because consumed state is not provable", () => {
 		const entries = [
-			custom("one", "goal-continuation", "continue first"),
-			custom("two", "goal-continuation", "continue second"),
+			custom("one", "mission-continuation", "continue first"),
+			custom("two", "mission-continuation", "continue second"),
 		];
 		const result = pruneSupersededMaintenanceReminders(entries);
 		expect(result.changed).toEqual([]);

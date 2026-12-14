@@ -17,7 +17,7 @@ This document is the foundation for deeper module-level docs. Performance-motiva
 - `packages/natives/scripts/embed-native.ts`
 - `packages/natives/scripts/gen-enums.ts`
 - `packages/natives/package.json`
-- `crates/pi-natives/src/lib.rs`
+- `crates/skc-natives/src/lib.rs`
 
 ## Package entrypoint and public surface
 
@@ -55,8 +55,8 @@ Current capability groups in the generated API include:
 
 Filename strategy:
 
-- Default: `pi_natives.<platform>-<arch>.node`
-- x64 variant: `pi_natives.<platform>-<arch>-modern.node` or `...-baseline.node`
+- Default: `skc_natives.<platform>-<arch>.node`
+- x64 variant: `skc_natives.<platform>-<arch>-modern.node` or `...-baseline.node`
 - x64 runtime fallback includes the unsuffixed default filename after variant candidates.
 
 ### Platform-specific variant detection
@@ -97,7 +97,7 @@ The current loader does not perform a separate post-`require` export validation 
 
 ## Rust N-API module layer
 
-`crates/pi-natives/src/lib.rs` declares exported module ownership:
+`crates/skc-natives/src/lib.rs` declares exported module ownership:
 
 - `appearance`
 - `ast`
@@ -132,7 +132,7 @@ N-API exports are generated from Rust `#[napi]` functions/classes/objects/enums.
   - CPU variant selection and override handling
   - compiled-binary embedded extraction
   - generated TypeScript declarations and enum export patching
-- **Rust ownership (`crates/pi-natives/src`)**
+- **Rust ownership (`crates/skc-natives/src`)**
   - algorithmic and system-level implementation
   - platform-native behavior and performance-sensitive logic
   - N-API symbol implementation consumed directly by package callers

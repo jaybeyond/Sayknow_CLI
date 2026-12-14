@@ -195,7 +195,7 @@ function timeoutSecondsFromMs(timeoutMs: number): number {
 }
 
 async function resolveBackend(session: ToolSession, language: EvalLanguage): Promise<ResolvedBackend> {
-	// SKC_PY wins over the legacy PI_PY/PI_JS env flags, which win over settings.
+	// SKC_PY wins over per-key settings.
 	const { python: allowPy, js: allowJs } = resolveEvalBackends(session);
 
 	if (language === "python") {

@@ -44,7 +44,7 @@ function createRuntime() {
 		getBranch: () => [],
 		appendCustomEntry: () => "entry-1",
 		flush: async () => {},
-		buildSessionContext: () => ({ messages: [], thinkingLevel: "off", models: {}, injectedTtsrRules: [] }),
+		buildSessionContext: () => ({ messages: [], thinkingLevel: "off", models: {}, injectedStreamRules: [] }),
 		getUsageStatistics: () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, premiumRequests: 0, cost: 0 }),
 	};
 	return {

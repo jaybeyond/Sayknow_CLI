@@ -56,7 +56,7 @@ async function captureIn(
 	if (agentDotenv !== undefined) await Bun.write(path.join(agentDir, ".env"), agentDotenv);
 	env.HOME = await tempDir();
 	env.SKC_CODING_AGENT_DIR = agentDir;
-	env.PI_CODING_AGENT_DIR = agentDir;
+	env.SKC_CODING_AGENT_DIR = agentDir;
 	Object.assign(env, overrides);
 
 	const proc = Bun.spawn([process.execPath, PROBE], { cwd, env, stdout: "pipe", stderr: "pipe" });

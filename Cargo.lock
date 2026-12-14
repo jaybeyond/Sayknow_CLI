@@ -2347,158 +2347,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-ast"
-version = "0.8.14"
-dependencies = [
- "anyhow",
- "ast-grep-core",
- "globset",
- "ignore",
- "phf 0.13.1",
- "serde",
- "tree-sitter",
- "tree-sitter-astro-next",
- "tree-sitter-bash",
- "tree-sitter-c",
- "tree-sitter-c-sharp",
- "tree-sitter-clojure",
- "tree-sitter-cmake",
- "tree-sitter-cpp",
- "tree-sitter-css",
- "tree-sitter-dart",
- "tree-sitter-diff",
- "tree-sitter-dockerfile-updated",
- "tree-sitter-elixir",
- "tree-sitter-erlang",
- "tree-sitter-go",
- "tree-sitter-graphql",
- "tree-sitter-haskell",
- "tree-sitter-hcl",
- "tree-sitter-html",
- "tree-sitter-ini",
- "tree-sitter-java",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-julia",
- "tree-sitter-just",
- "tree-sitter-kotlin-sg",
- "tree-sitter-lua",
- "tree-sitter-make",
- "tree-sitter-md",
- "tree-sitter-nix",
- "tree-sitter-objc",
- "tree-sitter-ocaml",
- "tree-sitter-odin",
- "tree-sitter-perl-next",
- "tree-sitter-php",
- "tree-sitter-powershell",
- "tree-sitter-proto",
- "tree-sitter-python",
- "tree-sitter-r",
- "tree-sitter-regex",
- "tree-sitter-ruby",
- "tree-sitter-rust",
- "tree-sitter-scala",
- "tree-sitter-sequel",
- "tree-sitter-solidity",
- "tree-sitter-starlark",
- "tree-sitter-svelte-next",
- "tree-sitter-swift",
- "tree-sitter-tlaplus",
- "tree-sitter-toml-ng",
- "tree-sitter-typescript",
- "tree-sitter-verilog",
- "tree-sitter-vue-next",
- "tree-sitter-xml",
- "tree-sitter-yaml",
- "tree-sitter-zig",
-]
-
-[[package]]
-name = "pi-iso"
-version = "0.8.14"
-dependencies = [
- "async-trait",
- "libc",
- "parking_lot",
- "similar 3.1.1",
- "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "pi-natives"
-version = "0.8.14"
-dependencies = [
- "anyhow",
- "arboard",
- "ast-grep-core",
- "clap",
- "dashmap",
- "globset",
- "grep-matcher",
- "grep-regex",
- "grep-searcher",
- "html-to-markdown-rs",
- "icy_sixel",
- "ignore",
- "image",
- "inferno",
- "libc",
- "memmap2",
- "napi",
- "napi-build",
- "napi-derive",
- "parking_lot",
- "phf 0.13.1",
- "pi-ast",
- "pi-iso",
- "pi-shell",
- "portable-pty",
- "rayon",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "similar 3.1.1",
- "skc-notifications",
- "smallvec",
- "syntect",
- "tokio",
- "tokio-util",
- "toml",
- "unicode-segmentation",
- "unicode-width",
- "windows-sys 0.61.2",
- "winreg 0.56.0",
- "xxhash-rust",
-]
-
-[[package]]
-name = "pi-shell"
-version = "0.8.14"
-dependencies = [
- "anyhow",
- "brush-builtins",
- "brush-core",
- "brush-parser 0.3.0",
- "bytes",
- "clap",
- "libc",
- "os_pipe",
- "regex",
- "serde",
- "serde_json",
- "smallvec",
- "tokio",
- "tokio-util",
- "toml",
- "windows-sys 0.61.2",
- "winreg 0.56.0",
- "xxhash-rust",
-]
-
-[[package]]
 name = "pin-project-lite"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3074,6 +2922,134 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
 
 [[package]]
+name = "skc-ast"
+version = "0.8.14"
+dependencies = [
+ "anyhow",
+ "ast-grep-core",
+ "globset",
+ "ignore",
+ "phf 0.13.1",
+ "serde",
+ "tree-sitter",
+ "tree-sitter-astro-next",
+ "tree-sitter-bash",
+ "tree-sitter-c",
+ "tree-sitter-c-sharp",
+ "tree-sitter-clojure",
+ "tree-sitter-cmake",
+ "tree-sitter-cpp",
+ "tree-sitter-css",
+ "tree-sitter-dart",
+ "tree-sitter-diff",
+ "tree-sitter-dockerfile-updated",
+ "tree-sitter-elixir",
+ "tree-sitter-erlang",
+ "tree-sitter-go",
+ "tree-sitter-graphql",
+ "tree-sitter-haskell",
+ "tree-sitter-hcl",
+ "tree-sitter-html",
+ "tree-sitter-ini",
+ "tree-sitter-java",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-julia",
+ "tree-sitter-just",
+ "tree-sitter-kotlin-sg",
+ "tree-sitter-lua",
+ "tree-sitter-make",
+ "tree-sitter-md",
+ "tree-sitter-nix",
+ "tree-sitter-objc",
+ "tree-sitter-ocaml",
+ "tree-sitter-odin",
+ "tree-sitter-perl-next",
+ "tree-sitter-php",
+ "tree-sitter-powershell",
+ "tree-sitter-proto",
+ "tree-sitter-python",
+ "tree-sitter-r",
+ "tree-sitter-regex",
+ "tree-sitter-ruby",
+ "tree-sitter-rust",
+ "tree-sitter-scala",
+ "tree-sitter-sequel",
+ "tree-sitter-solidity",
+ "tree-sitter-starlark",
+ "tree-sitter-svelte-next",
+ "tree-sitter-swift",
+ "tree-sitter-tlaplus",
+ "tree-sitter-toml-ng",
+ "tree-sitter-typescript",
+ "tree-sitter-verilog",
+ "tree-sitter-vue-next",
+ "tree-sitter-xml",
+ "tree-sitter-yaml",
+ "tree-sitter-zig",
+]
+
+[[package]]
+name = "skc-iso"
+version = "0.8.14"
+dependencies = [
+ "async-trait",
+ "libc",
+ "parking_lot",
+ "similar 3.1.1",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "skc-natives"
+version = "0.8.14"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "ast-grep-core",
+ "clap",
+ "dashmap",
+ "globset",
+ "grep-matcher",
+ "grep-regex",
+ "grep-searcher",
+ "html-to-markdown-rs",
+ "icy_sixel",
+ "ignore",
+ "image",
+ "inferno",
+ "libc",
+ "memmap2",
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "parking_lot",
+ "phf 0.13.1",
+ "portable-pty",
+ "rayon",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "similar 3.1.1",
+ "skc-ast",
+ "skc-iso",
+ "skc-notifications",
+ "skc-shell",
+ "smallvec",
+ "syntect",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "unicode-segmentation",
+ "unicode-width",
+ "windows-sys 0.61.2",
+ "winreg 0.56.0",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "skc-notifications"
 version = "0.8.14"
 dependencies = [
@@ -3087,6 +3063,30 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
+]
+
+[[package]]
+name = "skc-shell"
+version = "0.8.14"
+dependencies = [
+ "anyhow",
+ "brush-builtins",
+ "brush-core",
+ "brush-parser 0.3.0",
+ "bytes",
+ "clap",
+ "libc",
+ "os_pipe",
+ "regex",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "windows-sys 0.61.2",
+ "winreg 0.56.0",
+ "xxhash-rust",
 ]
 
 [[package]]

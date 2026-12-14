@@ -92,9 +92,9 @@ function childEnv(home: string, extra: Record<string, string> = {}): Record<stri
 	delete env.PLANTED_HOME_CREDENTIAL;
 	delete env.PLANTED_SHELL_CREDENTIAL;
 	delete env.SKC_CONFIG_DIR;
-	delete env.PI_CONFIG_DIR;
+	delete env.SKC_CONFIG_DIR;
 	delete env.SKC_CODING_AGENT_DIR;
-	delete env.PI_CODING_AGENT_DIR;
+	delete env.SKC_CODING_AGENT_DIR;
 	env.HOME = home;
 	if (process.platform === "win32") env.USERPROFILE = home;
 	env.SKC_CODING_AGENT_DIR = rememberDir(fs.mkdtempSync(path.join(os.tmpdir(), "skc-cred-agent-")));

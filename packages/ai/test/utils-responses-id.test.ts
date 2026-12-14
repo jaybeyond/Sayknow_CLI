@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { normalizeResponsesToolCallId, resolveCacheRetention } from "../src/utils";
 
 const originalSkcCacheRetention = Bun.env.SKC_CACHE_RETENTION;
-const originalPiCacheRetention = Bun.env.PI_CACHE_RETENTION;
+const originalPiCacheRetention = Bun.env.SKC_CACHE_RETENTION;
 
 afterEach(() => {
 	if (originalSkcCacheRetention === undefined) {
@@ -11,9 +11,9 @@ afterEach(() => {
 		Bun.env.SKC_CACHE_RETENTION = originalSkcCacheRetention;
 	}
 	if (originalPiCacheRetention === undefined) {
-		delete Bun.env.PI_CACHE_RETENTION;
+		delete Bun.env.SKC_CACHE_RETENTION;
 	} else {
-		Bun.env.PI_CACHE_RETENTION = originalPiCacheRetention;
+		Bun.env.SKC_CACHE_RETENTION = originalPiCacheRetention;
 	}
 });
 
@@ -86,37 +86,20 @@ describe("normalizeResponsesToolCallId", () => {
 });
 
 describe("resolveCacheRetention", () => {
-	it("uses documented SKC_CACHE_RETENTION for long retention", () => {
+	it("uses SKC_CACHE_RETENTION for long retention", () => {
 		Bun.env.SKC_CACHE_RETENTION = "long";
-		delete Bun.env.PI_CACHE_RETENTION;
 
 		expect(resolveCacheRetention()).toBe("long");
 	});
 
 	it("prefers explicit cache retention over environment defaults", () => {
 		Bun.env.SKC_CACHE_RETENTION = "long";
-		Bun.env.PI_CACHE_RETENTION = "long";
 
 		expect(resolveCacheRetention("none")).toBe("none");
 	});
 
-	it("falls back to legacy PI_CACHE_RETENTION when documented env is unset", () => {
-		delete Bun.env.SKC_CACHE_RETENTION;
-		Bun.env.PI_CACHE_RETENTION = "long";
-
-		expect(resolveCacheRetention()).toBe("long");
-	});
-
-	it("prefers SKC_CACHE_RETENTION over legacy PI_CACHE_RETENTION", () => {
-		Bun.env.SKC_CACHE_RETENTION = "short";
-		Bun.env.PI_CACHE_RETENTION = "long";
-
-		expect(resolveCacheRetention()).toBe("short");
-	});
-
 	it("returns the provided fallback when no request value or env override is set", () => {
 		delete Bun.env.SKC_CACHE_RETENTION;
-		delete Bun.env.PI_CACHE_RETENTION;
 
 		expect(resolveCacheRetention()).toBe("short");
 		expect(resolveCacheRetention(undefined, "long")).toBe("long");
@@ -124,7 +107,6 @@ describe("resolveCacheRetention", () => {
 
 	it("lets an explicit request value win over the fallback", () => {
 		delete Bun.env.SKC_CACHE_RETENTION;
-		delete Bun.env.PI_CACHE_RETENTION;
 
 		expect(resolveCacheRetention("short", "long")).toBe("short");
 		expect(resolveCacheRetention("none", "long")).toBe("none");
@@ -132,11 +114,6 @@ describe("resolveCacheRetention", () => {
 
 	it("lets env overrides win over the fallback", () => {
 		Bun.env.SKC_CACHE_RETENTION = "short";
-		delete Bun.env.PI_CACHE_RETENTION;
-		expect(resolveCacheRetention(undefined, "long")).toBe("short");
-
-		delete Bun.env.SKC_CACHE_RETENTION;
-		Bun.env.PI_CACHE_RETENTION = "short";
 		expect(resolveCacheRetention(undefined, "long")).toBe("short");
 	});
 });

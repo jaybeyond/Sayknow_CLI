@@ -7,10 +7,10 @@ export interface AgentDirEnvSnapshot {
 }
 
 export function captureAgentDirEnv(): AgentDirEnvSnapshot {
-	return { skc: process.env.SKC_CODING_AGENT_DIR, pi: process.env.PI_CODING_AGENT_DIR };
+	return { skc: process.env.SKC_CODING_AGENT_DIR, pi: process.env.SKC_CODING_AGENT_DIR };
 }
 
-function restoreEnv(name: "SKC_CODING_AGENT_DIR" | "PI_CODING_AGENT_DIR", value: string | undefined): void {
+function restoreEnv(name: "SKC_CODING_AGENT_DIR" | "SKC_CODING_AGENT_DIR", value: string | undefined): void {
 	if (value === undefined) delete process.env[name];
 	else process.env[name] = value;
 }
@@ -23,6 +23,6 @@ function restoreEnv(name: "SKC_CODING_AGENT_DIR" | "PI_CODING_AGENT_DIR", value:
  */
 export function restoreAgentDirEnv(snapshot: AgentDirEnvSnapshot): void {
 	restoreEnv("SKC_CODING_AGENT_DIR", snapshot.skc);
-	restoreEnv("PI_CODING_AGENT_DIR", snapshot.pi);
+	restoreEnv("SKC_CODING_AGENT_DIR", snapshot.pi);
 	resetAgentDirFromEnvironment();
 }

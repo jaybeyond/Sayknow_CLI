@@ -3,7 +3,7 @@
  *
  * This module is the Stage 1 "observability foundation" surface. It is OFF by
  * default and only collects data when explicitly enabled, either via the
- * `PI_TUI_METRICS` environment flag or programmatically (used by the replay
+ * `SKC_TUI_METRICS` environment flag or programmatically (used by the replay
  * harness and tests). When disabled, every record call is a single boolean
  * check at the call site, so default runtime overhead is negligible and no
  * existing render behavior changes.
@@ -166,7 +166,7 @@ export class RenderMetrics {
 	#heapBaseline: number | null = null;
 	#heapReturn: number | null = null;
 
-	constructor(enabled = $flag("PI_TUI_METRICS")) {
+	constructor(enabled = $flag("SKC_TUI_METRICS")) {
 		this.#enabled = enabled;
 	}
 

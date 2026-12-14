@@ -73,7 +73,7 @@ function settings(agentDir: string): Settings {
 
 type RichOutcome = "ok" | "ok_false" | "throw" | "abort" | "timeout" | "malformed";
 
-type BtwTerminalDeliveryReceipt = {
+type AsideTerminalDeliveryReceipt = {
 	requestId: string;
 	logicalSessionId: string;
 	transportSessionId: string;
@@ -83,7 +83,7 @@ type BtwTerminalDeliveryReceipt = {
 	outcome: "accepted" | "not_delivered" | "uncertain" | "partial_accepted" | "stale";
 };
 
-const BTW_TERMINAL_DELIVERY_TEST_OBSERVER = Symbol.for("skc.test.btw-terminal-delivery-observer");
+const ASIDE_TERMINAL_DELIVERY_TEST_OBSERVER = Symbol.for("skc.test.aside-terminal-delivery-observer");
 
 type DeliveryTuple = {
 	sessionId: string;
@@ -192,7 +192,7 @@ class DeliveryBarrier {
 		return this.tuple !== undefined;
 	}
 
-	receipt(receipt: BtwTerminalDeliveryReceipt): void {
+	receipt(receipt: AsideTerminalDeliveryReceipt): void {
 		const tuple = this.tuple;
 		if (!tuple) return;
 		const matches =
@@ -438,8 +438,8 @@ async function connectRealPipeline(
 			...(rich ? { rich } : {}),
 		});
 		if (lifecycle) {
-			(daemon as unknown as Record<symbol, ((receipt: BtwTerminalDeliveryReceipt) => void) | undefined>)[
-				BTW_TERMINAL_DELIVERY_TEST_OBSERVER
+			(daemon as unknown as Record<symbol, ((receipt: AsideTerminalDeliveryReceipt) => void) | undefined>)[
+				ASIDE_TERMINAL_DELIVERY_TEST_OBSERVER
 			] = receipt => lifecycle.barrier.receipt(receipt);
 		}
 
@@ -568,16 +568,16 @@ test("rich e2e: NotificationServer + real WS + daemon scanRoots -> finalAnswer p
 		await h.stop();
 	}
 }, 30000);
-test("rich e2e: /btw ignores mismatched and duplicate results before delivering the matching real-WebSocket result once", async () => {
+test("rich e2e: /aside ignores mismatched and duplicate results before delivering the matching real-WebSocket result once", async () => {
 	const h = await connectRealPipeline(undefined, false);
 	try {
-		await driveIdentity(h, "Rich BTW E2E");
+		await driveIdentity(h, "Rich ASIDE E2E");
 		const htmlBefore = count(h.bot, "sendMessage");
 		await h.daemon.handleTelegramUpdate({
 			update_id: 77,
-			message: { chat: { id: 42 }, message_thread_id: THREAD_ID, text: "/btw table?", message_id: 701 },
+			message: { chat: { id: 42 }, message_thread_id: THREAD_ID, text: "/aside table?", message_id: 701 },
 		});
-		await waitFor(() => h.ephemeralTurns.length === 1, 8000, "/btw ephemeral turn received by NotificationServer");
+		await waitFor(() => h.ephemeralTurns.length === 1, 8000, "/aside ephemeral turn received by NotificationServer");
 		expect(h.inboundKinds).toEqual(["ephemeral_turn"]);
 		const inbound = h.ephemeralTurns[0]!;
 		const result = {
@@ -591,7 +591,7 @@ test("rich e2e: /btw ignores mismatched and duplicate results before delivering 
 			text: RICH_TEXT,
 		};
 		for (const mismatch of [
-			{ ...result, requestId: "btw:00000000-0000-4000-8000-000000000000" },
+			{ ...result, requestId: "aside:00000000-0000-4000-8000-000000000000" },
 			{ ...result, sessionId: `${inbound.sessionId}-other` },
 			{ ...result, threadId: String(THREAD_ID + 1) }, // Wrong Telegram topic/thread.
 			{ ...result, updateId: inbound.updateId + 1 },
@@ -604,7 +604,7 @@ test("rich e2e: /btw ignores mismatched and duplicate results before delivering 
 		expect(count(h.bot, "sendMessage")).toBe(htmlBefore);
 
 		h.srv.pushFrame(JSON.stringify(result));
-		await waitFor(() => count(h.bot, "sendRichMessage") === 1, 8000, "matching /btw rich table delivery");
+		await waitFor(() => count(h.bot, "sendRichMessage") === 1, 8000, "matching /aside rich table delivery");
 		h.srv.pushFrame(JSON.stringify(result));
 		await sleep(100);
 		const rich = find(h.bot, "sendRichMessage")!;
@@ -632,7 +632,7 @@ const OUTCOME_ROTATIONS = [
 	["malformed", "ok_false", "throw", "abort", "timeout"],
 ] as const satisfies ReadonlyArray<ReadonlyArray<RichOutcome>>;
 
-async function assertBtwOutcome(outcome: RichOutcome, tag: string): Promise<void> {
+async function assertAsideOutcome(outcome: RichOutcome, tag: string): Promise<void> {
 	const ledger = new LifecycleLedger(tag, outcome);
 	const barrier = new DeliveryBarrier(ledger, outcome);
 	let h: Harness | undefined;
@@ -640,13 +640,13 @@ async function assertBtwOutcome(outcome: RichOutcome, tag: string): Promise<void
 	let failure: Error | undefined;
 	try {
 		h = await connectRealPipeline(undefined, false, { ledger, barrier });
-		await driveIdentity(h, `Rich BTW ${tag}`, ledger);
+		await driveIdentity(h, `Rich ASIDE ${tag}`, ledger);
 		h.bot.calls.length = 0;
 		h.bot.richOutcome = outcome;
 		ledger.mark("update_dispatched");
 		await h.daemon.handleTelegramUpdate({
 			update_id: 78,
-			message: { chat: { id: 42 }, message_thread_id: THREAD_ID, text: "/btw outcome?", message_id: 702 },
+			message: { chat: { id: 42 }, message_thread_id: THREAD_ID, text: "/aside outcome?", message_id: 702 },
 		});
 		await waitFor(() => h!.ephemeralTurns.length === 1, 8000, `${tag} ephemeral turn`);
 		const inbound = h.ephemeralTurns[0]!;
@@ -709,11 +709,11 @@ async function assertBtwOutcome(outcome: RichOutcome, tag: string): Promise<void
 	if (failure) throw failure;
 }
 
-test("rich e2e: /btw Bot API outcomes fall back only after definite ok:false", async () => {
-	for (const outcome of OUTCOME_ROTATIONS[0]) await assertBtwOutcome(outcome, `default/0/${outcome}`);
+test("rich e2e: /aside Bot API outcomes fall back only after definite ok:false", async () => {
+	for (const outcome of OUTCOME_ROTATIONS[0]) await assertAsideOutcome(outcome, `default/0/${outcome}`);
 }, 60000);
 
-test("rich e2e: /btw deterministic lifecycle rotations", async () => {
+test("rich e2e: /aside deterministic lifecycle rotations", async () => {
 	const seed = process.env.SKC_RICH_LIFECYCLE_SEED ?? "29691855561";
 	expect(seed, "invalid lifecycle seed").toBe("29691855561");
 	const iterations = Number(process.env.SKC_RICH_LIFECYCLE_ITERATIONS ?? "5");
@@ -722,11 +722,11 @@ test("rich e2e: /btw deterministic lifecycle rotations", async () => {
 	expect(iterations, "invalid lifecycle iteration count").toBeLessThanOrEqual(25);
 	for (let iteration = 0; iteration < iterations; iteration++) {
 		for (const outcome of OUTCOME_ROTATIONS[iteration % OUTCOME_ROTATIONS.length]!) {
-			await assertBtwOutcome(outcome, `seed=${seed}/iteration=${iteration}/outcome=${outcome}`);
+			await assertAsideOutcome(outcome, `seed=${seed}/iteration=${iteration}/outcome=${outcome}`);
 		}
 	}
 }, 900_000);
-test("rich e2e: /btw HTML chunks stop after rejection or ambiguity and reply only on the first call", async () => {
+test("rich e2e: /aside HTML chunks stop after rejection or ambiguity and reply only on the first call", async () => {
 	const chunks = splitTelegramHtml(markdownToTelegramHtml(LONG_HTML_MARKDOWN));
 	expect(chunks.length).toBeGreaterThan(2);
 	for (const scenario of [
@@ -747,7 +747,7 @@ test("rich e2e: /btw HTML chunks stop after rejection or ambiguity and reply onl
 			h.bot.htmlOutcomes = [...scenario.outcomes];
 			await h.daemon.handleTelegramUpdate({
 				update_id: 79,
-				message: { chat: { id: 42 }, message_thread_id: THREAD_ID, text: "/btw long?", message_id: 703 },
+				message: { chat: { id: 42 }, message_thread_id: THREAD_ID, text: "/aside long?", message_id: 703 },
 			});
 			await waitFor(() => h.ephemeralTurns.length === 1, 8000, `${scenario.label} ephemeral turn`);
 			const inbound = h.ephemeralTurns[0]!;
@@ -791,7 +791,7 @@ test("rich e2e: /btw HTML chunks stop after rejection or ambiguity and reply onl
 	}
 }, 60000);
 
-test("rich e2e: daemon shutdown aborts an in-flight /btw rich call without fallback", async () => {
+test("rich e2e: daemon shutdown aborts an in-flight /aside rich call without fallback", async () => {
 	const h = await connectRealPipeline(undefined, false);
 	try {
 		await driveIdentity(h, "Rich shutdown abort");
@@ -799,7 +799,7 @@ test("rich e2e: daemon shutdown aborts an in-flight /btw rich call without fallb
 		h.bot.richOutcome = "pending_until_abort";
 		await h.daemon.handleTelegramUpdate({
 			update_id: 80,
-			message: { chat: { id: 42 }, message_thread_id: THREAD_ID, text: "/btw stop?", message_id: 704 },
+			message: { chat: { id: 42 }, message_thread_id: THREAD_ID, text: "/aside stop?", message_id: 704 },
 		});
 		await waitFor(() => h.ephemeralTurns.length === 1, 8000, "shutdown abort ephemeral turn");
 		const inbound = h.ephemeralTurns[0]!;

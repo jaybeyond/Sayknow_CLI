@@ -33,8 +33,8 @@ function normalizeIdleTimeoutMs(value: string | undefined, fallback: number): nu
 /**
  * Returns the idle timeout used for provider streaming transports.
  *
- * `SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS` is honored first; `PI_OPENAI_STREAM_IDLE_TIMEOUT_MS` is a backward-compatible alias.
- * Set `PI_STREAM_IDLE_TIMEOUT_MS=0` to disable the watchdog.
+ * `SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS` is honored first; `SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS` is a backward-compatible alias.
+ * Set `SKC_STREAM_IDLE_TIMEOUT_MS=0` to disable the watchdog.
  *
  * Providers that legitimately stream much slower than the global default can pass
  * `fallbackMs` to widen the floor used when neither env var nor caller option is set.
@@ -42,13 +42,15 @@ function normalizeIdleTimeoutMs(value: string | undefined, fallback: number): nu
  */
 export function getStreamIdleTimeoutMs(fallbackMs: number = DEFAULT_STREAM_IDLE_TIMEOUT_MS): number | undefined {
 	return normalizeIdleTimeoutMs(
-		$env.SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS ?? $env.PI_STREAM_IDLE_TIMEOUT_MS ?? $env.PI_OPENAI_STREAM_IDLE_TIMEOUT_MS,
+		$env.SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS ??
+			$env.SKC_STREAM_IDLE_TIMEOUT_MS ??
+			$env.SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS,
 		fallbackMs,
 	);
 }
 
 /**
- * Returns the `PI_STREAM_IDLE_TIMEOUT_MS` value to suggest after a stream idle
+ * Returns the `SKC_STREAM_IDLE_TIMEOUT_MS` value to suggest after a stream idle
  * watchdog fired. The suggestion must exceed the window that just elapsed, so it
  * doubles the larger of the configured override and the longest built-in
  * provider fallback; suggesting a provider's own default changes nothing.
@@ -62,11 +64,11 @@ export function getStreamIdleTimeoutRemediationMs(): number {
 /**
  * Returns the idle timeout used for OpenAI-family streaming transports.
  *
- * Honors `SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS` first (`PI_OPENAI_STREAM_IDLE_TIMEOUT_MS` is the legacy alias). Set `=0` to disable.
+ * Honors `SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS` first (`SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS` is the legacy alias). Set `=0` to disable.
  */
 export function getOpenAIStreamIdleTimeoutMs(): number | undefined {
 	return normalizeIdleTimeoutMs(
-		$env.SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS ?? $env.PI_OPENAI_STREAM_IDLE_TIMEOUT_MS ?? $env.PI_STREAM_IDLE_TIMEOUT_MS,
+		$env.SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS ?? $env.SKC_STREAM_IDLE_TIMEOUT_MS,
 		DEFAULT_STREAM_IDLE_TIMEOUT_MS,
 	);
 }
@@ -76,7 +78,7 @@ export function getOpenAIStreamIdleTimeoutMs(): number | undefined {
  * The first token can legitimately take longer than later inter-event gaps,
  * so the default never undershoots the steady-state idle timeout.
  *
- * Set `PI_STREAM_FIRST_EVENT_TIMEOUT_MS=0` to disable the watchdog.
+ * Set `SKC_STREAM_FIRST_EVENT_TIMEOUT_MS=0` to disable the watchdog.
  *
  * Providers whose first response can legitimately take longer (heavy reasoning,
  * slow cold-start proxies) can pass `fallbackMs` to widen the floor used when
@@ -88,7 +90,7 @@ export function getStreamFirstEventTimeoutMs(
 	fallbackMs: number = DEFAULT_STREAM_FIRST_EVENT_TIMEOUT_MS,
 ): number | undefined {
 	const fallback = idleTimeoutMs === undefined ? fallbackMs : Math.max(fallbackMs, idleTimeoutMs);
-	return normalizeIdleTimeoutMs($env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS, fallback);
+	return normalizeIdleTimeoutMs($env.SKC_STREAM_FIRST_EVENT_TIMEOUT_MS, fallback);
 }
 
 interface CodexStreamTimeoutPolicy {

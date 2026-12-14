@@ -102,7 +102,6 @@ describe("non-TTY CLI startup", () => {
 			const result = await runCliWithIgnoredStdin(["--no-session"], {
 				...process.env,
 				SKC_CODING_AGENT_DIR: root,
-				PI_CODING_AGENT_DIR: root,
 				SKC_NOTIFICATIONS: "0",
 				SKC_CLEANUP_DEADLINE_MS: "250",
 				NO_COLOR: "1",
@@ -134,7 +133,6 @@ describe("non-TTY CLI startup", () => {
 				XDG_CONFIG_HOME: root,
 				XDG_DATA_HOME: root,
 				SKC_CODING_AGENT_DIR: root,
-				PI_CODING_AGENT_DIR: root,
 				SKC_NOTIFICATIONS: "0",
 				ANTHROPIC_API_KEY: "",
 				ANTHROPIC_OAUTH_TOKEN: "",

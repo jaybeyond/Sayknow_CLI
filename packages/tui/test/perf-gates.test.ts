@@ -8,7 +8,7 @@ import { loadFixture, makeRecordedSession, measureIdleCpuFraction, runReplay } f
  * Stage 1 is the observability foundation: it MEASURES idle CPU, RSS growth,
  * post-GC heap reclaim, p95 frame time, and repaint storms over a recorded
  * ~300-turn session. Per the approved measurement-first plan, hard numeric
- * thresholds are opt-in (`PI_TUI_PERF_GATES=1`) and calibrated before becoming
+ * thresholds are opt-in (`SKC_TUI_PERF_GATES=1`) and calibrated before becoming
  * permanent CI fail gates.
  *
  * Two threshold classes:
@@ -39,7 +39,7 @@ export const PERF_GATES = {
 	},
 };
 
-const HARD_GATES = $flag("PI_TUI_PERF_GATES");
+const HARD_GATES = $flag("SKC_TUI_PERF_GATES");
 
 describe("performance gates (structural, always on)", () => {
 	it("collects gate metrics incl. helper timing and post-GC heap reclaim; zero storms", async () => {
@@ -97,7 +97,7 @@ describe("performance gates (structural, always on)", () => {
 });
 
 if (HARD_GATES) {
-	describe("performance gates (hard numeric, opt-in via PI_TUI_PERF_GATES)", () => {
+	describe("performance gates (hard numeric, opt-in via SKC_TUI_PERF_GATES)", () => {
 		it("enforces p95 / repaint-storm / idle-CPU and records RSS-growth + heap-reclaim targets", async () => {
 			const json = await Bun.file(`${import.meta.dir}/fixtures/recorded-session.json`).text();
 			const fixture = loadFixture(json);

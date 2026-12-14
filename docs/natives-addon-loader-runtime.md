@@ -68,20 +68,20 @@ Unsupported platforms are not rejected before probing. The loader first tries th
 
 ### Non-x64 behavior
 
-No variant suffix is used; the filename is `pi_natives.<platform>-<arch>.node`.
+No variant suffix is used; the filename is `skc_natives.<platform>-<arch>.node`.
 
 ### Filename construction
 
 `loader-state.js#getAddonFilenames` returns:
 
-- Non-x64 or no variant: `pi_natives.<tag>.node`
+- Non-x64 or no variant: `skc_natives.<tag>.node`
 - x64 + `modern`:
-  1. `pi_natives.<tag>-modern.node`
-  2. `pi_natives.<tag>-baseline.node`
-  3. `pi_natives.<tag>.node`
+  1. `skc_natives.<tag>-modern.node`
+  2. `skc_natives.<tag>-baseline.node`
+  3. `skc_natives.<tag>.node`
 - x64 + `baseline`:
-  1. `pi_natives.<tag>-baseline.node`
-  2. `pi_natives.<tag>.node`
+  1. `skc_natives.<tag>-baseline.node`
+  2. `skc_natives.<tag>.node`
 
 The default unsuffixed fallback remains part of the x64 candidate list.
 
@@ -170,7 +170,7 @@ If all candidates fail and `platformTag` is not supported, the loader throws:
 
 If the platform is supported but no candidate can be loaded, the final error includes:
 
-- `Failed to load pi_natives native addon for <platformTag>` or `<platformTag> (<variant>)`
+- `Failed to load skc_natives native addon for <platformTag>` or `<platformTag> (<variant>)`
 - every attempted path with the corresponding `require(...)` error
 - mode-specific remediation hints
 

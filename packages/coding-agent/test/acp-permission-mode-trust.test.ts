@@ -38,7 +38,7 @@ async function resolveModeIn(
 	const agentDir = tempDir();
 	env.HOME = home;
 	env.SKC_CODING_AGENT_DIR = agentDir;
-	env.PI_CODING_AGENT_DIR = agentDir;
+	env.SKC_CODING_AGENT_DIR = agentDir;
 	Object.assign(env, overrides);
 
 	const proc = Bun.spawn([process.execPath, "--no-env-file", PROBE], {

@@ -108,8 +108,8 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 	const {
 		cwd = getProjectDir(),
 		enabled = true,
-		enablePiUser = true,
-		enablePiProject = true,
+		enableSkcUser = true,
+		enableSkcProject = true,
 		customDirectories = [],
 		ignoredSkills = [],
 		includeSkills = [],
@@ -126,8 +126,8 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 	function isSourceEnabled(source: SourceMeta): boolean {
 		const { provider, level } = source;
 		if (provider !== "native") return false;
-		if (level === "user") return enablePiUser;
-		if (level === "project") return enablePiProject;
+		if (level === "user") return enableSkcUser;
+		if (level === "project") return enableSkcProject;
 		return false;
 	}
 

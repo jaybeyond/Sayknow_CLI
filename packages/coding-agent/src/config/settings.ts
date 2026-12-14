@@ -186,12 +186,12 @@ function getByPath(obj: RawSettings, segments: string[]): unknown {
 const PATH_SCOPED_ARRAY_SETTINGS = new Set<SettingPath>(["enabledModels", "disabledProviders"]);
 /** Operator-owned settings which a project settings file must never control. */
 const GLOBAL_ONLY_SETTINGS = new Set<SettingPath>([
-	// Destination of the operator Hindsight server. A project file must not redirect it.
-	"hindsight.apiUrl",
+	// Destination of the operator Recall server. A project file must not redirect it.
+	"recall.apiUrl",
 	// Destination of generic remote compaction. A project file must not redirect the transcript POST.
 	"compaction.remoteEndpoint",
 	// Operator consent for repository skills. A project file must not flip it.
-	"skills.enablePiProject",
+	"skills.enableSkcProject",
 ]);
 const LEGACY_THEME_NAME_REPLACEMENTS = {
 	dark: "blue-octopus",
@@ -1553,7 +1553,7 @@ export class Settings implements NotificationSettingsReader {
 			delete isolationObj.enabled;
 		}
 
-		// task.isolation.mode: legacy values from before the pi-iso PAL refactor.
+		// task.isolation.mode: legacy values from before the skc-iso PAL refactor.
 		// `worktree` was git worktree → now lives under `rcopy`. `fuse-overlay`
 		// and `fuse-projfs` are now the platform-named `overlayfs` / `projfs`
 		// kinds; the PAL falls back internally when the chosen one isn't
@@ -1618,32 +1618,32 @@ export class Settings implements NotificationSettingsReader {
 			raw.memory = memoryRoot;
 		}
 
-		// hindsight: dynamicBankId/agentName -> scoping enum + bankId
+		// recall: dynamicBankId/agentName -> scoping enum + bankId
 		// - dynamicBankId=true  → scoping="per-project" (closest semantic match;
 		//   the legacy `agent::project::channel::user` tuple was per-project in
 		//   practice — the channel/user env vars were rarely set).
-		// - hindsight.agentName was only used as the agent slot in the legacy
+		// - recall.agentName was only used as the agent slot in the legacy
 		//   dynamic tuple; if the user customised it we surface it as the new
 		//   bankId base when no explicit bankId is set.
-		const hindsightObj = raw.hindsight as Record<string, unknown> | undefined;
-		if (hindsightObj) {
-			if ("dynamicBankId" in hindsightObj) {
-				if (!("scoping" in hindsightObj) && hindsightObj.dynamicBankId === true) {
-					hindsightObj.scoping = "per-project";
+		const recallObj = raw.recall as Record<string, unknown> | undefined;
+		if (recallObj) {
+			if ("dynamicBankId" in recallObj) {
+				if (!("scoping" in recallObj) && recallObj.dynamicBankId === true) {
+					recallObj.scoping = "per-project";
 				}
-				delete hindsightObj.dynamicBankId;
+				delete recallObj.dynamicBankId;
 			}
-			if ("agentName" in hindsightObj) {
-				const agentName = hindsightObj.agentName;
+			if ("agentName" in recallObj) {
+				const agentName = recallObj.agentName;
 				if (
-					!("bankId" in hindsightObj) &&
+					!("bankId" in recallObj) &&
 					typeof agentName === "string" &&
 					agentName.trim().length > 0 &&
 					agentName !== "skc"
 				) {
-					hindsightObj.bankId = agentName;
+					recallObj.bankId = agentName;
 				}
-				delete hindsightObj.agentName;
+				delete recallObj.agentName;
 			}
 		}
 

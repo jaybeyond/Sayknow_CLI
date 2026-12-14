@@ -83,7 +83,7 @@ import { DraftStreamState, deliverDraft, shouldStreamDraft } from "./rich-draft"
 import {
 	deliverRichActionWithFallback,
 	deliverRichWithFallback,
-	isBtwRichEligible,
+	isAsideRichEligible,
 	shouldPromoteRich,
 } from "./rich-render";
 import {
@@ -303,19 +303,19 @@ const ORPHAN_TOPIC_GRACE_MS = 60_000;
 const CONSUMED_REACTION = "✅";
 const MODEL_CALLBACK_PREFIX = "m:";
 const MODEL_CHOICE_TTL_MS = 10 * 60 * 1_000;
-const BTW_PENDING_TTL_MS = 300_000;
-const BTW_MAX_PENDING = 256;
-const BTW_SHUTDOWN_JOIN_MS = 1_000;
-const BTW_USAGE_TEXT = "Usage: /btw <question>";
-const BTW_CAPACITY_TEXT = "Too many /btw questions are pending. Wait for one to finish and try again.";
-export const BTW_QUESTION_MAX_UNICODE_SCALARS = 4_096;
-export const BTW_QUESTION_MAX_UTF8_BYTES = 16_384;
+const ASIDE_PENDING_TTL_MS = 300_000;
+const ASIDE_MAX_PENDING = 256;
+const ASIDE_SHUTDOWN_JOIN_MS = 1_000;
+const ASIDE_USAGE_TEXT = "Usage: /aside <question>";
+const ASIDE_CAPACITY_TEXT = "Too many /aside questions are pending. Wait for one to finish and try again.";
+export const ASIDE_QUESTION_MAX_UNICODE_SCALARS = 4_096;
+export const ASIDE_QUESTION_MAX_UTF8_BYTES = 16_384;
 const TELEGRAM_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
 const TELEGRAM_SESSION_ATTACHMENT_MAX_COUNT = 20;
 const TELEGRAM_SESSION_ATTACHMENT_MAX_BYTES = 50 * 1024 * 1024;
 const TELEGRAM_ATTACHMENT_DOWNLOAD_TIMEOUT_MS = 60_000;
-const BTW_QUESTION_LIMIT_TEXT = "Question must be at most 4096 Unicode scalar values and 16384 UTF-8 bytes.";
-type ParsedBtwCommand = { kind: "question"; question: string } | { kind: "ignored" };
+const ASIDE_QUESTION_LIMIT_TEXT = "Question must be at most 4096 Unicode scalar values and 16384 UTF-8 bytes.";
+type ParsedAsideCommand = { kind: "question"; question: string } | { kind: "ignored" };
 type TelegramFileDownload = { bytes: Buffer } | { failure: "download_failed" | "too_large" };
 class ThreadedModeCapabilityRefusal extends Error {}
 
@@ -332,23 +332,23 @@ function isThreadedModeCapabilityRefusal(response: unknown): boolean {
 	);
 }
 
-function parseBtwCommand(text: string, botUsername?: string): ParsedBtwCommand | undefined {
+function parseAsideCommand(text: string, botUsername?: string): ParsedAsideCommand | undefined {
 	const trimmed = text.trim();
 	const [rawCommand] = trimmed.split(/\s+/, 1);
 	if (!rawCommand) return undefined;
 	const command = rawCommand.toLowerCase();
-	if (command === "/btw") return { kind: "question", question: trimmed.slice(rawCommand.length).trim() };
-	const match = /^\/btw@([^@]+)$/.exec(command);
-	if (!match) return command.startsWith("/btw") ? { kind: "question", question: "" } : undefined;
+	if (command === "/aside") return { kind: "question", question: trimmed.slice(rawCommand.length).trim() };
+	const match = /^\/aside@([^@]+)$/.exec(command);
+	if (!match) return command.startsWith("/aside") ? { kind: "question", question: "" } : undefined;
 	if (!botUsername || match[1] !== botUsername.toLowerCase()) return { kind: "ignored" };
 	return { kind: "question", question: trimmed.slice(rawCommand.length).trim() };
 }
-function isValidBtwQuestion(question: string): boolean {
-	if (Buffer.byteLength(question, "utf8") > BTW_QUESTION_MAX_UTF8_BYTES) return false;
+function isValidAsideQuestion(question: string): boolean {
+	if (Buffer.byteLength(question, "utf8") > ASIDE_QUESTION_MAX_UTF8_BYTES) return false;
 	let scalarCount = 0;
 	for (const _scalar of question) {
 		scalarCount++;
-		if (scalarCount > BTW_QUESTION_MAX_UNICODE_SCALARS) return false;
+		if (scalarCount > ASIDE_QUESTION_MAX_UNICODE_SCALARS) return false;
 	}
 	return true;
 }
@@ -3856,19 +3856,19 @@ export interface DaemonControlHooks {
 	clear?(ownerId: string): Promise<void>;
 }
 
-type BtwTerminalDeliveryOutcome = "accepted" | "not_delivered" | "uncertain" | "partial_accepted" | "stale";
+type AsideTerminalDeliveryOutcome = "accepted" | "not_delivered" | "uncertain" | "partial_accepted" | "stale";
 
-interface BtwTerminalDeliveryReceipt {
+interface AsideTerminalDeliveryReceipt {
 	requestId: string;
 	logicalSessionId: string;
 	transportSessionId: string;
 	threadId: string;
 	updateId: number;
 	messageId: number;
-	outcome: BtwTerminalDeliveryOutcome;
+	outcome: AsideTerminalDeliveryOutcome;
 }
 
-const BTW_TERMINAL_DELIVERY_TEST_OBSERVER = Symbol.for("skc.test.btw-terminal-delivery-observer");
+const ASIDE_TERMINAL_DELIVERY_TEST_OBSERVER = Symbol.for("skc.test.aside-terminal-delivery-observer");
 
 export interface TelegramDaemonOptions {
 	settings: Settings;
@@ -3884,7 +3884,7 @@ export interface TelegramDaemonOptions {
 	clearTimeoutImpl?: typeof clearTimeout;
 	setIntervalImpl?: typeof setInterval;
 	clearIntervalImpl?: typeof clearInterval;
-	btw?: { enabled: boolean };
+	aside?: { enabled: boolean };
 	idleTimeoutMs?: number;
 	scanIntervalMs?: number;
 	pid?: number;
@@ -4022,7 +4022,7 @@ type SelectedAckOutcome =
 	| { status: "delivered"; messageId: number }
 	| { status: "failed"; reason: "route_missing" | "expired" | "cancelled" | "telegram_rejected" }
 	| { status: "unknown"; reason: "transport_ambiguous" | "shutdown" };
-type BtwQueuedDeliveryOutcome = "accepted" | "not_delivered" | "uncertain" | "stale" | "partial_accepted";
+type AsideQueuedDeliveryOutcome = "accepted" | "not_delivered" | "uncertain" | "stale" | "partial_accepted";
 
 type BotApiCallOutcome =
 	| { kind: "accepted" }
@@ -4053,12 +4053,12 @@ function classifyBotApiCallOutcome(response: unknown, cooldownSuppressed = false
 	return { kind: "unknown" };
 }
 
-interface BtwQueuedDelivery {
-	pending: PendingBtwTurn;
+interface AsideQueuedDelivery {
+	pending: PendingAsideTurn;
 	body: Record<string, unknown>;
 	signal: AbortSignal;
 	isAuthoritative: () => boolean;
-	finish: (outcome: BtwQueuedDeliveryOutcome) => void;
+	finish: (outcome: AsideQueuedDeliveryOutcome) => void;
 }
 
 interface SelectedAckQueueItem {
@@ -4081,13 +4081,13 @@ interface TelegramQueuePayload {
 	/** Immutable owner lease captured when the work was admitted. */
 	socketLease?: { session: SessionSocket; token: number; logicalSessionId: string };
 	selectedAck?: SelectedAckQueueItem;
-	btwDelivery?: BtwQueuedDelivery;
+	asideDelivery?: AsideQueuedDelivery;
 	toolActivity?: ToolActivityOwner;
 	/** Exact admitted legacy-v1 start authorized for this terminal delivery. */
 	legacyToolStart?: LegacyToolStartSettlement;
 }
 
-interface PendingBtwTurn {
+interface PendingAsideTurn {
 	/** Immutable transport/topic ownership key. */
 	transportSessionId: string;
 	/** Logical session id supplied to the session endpoint. */
@@ -4104,8 +4104,8 @@ interface PendingBtwTurn {
 	updateId: number;
 	expiresAt: number;
 }
-interface PendingBtwDelivery {
-	pending: PendingBtwTurn;
+interface PendingAsideDelivery {
+	pending: PendingAsideTurn;
 	/** The owning session changed while this terminal Bot API call was in flight. */
 	invalidated: boolean;
 	/** Whether a definitive authority loss should emit the session-unavailable reply. */
@@ -4227,14 +4227,14 @@ export class TelegramNotificationDaemon {
 	/** Daemon edit attempts that can race an accepted user service message. */
 	private readonly daemonRenameAttempts = new Map<string, number>();
 	private readonly selectedAckPending = new Map<string, SelectedAckQueueItem>();
-	#pendingBtwTurns = new Map<string, PendingBtwTurn>();
-	#btwTerminalDeliveries = new Map<string, PendingBtwDelivery>();
-	#btwTerminalTombstones = new Map<
+	#pendingAsideTurns = new Map<string, PendingAsideTurn>();
+	#asideTerminalDeliveries = new Map<string, PendingAsideDelivery>();
+	#asideTerminalTombstones = new Map<
 		string,
 		{ sessionId: string; updateId: number; messageId: number; threadId: string; expiresAt: number }
 	>();
-	#stoppingBtw = false;
-	readonly #btwDeliveryAbort = new AbortController();
+	#stoppingAside = false;
+	readonly #asideDeliveryAbort = new AbortController();
 	readonly #deliveryAbort = new AbortController();
 	private readonly pool: RateLimitPool<TelegramQueuePayload>;
 	private readonly poller: TelegramUpdatePoller;
@@ -4356,8 +4356,8 @@ export class TelegramNotificationDaemon {
 			else item.controller?.abort();
 			this.finishSelectedAck(item, { status: "unknown", reason: "shutdown" });
 		}
-		this.#stoppingBtw = true;
-		for (const delivery of this.#btwTerminalDeliveries.values()) {
+		this.#stoppingAside = true;
+		for (const delivery of this.#asideTerminalDeliveries.values()) {
 			delivery.invalidated = true;
 			delivery.controller.abort("daemon_shutdown");
 		}
@@ -4997,7 +4997,7 @@ export class TelegramNotificationDaemon {
 						: undefined;
 					if (session.logicalSessionIdTrusted && !socketLease) return;
 					this.busy.delete(logicalSessionId);
-					await this.#terminalizeBtwTurnsForSession(session, true);
+					await this.#terminalizeAsideTurnsForSession(session, true);
 					if (socketLease && !this.#leaseTokenAllows(socketLease)) return;
 					await this.#withRecoveryBindingClaim(async () => {
 						if (socketLease && !this.#leaseTokenAllows(socketLease)) return;
@@ -5206,7 +5206,7 @@ export class TelegramNotificationDaemon {
 					if (endpoint.stale || (endpoint.pid !== undefined && !pidAlive(endpoint.pid))) {
 						const connected = this.sessions.get(sessionId);
 						if (connected) this.dropSession(connected, "endpoint_owner_dead");
-						else this.#terminalizeBtwTurnsForTransportSession(sessionId);
+						else this.#terminalizeAsideTurnsForTransportSession(sessionId);
 						await this.observeOrphanedTopic(sessionId);
 						continue;
 					}
@@ -5262,7 +5262,7 @@ export class TelegramNotificationDaemon {
 					continue;
 				}
 				if (!this.sessions.has(sessionId) && !endpointSessionIds.has(sessionId)) {
-					this.#terminalizeBtwTurnsForTransportSession(sessionId);
+					this.#terminalizeAsideTurnsForTransportSession(sessionId);
 					await this.observeOrphanedTopic(sessionId);
 				}
 			}
@@ -5281,7 +5281,7 @@ export class TelegramNotificationDaemon {
 				existing.endpointDigest === endpointDigest ? "same_authority_replaced" : "authority_replaced",
 			);
 		} else {
-			this.#terminalizeBtwTurnsForEndpointReplacement(sessionId, endpointDigest);
+			this.#terminalizeAsideTurnsForEndpointReplacement(sessionId, endpointDigest);
 		}
 		this.#clearModelChoiceAliases(sessionId);
 
@@ -5551,9 +5551,9 @@ export class TelegramNotificationDaemon {
 			session.pingTimer = undefined;
 		}
 		if (reason === "socket_closed" || reason === "same_authority_replaced") {
-			this.#invalidateBtwDeliveriesForSession(session);
+			this.#invalidateAsideDeliveriesForSession(session);
 		} else {
-			void this.#terminalizeBtwTurnsForSession(session).catch(() => undefined);
+			void this.#terminalizeAsideTurnsForSession(session).catch(() => undefined);
 		}
 		if (isCurrentSession || reason === "session_closed") {
 			this.deleteMessageRoutes(session.sessionId);
@@ -5582,32 +5582,32 @@ export class TelegramNotificationDaemon {
 		}
 	}
 
-	#purgeBtwTombstones(): void {
+	#purgeAsideTombstones(): void {
 		const now = this.opts.now?.() ?? Date.now();
-		for (const [requestId, tombstone] of this.#btwTerminalTombstones)
-			if (tombstone.expiresAt <= now) this.#btwTerminalTombstones.delete(requestId);
+		for (const [requestId, tombstone] of this.#asideTerminalTombstones)
+			if (tombstone.expiresAt <= now) this.#asideTerminalTombstones.delete(requestId);
 	}
-	#finishQueuedBtwDeliveries(pending: PendingBtwTurn, outcome: BtwQueuedDeliveryOutcome): void {
-		for (const item of this.pool.removeWhere(item => item.payload.btwDelivery?.pending === pending)) {
-			item.payload.btwDelivery?.finish(outcome);
+	#finishQueuedAsideDeliveries(pending: PendingAsideTurn, outcome: AsideQueuedDeliveryOutcome): void {
+		for (const item of this.pool.removeWhere(item => item.payload.asideDelivery?.pending === pending)) {
+			item.payload.asideDelivery?.finish(outcome);
 		}
 	}
-	#takeBtwTurn(requestId: string, pending: PendingBtwTurn): boolean {
-		if (this.#pendingBtwTurns.get(requestId) !== pending) return false;
-		this.#pendingBtwTurns.delete(requestId);
-		this.#btwTerminalTombstones.set(requestId, {
+	#takeAsideTurn(requestId: string, pending: PendingAsideTurn): boolean {
+		if (this.#pendingAsideTurns.get(requestId) !== pending) return false;
+		this.#pendingAsideTurns.delete(requestId);
+		this.#asideTerminalTombstones.set(requestId, {
 			sessionId: pending.logicalSessionId,
 			updateId: pending.updateId,
 			messageId: pending.messageId,
 			threadId: pending.threadId,
-			expiresAt: (this.opts.now?.() ?? Date.now()) + BTW_PENDING_TTL_MS,
+			expiresAt: (this.opts.now?.() ?? Date.now()) + ASIDE_PENDING_TTL_MS,
 		});
-		while (this.#pendingBtwTurns.size + this.#btwTerminalTombstones.size > BTW_MAX_PENDING)
-			this.#btwTerminalTombstones.delete(this.#btwTerminalTombstones.keys().next().value!);
+		while (this.#pendingAsideTurns.size + this.#asideTerminalTombstones.size > ASIDE_MAX_PENDING)
+			this.#asideTerminalTombstones.delete(this.#asideTerminalTombstones.keys().next().value!);
 		return true;
 	}
-	#invalidateBtwDeliveriesForSession(session: SessionSocket): void {
-		for (const delivery of this.#btwTerminalDeliveries.values()) {
+	#invalidateAsideDeliveriesForSession(session: SessionSocket): void {
+		for (const delivery of this.#asideTerminalDeliveries.values()) {
 			const pending = delivery.pending;
 			if (
 				pending.transportSessionId !== session.sessionId ||
@@ -5617,23 +5617,23 @@ export class TelegramNotificationDaemon {
 			)
 				continue;
 			delivery.invalidated = true;
-			this.#finishQueuedBtwDeliveries(pending, "stale");
+			this.#finishQueuedAsideDeliveries(pending, "stale");
 		}
 	}
-	#terminalizeBtwTurnsForEndpointReplacement(sessionId: string, endpointDigest: string): void {
-		for (const [requestId, pending] of this.#pendingBtwTurns) {
+	#terminalizeAsideTurnsForEndpointReplacement(sessionId: string, endpointDigest: string): void {
+		for (const [requestId, pending] of this.#pendingAsideTurns) {
 			if (pending.transportSessionId !== sessionId || pending.endpointDigest === endpointDigest) continue;
-			void this.#terminalizeBtwTurn(requestId, pending).catch(() => undefined);
+			void this.#terminalizeAsideTurn(requestId, pending).catch(() => undefined);
 		}
 	}
-	#terminalizeBtwTurnsForTransportSession(sessionId: string): void {
-		for (const [requestId, pending] of this.#pendingBtwTurns) {
+	#terminalizeAsideTurnsForTransportSession(sessionId: string): void {
+		for (const [requestId, pending] of this.#pendingAsideTurns) {
 			if (pending.transportSessionId !== sessionId) continue;
-			void this.#terminalizeBtwTurn(requestId, pending).catch(() => undefined);
+			void this.#terminalizeAsideTurn(requestId, pending).catch(() => undefined);
 		}
 	}
-	#terminalizeBtwTurnsForGenerationChange(session: SessionSocket): void {
-		for (const [requestId, pending] of this.#pendingBtwTurns) {
+	#terminalizeAsideTurnsForGenerationChange(session: SessionSocket): void {
+		for (const [requestId, pending] of this.#pendingAsideTurns) {
 			if (
 				pending.transportSessionId !== session.sessionId ||
 				pending.endpointDigest !== session.endpointDigest ||
@@ -5641,17 +5641,17 @@ export class TelegramNotificationDaemon {
 				pending.generation === session.hostGeneration
 			)
 				continue;
-			void this.#terminalizeBtwTurn(requestId, pending).catch(() => undefined);
+			void this.#terminalizeAsideTurn(requestId, pending).catch(() => undefined);
 		}
 	}
 
-	#resumeBtwTurnsForSession(session: SessionSocket): void {
+	#resumeAsideTurnsForSession(session: SessionSocket): void {
 		if (!session.ephemeralCapable || session.hostGeneration < 1 || session.ws.readyState !== WebSocket.OPEN) return;
 		const logicalSessionId = this.#logicalSessionId(session);
 		const now = this.opts.now?.() ?? Date.now();
-		for (const [requestId, pending] of this.#pendingBtwTurns) {
+		for (const [requestId, pending] of this.#pendingAsideTurns) {
 			if (pending.expiresAt <= now) {
-				this.#pendingBtwTurns.delete(requestId);
+				this.#pendingAsideTurns.delete(requestId);
 				continue;
 			}
 			if (
@@ -5662,10 +5662,10 @@ export class TelegramNotificationDaemon {
 				pending.generation !== session.hostGeneration
 			)
 				continue;
-			this.#sendPendingBtwTurn(session, requestId, pending);
+			this.#sendPendingAsideTurn(session, requestId, pending);
 		}
 	}
-	#sendPendingBtwTurn(session: SessionSocket, requestId: string, pending: PendingBtwTurn): boolean {
+	#sendPendingAsideTurn(session: SessionSocket, requestId: string, pending: PendingAsideTurn): boolean {
 		if (!this.#leaseTokenAllows(pending.socketLease) || this.sessions.get(session.sessionId) !== session)
 			return false;
 		if (pending.dispatchedSocketLeaseToken === pending.socketLease.token) return true;
@@ -5688,9 +5688,9 @@ export class TelegramNotificationDaemon {
 			return false;
 		}
 	}
-	async #terminalizeBtwTurnsForSession(session: SessionSocket, waitForInFlight = false): Promise<void> {
+	async #terminalizeAsideTurnsForSession(session: SessionSocket, waitForInFlight = false): Promise<void> {
 		const terminalizations: Promise<void>[] = [];
-		for (const [requestId, pending] of this.#pendingBtwTurns) {
+		for (const [requestId, pending] of this.#pendingAsideTurns) {
 			if (
 				pending.transportSessionId !== session.sessionId ||
 				pending.logicalSessionId !== this.#logicalSessionId(session) ||
@@ -5698,42 +5698,42 @@ export class TelegramNotificationDaemon {
 				pending.generation !== session.hostGeneration
 			)
 				continue;
-			const terminalization = this.#terminalizeBtwTurn(requestId, pending, false, waitForInFlight);
+			const terminalization = this.#terminalizeAsideTurn(requestId, pending, false, waitForInFlight);
 			if (waitForInFlight) terminalizations.push(terminalization);
 			else void terminalization.catch(() => undefined);
 		}
 		if (waitForInFlight) await Promise.all(terminalizations);
 	}
-	async #terminalizeBtwTurn(
+	async #terminalizeAsideTurn(
 		requestId: string,
-		pending: PendingBtwTurn,
+		pending: PendingAsideTurn,
 		allowWhileStopping = false,
 		waitForInFlight = false,
 		signal?: AbortSignal,
 	): Promise<void> {
-		const delivery = this.#btwTerminalDeliveries.get(requestId);
+		const delivery = this.#asideTerminalDeliveries.get(requestId);
 		if (delivery?.pending === pending) {
 			delivery.invalidated = true;
 			delivery.terminalizeOnInvalidation = true;
-			this.#finishQueuedBtwDeliveries(pending, "stale");
+			this.#finishQueuedAsideDeliveries(pending, "stale");
 			if (allowWhileStopping || waitForInFlight) await delivery.finished;
 			return;
 		}
-		if (this.#stoppingBtw && !allowWhileStopping) return;
-		if (!this.#takeBtwTurn(requestId, pending)) return;
+		if (this.#stoppingAside && !allowWhileStopping) return;
+		if (!this.#takeAsideTurn(requestId, pending)) return;
 		try {
-			await this.#sendBtwMessage({
+			await this.#sendAsideMessage({
 				threadId: pending.threadId,
 				messageId: pending.messageId,
-				text: "This /btw question stopped because the SKC session closed or changed. Reopen it and try again.",
+				text: "This /aside question stopped because the SKC session closed or changed. Reopen it and try again.",
 				allowWhileStopping,
 				signal,
 			});
 		} catch {
-			logger.warn("notifications: /btw session-unavailable delivery failed");
+			logger.warn("notifications: /aside session-unavailable delivery failed");
 		}
 	}
-	async #sendBtwMessage(input: {
+	async #sendAsideMessage(input: {
 		threadId: string;
 		messageId: number;
 		text: string;
@@ -5743,12 +5743,12 @@ export class TelegramNotificationDaemon {
 		isAuthoritative?: () => boolean;
 	}): Promise<unknown> {
 		if (
-			(!input.allowWhileStopping && this.#stoppingBtw) ||
-			this.#btwDeliveryAbort.signal.aborted ||
+			(!input.allowWhileStopping && this.#stoppingAside) ||
+			this.#asideDeliveryAbort.signal.aborted ||
 			(input.isAuthoritative && !input.isAuthoritative())
 		)
 			return undefined;
-		const signals = [this.#btwDeliveryAbort.signal, AbortSignal.timeout(30_000)];
+		const signals = [this.#asideDeliveryAbort.signal, AbortSignal.timeout(30_000)];
 		if (input.signal) signals.unshift(input.signal);
 		return this.botApi.call(
 			"sendMessage",
@@ -5765,24 +5765,24 @@ export class TelegramNotificationDaemon {
 			},
 		);
 	}
-	async #queueBtwFallbackChunk(input: {
+	async #queueAsideFallbackChunk(input: {
 		requestId: string;
 		chunkIndex: number;
-		pending: PendingBtwTurn;
+		pending: PendingAsideTurn;
 		body: Record<string, unknown>;
 		signal: AbortSignal;
 		isAuthoritative: () => boolean;
-	}): Promise<BtwQueuedDeliveryOutcome> {
+	}): Promise<AsideQueuedDeliveryOutcome> {
 		if (input.signal.aborted) return "uncertain";
-		const result = Promise.withResolvers<BtwQueuedDeliveryOutcome>();
+		const result = Promise.withResolvers<AsideQueuedDeliveryOutcome>();
 		let settled = false;
-		const finish = (outcome: BtwQueuedDeliveryOutcome): void => {
+		const finish = (outcome: AsideQueuedDeliveryOutcome): void => {
 			if (settled) return;
 			settled = true;
 			result.resolve(outcome);
 		};
-		const itemId = `btw-delivery:${input.requestId}:${input.chunkIndex}`;
-		const delivery: BtwQueuedDelivery = {
+		const itemId = `aside-delivery:${input.requestId}:${input.chunkIndex}`;
+		const delivery: AsideQueuedDelivery = {
 			pending: input.pending,
 			body: input.body,
 			signal: input.signal,
@@ -5791,7 +5791,7 @@ export class TelegramNotificationDaemon {
 		};
 		const abort = (): void => {
 			const removed = this.pool.removeById(itemId);
-			if (removed?.payload.btwDelivery === delivery) finish("uncertain");
+			if (removed?.payload.asideDelivery === delivery) finish("uncertain");
 		};
 		input.signal.addEventListener("abort", abort, { once: true });
 		try {
@@ -5801,7 +5801,7 @@ export class TelegramNotificationDaemon {
 				itemId,
 				payload: {
 					send: { method: "sendMessage", lane: "finalized", text: String(input.body.text ?? "") },
-					btwDelivery: delivery,
+					asideDelivery: delivery,
 				},
 			});
 			if (input.signal.aborted) abort();
@@ -5810,31 +5810,31 @@ export class TelegramNotificationDaemon {
 			return await result.promise;
 		} catch {
 			const removed = this.pool.removeById(itemId);
-			if (removed?.payload.btwDelivery === delivery) finish("uncertain");
+			if (removed?.payload.asideDelivery === delivery) finish("uncertain");
 			return "uncertain";
 		} finally {
 			input.signal.removeEventListener("abort", abort);
 		}
 	}
 
-	async #drainBtwTurns(): Promise<void> {
-		this.#stoppingBtw = true;
+	async #drainAsideTurns(): Promise<void> {
+		this.#stoppingAside = true;
 		const shutdownController = new AbortController();
 		const shutdownDeadline = Promise.withResolvers<void>();
 		const shutdownTimer = setTimeout(() => {
 			shutdownController.abort("daemon_shutdown_timeout");
 			shutdownDeadline.resolve();
-		}, BTW_SHUTDOWN_JOIN_MS);
-		for (const delivery of this.#btwTerminalDeliveries.values()) {
+		}, ASIDE_SHUTDOWN_JOIN_MS);
+		for (const delivery of this.#asideTerminalDeliveries.values()) {
 			delivery.invalidated = true;
 			delivery.controller.abort("daemon_shutdown");
 		}
-		const deliveryJoins = [...this.#btwTerminalDeliveries.values()].map(delivery => delivery.finished);
+		const deliveryJoins = [...this.#asideTerminalDeliveries.values()].map(delivery => delivery.finished);
 
 		const terminalizations: Promise<void>[] = [];
-		for (const [requestId, pending] of this.#pendingBtwTurns) {
+		for (const [requestId, pending] of this.#pendingAsideTurns) {
 			if (shutdownController.signal.aborted) break;
-			if (this.#btwTerminalDeliveries.has(requestId)) continue;
+			if (this.#asideTerminalDeliveries.has(requestId)) continue;
 			const session = this.sessions.get(pending.transportSessionId);
 			if (
 				session &&
@@ -5858,14 +5858,14 @@ export class TelegramNotificationDaemon {
 					);
 				} catch {}
 			}
-			terminalizations.push(this.#terminalizeBtwTurn(requestId, pending, true, false, shutdownController.signal));
+			terminalizations.push(this.#terminalizeAsideTurn(requestId, pending, true, false, shutdownController.signal));
 		}
 		await Promise.race([Promise.allSettled([...deliveryJoins, ...terminalizations]), shutdownDeadline.promise]);
 		clearTimeout(shutdownTimer);
 		shutdownController.abort("daemon_shutdown");
-		this.#btwDeliveryAbort.abort();
-		this.#btwTerminalTombstones.clear();
-		for (const item of this.pool.removeWhere(() => true)) item.payload.btwDelivery?.finish("uncertain");
+		this.#asideDeliveryAbort.abort();
+		this.#asideTerminalTombstones.clear();
+		for (const item of this.pool.removeWhere(() => true)) item.payload.asideDelivery?.finish("uncertain");
 	}
 
 	private deleteMessageRoutes(sessionId: string, actionId?: string): void {
@@ -6222,7 +6222,7 @@ export class TelegramNotificationDaemon {
 				return undefined;
 			}
 			const previousSessionId = this.#logicalSessionId(session);
-			if (previousSessionId !== candidateSessionId) await this.#terminalizeBtwTurnsForSession(session, true);
+			if (previousSessionId !== candidateSessionId) await this.#terminalizeAsideTurnsForSession(session, true);
 			if (!this.#ownsLiveOpenEndpoint(session, binding)) {
 				if (session.recoveryLease?.token === pendingToken)
 					session.recoveryLease = {
@@ -6937,7 +6937,7 @@ export class TelegramNotificationDaemon {
 		for (const item of removed) {
 			if (item.payload.selectedAck)
 				this.finishSelectedAck(item.payload.selectedAck, { status: "failed", reason: "cancelled" });
-			item.payload.btwDelivery?.finish("stale");
+			item.payload.asideDelivery?.finish("stale");
 		}
 		try {
 			await this.flushPool();
@@ -7323,7 +7323,7 @@ export class TelegramNotificationDaemon {
 			if (expiredItem.payload.selectedAck) {
 				this.finishSelectedAck(expiredItem.payload.selectedAck, { status: "failed", reason: "expired" });
 			}
-			expiredItem.payload.btwDelivery?.finish("not_delivered");
+			expiredItem.payload.asideDelivery?.finish("not_delivered");
 			this.failLegacyToolStart(expiredItem.payload.toolActivity);
 		}
 		// Within a batch a finalized frame supersedes any still-queued live frame for
@@ -7364,22 +7364,22 @@ export class TelegramNotificationDaemon {
 				this.pool.settle(item.itemId!, "removed");
 				continue;
 			}
-			const btwDelivery = item.payload.btwDelivery;
-			if (btwDelivery) {
-				if (!btwDelivery.isAuthoritative()) {
-					btwDelivery.finish("stale");
+			const asideDelivery = item.payload.asideDelivery;
+			if (asideDelivery) {
+				if (!asideDelivery.isAuthoritative()) {
+					asideDelivery.finish("stale");
 					this.pool.settle(item.itemId!, "removed");
 					continue;
 				}
-				if (btwDelivery.signal.aborted) {
-					btwDelivery.finish("uncertain");
+				if (asideDelivery.signal.aborted) {
+					asideDelivery.finish("uncertain");
 					this.pool.settle(item.itemId!, "ambiguous");
 					continue;
 				}
 				try {
-					const { outcome } = await this.callBotApiClassified("sendMessage", btwDelivery.body, {
+					const { outcome } = await this.callBotApiClassified("sendMessage", asideDelivery.body, {
 						noRetry: true,
-						signal: btwDelivery.signal,
+						signal: asideDelivery.signal,
 					});
 					if (outcome.kind === "retryable") {
 						this.submitPool({
@@ -7392,7 +7392,7 @@ export class TelegramNotificationDaemon {
 						this.pool.settle(item.itemId!, "ambiguous");
 						continue;
 					}
-					btwDelivery.finish(
+					asideDelivery.finish(
 						outcome.kind === "accepted"
 							? "accepted"
 							: outcome.kind === "rejected"
@@ -7404,7 +7404,7 @@ export class TelegramNotificationDaemon {
 						outcome.kind === "accepted" ? "accepted" : outcome.kind === "rejected" ? "rejected" : "ambiguous",
 					);
 				} catch {
-					btwDelivery.finish("uncertain");
+					asideDelivery.finish("uncertain");
 					this.pool.settle(item.itemId!, "ambiguous");
 				}
 				continue;
@@ -8246,7 +8246,7 @@ export class TelegramNotificationDaemon {
 				this.cleanLegacyToolStartsForCapabilityUpgrade(session);
 			if (capabilities.includes("ephemeral_turn_v1")) {
 				session.ephemeralCapable = true;
-				this.#resumeBtwTurnsForSession(session);
+				this.#resumeAsideTurnsForSession(session);
 			}
 			if (capabilities.includes(CLIENT_PING_PONG_CAPABILITY)) {
 				session.capable = true;
@@ -8379,8 +8379,8 @@ export class TelegramNotificationDaemon {
 				}
 				await this.handleSessionMessage(session, frame);
 			}
-			this.#terminalizeBtwTurnsForGenerationChange(session);
-			this.#resumeBtwTurnsForSession(session);
+			this.#terminalizeAsideTurnsForGenerationChange(session);
+			this.#resumeAsideTurnsForSession(session);
 			const recoveredSessionId = this.#logicalSessionId(session);
 			if (
 				this.#leaseAllows(session, recoveredSessionId) &&
@@ -8398,8 +8398,8 @@ export class TelegramNotificationDaemon {
 		if (msg?.type === "ephemeral_turn_result") {
 			const requestId = typeof msg.requestId === "string" ? msg.requestId : undefined;
 			if (!requestId) return;
-			this.#purgeBtwTombstones();
-			const tombstone = this.#btwTerminalTombstones.get(requestId);
+			this.#purgeAsideTombstones();
+			const tombstone = this.#asideTerminalTombstones.get(requestId);
 			if (
 				tombstone &&
 				tombstone.sessionId === msg.sessionId &&
@@ -8409,9 +8409,9 @@ export class TelegramNotificationDaemon {
 			)
 				return;
 			if (tombstone) return;
-			const pending = this.#pendingBtwTurns.get(requestId);
+			const pending = this.#pendingAsideTurns.get(requestId);
 			if (!pending || pending.expiresAt <= (this.opts.now?.() ?? Date.now())) {
-				this.#pendingBtwTurns.delete(requestId);
+				this.#pendingAsideTurns.delete(requestId);
 				return;
 			}
 			const logicalSessionId = this.#logicalSessionId(session);
@@ -8438,9 +8438,9 @@ export class TelegramNotificationDaemon {
 			)
 				return;
 			if (msg.status === "ok" && typeof msg.text !== "string") return;
-			if (this.#stoppingBtw || this.#btwTerminalDeliveries.has(requestId)) return;
+			if (this.#stoppingAside || this.#asideTerminalDeliveries.has(requestId)) return;
 			const isAuthoritative = (): boolean =>
-				!this.#stoppingBtw &&
+				!this.#stoppingAside &&
 				this.#leaseTokenAllows(pending.socketLease) &&
 				this.sessions.get(session.sessionId) === session &&
 				session.ws.readyState === WebSocket.OPEN &&
@@ -8455,7 +8455,7 @@ export class TelegramNotificationDaemon {
 				pending.updateId === msg.updateId &&
 				this.topics.sessionForTopic(pending.threadId) === pending.logicalSessionId;
 			const finished = Promise.withResolvers<void>();
-			const terminalDelivery: PendingBtwDelivery = {
+			const terminalDelivery: PendingAsideDelivery = {
 				pending,
 				invalidated: false,
 				terminalizeOnInvalidation: false,
@@ -8463,21 +8463,21 @@ export class TelegramNotificationDaemon {
 				finished: finished.promise,
 				finish: finished.resolve,
 			};
-			this.#btwTerminalDeliveries.set(requestId, terminalDelivery);
+			this.#asideTerminalDeliveries.set(requestId, terminalDelivery);
 			let deliveryOutcome: "accepted" | "not_delivered" | "uncertain" | "partial_accepted" = "not_delivered";
-			let observerOutcome: BtwTerminalDeliveryOutcome = deliveryOutcome;
+			let observerOutcome: AsideTerminalDeliveryOutcome = deliveryOutcome;
 			try {
 				if (msg.status !== "ok") {
 					const text =
 						msg.status === "busy"
-							? "Two /btw questions are already running. Wait for one to finish."
+							? "Two /aside questions are already running. Wait for one to finish."
 							: msg.status === "timeout"
-								? "This /btw question timed out after 120 seconds. Send it again to retry."
+								? "This /aside question timed out after 120 seconds. Send it again to retry."
 								: msg.status === "cancelled" || msg.status === "session_unavailable"
-									? "This /btw question stopped because the SKC session closed or changed. Reopen it and try again."
-									: "This /btw question failed. Send it again to retry.";
+									? "This /aside question stopped because the SKC session closed or changed. Reopen it and try again."
+									: "This /aside question failed. Send it again to retry.";
 					try {
-						const response = await this.#sendBtwMessage({
+						const response = await this.#sendAsideMessage({
 							threadId: pending.threadId,
 							messageId: pending.messageId,
 							text,
@@ -8492,13 +8492,13 @@ export class TelegramNotificationDaemon {
 									: "uncertain";
 					} catch {
 						deliveryOutcome = "uncertain";
-						logger.warn("notifications: /btw status delivery failed");
+						logger.warn("notifications: /aside status delivery failed");
 					}
 					return;
 				}
 				const markdown = msg.text;
 				const signal = AbortSignal.any([
-					this.#btwDeliveryAbort.signal,
+					this.#asideDeliveryAbort.signal,
 					terminalDelivery.controller.signal,
 					AbortSignal.timeout(30_000),
 				]);
@@ -8518,10 +8518,10 @@ export class TelegramNotificationDaemon {
 					}
 				};
 				const html = markdownToTelegramHtml(markdown);
-				const fallback = async (): Promise<BtwTerminalDeliveryOutcome> => {
+				const fallback = async (): Promise<AsideTerminalDeliveryOutcome> => {
 					let acceptedChunks = 0;
 					for (const [index, text] of splitTelegramHtml(html).entries()) {
-						const outcome = await this.#queueBtwFallbackChunk({
+						const outcome = await this.#queueAsideFallbackChunk({
 							requestId,
 							chunkIndex: index,
 							pending,
@@ -8545,7 +8545,7 @@ export class TelegramNotificationDaemon {
 					}
 					return "accepted";
 				};
-				if (this.opts.rich?.enabled !== false && isBtwRichEligible(markdown)) {
+				if (this.opts.rich?.enabled !== false && isAsideRichEligible(markdown)) {
 					const outcome = await deliver("sendRichMessage", {
 						chat_id: this.opts.chatId,
 						message_thread_id: Number(pending.threadId),
@@ -8569,28 +8569,28 @@ export class TelegramNotificationDaemon {
 					deliveryOutcome = fallbackOutcome === "stale" ? "not_delivered" : fallbackOutcome;
 				}
 			} finally {
-				if (this.#btwTerminalDeliveries.get(requestId) === terminalDelivery) {
-					this.#btwTerminalDeliveries.delete(requestId);
+				if (this.#asideTerminalDeliveries.get(requestId) === terminalDelivery) {
+					this.#asideTerminalDeliveries.delete(requestId);
 				}
 				try {
 					// Unknown transport outcomes stay single-attempt to avoid duplicate Telegram replies.
 					if (terminalDelivery.invalidated && deliveryOutcome === "not_delivered") {
 						if (terminalDelivery.terminalizeOnInvalidation)
-							await this.#terminalizeBtwTurn(requestId, pending, this.#stoppingBtw);
+							await this.#terminalizeAsideTurn(requestId, pending, this.#stoppingAside);
 					} else {
 						// Any accepted chunk is already a user-visible terminal sequence. Tombstone
 						// it even when a later chunk fails so invalidation cannot append a second
 						// session-unavailable reply.
-						this.#takeBtwTurn(requestId, pending);
+						this.#takeAsideTurn(requestId, pending);
 					}
 				} finally {
 					terminalDelivery.finish();
 					observerOutcome = observerOutcome === "stale" ? "stale" : deliveryOutcome;
-					if (this.#pendingBtwTurns.get(requestId) !== pending) {
+					if (this.#pendingAsideTurns.get(requestId) !== pending) {
 						try {
 							const observer = (
-								this as unknown as Record<symbol, ((receipt: BtwTerminalDeliveryReceipt) => void) | undefined>
-							)[BTW_TERMINAL_DELIVERY_TEST_OBSERVER];
+								this as unknown as Record<symbol, ((receipt: AsideTerminalDeliveryReceipt) => void) | undefined>
+							)[ASIDE_TERMINAL_DELIVERY_TEST_OBSERVER];
 							observer?.({
 								requestId,
 								logicalSessionId: pending.logicalSessionId,
@@ -8601,7 +8601,7 @@ export class TelegramNotificationDaemon {
 								outcome: observerOutcome,
 							});
 						} catch {
-							logger.warn("notifications: /btw terminal delivery observer failed");
+							logger.warn("notifications: /aside terminal delivery observer failed");
 						}
 					}
 				}
@@ -9275,8 +9275,8 @@ export class TelegramNotificationDaemon {
 		// message in a topic (plain text, or a reply to a non-ask message) is a
 		// free-text injection. Previously replies bypassed injection entirely.
 		const replyTo = raw.message?.reply_to_message?.message_id;
-		const reservedBtw =
-			typeof raw.message?.text === "string" ? parseBtwCommand(raw.message.text, this.botUsername) : undefined;
+		const reservedAside =
+			typeof raw.message?.text === "string" ? parseAsideCommand(raw.message.text, this.botUsername) : undefined;
 		const isAskReply =
 			replyTo !== undefined && (this.messageRoutes.has(String(replyTo)) || this.messageRoutes.has(Number(replyTo)));
 		const directControl =
@@ -9284,7 +9284,7 @@ export class TelegramNotificationDaemon {
 				? parseTelegramControlCommand(raw.message.text, this.botUsername)
 				: ({ kind: "none" } as const);
 		const interceptAskControl = isAskReply && directControl.kind !== "none";
-		if (!raw.callback_query && (!isAskReply || interceptAskControl || reservedBtw !== undefined)) {
+		if (!raw.callback_query && (!isAskReply || interceptAskControl || reservedAside !== undefined)) {
 			const inbound = decideThreadedInbound(update as never, {
 				pairedChatId: this.opts.chatId,
 				topicToSession: t => {
@@ -9381,37 +9381,37 @@ export class TelegramNotificationDaemon {
 					}
 					return;
 				}
-				const reservedBtw = parseBtwCommand(inbound.text, this.botUsername);
-				if (reservedBtw?.kind === "ignored") {
+				const reservedAside = parseAsideCommand(inbound.text, this.botUsername);
+				if (reservedAside?.kind === "ignored") {
 					await this.rememberSeenUpdateId(inbound.updateId);
 					return;
 				}
-				if (reservedBtw?.kind === "question" && (!reservedBtw.question || inbound.attachment)) {
+				if (reservedAside?.kind === "question" && (!reservedAside.question || inbound.attachment)) {
 					if (!(await reserveRouteUpdate())) return;
-					await this.#sendBtwMessage({
+					await this.#sendAsideMessage({
 						threadId: inbound.threadId,
 						messageId: inbound.messageId,
-						text: BTW_USAGE_TEXT,
+						text: ASIDE_USAGE_TEXT,
 						isAuthoritative: routeLeaseAllows,
 					});
 					return;
 				}
-				if (reservedBtw?.kind === "question" && this.opts.btw?.enabled === false) {
+				if (reservedAside?.kind === "question" && this.opts.aside?.enabled === false) {
 					if (!(await reserveRouteUpdate())) return;
-					await this.#sendBtwMessage({
+					await this.#sendAsideMessage({
 						threadId: inbound.threadId,
 						messageId: inbound.messageId,
-						text: "Telegram /btw is disabled in local settings.",
+						text: "Telegram /aside is disabled in local settings.",
 						isAuthoritative: routeLeaseAllows,
 					});
 					return;
 				}
-				if (reservedBtw?.kind === "question" && session?.ws.readyState !== WebSocket.OPEN) {
+				if (reservedAside?.kind === "question" && session?.ws.readyState !== WebSocket.OPEN) {
 					if (!(await reserveRouteUpdate())) return;
-					await this.#sendBtwMessage({
+					await this.#sendAsideMessage({
 						threadId: inbound.threadId,
 						messageId: inbound.messageId,
-						text: "Restart this SKC session to enable /btw.",
+						text: "Restart this SKC session to enable /aside.",
 						isAuthoritative: routeLeaseAllows,
 					});
 					return;
@@ -9436,101 +9436,101 @@ export class TelegramNotificationDaemon {
 					const injectedText = repliedOriginal
 						? `> replied-to message:\n${repliedOriginal}\n\n${baseInjectedText}`
 						: baseInjectedText;
-					const btw = parseBtwCommand(inbound.text, this.botUsername);
-					if (btw?.kind === "ignored") {
+					const aside = parseAsideCommand(inbound.text, this.botUsername);
+					if (aside?.kind === "ignored") {
 						await this.rememberSeenUpdateId(inbound.updateId);
 						return;
 					}
-					if (btw?.kind === "question") {
-						const btwQuestion = btw.question;
-						if (!btwQuestion || hasMedia) {
+					if (aside?.kind === "question") {
+						const asideQuestion = aside.question;
+						if (!asideQuestion || hasMedia) {
 							if (!(await reserveRouteUpdate())) return;
-							await this.#sendBtwMessage({
+							await this.#sendAsideMessage({
 								threadId: inbound.threadId,
 								messageId: inbound.messageId,
-								text: BTW_USAGE_TEXT,
+								text: ASIDE_USAGE_TEXT,
 								isAuthoritative: routeLeaseAllows,
 							});
 							return;
 						}
-						if (!isValidBtwQuestion(btwQuestion)) {
+						if (!isValidAsideQuestion(asideQuestion)) {
 							try {
-								await this.#sendBtwMessage({
+								await this.#sendAsideMessage({
 									threadId: inbound.threadId,
 									messageId: inbound.messageId,
-									text: BTW_QUESTION_LIMIT_TEXT,
+									text: ASIDE_QUESTION_LIMIT_TEXT,
 									isAuthoritative: routeLeaseAllows,
 								});
 							} catch {
-								logger.warn("notifications: /btw question-limit delivery failed");
+								logger.warn("notifications: /aside question-limit delivery failed");
 							}
 							await reserveRouteUpdate();
 							return;
 						}
-						if (this.opts.btw?.enabled === false) {
+						if (this.opts.aside?.enabled === false) {
 							if (!(await reserveRouteUpdate())) return;
-							await this.#sendBtwMessage({
+							await this.#sendAsideMessage({
 								threadId: inbound.threadId,
 								messageId: inbound.messageId,
-								text: "Telegram /btw is disabled in local settings.",
+								text: "Telegram /aside is disabled in local settings.",
 								isAuthoritative: routeLeaseAllows,
 							});
 							return;
 						}
 						if (!session.ephemeralCapable || session.hostGeneration < 1) {
 							if (!(await reserveRouteUpdate())) return;
-							await this.#sendBtwMessage({
+							await this.#sendAsideMessage({
 								threadId: inbound.threadId,
 								messageId: inbound.messageId,
-								text: "Restart this SKC session to enable /btw.",
+								text: "Restart this SKC session to enable /aside.",
 								isAuthoritative: routeLeaseAllows,
 							});
 							return;
 						}
-						this.#purgeBtwTombstones();
-						for (const [id, pending] of this.#pendingBtwTurns) {
-							if (pending.expiresAt <= (this.opts.now?.() ?? Date.now())) this.#pendingBtwTurns.delete(id);
+						this.#purgeAsideTombstones();
+						for (const [id, pending] of this.#pendingAsideTurns) {
+							if (pending.expiresAt <= (this.opts.now?.() ?? Date.now())) this.#pendingAsideTurns.delete(id);
 						}
 						if (!Number.isSafeInteger(inbound.messageId) || inbound.messageId <= 0) return;
 						while (
-							this.#pendingBtwTurns.size + this.#btwTerminalTombstones.size >= BTW_MAX_PENDING &&
-							this.#btwTerminalTombstones.size > 0
+							this.#pendingAsideTurns.size + this.#asideTerminalTombstones.size >= ASIDE_MAX_PENDING &&
+							this.#asideTerminalTombstones.size > 0
 						) {
-							this.#btwTerminalTombstones.delete(this.#btwTerminalTombstones.keys().next().value!);
+							this.#asideTerminalTombstones.delete(this.#asideTerminalTombstones.keys().next().value!);
 						}
-						if (this.#pendingBtwTurns.size >= BTW_MAX_PENDING) {
+						if (this.#pendingAsideTurns.size >= ASIDE_MAX_PENDING) {
 							if (!(await reserveRouteUpdate())) return;
-							await this.#sendBtwMessage({
+							await this.#sendAsideMessage({
 								threadId: inbound.threadId,
 								messageId: inbound.messageId,
-								text: BTW_CAPACITY_TEXT,
+								text: ASIDE_CAPACITY_TEXT,
 								isAuthoritative: routeLeaseAllows,
 							});
 							return;
 						}
 						const transportSessionId = session.sessionId;
 						const logicalSessionId = this.#logicalSessionId(session);
-						const requestId = `btw:${crypto.randomUUID()}`;
+						const requestId = `aside:${crypto.randomUUID()}`;
 						if (!(await reserveRouteUpdate())) return;
-						const pending: PendingBtwTurn = {
+						const pending: PendingAsideTurn = {
 							transportSessionId,
 							logicalSessionId,
 							socketLease: routeLease,
 							endpointDigest: session.endpointDigest,
 							generation: session.hostGeneration,
-							question: btwQuestion,
+							question: asideQuestion,
 							messageId: inbound.messageId,
 							threadId: inbound.threadId,
 							updateId: inbound.updateId,
-							expiresAt: (this.opts.now?.() ?? Date.now()) + BTW_PENDING_TTL_MS,
+							expiresAt: (this.opts.now?.() ?? Date.now()) + ASIDE_PENDING_TTL_MS,
 						};
-						this.#pendingBtwTurns.set(requestId, pending);
-						if (!this.#sendPendingBtwTurn(session, requestId, pending)) {
-							this.#pendingBtwTurns.delete(requestId);
-							await this.#sendBtwMessage({
+						this.#pendingAsideTurns.set(requestId, pending);
+						if (!this.#sendPendingAsideTurn(session, requestId, pending)) {
+							this.#pendingAsideTurns.delete(requestId);
+							await this.#sendAsideMessage({
 								threadId: inbound.threadId,
 								messageId: inbound.messageId,
-								text: "Unable to start /btw because this SKC session disconnected. Reopen the session and try again.",
+								text: "Unable to start /aside because this SKC session disconnected. Reopen the session and try again.",
 								isAuthoritative: routeLeaseAllows,
 							});
 							return;
@@ -9681,7 +9681,7 @@ export class TelegramNotificationDaemon {
 					{ command: "model", description: "Select a model for this session" },
 					{ command: "context", description: "Show current context usage for this session" },
 					{ command: "compact", description: "Compact this session: /compact [instructions]" },
-					{ command: "btw", description: "Ask an ephemeral side question in this session" },
+					{ command: "aside", description: "Ask an ephemeral side question in this session" },
 					{ command: "session_create", description: "Create a SKC session: path, worktree, or dir [--mpreset]" },
 					{ command: "session_recent", description: "List recent SKC sessions" },
 					{ command: "session_close", description: "Close a SKC-managed session" },
@@ -9814,7 +9814,7 @@ export class TelegramNotificationDaemon {
 			this.running = false;
 			this.runtime.stop();
 			this.stopOwnershipHeartbeatTimer();
-			const heartbeatJoined = await this.runtime.joinExclusive("telegram-owner-heartbeat", BTW_SHUTDOWN_JOIN_MS);
+			const heartbeatJoined = await this.runtime.joinExclusive("telegram-owner-heartbeat", ASIDE_SHUTDOWN_JOIN_MS);
 			if (!heartbeatJoined) logger.warn("heartbeat join timed out; retaining daemon ownership (release aborted)");
 			// A contender must not mutate durable owner state while unwinding startup.
 			if (ownershipProved) {
@@ -9829,7 +9829,7 @@ export class TelegramNotificationDaemon {
 				let persisted = false;
 				const shutdown = this.effects.allowTerminal(async () => {
 					if (toolShutdownError) throw toolShutdownError;
-					await this.#drainBtwTurns();
+					await this.#drainAsideTurns();
 					await this.toolTerminalizationChain;
 					this.stopFlushTimer();
 					this.stopScanTimer();
@@ -9843,7 +9843,7 @@ export class TelegramNotificationDaemon {
 					persisted = true;
 				});
 				const deadline = Promise.withResolvers<boolean>();
-				const deadlineTimer = setTimeout(() => deadline.resolve(false), BTW_SHUTDOWN_JOIN_MS);
+				const deadlineTimer = setTimeout(() => deadline.resolve(false), ASIDE_SHUTDOWN_JOIN_MS);
 				const completed = await Promise.race([
 					shutdown.then(
 						() => true,
@@ -9855,7 +9855,7 @@ export class TelegramNotificationDaemon {
 					deadline.promise,
 				]);
 				clearTimeout(deadlineTimer);
-				const quiesced = completed && heartbeatJoined && (await this.effects.join(BTW_SHUTDOWN_JOIN_MS));
+				const quiesced = completed && heartbeatJoined && (await this.effects.join(ASIDE_SHUTDOWN_JOIN_MS));
 				if (!quiesced || !persisted) {
 					logger.warn("notifications: shutdown was not durably quiesced; retaining daemon ownership");
 				} else {

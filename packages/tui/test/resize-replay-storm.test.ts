@@ -23,7 +23,7 @@ import { VirtualTerminal } from "./virtual-terminal";
 // change for ALL force-render call sites; (3) onAutocompleteCancel no longer
 // forces.
 //
-// Set PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER=1 to opt back into the old behavior.
+// Set SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER=1 to opt back into the old behavior.
 //
 // Scope note: these tests observe the IMMEDIATE per-event resize frames only.
 // The debounced width-settle repair (resize-width-settle*.test.ts) intentionally
@@ -63,13 +63,13 @@ describe("multiplexer resize replay storm regression", () => {
 		it("keeps the legacy full-render opt-in scoped to multiplexers", () => {
 			expect(
 				shouldUseViewportRepaintForHost(
-					{ TERM: "tmux-256color", PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: "1" },
+					{ TERM: "tmux-256color", SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: "1" },
 					"linux",
 				),
 			).toBe(false);
 			expect(
 				shouldUseViewportRepaintForHost(
-					{ WT_SESSION: "windows-terminal", PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: "1" },
+					{ WT_SESSION: "windows-terminal", SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: "1" },
 					"linux",
 				),
 			).toBe(true);

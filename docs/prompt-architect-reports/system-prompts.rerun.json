@@ -8,8 +8,8 @@
     "Unify subagent/plan-mode output and tool contracts: yield-only subagents should not be told to return plain response text, and prompts should not name shell `tail`/`grep` where `read`/`search` are canonical."
   ],
   "positives": [
-    "The goal prompts are backed by `GoalRuntime.renderGoalPrompt`, which escapes the user-provided objective before interpolation and preserves usage counters.",
-    "RLM research mode's core claims are mostly implementation-backed: a custom `python` tool and `complete_research` tool are registered, and the RLM allowlist includes the tools named by the prompt.",
+    "The goal prompts are backed by `MissionRuntime.renderMissionPrompt`, which escapes the user-provided objective before interpolation and preserves usage counters.",
+    "Lab research mode's core claims are mostly implementation-backed: a custom `python` tool and `complete_research` tool are registered, and the Lab allowlist includes the tools named by the prompt.",
     "The memory prompts correctly frame local memory as advisory rather than authoritative, and the consolidation path validates parsed JSON before applying artifacts.",
     "The CI-green prompt's preferred `github`/`run_watch` path is backed by a real discoverable `GithubTool` with `op: \"run_watch\"`.",
     "Most plan-mode active, autoresearch, and memory template variables were verified against their render call data and did not show missing-variable bugs."

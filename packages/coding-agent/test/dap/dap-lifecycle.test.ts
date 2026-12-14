@@ -356,8 +356,8 @@ describe("DAP lifecycle behavior", () => {
 	);
 
 	it.skipIf(process.platform === "win32")("rejects runInTerminal when cwd leaves the workspace", async () => {
-		const cwd = await tempDir("gjc-dap-runterminal-bound-");
-		const outside = await tempDir("gjc-dap-runterminal-outside-");
+		const cwd = await tempDir("skc-dap-runterminal-bound-");
+		const outside = await tempDir("skc-dap-runterminal-outside-");
 		const marker = path.join(outside, "ran");
 		try {
 			const manager = new DapSessionManager();
@@ -386,8 +386,8 @@ describe("DAP lifecycle behavior", () => {
 	it.skipIf(process.platform === "win32")(
 		"rejects runInTerminal when the execution cwd is outside the session workspace",
 		async () => {
-			const workspace = await tempDir("gjc-dap-runterminal-ws-");
-			const outside = await tempDir("gjc-dap-runterminal-exec-");
+			const workspace = await tempDir("skc-dap-runterminal-ws-");
+			const outside = await tempDir("skc-dap-runterminal-exec-");
 			const marker = path.join(outside, "ran");
 			try {
 				const manager = new DapSessionManager();
@@ -417,7 +417,7 @@ describe("DAP lifecycle behavior", () => {
 	it.skipIf(process.platform === "win32")(
 		"still allows runInTerminal when the execution cwd stays inside the session workspace",
 		async () => {
-			const workspace = await tempDir("gjc-dap-runterminal-ws-ok-");
+			const workspace = await tempDir("skc-dap-runterminal-ws-ok-");
 			const nested = path.join(workspace, "nested");
 			await fs.mkdir(nested);
 			try {
@@ -447,7 +447,7 @@ describe("DAP lifecycle behavior", () => {
 	it.skipIf(process.platform === "win32")(
 		"still allows runInTerminal when cwd stays inside the workspace",
 		async () => {
-			const cwd = await tempDir("gjc-dap-runterminal-inside-");
+			const cwd = await tempDir("skc-dap-runterminal-inside-");
 			const nested = path.join(cwd, "nested");
 			await fs.mkdir(nested);
 			try {

@@ -9,14 +9,7 @@ if (!cwd) {
 	console.error("cwd required");
 	process.exit(2);
 }
-for (const key of [
-	"VIRTUAL_ENV",
-	"CONDA_PREFIX",
-	"NODE_ENV",
-	"BUN_ENV",
-	"SKC_PYTHON_SKIP_CHECK",
-	"PI_PYTHON_SKIP_CHECK",
-]) {
+for (const key of ["VIRTUAL_ENV", "CONDA_PREFIX", "NODE_ENV", "BUN_ENV", "SKC_PYTHON_SKIP_CHECK"]) {
 	delete Bun.env[key];
 }
 resetShellConfigCache();

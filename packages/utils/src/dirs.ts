@@ -1,8 +1,8 @@
 /**
  * Centralized path helpers for sayknow-cli config directories.
  *
- * Uses SKC_CONFIG_DIR (legacy alias PI_CONFIG_DIR, default ".skc") for the
- * config root and SKC_CODING_AGENT_DIR (legacy alias PI_CODING_AGENT_DIR) to
+ * Uses SKC_CONFIG_DIR (default ".skc") for the
+ * config root and SKC_CODING_AGENT_DIR to
  * override the agent directory.
  *
  * On Linux and macOS, a category (data, state, cache) is redirected to
@@ -170,11 +170,7 @@ function trustedValue(name: string, project: ProjectEnvSnapshot): string | undef
 }
 
 function resolveConfigDirName(project: ProjectEnvSnapshot): string {
-	return (
-		sanitizeConfigDirName(trustedValue("SKC_CONFIG_DIR", project)) ??
-		sanitizeConfigDirName(trustedValue("PI_CONFIG_DIR", project)) ??
-		CONFIG_DIR_NAME
-	);
+	return sanitizeConfigDirName(trustedValue("SKC_CONFIG_DIR", project)) ?? CONFIG_DIR_NAME;
 }
 
 /**
@@ -559,9 +555,7 @@ class DirResolver {
 }
 
 const INITIAL_PROJECT_SNAPSHOT = projectEnvSnapshot();
-const trustedAgentOverride =
-	trustedValue("SKC_CODING_AGENT_DIR", INITIAL_PROJECT_SNAPSHOT) ??
-	trustedValue("PI_CODING_AGENT_DIR", INITIAL_PROJECT_SNAPSHOT);
+const trustedAgentOverride = trustedValue("SKC_CODING_AGENT_DIR", INITIAL_PROJECT_SNAPSHOT);
 let dirs = new DirResolver(trustedAgentOverride, INITIAL_PROJECT_SNAPSHOT);
 
 /**
@@ -619,12 +613,12 @@ export function setAgentDir(dir: string): void {
 /**
  * Rebuild the resolver from the current trusted environment. Callers that
  * temporarily used {@link setAgentDir} must first restore the original
- * SKC_CODING_AGENT_DIR / PI_CODING_AGENT_DIR values, then call this function;
+ * SKC_CODING_AGENT_DIR value, then call this function;
  * an originally absent override remains absent and keeps following HOME.
  */
 export function resetAgentDirFromEnvironment(): void {
 	const snapshot = dirs.trustSnapshot;
-	const override = trustedValue("SKC_CODING_AGENT_DIR", snapshot) ?? trustedValue("PI_CODING_AGENT_DIR", snapshot);
+	const override = trustedValue("SKC_CODING_AGENT_DIR", snapshot);
 	dirs = new DirResolver(override, snapshot);
 }
 
@@ -680,7 +674,6 @@ export function getLogsDir(): string {
 		home,
 		env: {
 			SKC_CONFIG_DIR: process.env.SKC_CONFIG_DIR,
-			PI_CONFIG_DIR: process.env.PI_CONFIG_DIR,
 			XDG_STATE_HOME: process.env.XDG_STATE_HOME,
 		},
 		projectEnv: dirs.trustSnapshot,

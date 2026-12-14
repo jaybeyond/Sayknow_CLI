@@ -1,7 +1,7 @@
 /**
  * Regression for the Windows `bun install -g` update path: when a `skc`
  * process is running, bun cannot overwrite a locked
- * `node_modules/@sayknow-cli/natives/native/pi_natives.win32-x64.node` during
+ * `node_modules/@sayknow-cli/natives/native/skc_natives.win32-x64.node` during
  * package update and silently keeps the old binary next to the new ESM
  * wrapper. The next launch then throws `<sym> is not a function` deep inside
  * tool execution (see Discord report, 2026-05-14).
@@ -24,7 +24,7 @@ import * as path from "node:path";
 import { getAddonFilenames, resolveLoaderCandidates, shouldStageNodeModulesAddon } from "../native/loader-state.js";
 import packageJson from "../package.json" with { type: "json" };
 
-const winNodeModulesNativeDir = "C:\\Users\\Admin\\node_modules\\@sayknow-cli\\pi-natives\\native";
+const winNodeModulesNativeDir = "C:\\Users\\Admin\\node_modules\\@sayknow-cli\\skc-natives\\native";
 const winWorkspaceNativeDir = "C:\\Users\\Admin\\dev\\sayknow-cli\\packages\\natives\\native";
 const posixNodeModulesNativeDir = "/home/u/proj/node_modules/@sayknow-cli/natives/native";
 
@@ -90,9 +90,9 @@ describe("windows native addon staging", () => {
 			userDataDir,
 		});
 
-		const versionedBaseline = path.join(versionedDir, "pi_natives.win32-x64-baseline.node");
-		const versionedDefault = path.join(versionedDir, "pi_natives.win32-x64.node");
-		const nodeModulesBaseline = path.join(winNodeModulesNativeDir, "pi_natives.win32-x64-baseline.node");
+		const versionedBaseline = path.join(versionedDir, "skc_natives.win32-x64-baseline.node");
+		const versionedDefault = path.join(versionedDir, "skc_natives.win32-x64.node");
+		const nodeModulesBaseline = path.join(winNodeModulesNativeDir, "skc_natives.win32-x64-baseline.node");
 
 		// Staged paths must be probed first so the running process locks the cache
 		// copy and bun is free to replace the node_modules copy on next update.
@@ -103,7 +103,7 @@ describe("windows native addon staging", () => {
 		// User-data dir is reserved for compiled-binary mode — staging must not
 		// quietly start probing it on npm installs (where it never contains the
 		// addon anyway).
-		const userDataBaseline = path.join(userDataDir, "pi_natives.win32-x64-baseline.node");
+		const userDataBaseline = path.join(userDataDir, "skc_natives.win32-x64-baseline.node");
 		expect(candidates).not.toContain(userDataBaseline);
 	});
 
@@ -121,23 +121,23 @@ describe("windows native addon staging", () => {
 			userDataDir: "/home/u/.local/bin",
 		});
 
-		const versionedBaseline = path.join(versionedDir, "pi_natives.linux-x64-baseline.node");
-		const nodeModulesBaseline = path.join(posixNodeModulesNativeDir, "pi_natives.linux-x64-baseline.node");
+		const versionedBaseline = path.join(versionedDir, "skc_natives.linux-x64-baseline.node");
+		const nodeModulesBaseline = path.join(posixNodeModulesNativeDir, "skc_natives.linux-x64-baseline.node");
 		expect(candidates).not.toContain(versionedBaseline);
 		expect(candidates).toContain(nodeModulesBaseline);
 	});
 });
 
-describe("pi-natives version sentinel", () => {
+describe("skc-natives version sentinel", () => {
 	it("Rust `js_name` matches the package version", async () => {
 		// The JS loader (`packages/natives/native/index.js`) computes its expected
 		// sentinel from `package.json#version`; if the Rust source falls out of
 		// sync we ship a `.node` that the loader will refuse to use. Pinning the
 		// pairing here catches release-script regressions before they reach CI.
-		const libRs = await Bun.file(path.join(import.meta.dir, "../../../crates/pi-natives/src/lib.rs")).text();
-		const sentinelMatch = libRs.match(/js_name = "(__piNativesV[A-Za-z0-9_]+)"/);
-		expect(sentinelMatch, 'Rust sentinel `js_name = "__piNativesV…"` not found in lib.rs').not.toBeNull();
-		const expected = `__piNativesV${packageJson.version.replace(/[^A-Za-z0-9]/g, "_")}`;
+		const libRs = await Bun.file(path.join(import.meta.dir, "../../../crates/skc-natives/src/lib.rs")).text();
+		const sentinelMatch = libRs.match(/js_name = "(__skcNativesV[A-Za-z0-9_]+)"/);
+		expect(sentinelMatch, 'Rust sentinel `js_name = "__skcNativesV…"` not found in lib.rs').not.toBeNull();
+		const expected = `__skcNativesV${packageJson.version.replace(/[^A-Za-z0-9]/g, "_")}`;
 		expect(sentinelMatch?.[1]).toBe(expected);
 	});
 });

@@ -7,11 +7,11 @@ source: "forked from upstream voyage skill and rebranded for SKC"
 
 # Voyage: Durable Goal Execution
 
-Use when the user asks for `voyage`, `create-goals`, `complete-goals`, durable multi-goal planning, or sequential execution over SKC goal mode.
+Use when the user asks for `voyage`, `create-goals`, `complete-goals`, durable multi-goal planning, or sequential execution over SKC mission mode.
 
 ## Purpose
 
-`voyage` turns a brief into repo-native durable artifacts and then drives execution through the unified `goal` tool as a UX bridge only. `goals.json` is the canonical source of goal identity and state; `ledger.jsonl` is the canonical proof stream for checkpoints, receipts, blockers, steering, and reviews. The inline `goal` tool and goal-mode-request create-bridge exist only to keep the agent's interactive loop focused on the current aggregate or story objective. Completion is verified purely from durable `goals.json` plus fresh `ledger.jsonl` receipts, never from inline goal state. The agent, not the CLI or hooks, calls `goal({"op":"complete"})` or `goal({"op":"drop"})` after durable run completion or cleanup; CLI commands and hooks never mutate goal state.
+`voyage` turns a brief into repo-native durable artifacts and then drives execution through the unified `mission` tool as a UX bridge only. `goals.json` is the canonical source of goal identity and state; `ledger.jsonl` is the canonical proof stream for checkpoints, receipts, blockers, steering, and reviews. The inline `mission` tool and mission-mode-request create-bridge exist only to keep the agent's interactive loop focused on the current aggregate or story objective. Completion is verified purely from durable `goals.json` plus fresh `ledger.jsonl` receipts, never from inline goal state. The agent, not the CLI or hooks, calls `goal({"op":"complete"})` or `goal({"op":"drop"})` after durable run completion or cleanup; CLI commands and hooks never mutate goal state.
 
 - `.skc/_session-{sessionid}/voyage/brief.md`
 - `.skc/_session-{sessionid}/voyage/goals.json`
@@ -55,7 +55,7 @@ goal({"op":"complete"})
 goal({"op":"drop"})
 goal({"op":"resume"})
 ```
-`drop` clears the active goal without exiting goal mode; `resume` reactivates a paused goal.
+`drop` clears the active goal without exiting mission mode; `resume` reactivates a paused goal.
 
 ## Create goals
 
@@ -459,8 +459,8 @@ The skill tool then dispatches `/skill:blueprint` or `/skill:sonar` same-turn an
 
 ## Constraints
 
-- The shell command emits a model-facing handoff for the active SKC agent; it does not invoke any `/goal` slash-command and the agent loop must not depend on any `/goal` subcommand.
-- Use only the unified goal-tool surface from the agent loop: `goal({"op":"get"})`, `goal({"op":"create"})`, `goal({"op":"complete"})`, `goal({"op":"drop"})`, `goal({"op":"resume"})`. `drop` clears the active goal without exiting goal mode so the next `goal({"op":"create"})` works in-session. No slash-command cleanup exists or is required; Voyage never calls any `/goal` subcommand.
+- The shell command emits a model-facing handoff for the active SKC agent; it does not invoke any `/mission` slash-command and the agent loop must not depend on any `/mission` subcommand.
+- Use only the unified goal-tool surface from the agent loop: `goal({"op":"get"})`, `goal({"op":"create"})`, `goal({"op":"complete"})`, `goal({"op":"drop"})`, `goal({"op":"resume"})`. `drop` clears the active goal without exiting mission mode so the next `goal({"op":"create"})` works in-session. No slash-command cleanup exists or is required; Voyage never calls any `/mission` subcommand.
 - For back-to-back Voyage runs in the same session/thread, when `goal({"op":"get"})` still reports an active aggregate, call `goal({"op":"drop"})` before `goal({"op":"create"})`; when no active goal exists or the prior aggregate is already complete or dropped, call `goal({"op":"create"})` directly. The goal tool remains callable across drop; no slash-command cleanup exists or is required.
 - Never call `goal({"op":"create"})` when `goal({"op":"get"})` reports a different active goal.
 - Never call `goal({"op":"complete"})` unless the aggregate run or legacy per-story goal is actually complete.

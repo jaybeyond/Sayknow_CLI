@@ -176,7 +176,7 @@ function hasFinalResult(
 /**
  * Per-provider default overrides for the lazy stream watchdogs. These widen the
  * floor used when neither caller option nor env var pins a value. The env vars
- * (`PI_STREAM_FIRST_EVENT_TIMEOUT_MS`, `PI_STREAM_IDLE_TIMEOUT_MS`) still take
+ * (`SKC_STREAM_FIRST_EVENT_TIMEOUT_MS`, `SKC_STREAM_IDLE_TIMEOUT_MS`) still take
  * precedence; `StreamOptions.streamFirstEventTimeoutMs` / `streamIdleTimeoutMs`
  * still trump everything.
  */

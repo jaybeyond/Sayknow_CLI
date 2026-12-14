@@ -34,7 +34,7 @@ const BASE_CONFIG: NotificationConfig = {
 	toolActivity: { enabled: true },
 	streaming: { enabled: true },
 	topics: { nameTemplate: undefined },
-	btw: { enabled: true },
+	aside: { enabled: true },
 };
 
 type Call = { kind: "start" | "stop" | "daemon"; cwd: string; sessionId: string };

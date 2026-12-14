@@ -293,14 +293,14 @@ describe("TUI manual viewport paging", () => {
 			await term.flush();
 			expect(visible(term)).toEqual(["line-7", "line-8", "line-9", "line-10", "status", "editor"]);
 
-			transientPanel.replace(["btw-0", "btw-1"]);
+			transientPanel.replace(["aside-0", "aside-1"]);
 			tui.requestRender();
 			await settle(term);
 
 			expect(visible(term)).toEqual(["line-7", "line-8", "line-9", "line-10", "status", "editor"]);
 			expect(tui.followLiveViewport()).toBe(true);
 			await term.flush();
-			expect(visible(term)).toEqual(["line-10", "line-11", "btw-0", "btw-1", "status", "editor"]);
+			expect(visible(term)).toEqual(["line-10", "line-11", "aside-0", "aside-1", "status", "editor"]);
 		} finally {
 			tui.stop();
 		}
@@ -1103,9 +1103,9 @@ describe("registered viewport anchor", () => {
 			"ZELLIJ",
 			"SKC_TMUX_LAUNCHED",
 			"TERMUX_VERSION",
-			"PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
-			"PI_CLEAR_ON_SHRINK",
-			"PI_TUI_VIRTUAL_VIEWPORT",
+			"SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
+			"SKC_CLEAR_ON_SHRINK",
+			"SKC_TUI_VIRTUAL_VIEWPORT",
 		] as const;
 		const previous = new Map<string, string | undefined>(envKeys.map(key => [key, Bun.env[key]]));
 		for (const key of envKeys) delete Bun.env[key];
@@ -1396,7 +1396,7 @@ describe("registered viewport anchor", () => {
 			"ZELLIJ",
 			"SKC_TMUX_LAUNCHED",
 			"TERMUX_VERSION",
-			"PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
+			"SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
 		] as const;
 		const previous = new Map(envKeys.map(key => [key, Bun.env[key]]));
 		try {
@@ -1687,9 +1687,9 @@ describe("registered viewport anchor", () => {
 			"ZELLIJ",
 			"SKC_TMUX_LAUNCHED",
 			"TERMUX_VERSION",
-			"PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
-			"PI_CLEAR_ON_SHRINK",
-			"PI_TUI_VIRTUAL_VIEWPORT",
+			"SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
+			"SKC_CLEAR_ON_SHRINK",
+			"SKC_TUI_VIRTUAL_VIEWPORT",
 		] as const;
 		const previous = new Map<string, string | undefined>(envKeys.map(key => [key, Bun.env[key]]));
 		const cases = [
@@ -1697,7 +1697,7 @@ describe("registered viewport anchor", () => {
 			{ label: "tmux-default", env: { TMUX: "/tmp/tmux,1,0", TERM: "tmux-256color" } },
 			{
 				label: "tmux-legacy",
-				env: { TMUX: "/tmp/tmux,1,0", TERM: "tmux-256color", PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: "1" },
+				env: { TMUX: "/tmp/tmux,1,0", TERM: "tmux-256color", SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: "1" },
 			},
 			{ label: "termux-height", env: { TERMUX_VERSION: "0.118", TERM: "xterm-256color" }, resizeHeight: 7 },
 			{

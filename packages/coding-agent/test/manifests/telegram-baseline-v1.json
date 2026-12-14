@@ -19,6 +19,13 @@
 			"argv": [
 				"bun",
 				"test",
+				"packages/coding-agent/test/notifications-ask-selected-ack.test.ts"
+			]
+		},
+		{
+			"argv": [
+				"bun",
+				"test",
 				"packages/coding-agent/test/notifications-chat-adapters.test.ts"
 			]
 		},
@@ -69,6 +76,13 @@
 				"bun",
 				"test",
 				"packages/coding-agent/test/notifications-ephemeral-host.test.ts"
+			]
+		},
+		{
+			"argv": [
+				"bun",
+				"test",
+				"packages/coding-agent/test/notifications-event-replay-redact.test.ts"
 			]
 		},
 		{
@@ -271,7 +285,7 @@
 			"argv": [
 				"bun",
 				"test",
-				"packages/coding-agent/test/notifications-telegram-btw-e2e.test.ts"
+				"packages/coding-agent/test/notifications-telegram-aside-e2e.test.ts"
 			]
 		},
 		{
@@ -356,6 +370,13 @@
 				"bun",
 				"test",
 				"packages/coding-agent/test/notifications-turn-ordering.test.ts"
+			]
+		},
+		{
+			"argv": [
+				"bun",
+				"test",
+				"packages/coding-agent/test/notifications-unattended-gate-disposer.test.ts"
 			]
 		},
 		{

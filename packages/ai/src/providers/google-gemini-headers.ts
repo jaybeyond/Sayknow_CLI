@@ -4,7 +4,7 @@
  * GeminiCLI/VERSION/MODEL (PLATFORM; ARCH; SURFACE)
  */
 export const GEMINI_CLI_VERSION_ENV = "SKC_AI_GEMINI_CLI_VERSION";
-export const LEGACY_GEMINI_CLI_VERSION_ENV = "PI_AI_GEMINI_CLI_VERSION";
+export const LEGACY_GEMINI_CLI_VERSION_ENV = "SKC_AI_GEMINI_CLI_VERSION";
 export const DEFAULT_GEMINI_CLI_VERSION = "0.61.0";
 
 export function getGeminiCliUserAgent(modelId = "gemini-3.1-pro-preview"): string {
@@ -89,7 +89,7 @@ This means you do **NOT** need to poll in a loop while waiting for messages or u
  * -override_user_agent flag can override this (confirmed at 0x5ecbc37).
  */
 export let getAntigravityUserAgent = () => {
-	const override = process.env.PI_AI_ANTIGRAVITY_USER_AGENT;
+	const override = process.env.SKC_AI_ANTIGRAVITY_USER_AGENT;
 	const userAgent = override || "antigravity-ide";
 	getAntigravityUserAgent = () => userAgent;
 	return userAgent;

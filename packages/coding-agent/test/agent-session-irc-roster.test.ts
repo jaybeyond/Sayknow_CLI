@@ -102,10 +102,10 @@ async function prompt(harness: Harness, text = "hello"): Promise<void> {
 }
 
 async function ephemeral(harness: Harness, purpose: EphemeralTurnPurpose, text = "side request"): Promise<void> {
-	if (purpose === "btw") {
+	if (purpose === "aside") {
 		await harness.session.runEphemeralTurn({
 			purpose,
-			turn: { question: text, scope: harness.session.createBtwConversationScope("btw test instruction") },
+			turn: { question: text, scope: harness.session.createAsideConversationScope("aside test instruction") },
 		});
 		return;
 	}
@@ -201,11 +201,11 @@ describe("AgentSession IRC roster delivery", () => {
 		expect(deliveredRosters(harness)).toHaveLength(1);
 	});
 
-	it("/btw neither carries nor consumes a changed roster", async () => {
+	it("/aside neither carries nor consumes a changed roster", async () => {
 		const harness = createHarness();
 		addPeer(harness.registry);
 
-		await ephemeral(harness, "btw", "<btw>side</btw>");
+		await ephemeral(harness, "aside", "<aside>side</aside>");
 		expect(deliveredRosters(harness)).toHaveLength(0);
 
 		await ephemeral(harness, "background", "background carrier");
@@ -228,7 +228,7 @@ describe("AgentSession IRC roster delivery", () => {
 		expect(harness.session.agent.state.messages).toEqual(before);
 	});
 
-	it("completes a /btw ephemeral turn before an active main turn releases", async () => {
+	it("completes a /aside ephemeral turn before an active main turn releases", async () => {
 		const releaseMain = Promise.withResolvers<void>();
 		const mainStarted = Promise.withResolvers<void>();
 		let calls = 0;
@@ -253,8 +253,11 @@ describe("AgentSession IRC roster delivery", () => {
 		await mainStarted.promise;
 		const historyDuringMain = [...harness.session.agent.state.messages];
 		const side = await harness.session.runEphemeralTurn({
-			purpose: "btw",
-			turn: { question: "side request", scope: harness.session.createBtwConversationScope("btw test instruction") },
+			purpose: "aside",
+			turn: {
+				question: "side request",
+				scope: harness.session.createAsideConversationScope("aside test instruction"),
+			},
 		});
 
 		expect(side.replyText).toBe("ok");

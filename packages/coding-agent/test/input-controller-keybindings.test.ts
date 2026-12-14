@@ -293,7 +293,7 @@ async function createContext(options?: {
 		showError: vi.fn(),
 		showHookSelector,
 
-		hasActiveBtw: vi.fn(() => false),
+		hasActiveAside: vi.fn(() => false),
 	} as unknown as InteractiveModeContext;
 
 	return {

@@ -184,7 +184,7 @@
 		"sourceFile": "packages/coding-agent/src/sdk/protocol/operation-registry.ts",
 		"sourceKind": "registry",
 		"decision": "include",
-		"sdkId": "mode.goal.operate",
+		"sdkId": "mode.mission.operate",
 		"adapterMappings": {
 			"telegram": "generic_safe",
 			"discord": "generic_safe",
@@ -1138,7 +1138,7 @@
 		"sourceFile": "packages/coding-agent/src/sdk/protocol/operation-registry.ts",
 		"sourceKind": "registry",
 		"decision": "include",
-		"sdkId": "goal.list/get",
+		"sdkId": "mission.list/get",
 		"adapterMappings": {
 			"telegram": "generic_safe",
 			"discord": "generic_safe",
@@ -1736,11 +1736,11 @@
 		}
 	},
 	{
-		"sourceId": "slash_command:goal",
+		"sourceId": "slash_command:mission",
 		"sourceFile": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
 		"sourceKind": "slash_command",
 		"decision": "include",
-		"sdkId": "mode.goal.operate",
+		"sdkId": "mode.mission.operate",
 		"adapterMappings": {
 			"telegram": "generic_safe",
 			"discord": "generic_safe",
@@ -2240,7 +2240,7 @@
 		}
 	},
 	{
-		"sourceId": "slash_command:btw",
+		"sourceId": "slash_command:aside",
 		"sourceFile": "packages/coding-agent/src/slash-commands/builtin-registry.ts",
 		"sourceKind": "slash_command",
 		"decision": "exclude",
@@ -2528,7 +2528,7 @@
 		}
 	},
 	{
-		"sourceId": "agent_session:getHindsightSessionState",
+		"sourceId": "agent_session:getRecallSessionState",
 		"sourceFile": "packages/coding-agent/src/session/agent-session.ts",
 		"sourceKind": "agent_session",
 		"decision": "exclude",
@@ -2539,7 +2539,7 @@
 		}
 	},
 	{
-		"sourceId": "agent_session:setHindsightSessionState",
+		"sourceId": "agent_session:setRecallSessionState",
 		"sourceFile": "packages/coding-agent/src/session/agent-session.ts",
 		"sourceKind": "agent_session",
 		"decision": "exclude",
@@ -3159,11 +3159,11 @@
 		]
 	},
 	{
-		"sourceId": "agent_session:operateGoal",
+		"sourceId": "agent_session:operateMission",
 		"sourceFile": "packages/coding-agent/src/session/agent-session.ts",
 		"sourceKind": "agent_session",
 		"decision": "include",
-		"sdkId": "mode.goal.operate",
+		"sdkId": "mode.mission.operate",
 		"adapterMappings": {
 			"telegram": "generic_safe",
 			"discord": "generic_safe",
@@ -3213,7 +3213,7 @@
 		]
 	},
 	{
-		"sourceId": "agent_session:getGoalModeState",
+		"sourceId": "agent_session:getMissionModeState",
 		"sourceFile": "packages/coding-agent/src/session/agent-session.ts",
 		"sourceKind": "agent_session",
 		"decision": "exclude",
@@ -3224,7 +3224,7 @@
 		}
 	},
 	{
-		"sourceId": "agent_session:setGoalModeState",
+		"sourceId": "agent_session:setMissionModeState",
 		"sourceFile": "packages/coding-agent/src/session/agent-session.ts",
 		"sourceKind": "agent_session",
 		"decision": "exclude",
@@ -3334,7 +3334,7 @@
 		}
 	},
 	{
-		"sourceId": "agent_session:sendGoalModeContext",
+		"sourceId": "agent_session:sendMissionModeContext",
 		"sourceFile": "packages/coding-agent/src/session/agent-session.ts",
 		"sourceKind": "agent_session",
 		"decision": "exclude",
@@ -4715,7 +4715,7 @@
 		}
 	},
 	{
-		"sourceId": "agent_session:createBtwConversationScope",
+		"sourceId": "agent_session:createAsideConversationScope",
 		"sourceFile": "packages/coding-agent/src/session/agent-session.ts",
 		"sourceKind": "agent_session",
 		"decision": "exclude",

@@ -17,9 +17,9 @@ afterEach(() => {
 });
 
 function preparedScope() {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), "gjc-scope-volume-home-"));
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "skc-scope-volume-home-"));
 	temporaryDirectories.push(home);
-	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "gjc-scope-volume-cwd-"));
+	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-scope-volume-cwd-"));
 	temporaryDirectories.push(cwd);
 	const agentDir = path.join(home, "agent");
 	const sessionsRoot = path.join(agentDir, "sessions");

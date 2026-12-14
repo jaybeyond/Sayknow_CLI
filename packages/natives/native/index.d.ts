@@ -473,7 +473,7 @@ export declare class Shell {
  * same-version modern artifact built before the retained-publish contract
  * cannot be selected over a compatible baseline.
  */
-export declare function __piNativesPublishOutcomeV1(): void
+export declare function __skcNativesPublishOutcomeV1(): void
 
 /**
  * Version sentinel — exists solely so the JS loader can prove at load time
@@ -487,20 +487,20 @@ export declare function __piNativesPublishOutcomeV1(): void
  * `<sym> is not a function` crash from a locked-file update (the canonical
  * Windows `bun install -g` failure mode) into a clear load-time error.
  *
- * Bump policy: `__piNativesV{major}_{minor}_{patch}` — non-alphanumerics in
+ * Bump policy: `__skcNativesV{major}_{minor}_{patch}` — non-alphanumerics in
  * the version string are mapped to `_` to keep it a valid JS identifier.
  * MUST stay in sync with `VERSION_SENTINEL_EXPORT` in
  * `packages/natives/native/index.js` (which derives the name from
  * `package.json#version`).
  */
-export declare function __piNativesV0_8_14(): void
+export declare function __skcNativesV0_8_14(): void
 
 /**
  * Apply conservative pre-execution rewrites to a bash command.
  *
  * Strips trailing `| head|tail [safe-args]` and redundant trailing `2>&1`
  * from each top-level pipeline. The full rules and bail conditions live in
- * `pi_shell::fixup`. Synchronous and cheap (one parse pass over the input).
+ * `skc_shell::fixup`. Synchronous and cheap (one parse pass over the input).
  */
 export declare function applyBashFixups(command: string): BashFixupResult
 
@@ -1331,7 +1331,7 @@ export declare enum IsoChangeKind {
 /**
  * Capture the changes between `lower` and `merged`.
  *
- * Uses [`pi_iso::IsolationBackend::diff`]'s default implementation —
+ * Uses [`skc_iso::IsolationBackend::diff`]'s default implementation —
  * `git diff` when `merged/.git` exists, otherwise a mtime-skipped tree
  * walk. The backend selection only affects the lifecycle methods; diff
  * behaviour is uniform.
@@ -1379,7 +1379,7 @@ export interface IsoProbeResult {
 
 /**
  * Pick the best backend available right now. `preferred` is treated as
- * a hint — see [`pi_iso::resolve`] for the exact priority rules.
+ * a hint — see [`skc_iso::resolve`] for the exact priority rules.
  */
 export declare function isoResolve(preferred?: IsoBackendKind | undefined | null): IsoResolveResult
 

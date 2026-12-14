@@ -1,5 +1,5 @@
 name: Build native addon
-description: Build the pi_natives cdylib for one platform/arch/variant and upload it as a hash-tagged artifact.
+description: Build the skc_natives cdylib for one platform/arch/variant and upload it as a hash-tagged artifact.
 
 inputs:
    hash:
@@ -84,14 +84,14 @@ runs:
            TARGET_VARIANTS: ${{ inputs.variant }}
            # Tag builds and nonpublishing tag rehearsals must package the same
            # size-tuned dist profile; ordinary branch builds keep ci.
-           PI_NATIVE_PROFILE: ${{ (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/sayknow-v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.rehearsal == 'tag-build-verify')) && 'dist' || '' }}
+           SKC_NATIVE_PROFILE: ${{ (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/sayknow-v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.rehearsal == 'tag-build-verify')) && 'dist' || '' }}
            CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
         run: bun run ci:build:native
       - name: Upload native addon(s)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
-           name: pi-natives-${{ inputs.platform }}-${{ inputs.arch }}${{ inputs.variant && format('-{0}', inputs.variant) || '' }}-h${{ inputs.hash }}
-           path: packages/natives/native/pi_natives.${{ inputs.platform }}-${{ inputs.arch }}*.node
+           name: skc-natives-${{ inputs.platform }}-${{ inputs.arch }}${{ inputs.variant && format('-{0}', inputs.variant) || '' }}-h${{ inputs.hash }}
+           path: packages/natives/native/skc_natives.${{ inputs.platform }}-${{ inputs.arch }}*.node
            if-no-files-found: error
            # Explicit so the rust-hash canary lookup keeps working even if org
            # defaults shift; bump if Rust source ever stays stable for >90 days

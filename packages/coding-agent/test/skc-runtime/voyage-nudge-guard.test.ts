@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { DEFAULT_VOYAGE_OBJECTIVE } from "@sayknow-cli/coding-agent/skc-runtime/goal-mode-request";
+import { DEFAULT_VOYAGE_OBJECTIVE } from "@sayknow-cli/coding-agent/skc-runtime/mission-mode-request";
 import {
 	assertCanCompleteCurrentGoal,
 	assertVoyageDropAllowed,

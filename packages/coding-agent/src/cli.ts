@@ -64,7 +64,7 @@ export const commands: CommandEntry[] = [
 	},
 	{ name: "sonar", load: () => import("./commands/sonar").then(m => m.default) },
 	{ name: "migrate", load: () => import("./commands/migrate").then(m => m.default) },
-	{ name: "rlm", load: () => import("./commands/rlm").then(m => m.default) },
+	{ name: "lab", load: () => import("./commands/lab").then(m => m.default) },
 	{ name: "update", load: () => import("./commands/update").then(m => m.default) },
 	{ name: "antigravity", load: async () => Antigravity },
 	{ name: "read", load: () => import("./commands/read").then(m => m.default) },
@@ -181,7 +181,7 @@ type MemoryGuardNativeSmokeLoad = () => Record<string, unknown>;
 type WindowsJobMemoryProbeResult = Record<string, unknown> & { kind: string };
 type MemoryGuardNativeSmokeReceipt = {
 	api: "memory_guard_windows_job_probe_v1";
-	source: "pi_natives";
+	source: "skc_natives";
 	result: WindowsJobMemoryProbeResult;
 };
 
@@ -211,7 +211,7 @@ export function runMemoryGuardNativeSmokeFastPath(
 	}
 	const receipt: MemoryGuardNativeSmokeReceipt = {
 		api: "memory_guard_windows_job_probe_v1",
-		source: "pi_natives",
+		source: "skc_natives",
 		result: parseWindowsJobMemoryProbeResult((probe as () => unknown)()),
 	};
 	(options.writeStdout ?? (text => process.stdout.write(text)))(`${JSON.stringify(receipt)}\n`);

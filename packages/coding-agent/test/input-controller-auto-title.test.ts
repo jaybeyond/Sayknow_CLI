@@ -115,7 +115,7 @@ function createContext(opts: {
 		compactionQueuedMessages: [],
 		locallySubmittedUserSignatures: new Set<string>(),
 		withLocalSubmission: async (_text: string, fn: () => unknown) => fn(),
-		hasActiveBtw: () => false,
+		hasActiveAside: () => false,
 	} as unknown as InteractiveModeContext;
 	const controller = new InputController(ctx);
 	controller.setupEditorSubmitHandler();
@@ -147,11 +147,11 @@ function createContext(opts: {
 describe("InputController automatic session title", () => {
 	// Other suites in the same process may run CLI paths that export the
 	// --no-title opt-out into the environment; these cases need it unset.
-	const savedNoTitle = { SKC_NO_TITLE: Bun.env.SKC_NO_TITLE, PI_NO_TITLE: Bun.env.PI_NO_TITLE };
+	const savedNoTitle = { SKC_NO_TITLE: Bun.env.SKC_NO_TITLE };
 
 	beforeEach(() => {
 		delete Bun.env.SKC_NO_TITLE;
-		delete Bun.env.PI_NO_TITLE;
+		delete Bun.env.SKC_NO_TITLE;
 	});
 
 	afterEach(() => {

@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Settings } from "../../src/config/settings";
-import { type GoalModeState, GoalRuntime } from "../../src/goals";
+import { type MissionModeState, MissionRuntime } from "../../src/missions";
 import { AgentRegistry, MAIN_AGENT_ID } from "../../src/registry/agent-registry";
 import { createAgentSession } from "../../src/sdk/session";
 import type { ToolSession } from "../../src/tools/index";
@@ -41,12 +41,12 @@ const allToolsSettings = Settings.isolated({
 	"irc.enabled": true,
 	"recipe.enabled": true,
 	"todo.enabled": true,
-	"memory.backend": "hindsight",
+	"memory.backend": "recall",
 	"tools.discoveryMode": "all",
-	"goal.enabled": true,
+	"mission.enabled": true,
 });
 
-const activeGoalState: GoalModeState = {
+const activeGoalState: MissionModeState = {
 	enabled: true,
 	mode: "active",
 	goal: {
@@ -60,7 +60,7 @@ const activeGoalState: GoalModeState = {
 	},
 };
 
-const goalRuntime = new GoalRuntime({
+const missionRuntime = new MissionRuntime({
 	getState: () => activeGoalState,
 	setState: () => {},
 	getCurrentUsage: () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }),
@@ -79,8 +79,8 @@ const toolSession: ToolSession = {
 	isToolDiscoveryEnabled: () => true,
 	getSelectedDiscoveredToolNames: () => [],
 	activateDiscoveredTools: async names => names,
-	getGoalModeState: () => activeGoalState,
-	getGoalRuntime: () => goalRuntime,
+	getMissionModeState: () => activeGoalState,
+	getMissionRuntime: () => missionRuntime,
 	skills: [
 		{
 			name: "stub-skill",
@@ -134,7 +134,7 @@ describe("BUILTIN_TOOLS public factory map", () => {
 		const tools = await createTools(
 			{
 				...toolSession,
-				settings: Settings.isolated({ "memory.backend": "hindsight", "tools.discoveryMode": "all" }),
+				settings: Settings.isolated({ "memory.backend": "recall", "tools.discoveryMode": "all" }),
 			},
 			Object.keys(BUILTIN_TOOLS),
 		);

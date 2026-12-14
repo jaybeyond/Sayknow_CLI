@@ -5,13 +5,13 @@ import { AgentWireFrameSequencer, toAgentWireEventFrame } from "../../src/modes/
 import { EVENT_FIXTURES } from "../agent-wire/fixtures";
 
 const ORIGINAL_SKC_RPC_EMIT_TITLE = process.env.SKC_RPC_EMIT_TITLE;
-const ORIGINAL_PI_RPC_EMIT_TITLE = process.env.PI_RPC_EMIT_TITLE;
+const ORIGINAL_PI_RPC_EMIT_TITLE = process.env.SKC_RPC_EMIT_TITLE;
 
 afterEach(() => {
 	if (ORIGINAL_SKC_RPC_EMIT_TITLE === undefined) delete process.env.SKC_RPC_EMIT_TITLE;
 	else process.env.SKC_RPC_EMIT_TITLE = ORIGINAL_SKC_RPC_EMIT_TITLE;
-	if (ORIGINAL_PI_RPC_EMIT_TITLE === undefined) delete process.env.PI_RPC_EMIT_TITLE;
-	else process.env.PI_RPC_EMIT_TITLE = ORIGINAL_PI_RPC_EMIT_TITLE;
+	if (ORIGINAL_PI_RPC_EMIT_TITLE === undefined) delete process.env.SKC_RPC_EMIT_TITLE;
+	else process.env.SKC_RPC_EMIT_TITLE = ORIGINAL_PI_RPC_EMIT_TITLE;
 });
 
 /**
@@ -49,7 +49,7 @@ describe("RPC emission contract: session events are always wrapped", () => {
 describe("RPC title emission flag", () => {
 	it("prefers the documented SKC flag while preserving the legacy PI alias", () => {
 		delete process.env.SKC_RPC_EMIT_TITLE;
-		process.env.PI_RPC_EMIT_TITLE = "1";
+		process.env.SKC_RPC_EMIT_TITLE = "1";
 		expect(shouldEmitRpcTitlesForTest()).toBe(true);
 
 		process.env.SKC_RPC_EMIT_TITLE = "false";

@@ -218,8 +218,8 @@ describe("skills", () => {
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 			});
 			expect(skills.length).toBeGreaterThan(0);
@@ -232,8 +232,8 @@ describe("skills", () => {
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 			});
 
@@ -265,8 +265,8 @@ describe("skills", () => {
 					enableCodexUser: true,
 					enableClaudeUser: true,
 					enableClaudeProject: true,
-					enablePiUser: false,
-					enablePiProject: false,
+					enableSkcUser: false,
+					enableSkcProject: false,
 				});
 
 				expect(skills).toEqual([]);
@@ -287,8 +287,8 @@ describe("skills", () => {
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 				ignoredSkills: ["valid-skill"],
 			});
@@ -300,8 +300,8 @@ describe("skills", () => {
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 				ignoredSkills: ["valid-*"],
 			});
@@ -329,8 +329,8 @@ enabled: false
 					enableCodexUser: false,
 					enableClaudeUser: false,
 					enableClaudeProject: false,
-					enablePiUser: false,
-					enablePiProject: false,
+					enableSkcUser: false,
+					enableSkcProject: false,
 					customDirectories: [tempDir],
 				});
 				expect(skills.some(s => s.name === "disabled-skill")).toBe(false);
@@ -344,8 +344,8 @@ enabled: false
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 				includeSkills: ["valid-*"],
 				ignoredSkills: ["valid-skill"],
@@ -377,16 +377,16 @@ description: Skill loaded from a tilde-expanded custom directory.
 					enableCodexUser: false,
 					enableClaudeUser: false,
 					enableClaudeProject: false,
-					enablePiUser: false,
-					enablePiProject: false,
+					enableSkcUser: false,
+					enableSkcProject: false,
 					customDirectories: [tildeDir],
 				});
 				const { skills: withoutTilde } = await loadSkills({
 					enableCodexUser: false,
 					enableClaudeUser: false,
 					enableClaudeProject: false,
-					enablePiUser: false,
-					enablePiProject: false,
+					enableSkcUser: false,
+					enableSkcProject: false,
 					customDirectories: [tempHomeSkillsDir],
 				});
 				expect(withTilde.length).toBe(withoutTilde.length);
@@ -401,8 +401,8 @@ description: Skill loaded from a tilde-expanded custom directory.
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 			});
 			expect(skills).toHaveLength(0);
 		});
@@ -413,8 +413,8 @@ description: Skill loaded from a tilde-expanded custom directory.
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 			});
 			expect(allSkills.length).toBeGreaterThan(0);
@@ -424,8 +424,8 @@ description: Skill loaded from a tilde-expanded custom directory.
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 				includeSkills: ["valid-skill"],
 			});
@@ -438,8 +438,8 @@ description: Skill loaded from a tilde-expanded custom directory.
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 				includeSkills: ["valid-*"],
 			});
@@ -452,8 +452,8 @@ description: Skill loaded from a tilde-expanded custom directory.
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 				includeSkills: [],
 			});
@@ -461,8 +461,8 @@ description: Skill loaded from a tilde-expanded custom directory.
 				enableCodexUser: false,
 				enableClaudeUser: false,
 				enableClaudeProject: false,
-				enablePiUser: false,
-				enablePiProject: false,
+				enableSkcUser: false,
+				enableSkcProject: false,
 				customDirectories: [fixturesDir],
 			});
 			expect(withEmpty.length).toBe(withoutOption.length);

@@ -46,7 +46,7 @@ function snapshot(overrides: Partial<NotificationSettingsSnapshot> = {}): Notifi
 			botToken: "stored-token",
 			chatId: "stored-chat",
 			rich: { enabled: true },
-			btw: { enabled: true },
+			aside: { enabled: true },
 			richDraft: { enabled: false },
 			toolActivity: { enabled: true },
 			streaming: { enabled: true },

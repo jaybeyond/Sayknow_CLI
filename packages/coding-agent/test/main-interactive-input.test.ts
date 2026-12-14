@@ -78,13 +78,13 @@ describe("submitInteractiveInput", () => {
 			prompt: vi.fn(async () => {}),
 			promptCustomMessage: vi.fn(async () => {}),
 		};
-		const input = createInput({ text: "continue goal", customType: "goal-continuation" });
+		const input = createInput({ text: "continue goal", customType: "mission-continuation" });
 
 		await submitInteractiveInput(mode, session, input);
 
 		expect(session.prompt).not.toHaveBeenCalled();
 		expect(session.promptCustomMessage).toHaveBeenCalledWith({
-			customType: "goal-continuation",
+			customType: "mission-continuation",
 			content: "continue goal",
 			display: false,
 			attribution: "agent",

@@ -161,7 +161,7 @@ describe("config CLI schema coverage", () => {
 		it("redacts secret-like values in list, get, and set output by default", async () => {
 			const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 			const brokerSecret = "broker-token-secret-123";
-			const apiSecret = "hindsight-api-token-secret-123";
+			const apiSecret = "recall-api-token-secret-123";
 
 			await runConfigCommand({
 				action: "set",
@@ -169,7 +169,7 @@ describe("config CLI schema coverage", () => {
 				value: brokerSecret,
 				flags: { json: true },
 			});
-			await runConfigCommand({ action: "set", key: "hindsight.apiToken", value: apiSecret, flags: { json: true } });
+			await runConfigCommand({ action: "set", key: "recall.apiToken", value: apiSecret, flags: { json: true } });
 			await runConfigCommand({ action: "get", key: "auth.broker.token", flags: { json: true } });
 			await runConfigCommand({ action: "list", flags: { json: true } });
 
@@ -182,7 +182,7 @@ describe("config CLI schema coverage", () => {
 			expect(apiTokenSetPayload.value).toBe("<redacted>");
 			expect(getPayload.value).toBe("<redacted>");
 			expect(listPayload["auth.broker.token"]?.value).toBe("<redacted>");
-			expect(listPayload["hindsight.apiToken"]?.value).toBe("<redacted>");
+			expect(listPayload["recall.apiToken"]?.value).toBe("<redacted>");
 			expect(JSON.stringify(setPayload)).not.toContain(brokerSecret);
 			expect(JSON.stringify(apiTokenSetPayload)).not.toContain(apiSecret);
 			expect(JSON.stringify(getPayload)).not.toContain(brokerSecret);
@@ -199,9 +199,9 @@ describe("config CLI schema coverage", () => {
 					"  broker:",
 					"    token:",
 					"      - broker-token-object-secret-123",
-					"hindsight:",
+					"recall:",
 					"  apiToken:",
-					"    nested: hindsight-api-token-object-secret-123",
+					"    nested: recall-api-token-object-secret-123",
 					"",
 				].join("\n"),
 			);
@@ -216,10 +216,10 @@ describe("config CLI schema coverage", () => {
 
 			expect(getPayload.value).toBe("<redacted>");
 			expect(listPayload["auth.broker.token"]?.value).toBe("<redacted>");
-			expect(listPayload["hindsight.apiToken"]?.value).toBe("<redacted>");
+			expect(listPayload["recall.apiToken"]?.value).toBe("<redacted>");
 			expect(JSON.stringify(getPayload)).not.toContain("broker-token-object-secret-123");
 			expect(JSON.stringify(listPayload)).not.toContain("broker-token-object-secret-123");
-			expect(JSON.stringify(listPayload)).not.toContain("hindsight-api-token-object-secret-123");
+			expect(JSON.stringify(listPayload)).not.toContain("recall-api-token-object-secret-123");
 		});
 
 		it("shows non-string secret-like values with the explicit unsafe opt-in", async () => {
@@ -231,9 +231,9 @@ describe("config CLI schema coverage", () => {
 					"  broker:",
 					"    token:",
 					"      - broker-token-array-secret-456",
-					"hindsight:",
+					"recall:",
 					"  apiToken:",
-					"    nested: hindsight-api-token-object-secret-456",
+					"    nested: recall-api-token-object-secret-456",
 					"",
 				].join("\n"),
 			);
@@ -248,7 +248,7 @@ describe("config CLI schema coverage", () => {
 
 			expect(getPayload.value).toEqual(["broker-token-array-secret-456"]);
 			expect(listPayload["auth.broker.token"]?.value).toEqual(["broker-token-array-secret-456"]);
-			expect(listPayload["hindsight.apiToken"]?.value).toEqual({ nested: "hindsight-api-token-object-secret-456" });
+			expect(listPayload["recall.apiToken"]?.value).toEqual({ nested: "recall-api-token-object-secret-456" });
 		});
 
 		it("keeps non-secret booleans visible while redacting secret-shaped keys in text output", async () => {
@@ -318,7 +318,7 @@ describe("config CLI schema coverage", () => {
 				"compaction.reserveTokens",
 				"memories.phase1InputTokenLimit",
 				"task.forkContext.maxTokens",
-				"hindsight.recallMaxTokens",
+				"recall.maxTokens",
 			];
 			for (const key of budgetKeys) expect(["number", "boolean"]).toContain(getType(key));
 

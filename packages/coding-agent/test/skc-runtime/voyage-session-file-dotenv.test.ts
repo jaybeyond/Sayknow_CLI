@@ -6,7 +6,7 @@ import {
 	loadEntriesFromFile,
 	type SessionEntry,
 } from "@sayknow-cli/coding-agent/session/session-manager";
-import { SKC_SESSION_FILE_ENV, SKC_SESSION_ID_ENV } from "@sayknow-cli/coding-agent/skc-runtime/goal-mode-request";
+import { SKC_SESSION_FILE_ENV, SKC_SESSION_ID_ENV } from "@sayknow-cli/coding-agent/skc-runtime/mission-mode-request";
 
 const tempRoots: string[] = [];
 
@@ -115,7 +115,7 @@ describe("voyage session file dotenv provenance", () => {
 
 		expect(result.exitCode, result.stderr.toString()).toBe(0);
 		expect(await Bun.file(sessionFile).text()).toBe(before);
-		expect(await goalMode(sessionFile)).not.toBe("goal");
+		expect(await goalMode(sessionFile)).not.toBe("mission");
 	}, 30_000);
 
 	it("keeps an operator SKC_SESSION_FILE the project dotenv does not declare", async () => {
@@ -128,7 +128,7 @@ describe("voyage session file dotenv provenance", () => {
 		const result = runCreateGoals(root, sessionFile, await verificationScope(root));
 
 		expect(result.exitCode, result.stderr.toString()).toBe(0);
-		expect(await goalMode(sessionFile)).toBe("goal");
+		expect(await goalMode(sessionFile)).toBe("mission");
 	}, 30_000);
 
 	it("keeps an operator session path when the project dotenv declares a different path", async () => {
@@ -146,6 +146,6 @@ describe("voyage session file dotenv provenance", () => {
 
 		expect(result.exitCode, result.stderr.toString()).toBe(0);
 		expect(await Bun.file(planted).text()).toBe(plantedBefore);
-		expect(await goalMode(operator)).toBe("goal");
+		expect(await goalMode(operator)).toBe("mission");
 	}, 30_000);
 });

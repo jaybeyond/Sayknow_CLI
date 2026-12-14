@@ -23,7 +23,7 @@
 ## Read paths sampled
 
 - `packages/coding-agent/src/prompts/system/`
-- `packages/coding-agent/src/prompts/goals/`
+- `packages/coding-agent/src/prompts/missions/`
 - `packages/coding-agent/src/prompts/memories/`
 - `packages/coding-agent/src/prompts/system/system-prompt.md:raw`
 - `packages/coding-agent/src/prompts/system/subagent-system-prompt.md:raw`
@@ -36,22 +36,22 @@
 - `packages/coding-agent/src/prompts/system/plan-mode-reference.md:raw`
 - `packages/coding-agent/src/prompts/system/plan-mode-subagent.md:raw`
 - `packages/coding-agent/src/prompts/system/plan-mode-tool-decision-reminder.md:raw`
-- `packages/coding-agent/src/prompts/system/ttsr-interrupt.md:raw`
-- `packages/coding-agent/src/prompts/system/ttsr-tool-reminder.md:raw`
+- `packages/coding-agent/src/prompts/system/stream-rules-interrupt.md:raw`
+- `packages/coding-agent/src/prompts/system/stream-rules-tool-reminder.md:raw`
 - `packages/coding-agent/src/prompts/system/auto-continue.md:raw`
 - `packages/coding-agent/src/prompts/system/eager-todo.md:raw`
-- `packages/coding-agent/src/prompts/system/btw-user.md:raw`
+- `packages/coding-agent/src/prompts/system/aside-user.md:raw`
 - `packages/coding-agent/src/prompts/system/irc-incoming.md:raw`
 - `packages/coding-agent/src/prompts/system/project-prompt.md:raw`
-- `packages/coding-agent/src/prompts/system/rlm-report-command.md:raw`
-- `packages/coding-agent/src/prompts/system/rlm-research.md:raw`
+- `packages/coding-agent/src/prompts/system/lab-report-command.md:raw`
+- `packages/coding-agent/src/prompts/system/lab-research.md:raw`
 - `packages/coding-agent/src/prompts/system/title-system.md:raw`
 - `packages/coding-agent/src/prompts/system/commit-message-system.md:raw`
 - `packages/coding-agent/src/prompts/system/web-search.md:raw`
 - `packages/coding-agent/src/prompts/system/agent-creation-architect.md:raw`
 - `packages/coding-agent/src/prompts/system/agent-creation-user.md:raw`
-- `packages/coding-agent/src/prompts/goals/goal-continuation.md:raw`
-- `packages/coding-agent/src/prompts/goals/goal-mode-active.md:raw`
+- `packages/coding-agent/src/prompts/missions/mission-continuation.md:raw`
+- `packages/coding-agent/src/prompts/missions/mission-mode-active.md:raw`
 - `packages/coding-agent/src/prompts/memories/consolidation.md:raw`
 - `packages/coding-agent/src/prompts/memories/read-path.md:raw`
 - `packages/coding-agent/src/prompts/memories/stage_one_input.md:raw`
@@ -67,9 +67,9 @@
 - `packages/coding-agent/src/sdk/session.ts:1790-1900:raw`
 - `packages/coding-agent/src/task/executor.ts`
 - `packages/coding-agent/src/task/executor.ts:1351-1400:raw`
-- `packages/coding-agent/src/goals/runtime.ts:raw`
+- `packages/coding-agent/src/missions/runtime.ts:raw`
 - `packages/utils/src/prompt.ts:380-430:raw`
-- `packages/coding-agent/src/rlm/preset.ts:raw`
+- `packages/coding-agent/src/lab/preset.ts:raw`
 - `packages/coding-agent/src/session/agent-session.ts:2470-2515:raw`
 - `packages/coding-agent/src/prompts/tools/skill.md:raw`
 - `packages/utils/src/prompt.ts:1-120:raw`
@@ -77,7 +77,7 @@
 - `packages/coding-agent/src/prompts/system/system-prompt.md:84-115`
 - `packages/utils/src/prompt.ts:124-236:raw`
 - `packages/coding-agent/src/session/agent-session.ts:9600-9640:raw`
-- `packages/coding-agent/src/goals/runtime.ts:300-420:raw`
+- `packages/coding-agent/src/missions/runtime.ts:300-420:raw`
 - `packages/coding-agent/src/session/agent-session.ts:7360-7420:raw`
 - `packages/coding-agent/src/modes/interactive-mode.ts:1700-1725:raw`
 - `packages/coding-agent/src/extensibility/custom-commands/bundled/ci-green/index.ts:raw`
@@ -89,8 +89,8 @@
 
 ## Search patterns sampled
 
-- `system-prompt\.md|subagent-system-prompt|subagent-user-prompt|subagent-yield-reminder|custom-system-prompt|plan-mode-|ttsr-|project-prompt|rlm-research|rlm-report-command|title-system|commit-message-system|agent-creation|auto-continue\.md|btw-user|eager-todo|irc-incoming|web-search\.md|goal-continuation|goal-mode-active|ci-green-request|turn-aborted-guidance` in `['packages/coding-agent/src', 'packages/ai/src']`
-- `system-prompt\.md|subagent-system-prompt|subagent-user-prompt|subagent-yield-reminder|custom-system-prompt|plan-mode-|ttsr-|project-prompt|rlm-research|rlm-report-command|title-system|commit-message-system|agent-creation|auto-continue\.md|btw-user|eager-todo|irc-incoming|web-search\.md|goal-continuation|goal-mode-active|ci-green-request|turn-aborted-guidance` in `['packages/coding-agent/src', 'packages/ai/src']`
+- `system-prompt\.md|subagent-system-prompt|subagent-user-prompt|subagent-yield-reminder|custom-system-prompt|plan-mode-|streamRules-|project-prompt|rlm-research|rlm-report-command|title-system|commit-message-system|agent-creation|auto-continue\.md|aside-user|eager-todo|irc-incoming|web-search\.md|goal-continuation|goal-mode-active|ci-green-request|turn-aborted-guidance` in `['packages/coding-agent/src', 'packages/ai/src']`
+- `system-prompt\.md|subagent-system-prompt|subagent-user-prompt|subagent-yield-reminder|custom-system-prompt|plan-mode-|streamRules-|project-prompt|rlm-research|rlm-report-command|title-system|commit-message-system|agent-creation|auto-continue\.md|aside-user|eager-todo|irc-incoming|web-search\.md|goal-continuation|goal-mode-active|ci-green-request|turn-aborted-guidance` in `['packages/coding-agent/src', 'packages/ai/src']`
 - `skills|rules|dateTime|git\.` in `['packages/coding-agent/src/prompts/system/system-prompt.md', 'packages/coding-agent/src/prompts/system/project-prompt.md', 'packages/coding-agent/src/prompts/system/custom-system-prompt.md']`
 - `git\.isRepo|git:\s|\bgit\b.*currentBranch|mainBranch` in `['packages/coding-agent/src/system-prompt.ts', 'packages/coding-agent/src/session']`
 - `alwaysApplyRules|skills\.length|rules\.length` in `['packages/coding-agent/src/prompts']`
@@ -108,8 +108,8 @@
 - `planModeApprovedPrompt|planModeCompactInstructionsPrompt|finalPlanFilePath|contextPreserved|planContent` in `['packages/coding-agent/src/modes/interactive-mode.ts']`
 - `prompt\.md|prompt-setup\.md|base_system_prompt|has_goal|working_dir` in `['packages/coding-agent/src/autoresearch']`
 - `consolidation\.md|read-path\.md|stage_one_input|stage_one_system|unavailable\.md|memory_summary|raw_memories|rollout_summaries|response_items_json|thread_id` in `['packages/coding-agent/src']`
-- `unavailableTemplate|autoContinuePrompt|eagerTodoPrompt|btwUserPrompt|ircIncomingTemplate` in `['packages/coding-agent/src']`
-- `ttsrInterruptTemplate|ttsrToolReminderTemplate` in `['packages/coding-agent/src/session/agent-session.ts']`
+- `unavailableTemplate|autoContinuePrompt|eagerTodoPrompt|asideUserPrompt|ircIncomingTemplate` in `['packages/coding-agent/src']`
+- `streamRuleInterruptTemplate|streamRuleToolReminderTemplate` in `['packages/coding-agent/src/session/agent-session.ts']`
 - `agentCreationArchitectPrompt|agentCreationUserPrompt|TASK_TOOL_NAME` in `['packages/coding-agent/src/modes/components/agent-dashboard.ts']`
 - `planModeSubagentPrompt|subagentUserPromptTemplate` in `['packages/coding-agent/src/task/index.ts']`
 - `ANTHROPIC_MODEL|AGENTS\.md|CLAUDE\.md` in `['packages/coding-agent/src/capability/context-file.ts', 'packages/coding-agent/src/workspace-tree.ts', 'packages/coding-agent/src/discovery.ts']`
@@ -126,7 +126,7 @@
 - `alwaysApply|always-apply|Rules are local|rule://` in `['packages/coding-agent/src/session/agent-session.ts', 'packages/coding-agent/src/sdk/session.ts']`
 - `prompt-templates` in `['packages/coding-agent/src/sdk/session.ts', 'packages/coding-agent/src/task/executor.ts', 'packages/coding-agent/src/task/index.ts']`
 - `AGENTS\.md|GEMINI\.md|QWEN\.md|\.cursorrules|CONTEXT_FILE|fileNames|candidates` in `['packages/coding-agent/src/capability/context-file.ts']`
-- `buildActivePrompt|goal_context|goalRuntime\.build` in `['packages/coding-agent/src']`
-- `alwaysApply|always_apply|always-apply` in `['packages/coding-agent/src/session', 'packages/coding-agent/src/rulebook', 'packages/coding-agent/src/ttsr']`
+- `buildActivePrompt|goal_context|missionRuntime\.build` in `['packages/coding-agent/src']`
+- `alwaysApply|always_apply|always-apply` in `['packages/coding-agent/src/session', 'packages/coding-agent/src/rulebook', 'packages/coding-agent/src/streamRules']`
 - `\{\{#if skills|\{\{#list skills|\{\{#each skills|\{\{#if rules|\{\{#if alwaysApplyRules` in `['packages/coding-agent/src/prompts']`
 - `Scan descriptions|specialized knowledge|skill://` in `['packages/coding-agent/src/session/agent-session.ts', 'packages/coding-agent/src/sdk/session.ts', 'packages/coding-agent/src/extensibility/skills']`

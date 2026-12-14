@@ -85,7 +85,7 @@ describe("Antigravity model discovery", () => {
 	});
 
 	it("filters retired selectors from fresh authoritative model caches", async () => {
-		const cacheDir = mkdtempSync(join(tmpdir(), "pi-ai-antigravity-model-cache-"));
+		const cacheDir = mkdtempSync(join(tmpdir(), "skc-ai-antigravity-model-cache-"));
 		cacheDirs.push(cacheDir);
 		const cacheDbPath = join(cacheDir, "models.db");
 		const low = createAntigravityModel("gemini-3.1-pro-low", "Gemini 3.1 Pro (Low)");

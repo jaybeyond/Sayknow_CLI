@@ -94,7 +94,7 @@ const helperInventory = {
 } as const;
 
 const nativeAuthoritySources = {
-	"crates/pi-natives/src/path_identity.rs": [
+	"crates/skc-natives/src/path_identity.rs": [
 		"retain_broker_publication",
 		"canonical_existing_directory_identity",
 		"apply_owner_only_path_security",
@@ -109,8 +109,8 @@ const nativeAuthoritySources = {
 		"snapshot_directory_tree",
 		"exact_remove_directory_tree",
 	],
-	"crates/pi-natives/src/ps.rs": ["napi impl Process"],
-	"crates/pi-shell/src/process.rs": ["impl Process", "kill_process_group", "current_descendant_pids", "add_new_descendants"],
+	"crates/skc-natives/src/ps.rs": ["napi impl Process"],
+	"crates/skc-shell/src/process.rs": ["impl Process", "kill_process_group", "current_descendant_pids", "add_new_descendants"],
 	"packages/natives/native/index.d.ts": ["Process"],
 	"packages/coding-agent/src/sdk/broker/process-incarnation.ts": ["isProcessIncarnation", "processIncarnation"],
 } as const;
@@ -118,15 +118,15 @@ const nativeAuthoritySources = {
 function nativeAuthorityFiles(): Array<[string, string]> {
 	return [
 		[
-			"crates/pi-natives/src/path_identity.rs",
+			"crates/skc-natives/src/path_identity.rs",
 			[
-				...nativeAuthoritySources["crates/pi-natives/src/path_identity.rs"].map(name => `pub fn ${name}() {}`),
-				`mod platform {\n${nativeAuthoritySources["crates/pi-natives/src/path_identity.rs"].map(name => `\tpub(super) fn ${name}() {}`).join("\n")}\n}`,
+				...nativeAuthoritySources["crates/skc-natives/src/path_identity.rs"].map(name => `pub fn ${name}() {}`),
+				`mod platform {\n${nativeAuthoritySources["crates/skc-natives/src/path_identity.rs"].map(name => `\tpub(super) fn ${name}() {}`).join("\n")}\n}`,
 			].join("\n"),
 		],
-		["crates/pi-natives/src/ps.rs", "#[napi]\nimpl Process {}"],
+		["crates/skc-natives/src/ps.rs", "#[napi]\nimpl Process {}"],
 		[
-			"crates/pi-shell/src/process.rs",
+			"crates/skc-shell/src/process.rs",
 			"impl Process { pub fn incarnation(&self) {} }\npub fn kill_process_group() {}\npub fn current_descendant_pids() {}\npub fn add_new_descendants() {}",
 		],
 		["packages/natives/native/index.d.ts", "export declare class Process {}"],
@@ -571,7 +571,7 @@ test("fails closed when a protected native authority declaration is missing or m
 	expect(decide(base, malformed).malformedDeclarations).toContain(source + ":authority");
 });
 	test("hashes restricted native path implementations behind public wrappers", () => {
-		const source = "crates/pi-natives/src/path_identity.rs";
+		const source = "crates/skc-natives/src/path_identity.rs";
 		const base = files({ telegramGeneration: 6, discordGeneration: 4, slackGeneration: 4 });
 		const head = new Map(base);
 		head.set(
@@ -589,7 +589,7 @@ test("fails closed when a protected native authority declaration is missing or m
 	});
 
 	test("hashes core Process methods used by daemon control", () => {
-		const source = "crates/pi-shell/src/process.rs";
+		const source = "crates/skc-shell/src/process.rs";
 		const base = files({ telegramGeneration: 6, discordGeneration: 4, slackGeneration: 4 });
 		const head = new Map(base);
 		head.set(source, (head.get(source) ?? "").replace("pub fn incarnation(&self) {}", "pub fn incarnation(&self) { let changed = true; }"));
@@ -601,7 +601,7 @@ test("fails closed when a protected native authority declaration is missing or m
 	});
 
 	test("hashes every Rust platform implementation and lexes declaration braces", () => {
-		const source = "crates/pi-shell/src/process.rs";
+		const source = "crates/skc-shell/src/process.rs";
 		const platformSource = [
 			"impl Process {}",
 			"#[cfg(unix)] pub fn kill_process_group() { let normal = \"}\"; let raw = r###\"{ not a body }\"###; let byte = br#\"} not a body {\"#; let character = '{'; /* { nested /* } */ still comment } */ // }\n return 1; }",

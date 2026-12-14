@@ -13,7 +13,7 @@ const methodByOperation: Record<string, string> = {
 	"workflow.plan_approve": "approvePlan",
 	"skill.invoke": "invokeSkill",
 	"mode.plan.set": "setPlanMode",
-	"mode.goal.operate": "operateGoal",
+	"mode.mission.operate": "operateMission",
 	"todo.replace": "replaceTodo",
 	"model.set": "setModel",
 	"model.profile.set": "setModelProfile",

@@ -75,7 +75,7 @@ async function waitForExit(pid: number, timeoutMs = 3000): Promise<boolean> {
 }
 
 describe("python eval lifecycle", () => {
-	const envKeys = ["PI_PYTHON_SKIP_CHECK"] as const;
+	const envKeys = ["SKC_PYTHON_SKIP_CHECK"] as const;
 	let previousEnv = new Map<string, string | undefined>();
 
 	beforeEach(() => {
@@ -92,7 +92,7 @@ describe("python eval lifecycle", () => {
 	});
 
 	it("coalesces concurrent first acquires for the same session into one kernel", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-lifecycle-");
 		const startup = Promise.withResolvers<void>();
 		let startCalls = 0;
@@ -124,7 +124,7 @@ describe("python eval lifecycle", () => {
 	});
 
 	it("settles pending executions and releases abort listeners during shutdown", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-lifecycle-");
 		const controller = new AbortController();
 		let abortListeners = 0;
@@ -170,7 +170,7 @@ describe("python eval lifecycle", () => {
 	});
 
 	it("treats clean exit code 0 as confirmed shutdown and does not reinsert the session", async () => {
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-lifecycle-");
 		const firstKernel = new FakeKernel();
 		const secondKernel = new FakeKernel();
@@ -199,7 +199,7 @@ describe("python eval lifecycle", () => {
 
 	it("kills background descendants owned by a bash cell interrupt while an unrelated sibling survives", async () => {
 		if (process.platform === "win32") return;
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
+		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-lifecycle-");
 		const unrelated = Bun.spawn(["/bin/sh", "-c", "sleep 30"], { stdout: "ignore", stderr: "ignore" });
 		let childPid: number | undefined;
@@ -232,14 +232,7 @@ describe("python kernel env-var dual-read (SKC_* preferred, PI_* fallback)", () 
 	// (NODE_ENV/BUN_ENV === "test"), which would mask the skip-check branch.
 	// These tests neutralize the test-runtime guard inside a scoped window and
 	// restore it in finally so the real SKC/PI skip-check branch is exercised.
-	const envKeys = [
-		"SKC_PYTHON_SKIP_CHECK",
-		"PI_PYTHON_SKIP_CHECK",
-		"SKC_PYTHON_IPC_TRACE",
-		"PI_PYTHON_IPC_TRACE",
-		"NODE_ENV",
-		"BUN_ENV",
-	] as const;
+	const envKeys = ["SKC_PYTHON_SKIP_CHECK", "SKC_PYTHON_IPC_TRACE", "NODE_ENV", "BUN_ENV"] as const;
 	let previousEnv = new Map<string, string | undefined>();
 
 	function clearSkipEnv(): void {
@@ -278,25 +271,6 @@ describe("python kernel env-var dual-read (SKC_* preferred, PI_* fallback)", () 
 		neutralizeTestRuntime();
 		Bun.env.SKC_PYTHON_SKIP_CHECK = "1";
 		using tempDir = TempDir.createSync("@skc-python-skipcheck-skc-");
-		const availability = await checkPythonKernelAvailability(tempDir.path());
-		expect(availability.ok).toBe(true);
-	});
-
-	it("still honors legacy PI_PYTHON_SKIP_CHECK=1 as a fallback", async () => {
-		clearSkipEnv();
-		neutralizeTestRuntime();
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
-		using tempDir = TempDir.createSync("@skc-python-skipcheck-pi-");
-		const availability = await checkPythonKernelAvailability(tempDir.path());
-		expect(availability.ok).toBe(true);
-	});
-
-	it("OR semantics: SKC=0 with PI=1 still skips the check", async () => {
-		clearSkipEnv();
-		neutralizeTestRuntime();
-		Bun.env.SKC_PYTHON_SKIP_CHECK = "0";
-		Bun.env.PI_PYTHON_SKIP_CHECK = "1";
-		using tempDir = TempDir.createSync("@skc-python-skipcheck-or-");
 		const availability = await checkPythonKernelAvailability(tempDir.path());
 		expect(availability.ok).toBe(true);
 	});

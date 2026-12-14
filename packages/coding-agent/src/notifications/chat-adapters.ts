@@ -61,7 +61,7 @@ function frameText(event: Extract<NotificationEvent, { type: "frame" }>): string
 		publicLine("repo", frame.repo),
 		publicLine("branch", frame.branch),
 		publicLine("task", frame.task),
-		publicLine("goal", frame.goal),
+		publicLine("mission", frame.mission),
 		publicLine("model", frame.model),
 	]) {
 		if (line) lines.push(line);

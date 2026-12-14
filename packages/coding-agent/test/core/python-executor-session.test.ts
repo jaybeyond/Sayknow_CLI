@@ -116,9 +116,9 @@ describe("executePython session lifecycle", () => {
 		const kernel1 = new FakeKernel();
 		const bridgeEnvironments: Array<Record<string, string | undefined>> = [];
 		const kernel2 = new FakeKernel(false, async () => {
-			const bridgeUrl = bridgeEnvironments[1]!.PI_TOOL_BRIDGE_URL;
-			const firstCapability = bridgeEnvironments[0]!.PI_TOOL_BRIDGE_CAPABILITY;
-			const rotatedCapability = bridgeEnvironments[1]!.PI_TOOL_BRIDGE_CAPABILITY;
+			const bridgeUrl = bridgeEnvironments[1]!.SKC_TOOL_BRIDGE_URL;
+			const firstCapability = bridgeEnvironments[0]!.SKC_TOOL_BRIDGE_CAPABILITY;
+			const rotatedCapability = bridgeEnvironments[1]!.SKC_TOOL_BRIDGE_CAPABILITY;
 			const callBridge = async (capability: string): Promise<Response> =>
 				await fetch(`${bridgeUrl}/v1/tool`, {
 					method: "POST",
@@ -153,13 +153,13 @@ describe("executePython session lifecycle", () => {
 		});
 
 		expect(bridgeEnvironments).toHaveLength(2);
-		const firstCapability = bridgeEnvironments[0]!.PI_TOOL_BRIDGE_CAPABILITY;
-		const rotatedCapability = bridgeEnvironments[1]!.PI_TOOL_BRIDGE_CAPABILITY;
+		const firstCapability = bridgeEnvironments[0]!.SKC_TOOL_BRIDGE_CAPABILITY;
+		const rotatedCapability = bridgeEnvironments[1]!.SKC_TOOL_BRIDGE_CAPABILITY;
 		expect(firstCapability).toBeString();
 		expect(rotatedCapability).toBeString();
 		expect(rotatedCapability).not.toBe(firstCapability);
-		expect(bridgeEnvironments[0]!.PI_TOOL_BRIDGE_TOKEN).toBeUndefined();
-		expect(bridgeEnvironments[0]!.PI_TOOL_BRIDGE_SESSION).toBe("bridge-session");
+		expect(bridgeEnvironments[0]!.SKC_TOOL_BRIDGE_TOKEN).toBeUndefined();
+		expect(bridgeEnvironments[0]!.SKC_TOOL_BRIDGE_SESSION).toBe("bridge-session");
 		expect(kernel1.shutdownCalls).toBe(1);
 		expect(kernel2.executeCalls).toBe(1);
 	});

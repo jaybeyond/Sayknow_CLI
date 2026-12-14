@@ -1,5 +1,5 @@
 import type { Settings } from "../config/settings";
-import { hindsightBackend } from "../hindsight";
+import { recallBackend } from "../recall";
 import { localBackend } from "./local-backend";
 import { offBackend } from "./off-backend";
 import type { MemoryBackend } from "./types";
@@ -9,7 +9,7 @@ import type { MemoryBackend } from "./types";
  *
  * Selection rules (single source of truth — every memory consumer routes
  * through this):
- *   - `memory.backend === "hindsight"`  → Hindsight remote memory
+ *   - `memory.backend === "recall"`  → Recall remote memory
  *   - `memory.backend === "local"`      → local pipeline
  *   - everything else                   → no-op
  *
@@ -18,7 +18,7 @@ import type { MemoryBackend } from "./types";
  */
 export function resolveMemoryBackend(settings: Settings): MemoryBackend {
 	const id = settings.get("memory.backend");
-	if (id === "hindsight") return hindsightBackend;
+	if (id === "recall") return recallBackend;
 	if (id === "local") return localBackend;
 	return offBackend;
 }

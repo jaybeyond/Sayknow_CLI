@@ -3,13 +3,13 @@
   "typescript": [
     { "id": "coding-agent", "name": "@sayknow-cli/coding-agent", "dir": "packages/coding-agent", "nativeConsumer": true, "nativeProducer": false },
     { "id": "stats", "name": "@sayknow-cli/stats", "dir": "packages/stats", "nativeConsumer": false, "nativeProducer": false },
-    { "id": "roboskc-web", "name": "roboskc-web", "dir": "python/roboskc/web", "nativeConsumer": false, "nativeProducer": false }
+    { "id": "skc-bot-web", "name": "skc-bot-web", "dir": "python/skc-bot/web", "nativeConsumer": false, "nativeProducer": false }
   ],
   "cargo": [
-    { "id": "pi-ast", "name": "pi-ast", "manifestPath": "crates/pi-ast/Cargo.toml", "supported": true, "nativeAddonSource": false },
-    { "id": "pi-iso", "name": "pi-iso", "manifestPath": "crates/pi-iso/Cargo.toml", "supported": true, "nativeAddonSource": false },
-    { "id": "pi-natives", "name": "pi-natives", "manifestPath": "crates/pi-natives/Cargo.toml", "supported": true, "nativeAddonSource": true },
-    { "id": "pi-shell", "name": "pi-shell", "manifestPath": "crates/pi-shell/Cargo.toml", "supported": true, "nativeAddonSource": false },
+    { "id": "skc-ast", "name": "skc-ast", "manifestPath": "crates/skc-ast/Cargo.toml", "supported": true, "nativeAddonSource": false },
+    { "id": "skc-iso", "name": "skc-iso", "manifestPath": "crates/skc-iso/Cargo.toml", "supported": true, "nativeAddonSource": false },
+    { "id": "skc-natives", "name": "skc-natives", "manifestPath": "crates/skc-natives/Cargo.toml", "supported": true, "nativeAddonSource": true },
+    { "id": "skc-shell", "name": "skc-shell", "manifestPath": "crates/skc-shell/Cargo.toml", "supported": true, "nativeAddonSource": false },
     { "id": "skc-notifications", "name": "skc-notifications", "manifestPath": "crates/skc-notifications/Cargo.toml", "supported": true, "nativeAddonSource": false }
   ],
   "emergency": {

@@ -43,7 +43,7 @@ export function resolveNativeBuildOutputPaths(
 	if (pathApi.dirname(buildOutputDirPrefix) !== buildRoot) {
 		throw new Error("Native build output path escapes the native build directory");
 	}
-	const canonicalAddonFilename = `pi_natives.${input.targetPlatform}-${input.targetArch}${input.variantSuffix}.node`;
+	const canonicalAddonFilename = `skc_natives.${input.targetPlatform}-${input.targetArch}${input.variantSuffix}.node`;
 	const canonicalAddonPath = pathApi.resolve(root, canonicalAddonFilename);
 	if (
 		pathApi.dirname(canonicalAddonPath) !== root ||

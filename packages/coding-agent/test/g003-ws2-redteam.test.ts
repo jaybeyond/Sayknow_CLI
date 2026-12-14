@@ -35,7 +35,7 @@ function createControllerContext(overrides: Partial<InteractiveModeContext> = {}
 		todoPhases: [],
 		hasOAuthAuthorizationUrl: () => false,
 		chatContainer: { children: [] },
-		goalModeController: { enabled: false, paused: false, handleCommand: () => {} },
+		missionModeController: { enabled: false, paused: false, handleCommand: () => {} },
 		planModeController: { enabled: true, paused: false, handleCommand: () => {} },
 		showError: () => {},
 		showStatus: () => {},
@@ -208,7 +208,7 @@ describe("G003 WS2 red-team: status hints and mode availability", () => {
 		]);
 	});
 
-	it("truncates only whole hints at width 80 and mode cycle is unavailable without plan mode or during goal mode", async () => {
+	it("truncates only whole hints at width 80 and mode cycle is unavailable without plan mode or during mission mode", async () => {
 		const registry = new ActionRegistry<void>({ context: undefined, showError: () => {} });
 		registerHintAction(registry, "app.commandPalette.open", () => true);
 		registerHintAction(registry, "app.plan.toggle", () => true);
@@ -227,7 +227,7 @@ describe("G003 WS2 red-team: status hints and mode availability", () => {
 			let executed = 0;
 			const ctx = createControllerContext({
 				settings: { get: (key: string) => key === "plan.enabled" && planEnabled } as never,
-				goalModeController: { enabled: goalModeEnabled, paused: goalModePaused } as never,
+				missionModeController: { enabled: goalModeEnabled, paused: goalModePaused } as never,
 				planModeController: { handleCommand: (() => executed++) as never } as never,
 			});
 			const controller = new InputController(ctx);

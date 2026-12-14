@@ -19,8 +19,8 @@ const artifactDir = path.join(os.tmpdir(), `skc-irc-red-team-artifacts-${process
 await fs.mkdir(artifactDir, { recursive: true });
 const terminal = TERMINAL as unknown as { imageProtocol: ImageProtocol | null };
 const originalProtocol = TERMINAL.imageProtocol;
-const originalForceProtocol = Bun.env.PI_FORCE_IMAGE_PROTOCOL;
-const originalAllowPassthrough = Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH;
+const originalForceProtocol = Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
+const originalAllowPassthrough = Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH;
 
 beforeAll(async () => {
 	await initTheme();
@@ -32,10 +32,10 @@ beforeAll(async () => {
 afterEach(async () => {
 	vi.useRealTimers();
 	terminal.imageProtocol = originalProtocol;
-	if (originalForceProtocol === undefined) delete Bun.env.PI_FORCE_IMAGE_PROTOCOL;
-	else Bun.env.PI_FORCE_IMAGE_PROTOCOL = originalForceProtocol;
-	if (originalAllowPassthrough === undefined) delete Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH;
-	else Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = originalAllowPassthrough;
+	if (originalForceProtocol === undefined) delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
+	else Bun.env.SKC_FORCE_IMAGE_PROTOCOL = originalForceProtocol;
+	if (originalAllowPassthrough === undefined) delete Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH;
+	else Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = originalAllowPassthrough;
 });
 
 function ircMessage(observationId: string, timestamp: number, text: string): CustomMessage {
@@ -145,8 +145,8 @@ describe("IRC visualization red-team", () => {
 
 	it("replaces a SIXEL sequence whose visible collapsed slice starts inside it exactly once, with footer and no DCS", async () => {
 		terminal.imageProtocol = ImageProtocol.Sixel;
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const ui = { requestRender: () => {} } as unknown as TUI;
 		const component = new BashExecutionComponent("emit sixel", ui, false);
 		const output = [
@@ -168,8 +168,8 @@ describe("IRC visualization red-team", () => {
 
 	it("with rapid visibility toggles, never leaks raw DCS into visible renders or stale cached output", async () => {
 		terminal.imageProtocol = ImageProtocol.Sixel;
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const ui = { requestRender: () => {} } as unknown as TUI;
 		const component = new BashExecutionComponent("emit sixel", ui, false);
 		component.setComplete(0, false, { output: `${SIXEL_START}cached${SIXEL_END}` });

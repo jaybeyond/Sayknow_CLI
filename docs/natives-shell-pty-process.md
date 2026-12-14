@@ -4,18 +4,18 @@ This document covers the execution/process/terminal primitives in `@sayknow-cli/
 
 ## Implementation files
 
-- `crates/pi-natives/src/shell.rs`
-- `crates/pi-natives/src/shell/windows.rs` (Windows-only PATH enrichment)
-- `crates/pi-natives/src/pty.rs`
-- `crates/pi-natives/src/ps.rs`
-- `crates/pi-natives/src/keys.rs`
-- `crates/pi-natives/src/task.rs`
+- `crates/skc-natives/src/shell.rs`
+- `crates/skc-natives/src/shell/windows.rs` (Windows-only PATH enrichment)
+- `crates/skc-natives/src/pty.rs`
+- `crates/skc-natives/src/ps.rs`
+- `crates/skc-natives/src/keys.rs`
+- `crates/skc-natives/src/task.rs`
 - `packages/natives/native/index.d.ts`
 
 ## Layer ownership
 
 - **Package entrypoint** (`packages/natives/native/index.js`): loads the `.node` addon and exports generated N-API bindings.
-- **Rust N-API module layer** (`crates/pi-natives/src/*`): shell/PTY process execution, process-tree traversal/termination, and key-sequence parsing.
+- **Rust N-API module layer** (`crates/skc-natives/src/*`): shell/PTY process execution, process-tree traversal/termination, and key-sequence parsing.
 - **Consumers** (`packages/coding-agent`, `packages/tui`): higher-level session policy, output artifact/minimizer handling, render policy, and UI key handling.
 
 ## Shell subsystem (`shell`)

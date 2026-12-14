@@ -191,8 +191,8 @@ export async function loginPerplexity(ctrl: OAuthController): Promise<OAuthCrede
 		throw new Error("Perplexity login requires onPrompt callback");
 	}
 
-	// Path 1: Native macOS app JWT (skip if PI_AUTH_NO_BORROW=1)
-	if (!$env.PI_AUTH_NO_BORROW) {
+	// Path 1: Native macOS app JWT (skip if SKC_AUTH_NO_BORROW=1)
+	if (!$env.SKC_AUTH_NO_BORROW) {
 		ctrl.onProgress?.("Checking for Perplexity desktop app...");
 		const nativeJwt = await extractFromNativeApp();
 		if (nativeJwt) {

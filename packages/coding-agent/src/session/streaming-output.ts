@@ -167,7 +167,7 @@ export interface OutputSinkOptions {
 	/**
 	 * Opt-in (F21): when true, sanitization + live callback delivery + retention are coalesced over
 	 * batched raw chunks instead of run per chunk, bounding sync CPU for many-small-chunk output. The
-	 * raw artifact mirror stays byte-correct. Defaults to the PI_OUTPUT_SANITIZE_COALESCE env flag
+	 * raw artifact mirror stays byte-correct. Defaults to the SKC_OUTPUT_SANITIZE_COALESCE env flag
 	 * (default OFF — the per-chunk path is byte-identical to historical behavior).
 	 */
 	coalesceSanitize?: boolean;
@@ -1103,7 +1103,7 @@ export class OutputSink {
 			chunkThrottleMs = 0,
 			onRawChunk,
 			artifactMaxBytes = DEFAULT_ARTIFACT_MAX_BYTES,
-			coalesceSanitize = process.env.PI_OUTPUT_SANITIZE_COALESCE === "1",
+			coalesceSanitize = process.env.SKC_OUTPUT_SANITIZE_COALESCE === "1",
 		} = options ?? {};
 		// Managed callers omit artifactPath at the allocation boundary; explicit callers
 		// retain the existing pathname-backed streaming contract.

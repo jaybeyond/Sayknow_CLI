@@ -206,7 +206,7 @@ export class AstEditTool implements AgentTool<typeof astEditSchema, AstEditToolD
 				seenPatterns.add(pat);
 			}
 			const normalizedRewrites = Object.fromEntries(ops);
-			const maxFiles = $pickenvpos(["SKC_MAX_AST_FILES", "PI_MAX_AST_FILES"], 1000);
+			const maxFiles = $pickenvpos(["SKC_MAX_AST_FILES"], 1000);
 
 			const scope = await resolveToolSearchScope({
 				rawPaths: params.paths,

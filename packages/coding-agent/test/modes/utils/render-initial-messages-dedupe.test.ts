@@ -35,7 +35,7 @@ function makeEmptyContext(): SessionContext {
 		serviceTier: undefined,
 		models: {},
 		configuredModelChains: {},
-		injectedTtsrRules: [],
+		injectedStreamRules: [],
 		selectedMCPToolNames: [],
 		hasPersistedMCPToolSelection: false,
 		mode: "none",

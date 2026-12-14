@@ -190,7 +190,7 @@ function getMessageFromEntry(entry: SessionEntry): AgentMessage | undefined {
 		case "custom":
 		case "label":
 		case "service_tier_change":
-		case "ttsr_injection":
+		case "stream_rule_injection":
 		case "mcp_tool_selection":
 		case "session_init":
 		case "mode_change":

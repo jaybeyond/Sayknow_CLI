@@ -300,34 +300,34 @@ describe("Settings", () => {
 			expect(settings.getEditVariantForModel("gpt-5.2")).toBe("apply_patch");
 		});
 
-		it("maps legacy hindsight.dynamicBankId=true onto hindsight.scoping=per-project", async () => {
+		it("maps legacy recall.dynamicBankId=true onto recall.scoping=per-project", async () => {
 			await writeSettings({
-				hindsight: { dynamicBankId: true },
+				recall: { dynamicBankId: true },
 			});
 
 			const settings = await Settings.init({ cwd: projectDir, agentDir });
 
-			expect(settings.get("hindsight.scoping")).toBe("per-project");
+			expect(settings.get("recall.scoping")).toBe("per-project");
 		});
 
-		it("does not override an explicit hindsight.scoping when migrating", async () => {
+		it("does not override an explicit recall.scoping when migrating", async () => {
 			await writeSettings({
-				hindsight: { dynamicBankId: true, scoping: "global" },
+				recall: { dynamicBankId: true, scoping: "global" },
 			});
 
 			const settings = await Settings.init({ cwd: projectDir, agentDir });
 
-			expect(settings.get("hindsight.scoping")).toBe("global");
+			expect(settings.get("recall.scoping")).toBe("global");
 		});
 
-		it("promotes legacy hindsight.agentName onto hindsight.bankId when bankId is unset", async () => {
+		it("promotes legacy recall.agentName onto recall.bankId when bankId is unset", async () => {
 			await writeSettings({
-				hindsight: { agentName: "ada-cli" },
+				recall: { agentName: "ada-cli" },
 			});
 
 			const settings = await Settings.init({ cwd: projectDir, agentDir });
 
-			expect(settings.get("hindsight.bankId")).toBe("ada-cli");
+			expect(settings.get("recall.bankId")).toBe("ada-cli");
 		});
 
 		it("maps legacy flat built-in theme names to retained defaults", async () => {

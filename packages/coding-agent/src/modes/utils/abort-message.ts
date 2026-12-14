@@ -39,5 +39,5 @@ function normalizeAbortCause(errorMessage: string | undefined): string {
 function streamIdleTimeoutHint(cause: string): string {
 	if (!STREAM_IDLE_TIMEOUT_PATTERN.test(cause)) return "";
 	const separator = /[.!?]$/.test(cause) ? " " : ". ";
-	return `${separator}Hint: set PI_STREAM_IDLE_TIMEOUT_MS=${getStreamIdleTimeoutRemediationMs()} for slow reasoning/proxy streams, or PI_STREAM_IDLE_TIMEOUT_MS=0 to disable the watchdog.`;
+	return `${separator}Hint: set SKC_STREAM_IDLE_TIMEOUT_MS=${getStreamIdleTimeoutRemediationMs()} for slow reasoning/proxy streams, or SKC_STREAM_IDLE_TIMEOUT_MS=0 to disable the watchdog.`;
 }

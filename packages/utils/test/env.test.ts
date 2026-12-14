@@ -635,39 +635,39 @@ describe("$flag", () => {
 });
 
 describe("$pickflag", () => {
-	const SKC_NAME = "__SKC_UTILS_PICKFLAG_PROBE";
-	const PI_NAME = "__PI_UTILS_PICKFLAG_PROBE";
+	const PRIMARY_NAME = "__SKC_UTILS_PICKFLAG_PROBE";
+	const FALLBACK_NAME = "__ALT_UTILS_PICKFLAG_PROBE";
 	afterEach(() => {
-		delete process.env[SKC_NAME];
-		delete process.env[PI_NAME];
+		delete process.env[PRIMARY_NAME];
+		delete process.env[FALLBACK_NAME];
 	});
 
-	it("prefers the SKC-first key when both are set", () => {
-		process.env[SKC_NAME] = "1";
-		process.env[PI_NAME] = "0";
-		expect($pickflag(SKC_NAME, PI_NAME)).toBe(true);
+	it("prefers the primary key when both are set", () => {
+		process.env[PRIMARY_NAME] = "1";
+		process.env[FALLBACK_NAME] = "0";
+		expect($pickflag(PRIMARY_NAME, FALLBACK_NAME)).toBe(true);
 	});
 
-	it("lets a falsy SKC value win over a truthy PI value (first set key decides)", () => {
-		process.env[SKC_NAME] = "0";
-		process.env[PI_NAME] = "1";
-		expect($pickflag(SKC_NAME, PI_NAME)).toBe(false);
+	it("lets a falsy primary value win over a truthy fallback value (first set key decides)", () => {
+		process.env[PRIMARY_NAME] = "0";
+		process.env[FALLBACK_NAME] = "1";
+		expect($pickflag(PRIMARY_NAME, FALLBACK_NAME)).toBe(false);
 	});
 
-	it("falls back to the PI key when the SKC key is unset", () => {
-		process.env[PI_NAME] = "true";
-		expect($pickflag(SKC_NAME, PI_NAME)).toBe(true);
+	it("falls back to the secondary key when the primary key is unset", () => {
+		process.env[FALLBACK_NAME] = "true";
+		expect($pickflag(PRIMARY_NAME, FALLBACK_NAME)).toBe(true);
 	});
 
 	it("returns false when neither key is set", () => {
-		expect($pickflag(SKC_NAME, PI_NAME)).toBe(false);
+		expect($pickflag(PRIMARY_NAME, FALLBACK_NAME)).toBe(false);
 	});
 
 	it("applies TRUTHY case-insensitive matching per matched key", () => {
-		process.env[SKC_NAME] = "YES";
-		expect($pickflag(SKC_NAME, PI_NAME)).toBe(true);
-		process.env[SKC_NAME] = "enabled";
-		expect($pickflag(SKC_NAME, PI_NAME)).toBe(false);
+		process.env[PRIMARY_NAME] = "YES";
+		expect($pickflag(PRIMARY_NAME, FALLBACK_NAME)).toBe(true);
+		process.env[PRIMARY_NAME] = "enabled";
+		expect($pickflag(PRIMARY_NAME, FALLBACK_NAME)).toBe(false);
 	});
 });
 
@@ -702,42 +702,42 @@ describe("$envpos", () => {
 });
 
 describe("$pickenvpos", () => {
-	const SKC_NAME = "__SKC_UTILS_PICKENVPOS_PROBE";
-	const PI_NAME = "__PI_UTILS_PICKENVPOS_PROBE";
+	const PRIMARY_NAME = "__SKC_UTILS_PICKENVPOS_PROBE";
+	const FALLBACK_NAME = "__ALT_UTILS_PICKENVPOS_PROBE";
 	afterEach(() => {
-		delete process.env[SKC_NAME];
-		delete process.env[PI_NAME];
+		delete process.env[PRIMARY_NAME];
+		delete process.env[FALLBACK_NAME];
 	});
 
-	it("prefers a positive SKC-first value when both are set", () => {
-		process.env[SKC_NAME] = "7";
-		process.env[PI_NAME] = "9";
-		expect($pickenvpos([SKC_NAME, PI_NAME], 100)).toBe(7);
+	it("prefers a positive primary value when both are set", () => {
+		process.env[PRIMARY_NAME] = "7";
+		process.env[FALLBACK_NAME] = "9";
+		expect($pickenvpos([PRIMARY_NAME, FALLBACK_NAME], 100)).toBe(7);
 	});
 
-	it("falls back to the PI key when the SKC key is unset", () => {
-		process.env[PI_NAME] = "42";
-		expect($pickenvpos([SKC_NAME, PI_NAME], 100)).toBe(42);
+	it("falls back to the secondary key when the primary key is unset", () => {
+		process.env[FALLBACK_NAME] = "42";
+		expect($pickenvpos([PRIMARY_NAME, FALLBACK_NAME], 100)).toBe(42);
 	});
 
 	it("returns the default when neither key is set", () => {
-		expect($pickenvpos([SKC_NAME, PI_NAME], 100)).toBe(100);
+		expect($pickenvpos([PRIMARY_NAME, FALLBACK_NAME], 100)).toBe(100);
 	});
 
 	it("returns the default when the only set value is invalid", () => {
-		process.env[SKC_NAME] = "not-a-number";
-		expect($pickenvpos([SKC_NAME, PI_NAME], 100)).toBe(100);
+		process.env[PRIMARY_NAME] = "not-a-number";
+		expect($pickenvpos([PRIMARY_NAME, FALLBACK_NAME], 100)).toBe(100);
 	});
 
-	it("skips a set-but-invalid SKC key and falls through to a valid PI key", () => {
-		process.env[SKC_NAME] = "-5";
-		process.env[PI_NAME] = "3";
-		expect($pickenvpos([SKC_NAME, PI_NAME], 100)).toBe(3);
+	it("skips a set-but-invalid primary key and falls through to a valid secondary key", () => {
+		process.env[PRIMARY_NAME] = "-5";
+		process.env[FALLBACK_NAME] = "3";
+		expect($pickenvpos([PRIMARY_NAME, FALLBACK_NAME], 100)).toBe(3);
 	});
 
-	it("skips a partially parsed SKC value and falls through to a valid PI key", () => {
-		process.env[SKC_NAME] = "12oops";
-		process.env[PI_NAME] = "3";
-		expect($pickenvpos([SKC_NAME, PI_NAME], 100)).toBe(3);
+	it("skips a partially parsed primary value and falls through to a valid secondary key", () => {
+		process.env[PRIMARY_NAME] = "12oops";
+		process.env[FALLBACK_NAME] = "3";
+		expect($pickenvpos([PRIMARY_NAME, FALLBACK_NAME], 100)).toBe(3);
 	});
 });

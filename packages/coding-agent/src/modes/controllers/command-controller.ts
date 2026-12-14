@@ -20,15 +20,6 @@ import type { KeybindingsManager } from "../../config/keybindings";
 import { clearClaudePluginRootsCache } from "../../discovery/helpers";
 import { loadCustomShare } from "../../export/custom-share";
 import type { CompactOptions } from "../../extensibility/extensions/types";
-import {
-	diffMentalModelContent,
-	type HindsightApi,
-	type HindsightSessionState,
-	loadHindsightConfig,
-	reloadMentalModelsForSession,
-	resolveSeedsForScope,
-	summarizeMentalModel,
-} from "../../hindsight";
 import { resolveMemoryBackend } from "../../memory-backend";
 import { BashExecutionComponent } from "../../modes/components/bash-execution";
 import { BorderedLoader } from "../../modes/components/bordered-loader";
@@ -39,6 +30,15 @@ import type { InteractiveModeContext } from "../../modes/types";
 import { computeContextBreakdown, renderContextUsage } from "../../modes/utils/context-usage";
 import { buildHotkeysMarkdown, formatHotkeyMarkdownCode } from "../../modes/utils/hotkeys-markdown";
 import { buildToolsMarkdown } from "../../modes/utils/tools-markdown";
+import {
+	diffMentalModelContent,
+	loadRecallConfig,
+	type RecallApi,
+	type RecallSessionState,
+	reloadMentalModelsForSession,
+	resolveSeedsForScope,
+	summarizeMentalModel,
+} from "../../recall";
 import type { AsyncJobSnapshotItem } from "../../session/agent-session";
 import type { AuthStorage } from "../../session/auth-storage";
 import { computeCacheMissCostSummary, formatCacheMissSummaryLines } from "../../session/cache-economics";
@@ -1007,28 +1007,28 @@ export class CommandController {
 			return;
 		}
 
-		if (action === "mm") {
+		if (action === "models") {
 			await this.#handleMentalModelsSubcommand(argumentText);
 			return;
 		}
 
-		this.ctx.showError("Usage: /memory <view|clear|reset|enqueue|rebuild|mm ...>");
+		this.ctx.showError("Usage: /memory <view|clear|reset|enqueue|rebuild|models ...>");
 	}
 
 	async #handleMentalModelsSubcommand(argumentText: string): Promise<void> {
-		// Parse: "mm <verb> [arg]"
+		// Parse: "models <verb> [arg]"
 		const parts = argumentText.split(/\s+/).slice(1);
 		const verb = parts[0]?.toLowerCase() ?? "list";
 		const arg = parts[1];
 
-		const state = this.ctx.session.getHindsightSessionState();
+		const state = this.ctx.session.getRecallSessionState();
 		const primary = state && !state.aliasOf ? state : undefined;
 		if (!primary) {
-			this.ctx.showError("Hindsight backend is not active for this session.");
+			this.ctx.showError("Recall backend is not active for this session.");
 			return;
 		}
 		if (!primary.config.mentalModelsEnabled) {
-			this.ctx.showError("Mental models are disabled (hindsight.mentalModelsEnabled = false).");
+			this.ctx.showError("Mental models are disabled (recall.mentalModelsEnabled = false).");
 			return;
 		}
 
@@ -1037,14 +1037,14 @@ export class CommandController {
 				await this.#mmList(primary);
 				return;
 			case "show":
-				if (!arg) return this.ctx.showError("Usage: /memory mm show <id>");
+				if (!arg) return this.ctx.showError("Usage: /memory models show <id>");
 				await this.#mmShow(primary, arg);
 				return;
 			case "refresh":
 				await this.#mmRefresh(primary, arg);
 				return;
 			case "history":
-				if (!arg) return this.ctx.showError("Usage: /memory mm history <id>");
+				if (!arg) return this.ctx.showError("Usage: /memory models history <id>");
 				await this.#mmHistory(primary, arg);
 				return;
 			case "seed":
@@ -1055,16 +1055,16 @@ export class CommandController {
 				return;
 			case "delete":
 			case "remove":
-				if (!arg) return this.ctx.showError("Usage: /memory mm delete <id>");
+				if (!arg) return this.ctx.showError("Usage: /memory models delete <id>");
 				await this.#mmDelete(primary, arg);
 				return;
 			default:
-				this.ctx.showError("Usage: /memory mm <list|show|refresh|history|seed|reload|delete>");
+				this.ctx.showError("Usage: /memory models <list|show|refresh|history|seed|reload|delete>");
 		}
 	}
 
-	async #mmList(state: HindsightSessionState): Promise<void> {
-		const client: HindsightApi = state.client;
+	async #mmList(state: RecallSessionState): Promise<void> {
+		const client: RecallApi = state.client;
 		try {
 			const response = await client.listMentalModels(state.bankId, { detail: "metadata" });
 			const items = response.items ?? [];
@@ -1082,7 +1082,7 @@ export class CommandController {
 		}
 	}
 
-	async #mmShow(state: HindsightSessionState, id: string): Promise<void> {
+	async #mmShow(state: RecallSessionState, id: string): Promise<void> {
 		try {
 			const model = await state.client.getMentalModel(state.bankId, id, { detail: "content" });
 			if (!model) {
@@ -1103,7 +1103,7 @@ export class CommandController {
 		}
 	}
 
-	async #mmRefresh(state: HindsightSessionState, id: string | undefined): Promise<void> {
+	async #mmRefresh(state: RecallSessionState, id: string | undefined): Promise<void> {
 		try {
 			if (id) {
 				// Single-model refresh is explicit operator intent: bypass the
@@ -1157,7 +1157,7 @@ export class CommandController {
 		}
 	}
 
-	async #mmHistory(state: HindsightSessionState, id: string): Promise<void> {
+	async #mmHistory(state: RecallSessionState, id: string): Promise<void> {
 		try {
 			const [model, history] = await Promise.all([
 				state.client.getMentalModel(state.bankId, id, { detail: "content" }),
@@ -1190,9 +1190,9 @@ export class CommandController {
 		}
 	}
 
-	async #mmSeed(state: HindsightSessionState): Promise<void> {
+	async #mmSeed(state: RecallSessionState): Promise<void> {
 		try {
-			const config = loadHindsightConfig(this.ctx.settings);
+			const config = loadRecallConfig(this.ctx.settings);
 			const seeds = resolveSeedsForScope(
 				{
 					bankId: state.bankId,
@@ -1235,16 +1235,16 @@ export class CommandController {
 		}
 	}
 
-	async #mmReload(state: HindsightSessionState): Promise<void> {
+	async #mmReload(state: RecallSessionState): Promise<void> {
 		const ok = await reloadMentalModelsForSession(state.session);
 		if (ok) {
 			this.ctx.showStatus("Mental-model cache reloaded.");
 		} else {
-			this.ctx.showError("Reload failed (Hindsight backend not active or mental models disabled).");
+			this.ctx.showError("Reload failed (Recall backend not active or mental models disabled).");
 		}
 	}
 
-	async #mmDelete(state: HindsightSessionState, id: string): Promise<void> {
+	async #mmDelete(state: RecallSessionState, id: string): Promise<void> {
 		try {
 			const removed = await state.client.deleteMentalModel(state.bankId, id);
 			if (!removed) {

@@ -11,16 +11,16 @@ sed -n '/^---$/,$p' docs/skc-dogfood-skill-template.md > ~/.skc/agent/skills/skc
 
 For a single project, install to `<project>/.skc/skills/skc-dogfood/SKILL.md` with the same extraction. Do not commit that project `.skc` copy unless the project explicitly wants a local override.
 
-Filesystem skill discovery is off by default, so enable it once. Set `skills.enabled`, then enable **only the scan that matches where you installed** — `enablePiUser` and `enablePiProject` default to `false` in `DEFAULT_SKILL_DISCOVERY_SETTINGS`, and enabling the project scan opts every future session into repo-local `.skc/skills` discovery, so do not enable it for a user-only install:
+Filesystem skill discovery is off by default, so enable it once. Set `skills.enabled`, then enable **only the scan that matches where you installed** — `enableSkcUser` and `enableSkcProject` default to `false` in `DEFAULT_SKILL_DISCOVERY_SETTINGS`, and enabling the project scan opts every future session into repo-local `.skc/skills` discovery, so do not enable it for a user-only install:
 
 ```sh
 skc config set skills.enabled true
 
 # for the user-level install (~/.skc/agent/skills/):
-skc config set skills.enablePiUser true
+skc config set skills.enableSkcUser true
 
 # OR, for the project-level install (<project>/.skc/skills/):
-skc config set skills.enablePiProject true
+skc config set skills.enableSkcProject true
 ```
 
 Then verify in a new session: `/skill:skc-dogfood` should autocomplete.

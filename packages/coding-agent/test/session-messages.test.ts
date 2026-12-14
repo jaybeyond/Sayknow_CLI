@@ -57,7 +57,7 @@ describe("convertToLlm custom message mapping", () => {
 		const messages: AgentMessage[] = [
 			{
 				role: "custom",
-				customType: "ttsr-injection",
+				customType: "stream-rule-injection",
 				content: "<system-reminder>Read file</system-reminder>",
 				display: false,
 				attribution: "agent",

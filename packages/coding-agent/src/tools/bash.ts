@@ -13,7 +13,6 @@ import { highlightCode, type Theme } from "../modes/theme/theme";
 import bashDescription from "../prompts/tools/bash.md" with { type: "text" };
 import type { ClientBridgeTerminalExitStatus, ClientBridgeTerminalOutput } from "../session/client-bridge";
 import { DEFAULT_MAX_BYTES, streamTailUpdates, TailBuffer } from "../session/streaming-output";
-import { buildSkcRuntimeSessionEnv } from "../skc-runtime/goal-mode-request";
 import { SKC_TMUX_LAUNCHED_ENV } from "../skc-runtime/launch-tmux";
 import {
 	MANAGED_OWNER_PREDECESSOR_GENERATION_ENV,
@@ -30,6 +29,7 @@ import {
 	MANAGED_OWNER_RUN_ID_ENV,
 	MANAGED_OWNER_STATE_DIR_ENV,
 } from "../skc-runtime/managed-owner-supervisor";
+import { buildSkcRuntimeSessionEnv } from "../skc-runtime/mission-mode-request";
 import {
 	SKC_BLUEPRINT_ARTIFACT_ENV,
 	SKC_RESTRICTED_ROLE_AGENT_BASH_ENV,

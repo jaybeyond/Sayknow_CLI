@@ -29,12 +29,12 @@ import { runExtensionCompact, runExtensionSetModel } from "../extensibility/exte
 import { getSessionSlashCommands } from "../extensibility/extensions/get-commands-handler";
 import { buildAgentSubskillInjection, renderAgentPromptAdditions } from "../extensibility/skc-plugins";
 import { buildSkillPromptMessage, type Skill } from "../extensibility/skills";
-import type { HindsightSessionState } from "../hindsight/state";
 import type { LocalProtocolOptions } from "../internal-urls";
 import type { PlanModeState } from "../plan-mode/state";
 import subagentSystemPromptTemplate from "../prompts/system/subagent-system-prompt.md" with { type: "text" };
 import subagentUserPromptTemplate from "../prompts/system/subagent-user-prompt.md" with { type: "text" };
 import submitReminderTemplate from "../prompts/system/subagent-yield-reminder.md" with { type: "text" };
+import type { RecallSessionState } from "../recall/state";
 import { AgentRegistry } from "../registry/agent-registry";
 import { createAgentSession, discoverAuthStorage } from "../sdk";
 import type { AgentSession, AgentSessionEvent, ForkContextSeed } from "../session/agent-session";
@@ -278,7 +278,7 @@ export interface ExecutorOptions {
 	 */
 	parentArtifactManager?: ArtifactManager;
 	managedPersistence?: ManagedTaskPersistence;
-	parentHindsightSessionState?: HindsightSessionState;
+	parentRecallSessionState?: RecallSessionState;
 	/** Language of the parent's latest user prompt, inherited by the subagent. */
 	responseLanguage?: DetectedLanguage;
 	/**
@@ -1802,7 +1802,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 						parent: agent.name,
 						phase: "prompt",
 					},
-					parentHindsightSessionState: options.parentHindsightSessionState,
+					parentRecallSessionState: options.parentRecallSessionState,
 					responseLanguage: options.responseLanguage,
 					parentTaskPrefix: id,
 					agentId: id,
@@ -1983,7 +1983,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 						getPendingMessageCounts: () => session.pendingMessageCounts,
 						getTranscript: () => session.getTranscript(),
 						getTranscriptBody: entryId => session.getTranscriptBody(entryId),
-						getGoalState: () => session.getGoalModeState(),
+						getMissionState: () => session.getMissionModeState(),
 						getTodoState: () => session.getTodoPhases(),
 						getQueuedMessages: () => session.getQueuedMessageEntries(),
 						getActiveTools: () => session.getActiveToolNames(),

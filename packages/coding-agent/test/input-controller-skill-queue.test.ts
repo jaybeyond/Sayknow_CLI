@@ -140,7 +140,7 @@ function createStubInputControllerContext(opts: {
 		compactionQueuedMessages: [],
 		locallySubmittedUserSignatures: new Set<string>(),
 		withLocalSubmission: async (_text: string, fn: () => unknown) => fn(),
-		hasActiveBtw: () => false,
+		hasActiveAside: () => false,
 	} as unknown as InteractiveModeContext;
 
 	return { ctx, editor, enqueueCustomMessageDisplay, promptCustomMessage, sendCustomMessage, prompt };
@@ -593,7 +593,7 @@ function createStubInteractiveModeContextForUiHelpers(session: AgentSession, deq
 		},
 		updatePendingMessagesDisplay,
 		locallySubmittedUserSignatures: new Set<string>(),
-		hasActiveBtw: () => false,
+		hasActiveAside: () => false,
 	} as unknown as InteractiveModeContext;
 
 	return { ctx, editor, pendingMessagesContainer };
@@ -711,7 +711,7 @@ describe("UiHelpers / InputController against the queued-display layer (E8-E9)",
 // enqueueCustomMessageDisplay), call updatePendingMessagesDisplay() before
 // requestRender(). E10 covers both gate branches:
 //   - positive: tagged custom -> refresh fires once
-//   - negative: untagged custom (ttsr-injection, irc:*, async-result, hookMessage)
+//   - negative: untagged custom (stream-rule-injection, irc:*, async-result, hookMessage)
 //     -> refresh NOT fired (over-refresh guard)
 // ============================================================================
 
@@ -728,7 +728,7 @@ function createEventControllerFixtureForE10() {
 		addMessageToChat,
 		updatePendingMessagesDisplay,
 		session: {},
-		hasActiveBtw: () => false,
+		hasActiveAside: () => false,
 	} as unknown as InteractiveModeContext;
 
 	const controller = new EventController(ctx);
@@ -772,7 +772,7 @@ describe("EventController custom-role dequeue refresh (E10)", () => {
 		expect(addMessageToChat).toHaveBeenCalledTimes(1);
 
 		// Negative case: untagged custom => refresh NOT fired. Over-refresh guard.
-		// Non-queued customs (ttsr-injection, irc:*, async-result, hookMessage) never
+		// Non-queued customs (stream-rule-injection, irc:*, async-result, hookMessage) never
 		// registered a pending chip, so rebuilding pendingMessagesContainer for them
 		// would be pure waste. Distinct timestamp avoids the #renderedCustomMessages
 		// signature-dedup early-return.

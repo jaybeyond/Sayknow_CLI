@@ -84,11 +84,11 @@ stage_native_platform_artifacts() {
     local pkg="$1"
     local prefix=""
     case "$pkg" in
-        natives-darwin-arm64) prefix="pi_natives.darwin-arm64" ;;
-        natives-darwin-x64) prefix="pi_natives.darwin-x64" ;;
-        natives-linux-arm64) prefix="pi_natives.linux-arm64" ;;
-        natives-linux-x64) prefix="pi_natives.linux-x64" ;;
-        natives-win32-x64) prefix="pi_natives.win32-x64" ;;
+        natives-darwin-arm64) prefix="skc_natives.darwin-arm64" ;;
+        natives-darwin-x64) prefix="skc_natives.darwin-x64" ;;
+        natives-linux-arm64) prefix="skc_natives.linux-arm64" ;;
+        natives-linux-x64) prefix="skc_natives.linux-x64" ;;
+        natives-win32-x64) prefix="skc_natives.win32-x64" ;;
         *) return 0 ;;
     esac
 

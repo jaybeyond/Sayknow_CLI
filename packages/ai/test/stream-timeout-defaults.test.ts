@@ -21,10 +21,9 @@ import {
  */
 
 const ENV_KEYS = [
-	"PI_STREAM_IDLE_TIMEOUT_MS",
-	"PI_OPENAI_STREAM_IDLE_TIMEOUT_MS",
+	"SKC_STREAM_IDLE_TIMEOUT_MS",
 	"SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS",
-	"PI_STREAM_FIRST_EVENT_TIMEOUT_MS",
+	"SKC_STREAM_FIRST_EVENT_TIMEOUT_MS",
 ] as const;
 
 const originalEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
@@ -69,9 +68,9 @@ describe("getProviderStreamIdleTimeoutFallbackMs(provider)", () => {
 	});
 
 	it("still lets the env override and disable the Anthropic window", () => {
-		Bun.env.PI_STREAM_IDLE_TIMEOUT_MS = "45000";
+		Bun.env.SKC_STREAM_IDLE_TIMEOUT_MS = "45000";
 		expect(getStreamIdleTimeoutMs(getProviderStreamIdleTimeoutFallbackMs("anthropic"))).toBe(45_000);
-		Bun.env.PI_STREAM_IDLE_TIMEOUT_MS = "0";
+		Bun.env.SKC_STREAM_IDLE_TIMEOUT_MS = "0";
 		expect(getStreamIdleTimeoutMs(getProviderStreamIdleTimeoutFallbackMs("anthropic"))).toBeUndefined();
 	});
 });
@@ -80,13 +79,13 @@ describe("getStreamIdleTimeoutMs(fallbackMs)", () => {
 		expect(getStreamIdleTimeoutMs(300_000)).toBe(300_000);
 	});
 
-	it("lets PI_STREAM_IDLE_TIMEOUT_MS override the per-provider fallback", () => {
-		Bun.env.PI_STREAM_IDLE_TIMEOUT_MS = "42";
+	it("lets SKC_STREAM_IDLE_TIMEOUT_MS override the per-provider fallback", () => {
+		Bun.env.SKC_STREAM_IDLE_TIMEOUT_MS = "42";
 		expect(getStreamIdleTimeoutMs(300_000)).toBe(42);
 	});
 
-	it("treats PI_STREAM_IDLE_TIMEOUT_MS=0 as a watchdog disable", () => {
-		Bun.env.PI_STREAM_IDLE_TIMEOUT_MS = "0";
+	it("treats SKC_STREAM_IDLE_TIMEOUT_MS=0 as a watchdog disable", () => {
+		Bun.env.SKC_STREAM_IDLE_TIMEOUT_MS = "0";
 		expect(getStreamIdleTimeoutMs(300_000)).toBeUndefined();
 	});
 
@@ -95,9 +94,9 @@ describe("getStreamIdleTimeoutMs(fallbackMs)", () => {
 		expect(getStreamIdleTimeoutMs(300_000)).toBe(77);
 	});
 
-	it("resolves SKC-first: SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS wins over legacy PI_STREAM_IDLE_TIMEOUT_MS", () => {
+	it("resolves SKC-first: SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS wins over legacy SKC_STREAM_IDLE_TIMEOUT_MS", () => {
 		Bun.env.SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS = "77";
-		Bun.env.PI_STREAM_IDLE_TIMEOUT_MS = "42";
+		Bun.env.SKC_STREAM_IDLE_TIMEOUT_MS = "42";
 		expect(getStreamIdleTimeoutMs(300_000)).toBe(77);
 	});
 
@@ -108,15 +107,9 @@ describe("getStreamIdleTimeoutMs(fallbackMs)", () => {
 });
 
 describe("getOpenAIStreamIdleTimeoutMs()", () => {
-	it("honors the documented SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS first", () => {
+	it("honors SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS", () => {
 		Bun.env.SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS = "88";
-		Bun.env.PI_OPENAI_STREAM_IDLE_TIMEOUT_MS = "42";
 		expect(getOpenAIStreamIdleTimeoutMs()).toBe(88);
-	});
-
-	it("falls back to the legacy PI_OPENAI_STREAM_IDLE_TIMEOUT_MS alias", () => {
-		Bun.env.PI_OPENAI_STREAM_IDLE_TIMEOUT_MS = "42";
-		expect(getOpenAIStreamIdleTimeoutMs()).toBe(42);
 	});
 });
 
@@ -133,13 +126,13 @@ describe("getStreamFirstEventTimeoutMs(idleTimeoutMs, fallbackMs)", () => {
 		expect(getStreamFirstEventTimeoutMs(500_000, 300_000)).toBe(500_000);
 	});
 
-	it("lets PI_STREAM_FIRST_EVENT_TIMEOUT_MS override the per-provider fallback", () => {
-		Bun.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS = "42";
+	it("lets SKC_STREAM_FIRST_EVENT_TIMEOUT_MS override the per-provider fallback", () => {
+		Bun.env.SKC_STREAM_FIRST_EVENT_TIMEOUT_MS = "42";
 		expect(getStreamFirstEventTimeoutMs(undefined, 300_000)).toBe(42);
 	});
 
-	it("treats PI_STREAM_FIRST_EVENT_TIMEOUT_MS=0 as a watchdog disable", () => {
-		Bun.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS = "0";
+	it("treats SKC_STREAM_FIRST_EVENT_TIMEOUT_MS=0 as a watchdog disable", () => {
+		Bun.env.SKC_STREAM_FIRST_EVENT_TIMEOUT_MS = "0";
 		expect(getStreamFirstEventTimeoutMs(undefined, 300_000)).toBeUndefined();
 	});
 
@@ -151,15 +144,25 @@ describe("getStreamFirstEventTimeoutMs(idleTimeoutMs, fallbackMs)", () => {
 describe("Codex semantic clock policy", () => {
 	const cases: Array<{
 		name: string;
-		idle?: string[];
+		idle?: Array<string | undefined>;
 		first?: string;
 		caller?: { streamIdleTimeoutMs?: number; streamFirstEventTimeoutMs?: number };
 		expectedIdle?: number;
 		expectedFirst: number;
 	}> = [
 		{ name: "absent", expectedIdle: 300_000, expectedFirst: 300_000 },
-		{ name: "SKC alias wins", idle: ["60000", "70000", "80000"], expectedIdle: 60_000, expectedFirst: 300_000 },
-		{ name: "PI_STREAM before PI_OPENAI", idle: ["70000", "80000"], expectedIdle: 70_000, expectedFirst: 300_000 },
+		{
+			name: "SKC_OPENAI_STREAM wins over SKC_STREAM",
+			idle: ["60000", "70000"],
+			expectedIdle: 60_000,
+			expectedFirst: 300_000,
+		},
+		{
+			name: "SKC_STREAM fallback when SKC_OPENAI_STREAM unset",
+			idle: [undefined, "70000"],
+			expectedIdle: 70_000,
+			expectedFirst: 300_000,
+		},
 		{ name: "long idle widens first", idle: ["450000"], expectedIdle: 450_000, expectedFirst: 450_000 },
 		{ name: "short first env", first: "45000", expectedIdle: 300_000, expectedFirst: 45_000 },
 		{
@@ -201,7 +204,7 @@ describe("Codex semantic clock policy", () => {
 		cases.push(
 			{
 				name: `invalid idle ${value} does not search aliases`,
-				idle: [value, "70000", "80000"],
+				idle: [value, "70000"],
 				expectedIdle: 300_000,
 				expectedFirst: 300_000,
 			},
@@ -217,7 +220,7 @@ describe("Codex semantic clock policy", () => {
 	}
 	for (const value of ["0", "-1", "", "   "]) {
 		cases.push(
-			{ name: `disabled idle '${value}' ignores aliases`, idle: [value, "70000", "80000"], expectedFirst: 300_000 },
+			{ name: `disabled idle '${value}' ignores aliases`, idle: [value, "70000"], expectedFirst: 300_000 },
 			{ name: `disabled first '${value}'`, first: value, expectedIdle: 300_000, expectedFirst: 0 },
 		);
 	}
@@ -236,19 +239,12 @@ describe("Codex semantic clock policy", () => {
 	for (const fixture of cases) {
 		it(fixture.name, () => {
 			if (fixture.idle) {
-				const keys =
-					fixture.idle.length === 2
-						? ["PI_STREAM_IDLE_TIMEOUT_MS", "PI_OPENAI_STREAM_IDLE_TIMEOUT_MS"]
-						: [
-								"SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS",
-								"PI_STREAM_IDLE_TIMEOUT_MS",
-								"PI_OPENAI_STREAM_IDLE_TIMEOUT_MS",
-							];
+				const keys = ["SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS", "SKC_STREAM_IDLE_TIMEOUT_MS"];
 				fixture.idle.forEach((value, index) => {
-					Bun.env[keys[index]] = value;
+					if (value !== undefined) Bun.env[keys[index]] = value;
 				});
 			}
-			if (fixture.first !== undefined) Bun.env.PI_STREAM_FIRST_EVENT_TIMEOUT_MS = fixture.first;
+			if (fixture.first !== undefined) Bun.env.SKC_STREAM_FIRST_EVENT_TIMEOUT_MS = fixture.first;
 			const policy = resolveCodexStreamTimeoutPolicy(fixture.caller);
 			expect(policy.idleTimeoutMs).toBe(fixture.expectedIdle);
 			expect(policy.firstItemTimeoutMs).toBe(fixture.expectedFirst);

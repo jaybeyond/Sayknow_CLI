@@ -10,8 +10,8 @@ import { sanitizeText } from "@sayknow-cli/utils";
 const SIXEL = "\x1bPqabc\x1b\\";
 
 describe("BashExecutionComponent SIXEL sanitization", () => {
-	const originalForceProtocol = Bun.env.PI_FORCE_IMAGE_PROTOCOL;
-	const originalAllowPassthrough = Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH;
+	const originalForceProtocol = Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
+	const originalAllowPassthrough = Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH;
 	const ui = { requestRender: () => {} } as unknown as TUI;
 	const originalProtocol = TERMINAL.imageProtocol;
 	const terminal = TERMINAL as unknown as { imageProtocol: ImageProtocol | null };
@@ -22,16 +22,16 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 		setThemeInstance(theme!);
 	});
 	afterEach(() => {
-		if (originalForceProtocol === undefined) delete Bun.env.PI_FORCE_IMAGE_PROTOCOL;
-		else Bun.env.PI_FORCE_IMAGE_PROTOCOL = originalForceProtocol;
-		if (originalAllowPassthrough === undefined) delete Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH;
-		else Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = originalAllowPassthrough;
+		if (originalForceProtocol === undefined) delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
+		else Bun.env.SKC_FORCE_IMAGE_PROTOCOL = originalForceProtocol;
+		if (originalAllowPassthrough === undefined) delete Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH;
+		else Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = originalAllowPassthrough;
 		terminal.imageProtocol = originalProtocol;
 	});
 
 	it("preserves SIXEL output when passthrough gates are enabled", () => {
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 
 		const component = new BashExecutionComponent("echo sixel", ui, false);
 		component.appendOutput(SIXEL);
@@ -42,8 +42,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 
 	it("renders all completed SIXEL output outside the graphics fallback", () => {
 		terminal.imageProtocol = ImageProtocol.Sixel;
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const output = [`before ${SIXEL}`, ...Array.from({ length: 25 }, (_, index) => `line ${index}`)].join("\n");
 		const component = new BashExecutionComponent("emit sixel", ui, false);
 		component.setComplete(0, false, { output });
@@ -56,8 +56,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 	});
 
 	it("does not truncate long SIXEL payload lines", () => {
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 
 		const payload = `\x1bPq${"A".repeat(5000)}\x1b\\`;
 		const component = new BashExecutionComponent("echo sixel", ui, false);
@@ -71,8 +71,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 	});
 
 	it("still truncates long non-SIXEL lines", () => {
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 
 		const longText = "x".repeat(5000);
 		const component = new BashExecutionComponent("echo text", ui, false);
@@ -85,8 +85,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 	});
 
 	it("strips SIXEL control escapes when passthrough gates are disabled", () => {
-		delete Bun.env.PI_FORCE_IMAGE_PROTOCOL;
-		delete Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH;
+		delete Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
+		delete Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH;
 
 		// appendOutput receives pre-sanitized chunks from OutputSink.
 		// Simulate that: sanitize before passing to the component.
@@ -101,8 +101,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 
 	it("rebuilds SIXEL output through the visible sidebar and restores passthrough when hidden", () => {
 		terminal.imageProtocol = ImageProtocol.Sixel;
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
 		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
 		component.setComplete(0, false, { output: `before\n${SIXEL}\nafter` });
@@ -118,8 +118,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 
 	it("suppresses SIXEL completed after the IRC split becomes visible and restores it when hidden", () => {
 		terminal.imageProtocol = ImageProtocol.Sixel;
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
 		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
 		split.setVisible(true);
@@ -135,8 +135,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 
 	it("suppresses SIXEL after expansion while the IRC split is already visible", () => {
 		terminal.imageProtocol = ImageProtocol.Sixel;
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
 		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
 		component.setComplete(0, false, { output: SIXEL });
@@ -150,8 +150,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 
 	it("restores SIXEL after a visible transcript-style completion without an intervening toggle", () => {
 		terminal.imageProtocol = ImageProtocol.Sixel;
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
 		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
 		split.setVisible(true);
@@ -166,8 +166,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 
 	it("keeps collapsed preview and hidden-line counts while replacing SIXEL through the visible sidebar", () => {
 		terminal.imageProtocol = ImageProtocol.Sixel;
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
 		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
 		component.setComplete(0, false, {
@@ -186,8 +186,8 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 
 	it("expands full output with SIXEL placeholder and no hidden-count footer through the visible sidebar", () => {
 		terminal.imageProtocol = ImageProtocol.Sixel;
-		Bun.env.PI_FORCE_IMAGE_PROTOCOL = "sixel";
-		Bun.env.PI_ALLOW_SIXEL_PASSTHROUGH = "1";
+		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
+		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
 		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
 		component.setComplete(0, false, {

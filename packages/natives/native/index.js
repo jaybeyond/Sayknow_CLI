@@ -29,8 +29,8 @@ export const RecoveryFsRoot = nativeBindings.RecoveryFsRoot;
 export const Shell = nativeBindings.Shell;
 
 // functions
-export const __piNativesPublishOutcomeV1 = nativeBindings.__piNativesPublishOutcomeV1;
-export const __piNativesV0_8_14 = nativeBindings.__piNativesV0_8_14;
+export const __skcNativesPublishOutcomeV1 = nativeBindings.__skcNativesPublishOutcomeV1;
+export const __skcNativesV0_8_14 = nativeBindings.__skcNativesV0_8_14;
 export const applyBashFixups = nativeBindings.applyBashFixups;
 export const applyOwnerOnlyFdSecurity = nativeBindings.applyOwnerOnlyFdSecurity;
 export const applyOwnerOnlyPathSecurity = nativeBindings.applyOwnerOnlyPathSecurity;

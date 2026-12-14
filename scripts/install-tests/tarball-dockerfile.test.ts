@@ -32,7 +32,7 @@ describe("tarball Verdaccio smoke publish list", () => {
 		const dockerfile = await Bun.file(dockerfilePath).text();
 
 		expect(dockerfile).toContain("stage_native_platform_artifacts \"$pkg\"");
-		expect(dockerfile).toContain("natives-linux-x64) prefix=\"pi_natives.linux-x64\" ;;");
+		expect(dockerfile).toContain("natives-linux-x64) prefix=\"skc_natives.linux-x64\" ;;");
 		expect(dockerfile).toContain("Expected linux-x64 native artifact matching ${prefix}*.node");
 	});
 });

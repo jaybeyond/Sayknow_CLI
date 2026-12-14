@@ -133,8 +133,7 @@ function buildChildEnv(root: string): Record<string, string> {
 		XDG_CACHE_HOME: path.join(root, ".cache"),
 		XDG_RUNTIME_DIR: path.join(root, ".run"),
 		SKC_CODING_AGENT_DIR: path.join(root, "agent"),
-		PI_CODING_AGENT_DIR: path.join(root, "agent"),
-		PI_NO_TITLE: "1",
+		SKC_NO_TITLE: "1",
 		NO_COLOR: "1",
 	};
 	for (const key of ["LANG", "LC_ALL", "TZ"] as const) {

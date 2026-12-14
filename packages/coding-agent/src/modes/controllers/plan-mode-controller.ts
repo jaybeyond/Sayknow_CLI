@@ -123,7 +123,7 @@ export class PlanModeController {
 		if (this.#enabled) return;
 		if (this.ctx.session.hasExplicitlyDisabledTools())
 			return this.ctx.showWarning("Plan mode requires the resolve tool.");
-		if (!this.ctx.modeGate.enter("plan")) return this.ctx.showWarning("Exit goal mode first.");
+		if (!this.ctx.modeGate.enter("plan")) return this.ctx.showWarning("Exit mission mode first.");
 		this.#paused = false;
 		const planFilePath = options?.planFilePath ?? "local://PLAN.md";
 		const previousTools = this.ctx.session.getActiveToolNames();

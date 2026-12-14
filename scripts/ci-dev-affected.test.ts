@@ -531,7 +531,7 @@ describe("describeTasks matrix emission", () => {
 	});
 
 	test("rust tasks are flagged rust and need no native addon", () => {
-		const entries = describeTasks(planTasks(["crates/pi-natives/src/lib.rs"], packages));
+		const entries = describeTasks(planTasks(["crates/skc-natives/src/lib.rs"], packages));
 		const check = entries.find(entry => entry.key === "rust-check");
 		const runTest = entries.find(entry => entry.key === "rust-test");
 
@@ -628,7 +628,7 @@ describe("--matrix-json and --task CLI fan-out", () => {
 		tempDirs.push(tempDir);
 		const outputFile = path.join(tempDir, "github-output.txt");
 
-		const { stdout, exitCode } = await runScript(["--matrix-json"], "crates/pi-natives/src/lib.rs", {
+		const { stdout, exitCode } = await runScript(["--matrix-json"], "crates/skc-natives/src/lib.rs", {
 			GITHUB_OUTPUT: outputFile,
 		});
 		expect(exitCode).toBe(0);
@@ -718,13 +718,13 @@ describe("--matrix-json and --task CLI fan-out", () => {
 		expect(await Bun.file(path.join(repoRoot, ".ci-dev-affected-plan.json")).exists()).toBe(true);
 	});
 	test("Cargo selection includes transitive dependents and never emits vendored shards", async () => {
-		// skc-notifications is a leaf crate that pi-natives depends on, so a change
+		// skc-notifications is a leaf crate that skc-natives depends on, so a change
 		// there must select both (ordered by manifest path) and the native producer.
 		const notifications = await runScript(["--matrix-json"], "crates/skc-notifications/src/lib.rs");
 		expect(notifications.exitCode).toBe(0);
 		const notificationKeys = (JSON.parse(notifications.stdout.trim()) as Array<{ key: string }>).map(entry => entry.key);
 		expect(notificationKeys.filter(key => key.startsWith("cargo-build:"))).toEqual([
-			"cargo-build:cargo:cGktbmF0aXZlcw:Y3JhdGVzL3BpLW5hdGl2ZXMvQ2FyZ28udG9tbA",
+			"cargo-build:cargo:c2tjLW5hdGl2ZXM:Y3JhdGVzL3NrYy1uYXRpdmVzL0NhcmdvLnRvbWw",
 			"cargo-build:cargo:c2tjLW5vdGlmaWNhdGlvbnM:Y3JhdGVzL3NrYy1ub3RpZmljYXRpb25zL0NhcmdvLnRvbWw",
 		]);
 		expect(notificationKeys.filter(key => key === "native-linux-x64")).toHaveLength(1);
@@ -743,7 +743,7 @@ describe("--matrix-json and --task CLI fan-out", () => {
 		expect(entries.filter(entry => entry.key.startsWith("ts-build:")).map(entry => entry.key)).toEqual([
 			"ts-build:ts:Y29kaW5nLWFnZW50:cGFja2FnZXMvY29kaW5nLWFnZW50",
 			"ts-build:ts:c3RhdHM:cGFja2FnZXMvc3RhdHM",
-			"ts-build:ts:cm9ib3NrYy13ZWI:cHl0aG9uL3JvYm9za2Mvd2Vi",
+			"ts-build:ts:c2tjLWJvdC13ZWI:cHl0aG9uL3NrYy1ib3Qvd2Vi",
 		]);
 	});
 
@@ -961,7 +961,7 @@ describe("planTargetedTasks PR-mode targeting", () => {
 		"packages/coding-agent/test/edit/foo.test.ts",
 		"packages/coding-agent/test/edit/bar.test.ts",
 		"packages/coding-agent/test/cli.test.ts",
-		"packages/coding-agent/test/rlm-live-model-e2e.test.ts",
+		"packages/coding-agent/test/lab-live-model-e2e.test.ts",
 		"packages/coding-agent/test/startup-update-contract.test.ts",
 		"packages/coding-agent/test/sdk-host-wiring.test.ts",
 		"packages/coding-agent/test/sdk/index.test.ts",
@@ -1076,21 +1076,21 @@ test("tab-worker graph changes always include install-methods and are Darwin rel
 		expect(keys.filter(key => key === "native-linux-x64" || key === "native-build")).toEqual(["native-linux-x64"]);
 	});
 
-	test("the live RLM e2e test gets native artifacts for skipped import-time setup", () => {
-		const tasks = targeted(["packages/coding-agent/test/rlm-live-model-e2e.test.ts"]);
+	test("the live Lab e2e test gets native artifacts for skipped import-time setup", () => {
+		const tasks = targeted(["packages/coding-agent/test/lab-live-model-e2e.test.ts"]);
 		const keys = tasks.map(task => task.key);
-		expect(keys).toContain("test:packages/coding-agent/test/rlm-live-model-e2e.test.ts");
+		expect(keys).toContain("test:packages/coding-agent/test/lab-live-model-e2e.test.ts");
 		expect(keys.filter(key => key === "native-linux-x64" || key === "native-build")).toEqual(["native-linux-x64"]);
 		expect(keys).not.toContain("test:@sayknow-cli/coding-agent");
 		expect(keys).not.toContain("check:@sayknow-cli/coding-agent");
 
 		const entries = describeTasks(tasks);
-		const liveShard = entries.find(entry => entry.key === "test:packages/coding-agent/test/rlm-live-model-e2e.test.ts");
+		const liveShard = entries.find(entry => entry.key === "test:packages/coding-agent/test/lab-live-model-e2e.test.ts");
 		expect(liveShard).toEqual({
-			key: "test:packages/coding-agent/test/rlm-live-model-e2e.test.ts",
+			key: "test:packages/coding-agent/test/lab-live-model-e2e.test.ts",
 			identity: "legacy:dGVzdDpwYWNrYWdlcy9jb2RpbmctYWdlbnQvdGVzdC9ybG0tbGl2ZS1tb2RlbC1lMmUudGVzdC50cw:Lg",
-			description: "Test packages/coding-agent/test/rlm-live-model-e2e.test.ts",
-			command: ["bun", "test", "packages/coding-agent/test/rlm-live-model-e2e.test.ts"],
+			description: "Test packages/coding-agent/test/lab-live-model-e2e.test.ts",
+			command: ["bun", "test", "packages/coding-agent/test/lab-live-model-e2e.test.ts"],
 			cwd: undefined,
 			native: true,
 			rust: false,
@@ -1134,7 +1134,7 @@ test("tab-worker graph changes always include install-methods and are Darwin rel
 		expect(keys.filter(key => key === "native-linux-x64")).toHaveLength(1);
 	});
 	test("native path identity changes select the POSIX regression suite", () => {
-		const tasks = targeted(["crates/pi-natives/src/path_identity.rs"]);
+		const tasks = targeted(["crates/skc-natives/src/path_identity.rs"]);
 		expect(tasks.map(task => task.key)).toContain("test:packages/natives/test/path-identity-posix.test.ts");
 	});
 	test("cache-eval evidence artifact adds its focused AI test without bypassing root fallback coverage", () => {

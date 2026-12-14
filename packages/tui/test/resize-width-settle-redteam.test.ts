@@ -173,15 +173,15 @@ beforeEach(() => {
 	originalSty = process.env.STY;
 	originalZellij = process.env.ZELLIJ;
 	originalTmuxLaunched = process.env.SKC_TMUX_LAUNCHED;
-	originalVirtualViewport = process.env.PI_TUI_VIRTUAL_VIEWPORT;
-	originalLegacyMultiplexer = process.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+	originalVirtualViewport = process.env.SKC_TUI_VIRTUAL_VIEWPORT;
+	originalLegacyMultiplexer = process.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
 	delete process.env.TMUX;
 	delete process.env.TMUX_PANE;
 	delete process.env.STY;
 	delete process.env.ZELLIJ;
 	delete process.env.SKC_TMUX_LAUNCHED;
-	delete process.env.PI_TUI_VIRTUAL_VIEWPORT;
-	delete process.env.PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
+	delete process.env.SKC_TUI_VIRTUAL_VIEWPORT;
+	delete process.env.SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER;
 });
 
 afterEach(() => {
@@ -194,8 +194,8 @@ afterEach(() => {
 	restore("STY", originalSty);
 	restore("ZELLIJ", originalZellij);
 	restore("SKC_TMUX_LAUNCHED", originalTmuxLaunched);
-	restore("PI_TUI_VIRTUAL_VIEWPORT", originalVirtualViewport);
-	restore("PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER", originalLegacyMultiplexer);
+	restore("SKC_TUI_VIRTUAL_VIEWPORT", originalVirtualViewport);
+	restore("SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER", originalLegacyMultiplexer);
 });
 
 async function runWidthRepair(underTmux: boolean): Promise<{

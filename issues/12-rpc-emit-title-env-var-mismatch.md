@@ -1,4 +1,4 @@
-# 12 — `SKC_RPC_EMIT_TITLE` is documented but the code reads `PI_RPC_EMIT_TITLE`
+# 12 — `SKC_RPC_EMIT_TITLE` is documented but the code reads `SKC_RPC_EMIT_TITLE`
 
 - **Severity:** Low
 - **Scope:** `packages/coding-agent/src/modes/rpc/rpc-mode.ts:73-78` (`shouldEmitRpcTitles`), `docs/rpc.md:463`, `docs/environment-variables.md:396`
@@ -7,11 +7,11 @@
 ## Summary
 
 RPC mode suppresses `setTitle` UI events unless an env var opts back in. The code
-reads `PI_RPC_EMIT_TITLE`:
+reads `SKC_RPC_EMIT_TITLE`:
 
 ```ts
 function shouldEmitRpcTitles(): boolean {
-  const raw = $env.PI_RPC_EMIT_TITLE;          // <-- PI_ prefix
+  const raw = $env.SKC_RPC_EMIT_TITLE;          // <-- PI_ prefix
   if (!raw) return false;
   const normalized = raw.trim().toLowerCase();
   return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
@@ -29,8 +29,8 @@ there is **no `SKC_`→`PI_` aliasing**. But both docs tell users to set
 ## Impact
 
 - Setting the documented `SKC_RPC_EMIT_TITLE` has **no effect**; only the
-  undocumented `PI_RPC_EMIT_TITLE` works. The in-code comment at
-  `rpc-mode.ts:402` also points users to `PI_RPC_EMIT_TITLE`, confirming the doc
+  undocumented `SKC_RPC_EMIT_TITLE` works. The in-code comment at
+  `rpc-mode.ts:402` also points users to `SKC_RPC_EMIT_TITLE`, confirming the doc
   is the outlier.
 
 ## Suggested fix

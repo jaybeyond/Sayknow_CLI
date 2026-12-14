@@ -57,7 +57,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { renderCliWriteReceipt } from "./cli-write-receipt";
-import { DEFAULT_VOYAGE_OBJECTIVE } from "./goal-mode-request";
+import { DEFAULT_VOYAGE_OBJECTIVE } from "./mission-mode-request";
 import {
 	assertPathUnderRepositoryBinding,
 	captureRepositoryBinding,
@@ -90,8 +90,8 @@ import {
 	readVoyagePlan,
 	type VoyageCommandResult,
 	type VoyageGoal,
-	type VoyageGoalStatus,
 	type VoyageLedgerEvent,
+	type VoyageMissionStatus,
 	type VoyagePlan,
 	type VoyageSkcGoalMode,
 	type VoyageVerificationBoundary,
@@ -118,7 +118,7 @@ const SUCCESSION_ADOPTION_FILE = "adoption.json";
  * work — adopting them would manufacture completion authority in the target.
  * `active` is live, and a live goal can never be handed off.
  */
-const ADOPTABLE_SOURCE_STATUSES = new Set<VoyageGoalStatus>(["pending", "failed", "blocked", "review_blocked"]);
+const ADOPTABLE_SOURCE_STATUSES = new Set<VoyageMissionStatus>(["pending", "failed", "blocked", "review_blocked"]);
 
 const PROVENANCE_NOTICE =
 	"Source statuses, completion receipts, quality gates, reviews and approvals recorded here are provenance only. " +
@@ -166,7 +166,7 @@ export interface VoyageSuccessionCarriedGoal {
 	/** The source objective, verbatim. Never a summary. */
 	objective: string;
 	/** Historical provenance only; never a receipt. */
-	sourceStatusAtOffer: VoyageGoalStatus;
+	sourceStatusAtOffer: VoyageMissionStatus;
 	unresolvedObligations: string[];
 	/**
 	 * Source dependency groups this goal belonged to, carried as an obligation

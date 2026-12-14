@@ -82,10 +82,10 @@ describe("TUI render debug dump", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		restoreEnv("SKC_TUI_DEBUG", previousDebug);
-		restoreEnv("PI_TUI_DEBUG", previousPiDebug);
+		restoreEnv("SKC_TUI_DEBUG", previousPiDebug);
 		restoreEnv("TMUX", previousTmux);
 		restoreEnv("SKC_CODING_AGENT_DIR", previousAgent);
-		restoreEnv("PI_CODING_AGENT_DIR", previousPiAgent);
+		restoreEnv("SKC_CODING_AGENT_DIR", previousPiAgent);
 		resetAgentDirFromEnvironment();
 		if (tmpLink) {
 			fs.rmSync(tmpLink, { force: true });
@@ -97,9 +97,9 @@ describe("TUI render debug dump", () => {
 
 	function captureEnv(): void {
 		previousAgent = Bun.env.SKC_CODING_AGENT_DIR;
-		previousPiAgent = Bun.env.PI_CODING_AGENT_DIR;
+		previousPiAgent = Bun.env.SKC_CODING_AGENT_DIR;
 		previousDebug = Bun.env.SKC_TUI_DEBUG;
-		previousPiDebug = Bun.env.PI_TUI_DEBUG;
+		previousPiDebug = Bun.env.SKC_TUI_DEBUG;
 		previousTmux = Bun.env.TMUX;
 	}
 
@@ -111,7 +111,6 @@ describe("TUI render debug dump", () => {
 		root = fs.mkdtempSync(path.join(os.tmpdir(), "tui-debug-dump-"));
 		setAgentDir(path.join(root, "agent"));
 		Bun.env.SKC_TUI_DEBUG = "1";
-		delete Bun.env.PI_TUI_DEBUG;
 		delete Bun.env.TMUX;
 
 		let monotonicNow = 0;

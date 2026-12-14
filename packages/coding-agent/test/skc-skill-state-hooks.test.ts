@@ -56,8 +56,8 @@ describe("SKC native skill-state hooks", () => {
 		skillsSettings: {
 			enabled: true,
 			enableSkillCommands: true,
-			enablePiUser: true,
-			enablePiProject: false,
+			enableSkcUser: true,
+			enableSkcProject: false,
 			enableCodexUser: false,
 			enableClaudeUser: false,
 			enableClaudeProject: false,
@@ -1030,8 +1030,8 @@ describe("SKC native skill-state hooks", () => {
 					skillsSettings: {
 						enabled: true,
 						enableSkillCommands: true,
-						enablePiUser: true,
-						enablePiProject: false,
+						enableSkcUser: true,
+						enableSkcProject: false,
 						customDirectories: [rawCustomDirectory],
 						includeSkills: ["blueprint", "octo"],
 						ignoredSkills: ["legacy-*"],
@@ -1175,7 +1175,7 @@ describe("SKC native skill-state hooks", () => {
 			userConfigPath,
 			`skills:
   enabled: true
-  enablePiUser: true
+  enableSkcUser: true
   includeSkills:
     - user-one
 disabledExtensions:
@@ -1185,7 +1185,7 @@ disabledExtensions:
 		await Bun.write(
 			projectConfigPath,
 			`skills:
-  enablePiProject: true
+  enableSkcProject: true
   includeSkills:
     - project-one
     - project-two
@@ -1212,8 +1212,8 @@ disabledExtensions:
 		);
 		expect(context).toContain("enabled=true");
 		expect(context).toContain("enableSkillCommands=true");
-		expect(context).toContain("enablePiUser=true");
-		expect(context).toContain("enablePiProject=true");
+		expect(context).toContain("enableSkcUser=true");
+		expect(context).toContain("enableSkcProject=true");
 		expect(context).toContain("includeSkills.count=2");
 		expect(context).toContain("ignoredSkills.count=1");
 		expect(context).toContain("disabledSkillExtensions.count=1");
@@ -1555,7 +1555,7 @@ disabledExtensions:
 		const sessionFile = path.join(root, "session.jsonl");
 		await Bun.write(
 			sessionFile,
-			`${JSON.stringify({ type: "session", id: "session-ultra-transcript", timestamp: new Date().toISOString(), cwd: root })}\n${JSON.stringify({ type: "mode_change", id: "1", parentId: null, timestamp: new Date().toISOString(), mode: "goal", data: { goal: { objective: plan.skcObjective, status: "active" } } })}\n`,
+			`${JSON.stringify({ type: "session", id: "session-ultra-transcript", timestamp: new Date().toISOString(), cwd: root })}\n${JSON.stringify({ type: "mode_change", id: "1", parentId: null, timestamp: new Date().toISOString(), mode: "mission", data: { goal: { objective: plan.skcObjective, status: "active" } } })}\n`,
 		);
 		await dispatchSkcNativeSkillHook(
 			{

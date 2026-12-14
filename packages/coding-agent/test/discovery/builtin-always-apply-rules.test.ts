@@ -4,7 +4,7 @@
  *   user `~/.skc/agent/rules/`.
  * - Sticky top-level RULES.md still forces alwaysApply.
  * - Discovered alwaysApply rules survive the same bucketing createAgentSession
- *   uses (non-TTSR alwaysApply → alwaysApplyRules) and inject into the default
+ *   uses (non-Stream Rules alwaysApply → alwaysApplyRules) and inject into the default
  *   system prompt path.
  *
  * Calls the native provider's `load` directly (like builtin-rules-md.test.ts)
@@ -40,12 +40,12 @@ async function loadNativeRules(ctx: LoadContext): Promise<Rule[]> {
 	return result.items;
 }
 
-/** Mirror createAgentSession bucketing for non-TTSR rules. */
+/** Mirror createAgentSession bucketing for non-Stream Rules rules. */
 function bucketRules(rules: Rule[]): { rulebookRules: Rule[]; alwaysApplyRules: Rule[] } {
 	const rulebookRules: Rule[] = [];
 	const alwaysApplyRules: Rule[] = [];
 	for (const rule of rules) {
-		// TTSR rules (condition present) are out of scope for this regression.
+		// Stream Rules rules (condition present) are out of scope for this regression.
 		if (rule.condition && rule.condition.length > 0) continue;
 		if (rule.alwaysApply === true) {
 			alwaysApplyRules.push(rule);

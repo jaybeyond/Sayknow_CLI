@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 function runDiscoveryIsolationScript(script: string, env: Record<string, string>, dotenv: string): void {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-ai-openai-model-env-"));
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "skc-ai-openai-model-env-"));
 	tempDirs.push(dir);
 	fs.writeFileSync(path.join(dir, ".env"), dotenv);
 	const scriptPath = path.join(dir, "openai-model-discovery-env.test.ts");

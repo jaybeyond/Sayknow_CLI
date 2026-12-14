@@ -45,9 +45,9 @@ async function probe(options: {
 		if (value !== undefined) env[key] = value;
 	}
 	delete env.SKC_CODING_AGENT_DIR;
-	delete env.PI_CODING_AGENT_DIR;
+	delete env.SKC_CODING_AGENT_DIR;
 	delete env.SKC_CONFIG_DIR;
-	delete env.PI_CONFIG_DIR;
+	delete env.SKC_CONFIG_DIR;
 	delete env.XDG_DATA_HOME;
 	if (options.xdgDataHome) env.XDG_DATA_HOME = options.xdgDataHome;
 	if (options.agentDirOverride) env.SKC_CODING_AGENT_DIR = options.agentDirOverride;
@@ -319,9 +319,9 @@ describe("authoritative home resolution", () => {
 				if (value !== undefined) childEnv[key] = value;
 			}
 			delete childEnv.SKC_CODING_AGENT_DIR;
-			delete childEnv.PI_CODING_AGENT_DIR;
+			delete childEnv.SKC_CODING_AGENT_DIR;
 			delete childEnv.SKC_CONFIG_DIR;
-			delete childEnv.PI_CONFIG_DIR;
+			delete childEnv.SKC_CONFIG_DIR;
 			Object.assign(childEnv, env);
 			const source = `import { getPythonGatewayDir } from ${JSON.stringify(DIRS)};\nconsole.log(getPythonGatewayDir());`;
 			const proc = Bun.spawn([process.execPath, "-e", source], { env: childEnv, stdout: "pipe", stderr: "pipe" });

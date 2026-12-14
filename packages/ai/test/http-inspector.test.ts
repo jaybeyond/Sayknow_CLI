@@ -14,30 +14,21 @@ import {
 } from "../src/utils/http-inspector";
 
 let previousAgentDir: string | undefined;
-let previousPiConfigDir: string | undefined;
 let previousSkcConfigDir: string | undefined;
 let tempAgentDir: string | undefined;
 let tempConfigRoot: string | undefined;
 
 async function useTempAgentDir(): Promise<string> {
 	previousAgentDir = getConfigRootDir();
-	previousPiConfigDir = process.env.PI_CONFIG_DIR;
 	previousSkcConfigDir = process.env.SKC_CONFIG_DIR;
 	tempConfigRoot = await fs.mkdtemp(path.join(os.tmpdir(), "skc-http-inspector-"));
-	process.env.PI_CONFIG_DIR = path.relative(os.homedir(), tempConfigRoot);
-	delete process.env.SKC_CONFIG_DIR;
+	process.env.SKC_CONFIG_DIR = path.relative(os.homedir(), tempConfigRoot);
 	tempAgentDir = path.join(tempConfigRoot, "agent");
 	setAgentDir(tempAgentDir);
 	return tempAgentDir;
 }
 
 afterEach(async () => {
-	if (previousPiConfigDir === undefined) {
-		delete process.env.PI_CONFIG_DIR;
-	} else {
-		process.env.PI_CONFIG_DIR = previousPiConfigDir;
-	}
-	previousPiConfigDir = undefined;
 	if (previousSkcConfigDir === undefined) {
 		delete process.env.SKC_CONFIG_DIR;
 	} else {

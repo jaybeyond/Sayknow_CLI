@@ -3569,7 +3569,7 @@ async function monitorSkcOcto(): Promise<void> {
 		"retired Python skc-rpc package source survived",
 	);
 	await runSelfTestFixture(
-		{ "python/roboskc/src/controller.py": "from skc_rpc import RpcClient\n" },
+		{ "python/skc-bot/src/controller.py": "from skc_rpc import RpcClient\n" },
 		1,
 		"imports removed skc_rpc Python client",
 	);
@@ -3579,12 +3579,12 @@ async function monitorSkcOcto(): Promise<void> {
 		"invokes removed --mode rpc",
 	);
 	await runSelfTestFixture(
-		{ "python/roboskc/pyproject.toml": '[project]\ndependencies = ["skc-rpc>=0.1.0"]\n' },
+		{ "python/skc-bot/pyproject.toml": '[project]\ndependencies = ["skc-rpc>=0.1.0"]\n' },
 		1,
 		"declares removed skc-rpc distribution metadata",
 	);
 	await runSelfTestFixture(
-		{ "python/roboskc/src/controller.py": 'client.negotiate_unattended(actor="legacy")\n' },
+		{ "python/skc-bot/src/controller.py": 'client.negotiate_unattended(actor="legacy")\n' },
 		1,
 		"uses removed Python unattended protocol client negotiate_unattended",
 	);

@@ -189,7 +189,7 @@ class SelectSubmenu extends Container {
 }
 const STATUS_LINE_CUSTOM_EDITOR_ID = "statusLine.customEditor";
 const STATUS_LINE_USAGE_MODE_ID = "statusLine.usageMode";
-const PUBLIC_STATUS_SEGMENTS = ALL_SEGMENT_IDS.filter(id => id !== "pi");
+const PUBLIC_STATUS_SEGMENTS = ALL_SEGMENT_IDS;
 
 type StatusLineDraft = Required<
 	Pick<StatusLinePreviewSettings, "preset" | "leftSegments" | "rightSegments" | "separator" | "segmentOptions">
@@ -1218,7 +1218,7 @@ export class SettingsSelectorComponent extends Container {
 				// Submenu/text types already persisted the value inside their own
 				// done callbacks before SettingsList re-dispatches here. Re-run the
 				// definition-to-item mapping so condition-gated settings (e.g. the
-				// Hindsight cluster guarded by memory.backend) appear/disappear
+				// Recall cluster guarded by memory.backend) appear/disappear
 				// immediately instead of waiting for the next tab switch.
 				this.#refreshCurrentTabItems(defs);
 			},

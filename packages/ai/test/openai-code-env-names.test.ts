@@ -4,12 +4,12 @@ import type { Model } from "@sayknow-cli/ai/types";
 
 /**
  * The provider was renamed Codex -> "OpenAI code" and the documented env names
- * followed (SKC_OPENAI_CODE_*), but the reads still used the legacy PI_CODEX_*
+ * followed (SKC_OPENAI_CODE_*), but the reads still used the legacy SKC_CODEX_*
  * names. These pin the documented name working, the legacy alias still working,
  * and SKC-first precedence.
  */
 
-const KEYS = ["SKC_OPENAI_CODE_WEBSOCKET", "PI_CODEX_WEBSOCKET"] as const;
+const KEYS = ["SKC_OPENAI_CODE_WEBSOCKET"] as const;
 const saved = new Map<string, string | undefined>();
 
 beforeEach(() => {
@@ -49,19 +49,13 @@ describe("OpenAI code websocket env flag", () => {
 		expect(getOpenAICodexTransportDetails(envOnlyCodexModel()).websocketPreferred).toBe(false);
 	});
 
-	it("honors the documented SKC_OPENAI_CODE_WEBSOCKET", () => {
+	it("honors SKC_OPENAI_CODE_WEBSOCKET=1", () => {
 		Bun.env.SKC_OPENAI_CODE_WEBSOCKET = "1";
 		expect(getOpenAICodexTransportDetails(envOnlyCodexModel()).websocketPreferred).toBe(true);
 	});
 
-	it("still honors the legacy PI_CODEX_WEBSOCKET alias", () => {
-		Bun.env.PI_CODEX_WEBSOCKET = "1";
-		expect(getOpenAICodexTransportDetails(envOnlyCodexModel()).websocketPreferred).toBe(true);
-	});
-
-	it("resolves SKC-first: an explicit SKC=0 wins over legacy PI=1", () => {
+	it("honors explicit SKC_OPENAI_CODE_WEBSOCKET=0 as off", () => {
 		Bun.env.SKC_OPENAI_CODE_WEBSOCKET = "0";
-		Bun.env.PI_CODEX_WEBSOCKET = "1";
 		expect(getOpenAICodexTransportDetails(envOnlyCodexModel()).websocketPreferred).toBe(false);
 	});
 });

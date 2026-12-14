@@ -204,7 +204,7 @@ const unsubscribe = session.subscribe((event) => {
 - `auto_compaction_start` / `auto_compaction_end`
 - `auto_retry_start` / `auto_retry_end`
 - `retry_fallback_applied` / `retry_fallback_succeeded`
-- `ttsr_triggered`
+- `stream_rule_triggered`
 - `todo_reminder` / `todo_auto_clear`
 - `irc_message`
 

@@ -1,6 +1,6 @@
 # Filesystem Scan Cache Architecture Contract
 
-This document defines the current contract for the shared filesystem scan cache implemented in Rust (`crates/pi-natives/src/fs_cache.rs`) and consumed by native discovery/search APIs exposed to `packages/coding-agent`.
+This document defines the current contract for the shared filesystem scan cache implemented in Rust (`crates/skc-natives/src/fs_cache.rs`) and consumed by native discovery/search APIs exposed to `packages/coding-agent`.
 
 ## What this cache is
 
@@ -14,11 +14,11 @@ Primary goals:
 
 ## Ownership and public surface
 
-- Cache implementation and policy: `crates/pi-natives/src/fs_cache.rs`
+- Cache implementation and policy: `crates/skc-natives/src/fs_cache.rs`
 - Native consumers:
-  - `crates/pi-natives/src/glob.rs`
-  - `crates/pi-natives/src/fd.rs` (`fuzzyFind`)
-  - `crates/pi-natives/src/grep.rs`
+  - `crates/skc-natives/src/glob.rs`
+  - `crates/skc-natives/src/fd.rs` (`fuzzyFind`)
+  - `crates/skc-natives/src/grep.rs`
 - JS binding/export:
   - `packages/natives/native/index.js` (`invalidateFsScanCache`)
   - `packages/natives/native/index.d.ts` (glob and grep option/result types)

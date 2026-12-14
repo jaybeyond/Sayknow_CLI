@@ -273,7 +273,7 @@ describe("startup update contract", () => {
 		for (const testCase of cases) {
 			using tempDir = TempDir.createSync("@skc-startup-route-");
 			const authStorage = await AuthStorage.create(path.join(tempDir.path(), "auth.db"));
-			const originalNoTitle = Bun.env.PI_NO_TITLE;
+			const originalNoTitle = Bun.env.SKC_NO_TITLE;
 			let checks = 0;
 			const runners: string[] = [];
 			let pipedInputReads = 0;
@@ -323,8 +323,8 @@ describe("startup update contract", () => {
 				}
 			} finally {
 				authStorage.close();
-				if (originalNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
-				else Bun.env.PI_NO_TITLE = originalNoTitle;
+				if (originalNoTitle === undefined) delete Bun.env.SKC_NO_TITLE;
+				else Bun.env.SKC_NO_TITLE = originalNoTitle;
 			}
 		}
 	}, 30_000);
@@ -332,7 +332,7 @@ describe("startup update contract", () => {
 	it("forwards CLI model and thinking to SDK-backed ACP startup controls", async () => {
 		using tempDir = TempDir.createSync("@skc-acp-startup-options-");
 		const authStorage = await AuthStorage.create(path.join(tempDir.path(), "auth.db"));
-		const originalNoTitle = Bun.env.PI_NO_TITLE;
+		const originalNoTitle = Bun.env.SKC_NO_TITLE;
 		let options: { agentDir?: string; startupOptions?: { modelId?: string; thinkingLevel?: string } } | undefined;
 		try {
 			await runRootCommand(
@@ -363,8 +363,8 @@ describe("startup update contract", () => {
 			});
 		} finally {
 			authStorage.close();
-			if (originalNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
-			else Bun.env.PI_NO_TITLE = originalNoTitle;
+			if (originalNoTitle === undefined) delete Bun.env.SKC_NO_TITLE;
+			else Bun.env.SKC_NO_TITLE = originalNoTitle;
 		}
 	});
 	it("forwards CLI --mcp-config as mcpConfigPath to local SDK session startup", async () => {
@@ -411,7 +411,7 @@ describe("startup update contract", () => {
 	it("preserves print-mode status, cleans up owners, and does not dispose the session twice", async () => {
 		using tempDir = TempDir.createSync("@skc-print-exit-");
 		const authStorage = await AuthStorage.create(path.join(tempDir.path(), "auth.db"));
-		const originalNoTitle = Bun.env.PI_NO_TITLE;
+		const originalNoTitle = Bun.env.SKC_NO_TITLE;
 		const originalExitCode = process.exitCode;
 		let disposeCalls = 0;
 		const cleanupSpy = vi.spyOn(postmortem, "cleanup").mockResolvedValue(undefined);
@@ -442,14 +442,14 @@ describe("startup update contract", () => {
 			vi.restoreAllMocks();
 			process.exitCode = originalExitCode ?? 0;
 			authStorage.close();
-			if (originalNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
-			else Bun.env.PI_NO_TITLE = originalNoTitle;
+			if (originalNoTitle === undefined) delete Bun.env.SKC_NO_TITLE;
+			else Bun.env.SKC_NO_TITLE = originalNoTitle;
 		}
 	});
 	it("cleans up noninteractive owners when print mode rejects", async () => {
 		using tempDir = TempDir.createSync("@skc-print-failure-");
 		const authStorage = await AuthStorage.create(path.join(tempDir.path(), "auth.db"));
-		const originalNoTitle = Bun.env.PI_NO_TITLE;
+		const originalNoTitle = Bun.env.SKC_NO_TITLE;
 		const printFailure = new Error("print failed");
 		const cleanupSpy = vi.spyOn(postmortem, "cleanup").mockResolvedValue(undefined);
 		try {
@@ -470,8 +470,8 @@ describe("startup update contract", () => {
 		} finally {
 			vi.restoreAllMocks();
 			authStorage.close();
-			if (originalNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
-			else Bun.env.PI_NO_TITLE = originalNoTitle;
+			if (originalNoTitle === undefined) delete Bun.env.SKC_NO_TITLE;
+			else Bun.env.SKC_NO_TITLE = originalNoTitle;
 		}
 	});
 	it("disposes the interactive session before rethrowing a startup failure", async () => {
@@ -505,10 +505,10 @@ describe("startup update contract", () => {
 			authStorage.close();
 		}
 	});
-	it("disposes the session before propagating an RLM post-create error", async () => {
+	it("disposes the session before propagating an Lab post-create error", async () => {
 		using tempDir = TempDir.createSync("@skc-rlm-post-create-failure-");
 		const authStorage = await AuthStorage.create(path.join(tempDir.path(), "auth.db"));
-		const hookFailure = new Error("RLM post-create failed");
+		const hookFailure = new Error("Lab post-create failed");
 		const sessionResult = fakeSessionResult();
 		const events: string[] = [];
 		let disposeCalls = 0;
@@ -526,7 +526,7 @@ describe("startup update contract", () => {
 				initTheme: async () => {},
 				readPipedInput: async () => undefined,
 				runStartupCredentialAutoImportIfNeeded: async () => undefined,
-				rlmPreset: {
+				labPreset: {
 					applyOptions: () => {},
 					onSessionCreated: async () => {
 						events.push("hook");
@@ -535,7 +535,7 @@ describe("startup update contract", () => {
 				},
 			}).then(
 				() => {
-					throw new Error("Expected RLM post-create hook to reject");
+					throw new Error("Expected Lab post-create hook to reject");
 				},
 				error => {
 					events.push("observed");
@@ -550,10 +550,10 @@ describe("startup update contract", () => {
 		}
 	});
 
-	it("disposes the interactive session before PI_TIMING=x exits", async () => {
+	it("disposes the interactive session before SKC_TIMING=x exits", async () => {
 		using tempDir = TempDir.createSync("@skc-interactive-timing-exit-");
 		const authStorage = await AuthStorage.create(path.join(tempDir.path(), "auth.db"));
-		const originalTiming = Bun.env.PI_TIMING;
+		const originalTiming = Bun.env.SKC_TIMING;
 		const timingExit = new Error("timing exit");
 		const sessionResult = fakeSessionResult();
 		let disposed = false;
@@ -564,12 +564,12 @@ describe("startup update contract", () => {
 			disposeCalls += 1;
 		};
 		const exitSpy = vi.spyOn(process, "exit").mockImplementation((): never => {
-			if (!disposed) throw new Error("PI_TIMING=x exited before session disposal");
+			if (!disposed) throw new Error("SKC_TIMING=x exited before session disposal");
 			throw timingExit;
 		});
 
 		try {
-			Bun.env.PI_TIMING = "x";
+			Bun.env.SKC_TIMING = "x";
 			await expect(
 				runRootCommand(rootArgs(), [], {
 					createAgentSession: async () => sessionResult,
@@ -586,8 +586,8 @@ describe("startup update contract", () => {
 			expect(disposeCalls).toBe(1);
 		} finally {
 			exitSpy.mockRestore();
-			if (originalTiming === undefined) delete Bun.env.PI_TIMING;
-			else Bun.env.PI_TIMING = originalTiming;
+			if (originalTiming === undefined) delete Bun.env.SKC_TIMING;
+			else Bun.env.SKC_TIMING = originalTiming;
 			authStorage.close();
 		}
 	});

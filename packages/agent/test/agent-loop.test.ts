@@ -1167,10 +1167,10 @@ describe("agentLoop with AgentMessage", () => {
 		expect(executedParams).toEqual([{ value: "hello" }]);
 	});
 
-	it("normalizes intent schemas according to per-tool mode and PI_NO_INTENT", () => {
-		const previousNoIntent = Bun.env.PI_NO_INTENT;
+	it("normalizes intent schemas according to per-tool mode and SKC_NO_INTENT", () => {
+		const previousNoIntent = Bun.env.SKC_NO_INTENT;
 		try {
-			delete Bun.env.PI_NO_INTENT;
+			delete Bun.env.SKC_NO_INTENT;
 			const optionalParameters = {
 				type: "object",
 				properties: { value: { type: "string" } },
@@ -1229,7 +1229,7 @@ describe("agentLoop with AgentMessage", () => {
 			expect(functionIntentParams.properties?.[INTENT_FIELD]).toBeUndefined();
 			expect(functionIntentParams.required ?? []).not.toContain(INTENT_FIELD);
 
-			Bun.env.PI_NO_INTENT = "1";
+			Bun.env.SKC_NO_INTENT = "1";
 			const disabled = normalizeTools([defaultTool, requireTool], true) ?? [];
 			const disabledDefault = disabled[0]?.parameters as {
 				properties?: Record<string, unknown>;
@@ -1245,9 +1245,9 @@ describe("agentLoop with AgentMessage", () => {
 			expect(disabledRequired.required ?? []).not.toContain(INTENT_FIELD);
 		} finally {
 			if (previousNoIntent === undefined) {
-				delete Bun.env.PI_NO_INTENT;
+				delete Bun.env.SKC_NO_INTENT;
 			} else {
-				Bun.env.PI_NO_INTENT = previousNoIntent;
+				Bun.env.SKC_NO_INTENT = previousNoIntent;
 			}
 		}
 	});

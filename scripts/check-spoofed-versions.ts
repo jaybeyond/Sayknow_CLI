@@ -76,7 +76,7 @@ const checks: VersionCheck[] = [
 		name: "Gemini CLI",
 		file: repoFile("packages/ai/src/providers/google-gemini-headers.ts"),
 		// Matches the constant, not the env-override expression it feeds: the
-		// inline `PI_AI_GEMINI_CLI_VERSION || "x.y.z"` shape this used to target
+		// inline `SKC_AI_GEMINI_CLI_VERSION || "x.y.z"` shape this used to target
 		// was refactored away, and the check silently degraded to a [WARN].
 		sourcePattern: /export const DEFAULT_GEMINI_CLI_VERSION = "(\d+\.\d+\.\d+)"/,
 		fetchLatest: () =>

@@ -165,8 +165,8 @@ function invoke(
 			);
 		case "mode.plan.set":
 			return surface.setPlanMode(input.on as boolean);
-		case "mode.goal.operate":
-			return surface.operateGoal(text(input, "op"), input.objective as string | undefined);
+		case "mode.mission.operate":
+			return surface.operateMission(text(input, "op"), input.objective as string | undefined);
 		case "todo.replace":
 			return surface.replaceTodo(input.items);
 		case "model.set":

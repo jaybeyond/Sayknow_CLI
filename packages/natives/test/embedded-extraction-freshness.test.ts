@@ -8,9 +8,9 @@ describe("cachedEmbeddedExtractionIsFresh", () => {
 	it("reuses a cached extraction whose size matches the embedded payload", () => {
 		expect(
 			cachedEmbeddedExtractionIsFresh({
-				targetPath: "/cache/pi_natives.node",
-				embeddedPath: "/embedded/pi_natives.node",
-				sizeOf: sizes({ "/cache/pi_natives.node": 44_380_960, "/embedded/pi_natives.node": 44_380_960 }),
+				targetPath: "/cache/skc_natives.node",
+				embeddedPath: "/embedded/skc_natives.node",
+				sizeOf: sizes({ "/cache/skc_natives.node": 44_380_960, "/embedded/skc_natives.node": 44_380_960 }),
 			}),
 		).toBe(true);
 	});
@@ -19,9 +19,9 @@ describe("cachedEmbeddedExtractionIsFresh", () => {
 		// An earlier 0.11.1 build cached 66 exports; the embedded payload now has 74.
 		expect(
 			cachedEmbeddedExtractionIsFresh({
-				targetPath: "/cache/pi_natives.node",
-				embeddedPath: "/embedded/pi_natives.node",
-				sizeOf: sizes({ "/cache/pi_natives.node": 42_000_000, "/embedded/pi_natives.node": 44_380_960 }),
+				targetPath: "/cache/skc_natives.node",
+				embeddedPath: "/embedded/skc_natives.node",
+				sizeOf: sizes({ "/cache/skc_natives.node": 42_000_000, "/embedded/skc_natives.node": 44_380_960 }),
 			}),
 		).toBe(false);
 	});
@@ -30,8 +30,8 @@ describe("cachedEmbeddedExtractionIsFresh", () => {
 		expect(
 			cachedEmbeddedExtractionIsFresh({
 				targetPath: "/cache/missing.node",
-				embeddedPath: "/embedded/pi_natives.node",
-				sizeOf: sizes({ "/embedded/pi_natives.node": 44_380_960 }),
+				embeddedPath: "/embedded/skc_natives.node",
+				sizeOf: sizes({ "/embedded/skc_natives.node": 44_380_960 }),
 			}),
 		).toBe(false);
 	});
@@ -39,9 +39,9 @@ describe("cachedEmbeddedExtractionIsFresh", () => {
 	it("re-extracts when the embedded payload cannot be inspected", () => {
 		expect(
 			cachedEmbeddedExtractionIsFresh({
-				targetPath: "/cache/pi_natives.node",
+				targetPath: "/cache/skc_natives.node",
 				embeddedPath: "/embedded/missing.node",
-				sizeOf: sizes({ "/cache/pi_natives.node": 44_380_960 }),
+				sizeOf: sizes({ "/cache/skc_natives.node": 44_380_960 }),
 			}),
 		).toBe(false);
 	});

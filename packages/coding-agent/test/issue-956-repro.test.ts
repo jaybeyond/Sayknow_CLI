@@ -11,7 +11,7 @@ const originalProjectDir = getProjectDir();
 // Restore the exact override env, then rebuild the resolver: re-pinning a
 // fallback path would point later tests at the real user agent dir.
 const originalSkcAgentDirEnv = process.env.SKC_CODING_AGENT_DIR;
-const originalPiAgentDirEnv = process.env.PI_CODING_AGENT_DIR;
+const originalPiAgentDirEnv = process.env.SKC_CODING_AGENT_DIR;
 
 describe("issue #956: interactive /mcp test", () => {
 	let projectDir = "";
@@ -50,8 +50,8 @@ describe("issue #956: interactive /mcp test", () => {
 		setProjectDir(originalProjectDir);
 		if (originalSkcAgentDirEnv === undefined) delete process.env.SKC_CODING_AGENT_DIR;
 		else process.env.SKC_CODING_AGENT_DIR = originalSkcAgentDirEnv;
-		if (originalPiAgentDirEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = originalPiAgentDirEnv;
+		if (originalPiAgentDirEnv === undefined) delete process.env.SKC_CODING_AGENT_DIR;
+		else process.env.SKC_CODING_AGENT_DIR = originalPiAgentDirEnv;
 		resetAgentDirFromEnvironment();
 		await fs.rm(projectDir, { recursive: true, force: true });
 		await fs.rm(agentDir, { recursive: true, force: true });

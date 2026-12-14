@@ -16,7 +16,7 @@
  *
  * The heavy lifting (tokenization, quoting, heredoc handling, command
  * substitution, nested compound commands) lives in Rust under
- * `pi_shell::fixup`, driven by the real `brush-parser` AST. This module is a
+ * `skc_shell::fixup`, driven by the real `brush-parser` AST. This module is a
  * thin sync wrapper plus user-facing notice formatting.
  */
 import { applyBashFixups as nativeApplyBashFixups } from "@sayknow-cli/natives";

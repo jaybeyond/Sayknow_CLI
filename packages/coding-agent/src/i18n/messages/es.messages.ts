@@ -50,7 +50,7 @@ export const esMsgs: Record<string, string> = {
 	"Deleted mental model": "Modelo mental eliminado",
 	"Directory does not exist:": "El directorio no existe:",
 	"Editor exited without saving; todos unchanged.": "El editor se cerró sin guardar; las tareas no se modificaron.",
-	"Exit goal mode first.": "Sal primero del modo objetivo.",
+	"Exit mission mode first.": "Sal primero del modo objetivo.",
 	"Exit plan mode first.": "Sal primero del modo de planificación.",
 	"Extension sendMessage failed:": "Falló sendMessage de la extensión:",
 	"Extension sendUserMessage failed:": "Falló sendUserMessage de la extensión:",
@@ -103,18 +103,18 @@ export const esMsgs: Record<string, string> = {
 	"GitHub CLI is not logged in. Run 'gh auth login' first.":
 		"No has iniciado sesión en GitHub CLI. Ejecuta primero 'gh auth login'.",
 	"Goal dropped.": "Objetivo descartado.",
-	"Goal mode completed.": "Modo objetivo completado.",
-	"Goal mode disabled.": "Modo objetivo desactivado.",
-	"Goal mode is already active. Use /goal to manage it, or /goal drop to start over.":
-		"El modo objetivo ya está activo. Usa /goal para gestionarlo o /goal drop para empezar de nuevo.",
-	"Goal mode is disabled. Enable it in settings (goal.enabled).":
-		"El modo objetivo está desactivado. Actívalo en los ajustes (goal.enabled).",
-	"Goal mode paused.": "Modo objetivo en pausa.",
-	"Goal mode resumed.": "Modo objetivo reanudado.",
+	"Mission mode completed.": "Modo objetivo completado.",
+	"Mission mode disabled.": "Modo objetivo desactivado.",
+	"Mission mode is already active. Use /mission to manage it, or /mission drop to start over.":
+		"El modo objetivo ya está activo. Usa /mission para gestionarlo o /mission drop para empezar de nuevo.",
+	"Mission mode is disabled. Enable it in settings (mission.enabled).":
+		"El modo objetivo está desactivado. Actívalo en los ajustes (mission.enabled).",
+	"Mission mode paused.": "Modo objetivo en pausa.",
+	"Mission mode resumed.": "Modo objetivo reanudado.",
 	"Handoff cancelled": "Transferencia cancelada",
 	"Handoff document saved to:": "Documento de transferencia guardado en:",
 	"Handoff failed:": "Error en la transferencia:",
-	"Hindsight backend is not active for this session.": "El backend de Hindsight no está activo en esta sesión.",
+	"Recall backend is not active for this session.": "El backend de Recall no está activo en esta sesión.",
 	"Host name required. Usage: /ssh add <name> --host <host> ...":
 		"Se requiere el nombre del host. Uso: /ssh add <name> --host <host> ...",
 	"Host name required. Usage: /ssh remove <name> [--scope project|user]":
@@ -145,8 +145,8 @@ export const esMsgs: Record<string, string> = {
 	"Memory payload is empty; durable memory is unavailable or unconfirmed.":
 		"La carga de memoria está vacía; la memoria persistente no está disponible o sin confirmar.",
 	"Mental model not found:": "Modelo mental no encontrado:",
-	"Mental models are disabled (hindsight.mentalModelsEnabled = false).":
-		"Los modelos mentales están desactivados (hindsight.mentalModelsEnabled = false).",
+	"Mental models are disabled (recall.mentalModelsEnabled = false).":
+		"Los modelos mentales están desactivados (recall.mentalModelsEnabled = false).",
 	"Mental-model cache reloaded.": "Caché de modelos mentales recargada.",
 	'Missing required value for "': 'Falta el valor requerido para "',
 	"Missing value for --desc.": "Falta el valor de --desc.",
@@ -163,7 +163,7 @@ export const esMsgs: Record<string, string> = {
 	"No OAuth providers logged in. Use /login first.":
 		"No hay proveedores OAuth con sesión iniciada. Usa /login primero.",
 	"No active goal to pause.": "No hay ningún objetivo activo para pausar.",
-	"No active model available for /btw.": "No hay ningún modelo activo disponible para /btw.",
+	"No active model available for /aside.": "No hay ningún modelo activo disponible para /aside.",
 	"No active session file.": "No hay ningún archivo de sesión activo.",
 	"No active subagent sessions": "No hay sesiones de subagente activas",
 	"No agent messages to copy yet.": "Aún no hay mensajes del agente para copiar.",
@@ -225,8 +225,8 @@ export const esMsgs: Record<string, string> = {
 	"Refresh failed for": "Falló la actualización de",
 	"Refresh queued for": "Actualización en cola para",
 	"Refresh queued for mental model": "Actualización en cola para el modelo mental",
-	"Reload failed (Hindsight backend not active or mental models disabled).":
-		"Falló la recarga (backend de Hindsight inactivo o modelos mentales deshabilitados).",
+	"Reload failed (Recall backend not active or mental models disabled).":
+		"Falló la recarga (backend de Recall inactivo o modelos mentales deshabilitados).",
 	"Reloaded session": "Sesión recargada",
 	"Removed phase:": "Fase eliminada:",
 	"Removed:": "Eliminado:",
@@ -284,14 +284,15 @@ export const esMsgs: Record<string, string> = {
 	"Unsupported clipboard image format:": "Formato de imagen del portapapeles no compatible:",
 	"Unsupported pasted clipboard image file": "Archivo de imagen pegado del portapapeles no compatible",
 	"Usage reporting is not configured for this session.": "El informe de uso no está configurado para esta sesión.",
-	"Usage: /btw <question>": "Uso: /btw <pregunta>",
+	"Usage: /aside <question>": "Uso: /aside <pregunta>",
 	"Usage: /fast [on|off|status]": "Uso: /fast [on|off|status]",
-	"Usage: /memory <view|clear|reset|enqueue|rebuild|mm ...>": "Uso: /memory <view|clear|reset|enqueue|rebuild|mm ...>",
-	"Usage: /memory mm <list|show|refresh|history|seed|reload|delete>":
-		"Uso: /memory mm <list|show|refresh|history|seed|reload|delete>",
-	"Usage: /memory mm delete <id>": "Uso: /memory mm delete <id>",
-	"Usage: /memory mm history <id>": "Uso: /memory mm history <id>",
-	"Usage: /memory mm show <id>": "Uso: /memory mm show <id>",
+	"Usage: /memory <view|clear|reset|enqueue|rebuild|models ...>":
+		"Uso: /memory <view|clear|reset|enqueue|rebuild|models ...>",
+	"Usage: /memory models <list|show|refresh|history|seed|reload|delete>":
+		"Uso: /memory models <list|show|refresh|history|seed|reload|delete>",
+	"Usage: /memory models delete <id>": "Uso: /memory models delete <id>",
+	"Usage: /memory models history <id>": "Uso: /memory models history <id>",
+	"Usage: /memory models show <id>": "Uso: /memory models show <id>",
 	"Usage: /move <path>": "Uso: /move <ruta>",
 	"Nothing to summarize yet. Pass a title: /rename <title>":
 		"Aún no hay nada que resumir. Indica un título: /rename <título>",
@@ -308,10 +309,10 @@ export const esMsgs: Record<string, string> = {
 		"Espera a que termine la respuesta actual o cancélala antes de mover.",
 	Warning: "Advertencia",
 	"Wrote todos to": "Tareas guardadas en",
-	"mm delete failed:": "Error en mm delete:",
-	"mm history failed:": "Error en mm history:",
-	"mm list failed:": "Error en mm list:",
-	"mm refresh failed:": "Error en mm refresh:",
-	"mm seed failed:": "Error en mm seed:",
-	"mm show failed:": "Error al ejecutar mm show:",
+	"models delete failed:": "Error en mm delete:",
+	"models history failed:": "Error en mm history:",
+	"models list failed:": "Error en mm list:",
+	"models refresh failed:": "Error en mm refresh:",
+	"models seed failed:": "Error en mm seed:",
+	"models show failed:": "Error al ejecutar mm show:",
 };

@@ -294,11 +294,11 @@ describe("AgentSession respondAsBackground failure visibility", () => {
 		const harness = createHarness();
 		const before = [...harness.session.agent.state.messages];
 
-		await expect(harness.session.runEphemeralTurn({ promptText: "<btw>side question</btw>" })).resolves.toMatchObject(
-			{
-				replyText: "pong",
-			},
-		);
+		await expect(
+			harness.session.runEphemeralTurn({ promptText: "<aside>side question</aside>" }),
+		).resolves.toMatchObject({
+			replyText: "pong",
+		});
 
 		expect(harness.session.agent.state.messages).toEqual(before);
 	});
@@ -372,13 +372,15 @@ describe("AgentSession respondAsBackground failure visibility", () => {
 		expect(transformCalls).toBe(1);
 	});
 
-	it("preserves long /btw replies while retaining explicit IRC reply shaping", async () => {
+	it("preserves long /aside replies while retaining explicit IRC reply shaping", async () => {
 		const longReply = "x".repeat(5_000);
 		const harness = createHarness({
 			model: createMockModel({ handler: () => ({ content: [longReply] }) }),
 		});
 
-		await expect(harness.session.runEphemeralTurn({ promptText: "<btw>long answer</btw>" })).resolves.toMatchObject({
+		await expect(
+			harness.session.runEphemeralTurn({ promptText: "<aside>long answer</aside>" }),
+		).resolves.toMatchObject({
 			replyText: longReply,
 		});
 		const irc = await harness.session.respondAsBackground({

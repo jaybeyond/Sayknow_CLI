@@ -9,10 +9,10 @@
 import type { AgentMessage } from "@sayknow-cli/agent-core";
 import type { ModelRegistry } from "../config/model-registry";
 import type { Settings } from "../config/settings";
-import type { HindsightSessionState } from "../hindsight/state";
+import type { RecallSessionState } from "../recall/state";
 import type { AgentSession } from "../session/agent-session";
 
-export type MemoryBackendId = "off" | "local" | "hindsight";
+export type MemoryBackendId = "off" | "local" | "recall";
 
 export interface MemoryBackendStartOptions {
 	session: AgentSession;
@@ -20,7 +20,7 @@ export interface MemoryBackendStartOptions {
 	modelRegistry: ModelRegistry;
 	agentDir: string;
 	taskDepth: number;
-	parentHindsightSessionState?: HindsightSessionState;
+	parentRecallSessionState?: RecallSessionState;
 }
 
 export interface MemoryBackend {

@@ -21,7 +21,7 @@ import { ensurePythonRuntime, filterEnv, type PythonRuntimeOptions } from "./run
 export type { KernelDisplayOutput, PythonStatusEvent } from "./display";
 export { renderKernelDisplay } from "./display";
 
-// Dual-read: `SKC_PYTHON_IPC_TRACE` is preferred, then legacy `PI_PYTHON_IPC_TRACE`.
+// Dual-read: `SKC_PYTHON_IPC_TRACE` is preferred, then legacy `SKC_PYTHON_IPC_TRACE`.
 const TRACE_IPC = resolvePythonIpcTrace($env);
 
 const SHUTDOWN_GRACE_MS = 1_000;

@@ -3,8 +3,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { withFileLock } from "@sayknow-cli/coding-agent/config/file-lock";
-import type { Goal } from "@sayknow-cli/coding-agent/goals/state";
-import { writeCurrentSessionGoalModeState } from "@sayknow-cli/coding-agent/skc-runtime/goal-mode-request";
+import type { Goal } from "@sayknow-cli/coding-agent/missions/state";
+import { writeCurrentSessionMissionModeState } from "@sayknow-cli/coding-agent/skc-runtime/mission-mode-request";
 import {
 	resolveSessionIdFromSources,
 	SessionResolutionError,
@@ -27,7 +27,7 @@ async function writeActiveGoal(sessionFile: string, goal: Record<string, unknown
 	const timestamp = new Date().toISOString();
 	await Bun.write(
 		sessionFile,
-		`${JSON.stringify({ type: "session", version: 3, id: "session", timestamp, cwd: path.dirname(sessionFile) })}\n${JSON.stringify({ type: "mode_change", id: "goal", parentId: null, timestamp, mode: "goal", data: { goal } })}\n`,
+		`${JSON.stringify({ type: "session", version: 3, id: "session", timestamp, cwd: path.dirname(sessionFile) })}\n${JSON.stringify({ type: "mode_change", id: "goal", parentId: null, timestamp, mode: "mission", data: { goal } })}\n`,
 	);
 }
 
@@ -93,7 +93,7 @@ describe("harness final QA regressions", () => {
 	test("matches durable provenance, uses exact trimmed legacy identity, and preserves unproven active goals", async () => {
 		const dir = await tempDir();
 		const sessionFile = path.join(dir, "session.jsonl");
-		const existingGoal = {
+		const existingMission = {
 			id: "goal-1",
 			objective: "Original wording",
 			status: "active",
@@ -103,16 +103,16 @@ describe("harness final QA regressions", () => {
 			updatedAt: 1,
 			provenance: { source: "voyage" as const, runId: "run-1", goalId: "aggregate" },
 		} satisfies Goal;
-		await writeActiveGoal(sessionFile, existingGoal);
+		await writeActiveGoal(sessionFile, existingMission);
 		expect(
-			await writeCurrentSessionGoalModeState({
+			await writeCurrentSessionMissionModeState({
 				sessionFile,
 				objective: "Reworded objective",
-				provenance: existingGoal.provenance,
+				provenance: existingMission.provenance,
 			}),
-		).toEqual({ status: "existing_goal", goal: existingGoal });
+		).toEqual({ status: "existing_goal", goal: existingMission });
 		expect(
-			await writeCurrentSessionGoalModeState({
+			await writeCurrentSessionMissionModeState({
 				sessionFile,
 				objective: "New plan objective",
 				provenance: { source: "voyage", runId: "run-2", goalId: "aggregate" },
@@ -120,28 +120,28 @@ describe("harness final QA regressions", () => {
 		).toMatchObject({ status: "updated", goal: { objective: "New plan objective" } });
 
 		const legacySessionFile = path.join(dir, "legacy-session.jsonl");
-		const legacyGoal = { ...existingGoal, objective: "  Original wording  ", provenance: undefined };
+		const legacyGoal = { ...existingMission, objective: "  Original wording  ", provenance: undefined };
 		await writeActiveGoal(legacySessionFile, legacyGoal);
 		expect(
-			await writeCurrentSessionGoalModeState({
+			await writeCurrentSessionMissionModeState({
 				sessionFile: legacySessionFile,
 				objective: "Original wording",
-				provenance: existingGoal.provenance,
+				provenance: existingMission.provenance,
 			}),
 		).toEqual({ status: "existing_goal", goal: legacyGoal });
 		expect(
-			await writeCurrentSessionGoalModeState({
+			await writeCurrentSessionMissionModeState({
 				sessionFile: legacySessionFile,
 				objective: "Legacy rewording",
-				provenance: existingGoal.provenance,
+				provenance: existingMission.provenance,
 			}),
 		).toEqual({ status: "existing_goal", goal: legacyGoal });
 
 		const userSessionFile = path.join(dir, "user-session.jsonl");
-		const userGoal = { ...existingGoal, provenance: { source: "user" as const } };
+		const userGoal = { ...existingMission, provenance: { source: "user" as const } };
 		await writeActiveGoal(userSessionFile, userGoal);
 		expect(
-			await writeCurrentSessionGoalModeState({
+			await writeCurrentSessionMissionModeState({
 				sessionFile: userSessionFile,
 				objective: "A different voyage objective",
 				provenance: { source: "voyage", runId: "run-2", goalId: "aggregate" },

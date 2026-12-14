@@ -48,30 +48,30 @@ describe("append-only auto allowlist", () => {
 
 describe("intent tracing UI gating", () => {
 	it("force-omits intent tracing without UI and keeps it enabled with UI", () => {
-		const previousFlag = Bun.env.PI_INTENT_TRACING;
+		const previousFlag = Bun.env.SKC_INTENT_TRACING;
 		try {
-			delete Bun.env.PI_INTENT_TRACING;
+			delete Bun.env.SKC_INTENT_TRACING;
 			expect(resolveIntentTracingEnabled(true, false)).toBe(false);
 			expect(resolveIntentTracingEnabled(true, true)).toBe(true);
 			expect(resolveIntentTracingEnabled(false, true)).toBe(false);
 			expect(resolveIntentTracingEnabled(undefined, true)).toBe(false);
 
-			Bun.env.PI_INTENT_TRACING = "1";
+			Bun.env.SKC_INTENT_TRACING = "1";
 			expect(resolveIntentTracingEnabled(false, false)).toBe(false);
 			expect(resolveIntentTracingEnabled(false, true)).toBe(true);
 		} finally {
 			if (previousFlag === undefined) {
-				delete Bun.env.PI_INTENT_TRACING;
+				delete Bun.env.SKC_INTENT_TRACING;
 			} else {
-				Bun.env.PI_INTENT_TRACING = previousFlag;
+				Bun.env.SKC_INTENT_TRACING = previousFlag;
 			}
 		}
 	});
 
 	it("enables intent tracing for a UI-less subagent whose progress a parent UI renders", () => {
-		const previousFlag = Bun.env.PI_INTENT_TRACING;
+		const previousFlag = Bun.env.SKC_INTENT_TRACING;
 		try {
-			delete Bun.env.PI_INTENT_TRACING;
+			delete Bun.env.SKC_INTENT_TRACING;
 			expect(resolveIntentTracingEnabled(true, false, true)).toBe(true);
 			expect(resolveIntentTracingEnabled(true, false, false)).toBe(false);
 			// The setting still wins: an observed subagent never traces when tracing is off.
@@ -79,9 +79,9 @@ describe("intent tracing UI gating", () => {
 			expect(resolveIntentTracingEnabled(undefined, false, true)).toBe(false);
 		} finally {
 			if (previousFlag === undefined) {
-				delete Bun.env.PI_INTENT_TRACING;
+				delete Bun.env.SKC_INTENT_TRACING;
 			} else {
-				Bun.env.PI_INTENT_TRACING = previousFlag;
+				Bun.env.SKC_INTENT_TRACING = previousFlag;
 			}
 		}
 	});

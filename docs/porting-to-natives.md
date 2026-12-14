@@ -1,6 +1,6 @@
-# Porting to pi-natives (N-API) — Field Notes
+# Porting to skc-natives (N-API) — Field Notes
 
-This is a practical guide for moving hot paths into `crates/pi-natives` and wiring them through the generated native package entrypoint. It exists to avoid the same failures happening twice.
+This is a practical guide for moving hot paths into `crates/skc-natives` and wiring them through the generated native package entrypoint. It exists to avoid the same failures happening twice.
 
 ## When to port
 
@@ -33,8 +33,8 @@ Consumers import directly from `@sayknow-cli/natives`. The generated declaration
 
 **Rust side:**
 
-- Implementation lives in `crates/pi-natives/src/<module>.rs`.
-- If you add a new module, register it in `crates/pi-natives/src/lib.rs`.
+- Implementation lives in `crates/skc-natives/src/<module>.rs`.
+- If you add a new module, register it in `crates/skc-natives/src/lib.rs`.
 - Export with `#[napi]`; snake_case exports are converted to camelCase automatically. Use explicit JS names only for true aliases/non-default names. Use `#[napi(object)]` for object-shaped structs.
 - For CPU-bound or blocking work, use `task::blocking(tag, cancel_token, work)`.
 - For async work that needs Tokio, use `task::future(env, tag, work)`.
@@ -56,7 +56,7 @@ Consumers import directly from `@sayknow-cli/natives`. The generated declaration
 1. **Add the Rust implementation**
 
 - Put the core logic in a plain Rust function.
-- If it is a new module, add it to `crates/pi-natives/src/lib.rs`.
+- If it is a new module, add it to `crates/skc-natives/src/lib.rs`.
 - Expose it with `#[napi]` so the default snake_case -> camelCase mapping stays consistent.
 - Keep signatures owned and simple: `String`, `Vec<String>`, `Uint8Array`, `Either<JsString, Uint8Array>`, or `#[napi(object)]` structs.
 - For CPU-bound or blocking work, use `task::blocking`; for async work, use `task::future`.
@@ -93,19 +93,19 @@ Consumers import directly from `@sayknow-cli/natives`. The generated declaration
 
 The loader probes platform-tagged artifacts in deterministic order. For x64, selected variant candidates are tried before the unsuffixed default fallback:
 
-- `modern`: `pi_natives.<tag>-modern.node`, then `...-baseline.node`, then `pi_natives.<tag>.node`.
-- `baseline`: `pi_natives.<tag>-baseline.node`, then `pi_natives.<tag>.node`.
+- `modern`: `skc_natives.<tag>-modern.node`, then `...-baseline.node`, then `skc_natives.<tag>.node`.
+- `baseline`: `skc_natives.<tag>-baseline.node`, then `skc_natives.<tag>.node`.
 
-Non-x64 uses `pi_natives.<tag>.node`.
+Non-x64 uses `skc_natives.<tag>.node`.
 
 Compiled binaries also probe `<getNativesDir()>/<version>/...` and a legacy user-data directory before package/executable locations. If any earlier candidate is stale, a new export may appear missing.
 
 **Fix:** remove stale candidate/cache files and rebuild.
 
 ```bash
-rm packages/natives/native/pi_natives.<platform>-<arch>.node
-rm packages/natives/native/pi_natives.<platform>-<arch>-modern.node
-rm packages/natives/native/pi_natives.<platform>-<arch>-baseline.node
+rm packages/natives/native/skc_natives.<platform>-<arch>.node
+rm packages/natives/native/skc_natives.<platform>-<arch>-modern.node
+rm packages/natives/native/skc_natives.<platform>-<arch>-baseline.node
 bun --cwd=packages/natives run build
 ```
 
@@ -118,7 +118,7 @@ This can happen when `native/index.d.ts` was regenerated but the `.node` file be
 Verify the loaded export set from the actual candidate path:
 
 ```bash
-bun -e 'const tag = `${process.platform}-${process.arch}`; const mod = require(`./packages/natives/native/pi_natives.${tag}.node`); console.log(Object.keys(mod).sort())'
+bun -e 'const tag = `${process.platform}-${process.arch}`; const mod = require(`./packages/natives/native/skc_natives.${tag}.node`); console.log(Object.keys(mod).sort())'
 ```
 
 Fix the build/candidate mismatch. Do not paper over it with optional consumer checks if the export is required.

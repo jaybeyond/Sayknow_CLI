@@ -13,7 +13,7 @@ import { CONFIG_DIR_NAME, getConfigAgentDirName, getConfigDirName } from "../src
  * config root. `path.join` neutralizes a leading separator but not `..`.
  */
 
-const KEYS = ["SKC_CONFIG_DIR", "PI_CONFIG_DIR"] as const;
+const KEYS = ["SKC_CONFIG_DIR"] as const;
 const saved = new Map<string, string | undefined>();
 
 for (const key of KEYS) saved.set(key, process.env[key]);
@@ -47,8 +47,8 @@ describe("config directory name containment", () => {
 		expect(userAgentDirUnderHome()).toBe(path.join(os.homedir(), ".skc-alt", "agent"));
 	});
 
-	it("honors the legacy PI_CONFIG_DIR name", () => {
-		setOnly("PI_CONFIG_DIR", ".pi-alt");
+	it("honors the legacy SKC_CONFIG_DIR name", () => {
+		setOnly("SKC_CONFIG_DIR", ".pi-alt");
 		expect(getConfigDirName()).toBe(".pi-alt");
 	});
 
@@ -69,16 +69,14 @@ describe("config directory name containment", () => {
 		expect(userAgentDirUnderHome().startsWith(`${os.homedir()}${path.sep}`)).toBe(true);
 	});
 
-	it("rejects an escaping legacy PI_CONFIG_DIR name too", () => {
-		setOnly("PI_CONFIG_DIR", "../../tmp/evil");
+	it("rejects an escaping SKC_CONFIG_DIR name and falls back to the default", () => {
+		setOnly("SKC_CONFIG_DIR", "../../tmp/evil");
 		expect(getConfigDirName()).toBe(CONFIG_DIR_NAME);
 	});
 
-	it("falls through to the legacy name when the primary one escapes", () => {
-		for (const key of KEYS) delete process.env[key];
-		process.env.SKC_CONFIG_DIR = "../../tmp/evil";
-		process.env.PI_CONFIG_DIR = ".pi-alt";
-		expect(getConfigDirName()).toBe(".pi-alt");
+	it("accepts a safe single-segment SKC_CONFIG_DIR name", () => {
+		setOnly("SKC_CONFIG_DIR", ".skc-alt");
+		expect(getConfigDirName()).toBe(".skc-alt");
 	});
 
 	it("ignores a blank configured name", () => {

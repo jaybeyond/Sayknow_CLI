@@ -1,5 +1,5 @@
 import * as fs from "node:fs/promises";
-import { DEFAULT_VOYAGE_OBJECTIVE } from "./goal-mode-request";
+import { DEFAULT_VOYAGE_OBJECTIVE } from "./mission-mode-request";
 import { resolveSkcSessionForRead, SessionResolutionError } from "./session-resolution";
 import { readSignoff } from "./voyage-key-aliases";
 import {

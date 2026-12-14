@@ -3,7 +3,7 @@
 This document describes how coding-agent discovers rules from supported config formats, normalizes them into a single `Rule` shape, resolves precedence conflicts, and splits the result into:
 
 - **Rulebook rules** (available to the model via system prompt + `rule://` URLs)
-- **TTSR rules** (time-travel stream interruption rules)
+- **Stream Rules rules** (time-travel stream interruption rules)
 
 It reflects the current implementation, including partial semantics and metadata that is parsed but not enforced.
 
@@ -156,30 +156,30 @@ Notable source-order differences:
 - `windsurf` appends user `global_rules` first, then project rules.
 - `cline` loads only nearest `.clinerules` source.
 
-## 5. Split into Rulebook, Always-Apply, and TTSR buckets
+## 5. Split into Rulebook, Always-Apply, and Stream Rules buckets
 
 After rule discovery in `createAgentSession` (`sdk.ts`):
 
 1. All discovered rules are scanned.
-2. Rules with `condition` entries are registered into `TtsrManager`; legacy `ttsr_trigger` / `ttsrTrigger` are accepted during rule parsing as condition fallbacks.
+2. Rules with `condition` entries are registered into `StreamRulesManager`; legacy `ttsr_trigger` / `streamRuleTrigger` are accepted during rule parsing as condition fallbacks.
 3. A separate `rulebookRules` list is built with this predicate:
 
 ```ts
-!isTtsrRule && rule.alwaysApply !== true && !!rule.description;
+!isStreamRuleRule && rule.alwaysApply !== true && !!rule.description;
 ```
 
 4. An `alwaysApplyRules` list is built:
 
 ```ts
-!isTtsrRule && rule.alwaysApply === true;
+!isStreamRuleRule && rule.alwaysApply === true;
 ```
 
 ### Bucket behavior
 
-- **TTSR bucket**: any rule with a non-empty parsed `condition` that `TtsrManager.addRule(...)` accepts. Takes priority over other buckets.
-- **Always-apply bucket**: `alwaysApply === true`, not TTSR. Full content injected into system prompt. Resolvable via `rule://`.
-- **Rulebook bucket**: must have description, must not be TTSR, must not be `alwaysApply`. Listed in system prompt by name+description; content read on demand via `rule://`.
-- A rule with both `condition` and `alwaysApply` goes to TTSR only (TTSR takes priority).
+- **Stream Rules bucket**: any rule with a non-empty parsed `condition` that `StreamRulesManager.addRule(...)` accepts. Takes priority over other buckets.
+- **Always-apply bucket**: `alwaysApply === true`, not Stream Rules. Full content injected into system prompt. Resolvable via `rule://`.
+- **Rulebook bucket**: must have description, must not be Stream Rules, must not be `alwaysApply`. Listed in system prompt by name+description; content read on demand via `rule://`.
+- A rule with both `condition` and `alwaysApply` goes to Stream Rules only (Stream Rules takes priority).
 - A rule with both `alwaysApply` and `description` goes to always-apply only (not rulebook).
 
 ## 6. How metadata affects runtime surfaces
@@ -207,9 +207,9 @@ After rule discovery in `createAgentSession` (`sdk.ts`):
 
 ### `condition`, `scope`, and `interruptMode`
 
-- `condition` is the current TTSR trigger field; legacy `ttsr_trigger` / `ttsrTrigger` are accepted as fallback inputs during parsing.
-- `scope` narrows TTSR matching scope. A condition token that looks like a file glob becomes `tool:edit(<glob>)` and `tool:write(<glob>)` scope entries plus catch-all condition `.*`.
-- `interruptMode` can override the global TTSR interrupt mode for the rule.
+- `condition` is the current Stream Rules trigger field; legacy `ttsr_trigger` / `streamRuleTrigger` are accepted as fallback inputs during parsing.
+- `scope` narrows Stream Rules matching scope. A condition token that looks like a file glob becomes `tool:edit(<glob>)` and `tool:write(<glob>)` scope entries plus catch-all condition `.*`.
+- `interruptMode` can override the global Stream Rules interrupt mode for the rule.
 
 ## 7. System prompt inclusion path
 
@@ -237,7 +237,7 @@ new RuleProtocolHandler({
 Implications:
 
 - `rule://<name>` resolves against both **rulebookRules** and **alwaysApplyRules**.
-- TTSR-only rules and rules with no description and no `alwaysApply` are not addressable via `rule://`.
+- Stream Rules-only rules and rules with no description and no `alwaysApply` are not addressable via `rule://`.
 - Resolution is exact name match.
 - Unknown names return error listing available rule names.
 - Returned content is raw `rule.content` (frontmatter stripped), content type `text/markdown`.
@@ -246,5 +246,5 @@ Implications:
 
 1. Provider descriptions mention legacy files (`.cursorrules`, `.windsurfrules`), but current loader code paths do not actually read those files.
 2. `globs` metadata is surfaced to prompt/UI but not enforced by rule selection logic.
-3. Rule selection for `rule://` includes rulebook and always-apply rules, but not TTSR-only rules.
+3. Rule selection for `rule://` includes rulebook and always-apply rules, but not Stream Rules-only rules.
 4. Discovery warnings (`loadCapability("rules").warnings`) are produced but `createAgentSession` does not currently surface/log them in this path.

@@ -183,14 +183,14 @@ function buildSpawnEnv(shell: string): Record<string, string> {
 /**
  * Get shell args, optionally including login shell flag.
  *
- * Honors the documented `SKC_BASH_NO_LOGIN` first, with `PI_BASH_NO_LOGIN` and
+ * Honors the documented `SKC_BASH_NO_LOGIN` first, with `SKC_BASH_NO_LOGIN` and
  * `CLAUDE_BASH_NO_LOGIN` as legacy aliases. Boolean-like values follow the
  * canonical flag contract (`1`/`Y`/`TRUE`/`YES`/`ON`, case-insensitive), so an
  * explicit `SKC_BASH_NO_LOGIN=0` keeps the login shell even when a legacy alias
  * is set to a truthy value.
  */
 function getShellArgs(): string[] {
-	const noLogin = $pickflag("SKC_BASH_NO_LOGIN", "PI_BASH_NO_LOGIN", "CLAUDE_BASH_NO_LOGIN");
+	const noLogin = $pickflag("SKC_BASH_NO_LOGIN", "CLAUDE_BASH_NO_LOGIN");
 	return noLogin ? ["-c"] : ["-l", "-c"];
 }
 
@@ -205,7 +205,7 @@ function getShellArgs(): string[] {
  * SKC/user-owned `.env` files), matching how provider credentials are resolved.
  */
 function getShellPrefix(): string | undefined {
-	return $pickCredentialEnv("PI_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX");
+	return $pickCredentialEnv("SKC_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX");
 }
 
 /**

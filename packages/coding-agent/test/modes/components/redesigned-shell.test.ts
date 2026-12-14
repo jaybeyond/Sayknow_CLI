@@ -57,7 +57,7 @@ function createFooterSession(): AgentSession {
 			percent: 42.5,
 			source: "provider_anchor" as const,
 		}),
-		getGoalModeState: () => undefined,
+		getMissionModeState: () => undefined,
 		getAsyncJobSnapshot: () => ({ running: [] }),
 		isFastModeActive: () => false,
 		modelRegistry: { isUsingOAuth: () => false },

@@ -56,9 +56,9 @@ describe("EventController completion viewport", () => {
 		"ZELLIJ",
 		"SKC_TMUX_LAUNCHED",
 		"TERMUX_VERSION",
-		"PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
-		"PI_CLEAR_ON_SHRINK",
-		"PI_TUI_VIRTUAL_VIEWPORT",
+		"SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER",
+		"SKC_CLEAR_ON_SHRINK",
+		"SKC_TUI_VIRTUAL_VIEWPORT",
 	] as const;
 	let previousEnv = new Map<string, string | undefined>();
 
@@ -84,7 +84,7 @@ describe("EventController completion viewport", () => {
 			{ label: "tmux-default", env: { TMUX: "/tmp/tmux,1,0", TERM: "tmux-256color" } },
 			{
 				label: "tmux-legacy",
-				env: { TMUX: "/tmp/tmux,1,0", TERM: "tmux-256color", PI_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: "1" },
+				env: { TMUX: "/tmp/tmux,1,0", TERM: "tmux-256color", SKC_TUI_LEGACY_MULTIPLEXER_FULL_RENDER: "1" },
 			},
 			{ label: "termux-height", env: { TERMUX_VERSION: "0.118", TERM: "xterm-256color" }, resizeHeight: 14 },
 			{
@@ -123,7 +123,7 @@ describe("EventController completion viewport", () => {
 					const statusContainer = new Container();
 					statusContainer.addChild(new Text("working", 0, 0));
 					const todoContainer = new Container();
-					const btwContainer = new Container();
+					const asideContainer = new Container();
 					const statusLine = new Text("status", 0, 0);
 					const editor = new Text("editor", 0, 0);
 					ui.addChild(split);
@@ -131,7 +131,7 @@ describe("EventController completion viewport", () => {
 					ui.addChild(pendingMessagesContainer);
 					ui.addChild(statusContainer);
 					ui.addChild(todoContainer);
-					ui.addChild(btwContainer);
+					ui.addChild(asideContainer);
 					ui.addChild(statusLine);
 					ui.addChild(editor);
 					ui.setBottomPinnedComponent(statusLine);
@@ -143,7 +143,7 @@ describe("EventController completion viewport", () => {
 						pendingMessagesContainer,
 						statusContainer,
 						todoContainer,
-						btwContainer,
+						asideContainer,
 						statusLine,
 						editor: { getText: () => "" },
 						getUserMessageText: (userMessage: { content: string }) => userMessage.content,
@@ -155,7 +155,7 @@ describe("EventController completion viewport", () => {
 						updateEditorTopBorder: () => {},
 						updateEditorBorderColor: () => {},
 						session: {
-							isTtsrAbortPending: false,
+							isStreamRuleAbortPending: false,
 							retryAttempt: 0,
 							isCompacting: true,
 							getLastAssistantMessage: () => message,

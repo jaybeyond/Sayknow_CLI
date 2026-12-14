@@ -11,7 +11,7 @@ import {
 const temporaryPaths: string[] = [];
 
 async function temporaryDirectory(): Promise<string> {
-	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pi-path-identity-"));
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "skc-path-identity-"));
 	temporaryPaths.push(directory);
 	return directory;
 }

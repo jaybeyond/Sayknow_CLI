@@ -7,12 +7,12 @@
  *   C1  errorMessage = SILENT_ABORT_MARKER + aborted
  *       → `updateContent` receives a message with `stopReason: "stop"`;
  *         `errorMessage` is NOT overwritten.
- *   C2  errorMessage = undefined + aborted + no TTSR flag
+ *   C2  errorMessage = undefined + aborted + no Stream Rules flag
  *       → `streamingMessage.errorMessage` is set to "Operation aborted";
  *         `updateContent` receives the original message ref.
- *   C3  isTtsrAbortPending = true + aborted
+ *   C3  isStreamRuleAbortPending = true + aborted
  *       → `updateContent` receives a message with `stopReason: "stop"`;
- *         `errorMessage` is NOT set (TTSR existing behavior unchanged).
+ *         `errorMessage` is NOT set (Stream Rules existing behavior unchanged).
  */
 import { describe, expect, it, vi } from "bun:test";
 import type { AssistantMessage } from "@sayknow-cli/ai";
@@ -44,7 +44,7 @@ function makeAssistantMessage(overrides: Partial<AssistantMessage> = {}): Assist
 
 function createFixture(opts: {
 	streamingMessage: AssistantMessage;
-	isTtsrAbortPending?: boolean;
+	isStreamRuleAbortPending?: boolean;
 	retryAttempt?: number;
 }) {
 	const updateContent = vi.fn();
@@ -62,7 +62,7 @@ function createFixture(opts: {
 		streamingMessage: opts.streamingMessage,
 		pendingTools: new Map(),
 		session: {
-			isTtsrAbortPending: opts.isTtsrAbortPending ?? false,
+			isStreamRuleAbortPending: opts.isStreamRuleAbortPending ?? false,
 			retryAttempt: opts.retryAttempt ?? 0,
 		},
 	} as unknown as InteractiveModeContext;
@@ -101,11 +101,11 @@ describe("EventController #handleMessageEnd abort labeling", () => {
 		expect(ctx.streamingMessage).toBeUndefined();
 	});
 
-	it("C2: errorMessage undefined + aborted + no TTSR -> errorMessage='Operation aborted', updateContent receives original ref", async () => {
+	it("C2: errorMessage undefined + aborted + no Stream Rules -> errorMessage='Operation aborted', updateContent receives original ref", async () => {
 		const message = makeAssistantMessage({ stopReason: "aborted", errorMessage: undefined });
 		const { controller, streamingComponent } = createFixture({
 			streamingMessage: message,
-			isTtsrAbortPending: false,
+			isStreamRuleAbortPending: false,
 		});
 
 		await controller.handleEvent({ type: "message_end", message });
@@ -121,16 +121,16 @@ describe("EventController #handleMessageEnd abort labeling", () => {
 		expect(arg.errorMessage).toBe("Operation aborted");
 	});
 
-	it("C3: isTtsrAbortPending=true + aborted -> updateContent stopReason='stop', errorMessage NOT set", async () => {
+	it("C3: isStreamRuleAbortPending=true + aborted -> updateContent stopReason='stop', errorMessage NOT set", async () => {
 		const message = makeAssistantMessage({ stopReason: "aborted", errorMessage: undefined });
 		const { controller, streamingComponent } = createFixture({
 			streamingMessage: message,
-			isTtsrAbortPending: true,
+			isStreamRuleAbortPending: true,
 		});
 
 		await controller.handleEvent({ type: "message_end", message });
 
-		// TTSR keeps its existing flag-only render path — `errorMessage` stays undefined,
+		// Stream Rules keeps its existing flag-only render path — `errorMessage` stays undefined,
 		// and the display copy gets `stopReason: "stop"`.
 		expect(message.errorMessage).toBeUndefined();
 		expect(streamingComponent.updateContent).toHaveBeenCalledTimes(1);
@@ -145,32 +145,32 @@ describe("EventController #handleMessageEnd abort labeling", () => {
 		});
 		const { controller, streamingComponent } = createFixture({
 			streamingMessage: message,
-			isTtsrAbortPending: false,
+			isStreamRuleAbortPending: false,
 			retryAttempt: 1,
 		});
 
 		await controller.handleEvent({ type: "message_end", message });
 
 		expect(message.errorMessage).toBe(
-			"Aborted after 1 retry attempt: Anthropic stream stalled while waiting for the next event. Hint: set PI_STREAM_IDLE_TIMEOUT_MS=1200000 for slow reasoning/proxy streams, or PI_STREAM_IDLE_TIMEOUT_MS=0 to disable the watchdog.",
+			"Aborted after 1 retry attempt: Anthropic stream stalled while waiting for the next event. Hint: set SKC_STREAM_IDLE_TIMEOUT_MS=1200000 for slow reasoning/proxy streams, or SKC_STREAM_IDLE_TIMEOUT_MS=0 to disable the watchdog.",
 		);
 		expect(streamingComponent.updateContent).toHaveBeenCalledTimes(1);
 		const arg = streamingComponent.updateContent.mock.calls[0]![0] as AssistantMessage;
 		expect(arg).toBe(message);
 		expect(arg.stopReason).toBe("aborted");
-		expect(arg.errorMessage).toContain("PI_STREAM_IDLE_TIMEOUT_MS=1200000");
+		expect(arg.errorMessage).toContain("SKC_STREAM_IDLE_TIMEOUT_MS=1200000");
 	});
 
 	it("C5: replayed formatted abort label -> does not double-prefix or duplicate hints", async () => {
 		const formatted =
-			"Aborted after 1 retry attempt: Anthropic stream stalled while waiting for the next event. Hint: set PI_STREAM_IDLE_TIMEOUT_MS=1200000 for slow reasoning/proxy streams, or PI_STREAM_IDLE_TIMEOUT_MS=0 to disable the watchdog.";
+			"Aborted after 1 retry attempt: Anthropic stream stalled while waiting for the next event. Hint: set SKC_STREAM_IDLE_TIMEOUT_MS=1200000 for slow reasoning/proxy streams, or SKC_STREAM_IDLE_TIMEOUT_MS=0 to disable the watchdog.";
 		const message = makeAssistantMessage({
 			stopReason: "aborted",
 			errorMessage: formatted,
 		});
 		const { controller, streamingComponent } = createFixture({
 			streamingMessage: message,
-			isTtsrAbortPending: false,
+			isStreamRuleAbortPending: false,
 			retryAttempt: 0,
 		});
 

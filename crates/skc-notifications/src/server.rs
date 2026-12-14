@@ -2523,7 +2523,7 @@ mod tests {
 		handle
 			.push_frame(ServerMessage::EphemeralTurnResult(EphemeralTurnResult {
 				session_id: "s".into(),
-				request_id: "btw:123e4567-e89b-42d3-a456-426614174000".into(),
+				request_id: "aside:123e4567-e89b-42d3-a456-426614174000".into(),
 				update_id:  7,
 				message_id: 8,
 				thread_id:  "42".into(),
@@ -2533,7 +2533,7 @@ mod tests {
 			.unwrap();
 		match next_server_msg(&mut ws).await {
 			ServerMessage::EphemeralTurnResult(result) => {
-				assert_eq!(result.request_id, "btw:123e4567-e89b-42d3-a456-426614174000");
+				assert_eq!(result.request_id, "aside:123e4567-e89b-42d3-a456-426614174000");
 				assert_eq!(result.update_id, 7);
 				assert_eq!(result.message_id, 8);
 			},
@@ -3157,7 +3157,7 @@ mod tests {
 				"type": "ephemeral_turn",
 				"sessionId": "s",
 				"token": "secret",
-				"requestId": "btw:123e4567-e89b-42d3-a456-426614174000",
+				"requestId": "aside:123e4567-e89b-42d3-a456-426614174000",
 				"updateId": 7,
 				"messageId": 9,
 				"threadId": "11",
@@ -3179,7 +3179,7 @@ mod tests {
 				assert_eq!(turn.session_id, "s");
 				assert_eq!(turn.token, "secret");
 				assert_eq!(turn.question, "What changed?");
-				assert_eq!(turn.request_id, "btw:123e4567-e89b-42d3-a456-426614174000");
+				assert_eq!(turn.request_id, "aside:123e4567-e89b-42d3-a456-426614174000");
 				assert_eq!(turn.update_id, 7);
 				assert_eq!(turn.message_id, 9);
 				assert_eq!(turn.thread_id, "11");
@@ -3199,7 +3199,7 @@ mod tests {
 				"type": "ephemeral_turn",
 				"sessionId": "s",
 				"token": "secret",
-				"requestId": "btw:123e4567-e89b-42d3-a456-426614174000",
+				"requestId": "aside:123e4567-e89b-42d3-a456-426614174000",
 				"updateId": 7,
 				"messageId": 9,
 				"threadId": "11",
@@ -3210,7 +3210,7 @@ mod tests {
 				"type": "ephemeral_turn",
 				"sessionId": "s",
 				"token": "wrong",
-				"requestId": "btw:123e4567-e89b-42d3-a456-426614174000",
+				"requestId": "aside:123e4567-e89b-42d3-a456-426614174000",
 				"updateId": 7,
 				"messageId": 9,
 				"threadId": "11",
@@ -3248,7 +3248,7 @@ mod tests {
 				"type": "ephemeral_turn_cancel",
 				"sessionId": "s",
 				"token": "secret",
-				"requestId": "btw:123e4567-e89b-42d3-a456-426614174000",
+				"requestId": "aside:123e4567-e89b-42d3-a456-426614174000",
 				"updateId": 7,
 				"messageId": 9,
 				"threadId": "11",
@@ -3283,7 +3283,7 @@ mod tests {
 				"type": "ephemeral_turn",
 				"sessionId": "s",
 				"token": "secret",
-				"requestId": "btw:123e4567-e89b-42d3-a456-426614174000",
+				"requestId": "aside:123e4567-e89b-42d3-a456-426614174000",
 				"updateId": 7,
 				"messageId": 9,
 				"threadId": "11",
@@ -3300,7 +3300,7 @@ mod tests {
 				"type": "ephemeral_turn",
 				"sessionId": "s",
 				"token": "wrong",
-				"requestId": "btw:123e4567-e89b-42d3-a456-426614174000",
+				"requestId": "aside:123e4567-e89b-42d3-a456-426614174000",
 				"updateId": 7,
 				"messageId": 9,
 				"threadId": "11",

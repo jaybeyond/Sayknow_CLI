@@ -1148,9 +1148,9 @@ describe("anthropic stream envelope handling", () => {
 
 	it("defaults to 1h cache TTL when the request omits cacheRetention, with safe fallback", async () => {
 		const prevSkc = Bun.env.SKC_CACHE_RETENTION;
-		const prevPi = Bun.env.PI_CACHE_RETENTION;
+		const prevPi = Bun.env.SKC_CACHE_RETENTION;
 		delete Bun.env.SKC_CACHE_RETENTION;
-		delete Bun.env.PI_CACHE_RETENTION;
+		delete Bun.env.SKC_CACHE_RETENTION;
 
 		const payloads: unknown[] = [];
 		vi.spyOn(Messages.prototype, "create").mockImplementation((params: unknown) => {
@@ -1174,8 +1174,8 @@ describe("anthropic stream envelope handling", () => {
 		} finally {
 			if (prevSkc === undefined) delete Bun.env.SKC_CACHE_RETENTION;
 			else Bun.env.SKC_CACHE_RETENTION = prevSkc;
-			if (prevPi === undefined) delete Bun.env.PI_CACHE_RETENTION;
-			else Bun.env.PI_CACHE_RETENTION = prevPi;
+			if (prevPi === undefined) delete Bun.env.SKC_CACHE_RETENTION;
+			else Bun.env.SKC_CACHE_RETENTION = prevPi;
 		}
 
 		const cacheControls = payloads.map(

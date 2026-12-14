@@ -15,7 +15,7 @@ function surface(queue: unknown[], config: unknown[]) {
 	return {
 		getTranscriptEntries: () => [],
 		getContextSnapshot: () => ({}),
-		getGoalState: () => [],
+		getMissionState: () => [],
 		getTodoState: () => [],
 		getDiff: () => [],
 		getUsage: () => ({}),

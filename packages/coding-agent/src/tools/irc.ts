@@ -6,7 +6,7 @@
  *
  * Routing happens via the global AgentRegistry. Replies are produced by an
  * ephemeral side-channel call (`AgentSession.respondAsBackground`) that
- * mirrors `/btw`: the recipient's current model, system prompt, and message
+ * mirrors `/aside`: the recipient's current model, system prompt, and message
  * history are used to compute a reply without persisting it through the
  * normal stream path. After the reply is generated, both the incoming
  * message and the auto-reply are queued for injection into the recipient's

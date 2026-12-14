@@ -12,7 +12,7 @@ import { detectLspmux, getLspmuxCommand, resetLspmuxStateForTesting } from "../.
 import { isProjectControlledPath } from "../../src/lsp/path-trust";
 import type { ToolSession } from "../../src/tools";
 
-const ORIGINAL_DISABLE_LSPMUX = Bun.env.PI_DISABLE_LSPMUX;
+const ORIGINAL_DISABLE_LSPMUX = Bun.env.SKC_DISABLE_LSPMUX;
 const ORIGINAL_SKC_DISABLE_LSPMUX = Bun.env.SKC_DISABLE_LSPMUX;
 const ORIGINAL_CONFIG_DIR = process.env.SKC_CONFIG_DIR;
 
@@ -87,9 +87,9 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 	resetLspmuxStateForTesting();
 	if (ORIGINAL_DISABLE_LSPMUX === undefined) {
-		delete Bun.env.PI_DISABLE_LSPMUX;
+		delete Bun.env.SKC_DISABLE_LSPMUX;
 	} else {
-		Bun.env.PI_DISABLE_LSPMUX = ORIGINAL_DISABLE_LSPMUX;
+		Bun.env.SKC_DISABLE_LSPMUX = ORIGINAL_DISABLE_LSPMUX;
 	}
 	if (ORIGINAL_SKC_DISABLE_LSPMUX === undefined) {
 		delete Bun.env.SKC_DISABLE_LSPMUX;
@@ -126,7 +126,7 @@ describe("LSP repository command trust", () => {
 				},
 			}),
 		);
-		Bun.env.PI_DISABLE_LSPMUX = "1";
+		Bun.env.SKC_DISABLE_LSPMUX = "1";
 
 		const writethrough = createLspWritethrough(cwd, {
 			enableFormat: false,
@@ -272,7 +272,7 @@ describe("LSP repository command trust", () => {
 			delete Bun.env.SKC_DISABLE_LSPMUX;
 			resetLspmuxStateForTesting();
 			expect((await detectLspmux(cwd)).available).toBe(true);
-			Bun.env.PI_DISABLE_LSPMUX = "1";
+			Bun.env.SKC_DISABLE_LSPMUX = "1";
 			expect((await detectLspmux(cwd)).available).toBe(false);
 		} finally {
 			await fs.promises.rm(externalBinDir, { recursive: true, force: true });

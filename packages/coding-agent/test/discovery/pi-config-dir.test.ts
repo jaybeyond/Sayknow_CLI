@@ -5,18 +5,18 @@ import type { LoadContext } from "@sayknow-cli/coding-agent/capability/types";
 import { getConfigDirs } from "@sayknow-cli/coding-agent/config";
 import { getUserPath } from "@sayknow-cli/coding-agent/discovery/helpers";
 
-describe("PI_CONFIG_DIR", () => {
-	const original = process.env.PI_CONFIG_DIR;
+describe("SKC_CONFIG_DIR", () => {
+	const original = process.env.SKC_CONFIG_DIR;
 	afterEach(() => {
 		if (original === undefined) {
-			delete process.env.PI_CONFIG_DIR;
+			delete process.env.SKC_CONFIG_DIR;
 		} else {
-			process.env.PI_CONFIG_DIR = original;
+			process.env.SKC_CONFIG_DIR = original;
 		}
 	});
 
-	test("getUserPath uses PI_CONFIG_DIR for native userAgent", () => {
-		process.env.PI_CONFIG_DIR = ".config/skc";
+	test("getUserPath uses SKC_CONFIG_DIR for native userAgent", () => {
+		process.env.SKC_CONFIG_DIR = ".config/skc";
 		const ctx: LoadContext = {
 			cwd: "/work/project",
 			home: "/home/tester",
@@ -27,8 +27,8 @@ describe("PI_CONFIG_DIR", () => {
 		expect(result).toBe(path.join(ctx.home, ".config/skc/agent", "commands"));
 	});
 
-	test("getConfigDirs respects PI_CONFIG_DIR for user base", () => {
-		process.env.PI_CONFIG_DIR = ".config/skc";
+	test("getConfigDirs respects SKC_CONFIG_DIR for user base", () => {
+		process.env.SKC_CONFIG_DIR = ".config/skc";
 		const result = getConfigDirs("commands", { project: false });
 		const expected = path.resolve(path.join(os.homedir(), ".config/skc", "agent", "commands"));
 		expect(result[0]).toEqual({ path: expected, source: ".skc", level: "user" });

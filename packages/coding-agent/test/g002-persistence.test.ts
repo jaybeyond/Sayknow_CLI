@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Rule } from "@sayknow-cli/coding-agent/capability/rule";
 import { buildRuleFromMarkdown } from "@sayknow-cli/coding-agent/discovery/helpers";
-import { TtsrManager } from "@sayknow-cli/coding-agent/export/ttsr";
+import { StreamRulesManager } from "@sayknow-cli/coding-agent/export/stream-rules";
 import { buildSessionContext, type SessionEntry } from "@sayknow-cli/coding-agent/session/session-manager";
 
 const source = { provider: "test", providerName: "test", path: "/tmp/rule.md", level: "project" as const };
@@ -23,36 +23,36 @@ function makeRule(partial: Partial<Rule>): Rule {
 	};
 }
 
-function ttsrEntry(
-	partial: Partial<Extract<SessionEntry, { type: "ttsr_injection" }>>,
-): Extract<SessionEntry, { type: "ttsr_injection" }> {
+function streamRuleEntry(
+	partial: Partial<Extract<SessionEntry, { type: "stream_rule_injection" }>>,
+): Extract<SessionEntry, { type: "stream_rule_injection" }> {
 	return {
-		type: "ttsr_injection",
-		id: partial.id ?? "ttsr-entry",
+		type: "stream_rule_injection",
+		id: partial.id ?? "streamRules-entry",
 		parentId: partial.parentId ?? null,
 		timestamp: partial.timestamp ?? "2026-07-06T00:00:00.000Z",
 		injectedRules: partial.injectedRules ?? [],
 		injectedRuleRecords: partial.injectedRuleRecords,
-		ttsrMessageCount: partial.ttsrMessageCount,
+		streamRuleMessageCount: partial.streamRuleMessageCount,
 	};
 }
 
-describe("G002 TTSR persistence boundary", () => {
+describe("G002 Stream Rules persistence boundary", () => {
 	it("round-trips rich injection records through buildSessionContext and restores after-gap at the exact remaining gap", () => {
-		const entry = ttsrEntry({
+		const entry = streamRuleEntry({
 			injectedRules: ["after-gap-rule"],
 			injectedRuleRecords: [{ name: "after-gap-rule", lastInjectedAt: 7, repeatMode: "after-gap", repeatGap: 3 }],
-			ttsrMessageCount: 8,
+			streamRuleMessageCount: 8,
 		});
 
 		const context = buildSessionContext([entry]);
 
-		expect(context.injectedTtsrRuleRecords).toEqual([
+		expect(context.injectedStreamRuleRecords).toEqual([
 			{ name: "after-gap-rule", lastInjectedAt: 7, repeatMode: "after-gap", repeatGap: 3 },
 		]);
-		expect(context.ttsrMessageCount).toBe(8);
+		expect(context.streamRuleMessageCount).toBe(8);
 
-		const manager = new TtsrManager({ repeatMode: "once", repeatGap: 10 });
+		const manager = new StreamRulesManager({ repeatMode: "once", repeatGap: 10 });
 		expect(
 			manager.addRule(
 				makeRule({
@@ -64,8 +64,8 @@ describe("G002 TTSR persistence boundary", () => {
 				}),
 			),
 		).toBe(true);
-		manager.restoreInjected(context.injectedTtsrRuleRecords ?? []);
-		manager.restoreMessageCount(context.ttsrMessageCount ?? 0);
+		manager.restoreInjected(context.injectedStreamRuleRecords ?? []);
+		manager.restoreMessageCount(context.streamRuleMessageCount ?? 0);
 
 		expect(manager.checkDelta("forbidden", { source: "text", streamKey: "before-gap" })).toEqual([]);
 		manager.incrementMessageCount();
@@ -77,7 +77,7 @@ describe("G002 TTSR persistence boundary", () => {
 	});
 
 	it("persists real markInjected records through SessionContext and SDK restore calls", () => {
-		const original = new TtsrManager({ repeatMode: "once", repeatGap: 10 });
+		const original = new StreamRulesManager({ repeatMode: "once", repeatGap: 10 });
 		const rule = makeRule({
 			name: "real-mark-after-gap",
 			condition: ["forbidden"],
@@ -93,20 +93,20 @@ describe("G002 TTSR persistence boundary", () => {
 		const persistedRecords = original.getInjectedRecords();
 		const persistedMessageCount = original.getMessageCount();
 		const context = buildSessionContext([
-			ttsrEntry({
+			streamRuleEntry({
 				injectedRules: persistedRecords.map(record => record.name),
 				injectedRuleRecords: persistedRecords,
-				ttsrMessageCount: persistedMessageCount,
+				streamRuleMessageCount: persistedMessageCount,
 			}),
 		]);
 
-		expect(context.injectedTtsrRuleRecords).toEqual(persistedRecords);
-		expect(context.ttsrMessageCount).toBe(persistedMessageCount);
+		expect(context.injectedStreamRuleRecords).toEqual(persistedRecords);
+		expect(context.streamRuleMessageCount).toBe(persistedMessageCount);
 
-		const restored = new TtsrManager({ repeatMode: "once", repeatGap: 10 });
+		const restored = new StreamRulesManager({ repeatMode: "once", repeatGap: 10 });
 		expect(restored.addRule(rule)).toBe(true);
-		restored.restoreInjected(context.injectedTtsrRuleRecords ?? []);
-		restored.restoreMessageCount(context.ttsrMessageCount ?? 0);
+		restored.restoreInjected(context.injectedStreamRuleRecords ?? []);
+		restored.restoreMessageCount(context.streamRuleMessageCount ?? 0);
 
 		expect(restored.checkDelta("forbidden", { source: "text", streamKey: "gap-0" })).toEqual([]);
 		restored.incrementMessageCount();
@@ -120,22 +120,22 @@ describe("G002 TTSR persistence boundary", () => {
 	});
 
 	it("synthesizes legacy injectedRules as lastInjectedAt zero records and keeps once-mode sessions blocked", () => {
-		const context = buildSessionContext([ttsrEntry({ injectedRules: ["legacy-once-rule"] })]);
+		const context = buildSessionContext([streamRuleEntry({ injectedRules: ["legacy-once-rule"] })]);
 
-		expect(context.injectedTtsrRuleRecords).toEqual([{ name: "legacy-once-rule", lastInjectedAt: 0 }]);
-		expect(context.ttsrMessageCount).toBe(0);
+		expect(context.injectedStreamRuleRecords).toEqual([{ name: "legacy-once-rule", lastInjectedAt: 0 }]);
+		expect(context.streamRuleMessageCount).toBe(0);
 
-		const manager = new TtsrManager({ repeatMode: "once" });
+		const manager = new StreamRulesManager({ repeatMode: "once" });
 		expect(manager.addRule(makeRule({ name: "legacy-once-rule", condition: ["legacy"], scope: ["text"] }))).toBe(
 			true,
 		);
-		manager.restoreInjected(context.injectedTtsrRuleRecords ?? []);
+		manager.restoreInjected(context.injectedStreamRuleRecords ?? []);
 
 		expect(manager.checkDelta("legacy", { source: "text" })).toEqual([]);
 	});
 });
 
-describe("G002 TTSR rule frontmatter parsing", () => {
+describe("G002 Stream Rules rule frontmatter parsing", () => {
 	it("ignores invalid repeat policy frontmatter instead of accepting it", () => {
 		const invalidMode = buildRuleFromMarkdown(
 			"invalid-mode.md",

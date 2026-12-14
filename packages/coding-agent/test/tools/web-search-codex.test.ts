@@ -13,8 +13,7 @@ type CapturedRequest = {
 	body: Record<string, unknown> | null;
 };
 
-const originalCodexSearchModel = process.env.PI_CODEX_WEB_SEARCH_MODEL;
-const originalDocumentedCodexSearchModel = process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL;
+const originalCodexSearchModel = process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL;
 const bundledModels = getBundledModels("openai-codex");
 
 function mockDiscovery(ids: readonly string[] | null) {
@@ -237,7 +236,6 @@ describe("searchCodex model selection", () => {
 	}
 
 	beforeEach(() => {
-		delete process.env.PI_CODEX_WEB_SEARCH_MODEL;
 		delete process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL;
 		mockDiscovery(["gpt-6.1-sol", "gpt-6-luna"]);
 	});
@@ -246,14 +244,9 @@ describe("searchCodex model selection", () => {
 		vi.restoreAllMocks();
 		capturedRequest = null;
 		if (originalCodexSearchModel === undefined) {
-			delete process.env.PI_CODEX_WEB_SEARCH_MODEL;
-		} else {
-			process.env.PI_CODEX_WEB_SEARCH_MODEL = originalCodexSearchModel;
-		}
-		if (originalDocumentedCodexSearchModel === undefined) {
 			delete process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL;
 		} else {
-			process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = originalDocumentedCodexSearchModel;
+			process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = originalCodexSearchModel;
 		}
 	});
 
@@ -272,8 +265,8 @@ describe("searchCodex model selection", () => {
 		expect(result.sources).toEqual([{ title: "Example Article", url: "https://example.com/article" }]);
 	});
 
-	it("falls back to the default model when PI_CODEX_WEB_SEARCH_MODEL is blank", async () => {
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "   ";
+	it("falls back to the default model when SKC_OPENAI_CODE_WEB_SEARCH_MODEL is blank", async () => {
+		process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = "   ";
 		using _hook = mockCodexFetch("gpt-6.1-sol");
 
 		const result = await searchCodex(makeSearchParams("blank codex model"));
@@ -410,7 +403,6 @@ describe("searchCodex model selection", () => {
 
 	it.each([
 		"SKC_OPENAI_CODE_WEB_SEARCH_MODEL",
-		"PI_CODEX_WEB_SEARCH_MODEL",
 	])("does not retry an explicit %s override on unsupported-model 400", async name => {
 		const discovery = mockDiscovery(null);
 		process.env[name] = " custom-model ";
@@ -486,9 +478,9 @@ describe("searchCodex model selection", () => {
 		expect(calls).toBe(1);
 	});
 
-	it("uses PI_CODEX_WEB_SEARCH_MODEL when provided", async () => {
+	it("uses SKC_OPENAI_CODE_WEB_SEARCH_MODEL when provided", async () => {
 		const discovery = mockDiscovery(null);
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "  gpt-5.4-mini  ";
+		process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = "  gpt-5.4-mini  ";
 		using _hook = mockCodexFetch("gpt-5.4-mini");
 
 		const result = await searchCodex(makeSearchParams("overridden codex model"));
@@ -499,35 +491,8 @@ describe("searchCodex model selection", () => {
 		expect(discovery).not.toHaveBeenCalled();
 	});
 
-	it("uses the documented SKC_OPENAI_CODE_WEB_SEARCH_MODEL when provided", async () => {
-		const discovery = mockDiscovery(null);
-		process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = "  gpt-5.4-mini  ";
-		using _hook = mockCodexFetch("gpt-5.4-mini");
-
-		const result = await searchCodex(makeSearchParams("documented codex model override"));
-
-		expect(capturedRequest).not.toBeNull();
-		expect(capturedRequest?.body?.model).toBe("gpt-5.4-mini");
-		expect(result.model).toBe("gpt-5.4-mini");
-		expect(discovery).not.toHaveBeenCalled();
-	});
-
-	it("resolves SKC-first: SKC_OPENAI_CODE_WEB_SEARCH_MODEL wins over legacy PI_CODEX_WEB_SEARCH_MODEL", async () => {
-		const discovery = mockDiscovery(null);
-		process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = "  gpt-5.4-mini  ";
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "  gpt-5.4  ";
-		using _hook = mockCodexFetch("gpt-5.4-mini");
-
-		const result = await searchCodex(makeSearchParams("skc-first codex model"));
-
-		expect(capturedRequest?.body?.model).toBe("gpt-5.4-mini");
-		expect(result.model).toBe("gpt-5.4-mini");
-		expect(discovery).not.toHaveBeenCalled();
-	});
-
-	it("lets blank SKC shadow the legacy override and select the default", async () => {
+	it("ignores blank SKC_OPENAI_CODE_WEB_SEARCH_MODEL and selects the default", async () => {
 		process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = "   ";
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "gpt-5.4-mini";
 		using _hook = mockCodexFetch("gpt-6.1-sol");
 
 		const result = await searchCodex(makeSearchParams("blank documented override"));
@@ -538,7 +503,7 @@ describe("searchCodex model selection", () => {
 	});
 
 	it("forces web_search tool choice and extracts markdown link citations when annotations are absent", async () => {
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "gpt-5.4";
+		process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = "gpt-5.4";
 		using _hook = mockCodexFetch("gpt-5.4", makeMarkdownLinkSseResponse("gpt-5.4"));
 
 		const result = await searchCodex(makeSearchParams("markdown citations"));
@@ -549,7 +514,7 @@ describe("searchCodex model selection", () => {
 	});
 
 	it("extracts plain text URLs when annotations are absent", async () => {
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "gpt-5.4";
+		process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = "gpt-5.4";
 		using _hook = mockCodexFetch("gpt-5.4", makePlainUrlSseResponse("gpt-5.4"));
 
 		const result = await searchCodex(makeSearchParams("plain url citations"));
@@ -561,7 +526,7 @@ describe("searchCodex model selection", () => {
 	});
 
 	it("preserves markdown URLs that contain balanced parentheses", async () => {
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "gpt-5.4";
+		process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = "gpt-5.4";
 		using _hook = mockCodexFetch("gpt-5.4", makeMarkdownParenthesesSseResponse("gpt-5.4"));
 
 		const result = await searchCodex(makeSearchParams("markdown parentheses citations"));
@@ -572,7 +537,7 @@ describe("searchCodex model selection", () => {
 	});
 
 	it("strips trailing prose punctuation from plain text URLs", async () => {
-		process.env.PI_CODEX_WEB_SEARCH_MODEL = "gpt-5.4";
+		process.env.SKC_OPENAI_CODE_WEB_SEARCH_MODEL = "gpt-5.4";
 		using _hook = mockCodexFetch("gpt-5.4", makePlainUrlPunctuationSseResponse("gpt-5.4"));
 
 		const result = await searchCodex(makeSearchParams("plain url punctuation"));

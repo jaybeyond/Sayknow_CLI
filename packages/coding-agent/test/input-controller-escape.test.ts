@@ -83,9 +83,9 @@ function createContext(): {
 		cancelPendingSubmission: ReturnType<typeof vi.fn>;
 		clearQueue: ReturnType<typeof vi.fn>;
 		ensureLoadingAnimation: ReturnType<typeof vi.fn>;
-		handleBtwCommand: ReturnType<typeof vi.fn>;
-		handleBtwEscape: ReturnType<typeof vi.fn>;
-		hasActiveBtw: ReturnType<typeof vi.fn>;
+		handleAsideCommand: ReturnType<typeof vi.fn>;
+		handleAsideEscape: ReturnType<typeof vi.fn>;
+		hasActiveAside: ReturnType<typeof vi.fn>;
 		onInputCallback: ReturnType<typeof vi.fn>;
 		prompt: ReturnType<typeof vi.fn>;
 		requestRender: ReturnType<typeof vi.fn>;
@@ -114,9 +114,9 @@ function createContext(): {
 	const prompt = vi.fn();
 	const requestRender = vi.fn();
 	const showStatus = vi.fn();
-	const handleBtwCommand = vi.fn(async () => {});
-	const handleBtwEscape = vi.fn(() => true);
-	const hasActiveBtw = vi.fn(() => false);
+	const handleAsideCommand = vi.fn(async () => {});
+	const handleAsideEscape = vi.fn(() => true);
+	const hasActiveAside = vi.fn(() => false);
 	const inputListeners: FakeInputListener[] = [];
 	const sessionListeners = new Set<(event: AgentSessionEvent) => void>();
 	const subscribe = (listener: (event: AgentSessionEvent) => void) => {
@@ -235,9 +235,9 @@ function createContext(): {
 		toggleTodoExpansion: vi.fn(),
 		handleHotkeysCommand: vi.fn(),
 		handleSTTToggle: vi.fn(),
-		handleBtwEscape,
-		handleBtwCommand,
-		hasActiveBtw,
+		handleAsideEscape,
+		handleAsideCommand,
+		hasActiveAside,
 		showTreeSelector: vi.fn(),
 		showUserMessageSelector: vi.fn(),
 		showStatus,
@@ -261,9 +261,9 @@ function createContext(): {
 			cancelPendingSubmission,
 			clearQueue,
 			ensureLoadingAnimation,
-			handleBtwCommand,
-			handleBtwEscape,
-			hasActiveBtw,
+			handleAsideCommand,
+			handleAsideEscape,
+			hasActiveAside,
 			onInputCallback,
 			prompt,
 			requestRender,
@@ -342,16 +342,16 @@ describe("InputController escape behavior", () => {
 		AsyncJobManager.resetForTests();
 	});
 
-	it("runs /btw as a builtin side request instead of steering the active stream", async () => {
+	it("runs /aside as a builtin side request instead of steering the active stream", async () => {
 		const { ctx, editor, spies } = createContext();
 		(ctx.session as { isStreaming: boolean }).isStreaming = true;
 		const controller = new InputController(ctx);
 
 		controller.setupEditorSubmitHandler();
-		editor.setText("/btw why is it doing that?");
-		await editor.onSubmit?.("/btw why is it doing that?");
+		editor.setText("/aside why is it doing that?");
+		await editor.onSubmit?.("/aside why is it doing that?");
 
-		expect(spies.handleBtwCommand).toHaveBeenCalledWith("why is it doing that?");
+		expect(spies.handleAsideCommand).toHaveBeenCalledWith("why is it doing that?");
 		expect(spies.prompt).not.toHaveBeenCalled();
 		expect(editor.addToHistory).not.toHaveBeenCalled();
 		expect(editor.getText()).toBe("");
@@ -396,47 +396,47 @@ describe("InputController escape behavior", () => {
 		expect(spies.abort).not.toHaveBeenCalled();
 	});
 
-	it("dismisses an active /btw panel before aborting the main stream", () => {
+	it("dismisses an active /aside panel before aborting the main stream", () => {
 		const { ctx, editor, spies } = createContext();
 		(ctx.session as { isStreaming: boolean }).isStreaming = true;
-		spies.hasActiveBtw.mockReturnValue(true);
+		spies.hasActiveAside.mockReturnValue(true);
 		const controller = new InputController(ctx);
 
 		controller.setupKeyHandlers();
 		expect(editor.shouldBypassAutocompleteOnEscape?.()).toBe(true);
 		editor.onEscape?.();
 
-		expect(spies.handleBtwEscape).toHaveBeenCalledTimes(1);
+		expect(spies.handleAsideEscape).toHaveBeenCalledTimes(1);
 		expect(spies.abort).not.toHaveBeenCalled();
 	});
 
-	it("dismisses an active /btw panel before canceling a pending optimistic submission", () => {
+	it("dismisses an active /aside panel before canceling a pending optimistic submission", () => {
 		const { ctx, editor, spies } = createContext();
 		ctx.loadingAnimation = {} as InteractiveModeContext["loadingAnimation"];
-		spies.hasActiveBtw.mockReturnValue(true);
+		spies.hasActiveAside.mockReturnValue(true);
 		const controller = new InputController(ctx);
 
 		controller.setupKeyHandlers();
 		expect(editor.shouldBypassAutocompleteOnEscape?.()).toBe(true);
 		editor.onEscape?.();
 
-		expect(spies.handleBtwEscape).toHaveBeenCalledTimes(1);
+		expect(spies.handleAsideEscape).toHaveBeenCalledTimes(1);
 		expect(spies.cancelPendingSubmission).not.toHaveBeenCalled();
 		expect(spies.clearQueue).not.toHaveBeenCalled();
 		expect(spies.abort).not.toHaveBeenCalled();
 	});
 
-	it("dismisses an active /btw panel before aborting bash", () => {
+	it("dismisses an active /aside panel before aborting bash", () => {
 		const { ctx, editor, spies } = createContext();
 		(ctx.session as { isBashRunning: boolean }).isBashRunning = true;
-		spies.hasActiveBtw.mockReturnValue(true);
+		spies.hasActiveAside.mockReturnValue(true);
 		const controller = new InputController(ctx);
 
 		controller.setupKeyHandlers();
 		expect(editor.shouldBypassAutocompleteOnEscape?.()).toBe(true);
 		editor.onEscape?.();
 
-		expect(spies.handleBtwEscape).toHaveBeenCalledTimes(1);
+		expect(spies.handleAsideEscape).toHaveBeenCalledTimes(1);
 		expect(spies.abortBash).not.toHaveBeenCalled();
 		expect(spies.abort).not.toHaveBeenCalled();
 	});
@@ -867,9 +867,9 @@ describe("InputController escape behavior", () => {
 
 		editor.setText("draft");
 		editor.onEscape?.();
-		spies.hasActiveBtw.mockReturnValue(true);
+		spies.hasActiveAside.mockReturnValue(true);
 		editor.onEscape?.();
-		spies.hasActiveBtw.mockReturnValue(false);
+		spies.hasActiveAside.mockReturnValue(false);
 		editor.onEscape?.();
 
 		expect(spies.clearEditor).not.toHaveBeenCalled();
@@ -877,9 +877,9 @@ describe("InputController escape behavior", () => {
 
 		editor.setText("");
 		editor.onEscape?.();
-		spies.hasActiveBtw.mockReturnValue(true);
+		spies.hasActiveAside.mockReturnValue(true);
 		editor.onEscape?.();
-		spies.hasActiveBtw.mockReturnValue(false);
+		spies.hasActiveAside.mockReturnValue(false);
 		editor.onEscape?.();
 
 		expect(ctx.showTreeSelector).not.toHaveBeenCalled();
