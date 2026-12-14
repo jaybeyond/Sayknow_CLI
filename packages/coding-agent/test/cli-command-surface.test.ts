@@ -160,6 +160,7 @@ process.exitCode = await child.exited;`;
 			"sonar",
 			"migrate",
 			"lab",
+			"night",
 			"update",
 			"antigravity",
 			"read",

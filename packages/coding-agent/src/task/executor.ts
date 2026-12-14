@@ -1591,7 +1591,12 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 			} else {
 				logger.debug("runSubagent: reusing parent modelRegistry; skipping refresh");
 			}
-			if (!modelRegistry.authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)) {
+			if (
+				authStorage &&
+				typeof authStorage.hasAuth === "function" &&
+				typeof modelRegistry.registerProvider === "function" &&
+				!authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)
+			) {
 				await awaitAbortable(hydrateAntigravityAcpProvider(modelRegistry, { cwd: worktree ?? cwd }));
 			}
 			checkAbort();
