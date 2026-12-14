@@ -206,7 +206,9 @@ export interface ModelMatchPreferences {
 export type CanonicalModelRegistry = Partial<
 	Pick<ModelRegistry, "resolveCanonicalModel" | "getCanonicalVariants" | "getCanonicalId">
 >;
-export type ModelLookupRegistry = Pick<ModelRegistry, "getAvailable"> & Partial<CanonicalModelRegistry>;
+export type ModelLookupRegistry = Pick<ModelRegistry, "getAvailable"> &
+	Partial<Pick<ModelRegistry, "getAll">> &
+	Partial<CanonicalModelRegistry>;
 type CliModelRegistry = Pick<ModelRegistry, "getAll"> & Partial<CanonicalModelRegistry>;
 type InitialModelRegistry = Pick<ModelRegistry, "getAvailable">;
 type RestorableModelRegistry = Pick<ModelRegistry, "getAvailable" | "getApiKey">;
@@ -948,9 +950,11 @@ export async function resolveModelOverrideWithAuthFallback(
 	skips: Array<{ selector: string; reason: string }>;
 }> {
 	const availableModels = modelRegistry.getAvailable();
+	const allModels = modelRegistry.getAll?.();
 	const matchPreferences = { usageOrder: settings?.getStorage()?.getModelUsageOrder() };
 	let requestedModel: Model<Api> | undefined;
 	let requestedResolution: ResolvedModelRoleValue | undefined;
+	let requestedSkippedForAuth = false;
 	const skips: Array<{ selector: string; reason: string }> = [];
 	let activeIndex = 0;
 	const canonicalScope = canonicalSessionId ?? authSessionId;
@@ -961,18 +965,33 @@ export async function resolveModelOverrideWithAuthFallback(
 		void parentActiveModel;
 	}
 	for (const pattern of modelPatterns) {
-		const candidate = resolveModelRoleValue(pattern, availableModels, {
+		const lookupOptions = {
 			settings,
 			matchPreferences,
 			modelRegistry,
 			sessionId: canonicalScope,
-		});
+		};
+		const candidate = resolveModelRoleValue(pattern, availableModels, lookupOptions);
 		if (!requestedModel && candidate.model) {
 			requestedModel = candidate.model;
 			requestedResolution = candidate;
 		}
 		if (!candidate.model) {
-			skips.push({ selector: pattern, reason: "unknown_model" });
+			// Check the full model catalog so an explicitly configured model whose
+			// provider currently lacks credentials is reported as `unauthenticated`
+			// (triggering a visible substitution warning) rather than silently
+			// dropped as `unknown_model`.
+			const catalogCandidate = allModels ? resolveModelRoleValue(pattern, allModels, lookupOptions) : undefined;
+			if (catalogCandidate?.model) {
+				if (!requestedModel) {
+					requestedModel = catalogCandidate.model;
+					requestedResolution = catalogCandidate;
+					requestedSkippedForAuth = true;
+				}
+				skips.push({ selector: pattern, reason: "unauthenticated" });
+			} else {
+				skips.push({ selector: pattern, reason: "unknown_model" });
+			}
 			activeIndex += 1;
 			continue;
 		}
@@ -986,7 +1005,19 @@ export async function resolveModelOverrideWithAuthFallback(
 		}
 		const key = await modelRegistry.getApiKey(candidate.model, authSessionId);
 		if (isAuthenticatedOrKeyless(key)) {
-			return { ...candidate, requestedModel: candidate.model, authFallbackUsed: false, activeIndex, skips };
+			const substitutedFromUnauthed =
+				requestedSkippedForAuth && requestedModel !== undefined && !modelsAreEqual(candidate.model, requestedModel);
+			return {
+				...candidate,
+				requestedModel: substitutedFromUnauthed ? requestedModel : candidate.model,
+				authFallbackUsed: substitutedFromUnauthed,
+				fallbackReason: substitutedFromUnauthed ? "auth_unavailable" : undefined,
+				activeIndex,
+				skips,
+			};
+		}
+		if (requestedModel && modelsAreEqual(candidate.model, requestedModel)) {
+			requestedSkippedForAuth = true;
 		}
 		skips.push({ selector: pattern, reason: "unauthenticated" });
 		activeIndex += 1;

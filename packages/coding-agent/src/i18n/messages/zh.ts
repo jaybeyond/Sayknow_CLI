@@ -96,9 +96,13 @@ export const zh: Partial<Record<MsgKey, string>> = {
 	"modelSelector.resetSpecialties": "清除细分用途设置",
 	"modelSelector.specialty.backendArchitecture": "后端架构",
 	"modelSelector.specialty.frontendDesign": "前端设计",
+	"modelSelector.specialty.research": "调研与探索",
 	"modelSelector.specialty.implementation": "实现",
+	"modelSelector.specialty.frontendImplementation": "前端实现",
+	"modelSelector.specialty.debugging": "调试排查",
 	"modelSelector.specialty.testing": "测试",
 	"modelSelector.specialty.review": "评审",
+	"modelSelector.specialty.security": "安全审计",
 	"modelSelector.specialtySaved": "{specialty} 将使用 {value}。",
 	"modelSelector.specialtySavedRoutingOff":
 		"声明为 {specialty} 的任务将使用 {value}。若要从任务文本自动识别，需开启 task.modelRouting.enabled。",

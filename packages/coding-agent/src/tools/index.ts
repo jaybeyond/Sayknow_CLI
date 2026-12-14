@@ -687,7 +687,7 @@ export async function createTools(session: ToolSession, toolNames?: string[]): P
 		allToolsByRequestName.set(name.toLowerCase(), [name, factory]);
 	}
 	const isToolAllowed = (name: string) => {
-		if (name === "goal") return missionEnabled;
+		if (name === "mission") return missionEnabled;
 		if (missionStateToolNames.includes(name as (typeof MISSION_MODE_TOOL_NAMES)[number])) return missionEnabled;
 		if (name === "lsp") return enableLsp && session.settings.get("lsp.enabled");
 		if (name === "bash") return true;

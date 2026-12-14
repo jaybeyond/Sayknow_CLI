@@ -92,9 +92,13 @@ export const de: Partial<Record<MsgKey, string>> = {
 	"modelSelector.resetSpecialties": "Detaillierte Aufgaben zurucksetzen",
 	"modelSelector.specialty.backendArchitecture": "Backend-Architektur",
 	"modelSelector.specialty.frontendDesign": "Frontend-Design",
+	"modelSelector.specialty.research": "Recherche & Analyse",
 	"modelSelector.specialty.implementation": "Implementierung",
+	"modelSelector.specialty.frontendImplementation": "Frontend-Implementierung",
+	"modelSelector.specialty.debugging": "Debugging",
 	"modelSelector.specialty.testing": "Tests",
 	"modelSelector.specialty.review": "Review",
+	"modelSelector.specialty.security": "Sicherheitsaudit",
 	"modelSelector.specialtySaved": "{specialty} verwendet {value}.",
 	"modelSelector.specialtySavedRoutingOff":
 		"{specialty} verwendet {value}, sobald eine Aufgabe diese Arbeit deklariert. Automatische Erkennung aus dem Auftragstext bleibt aus, bis task.modelRouting.enabled aktiv ist.",

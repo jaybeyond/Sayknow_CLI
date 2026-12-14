@@ -571,7 +571,13 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			const registry = this.session.modelRegistry;
 			if (!registry) return undefined;
 			const routed = await routeTaskModel(
-				createDecisionService({ registry, settings: this.session.settings, enabled: true }),
+				createDecisionService({
+					registry,
+					settings: this.session.settings,
+					sessionId: this.session.getSessionId?.() ?? undefined,
+					preferredProvider: () => this.session.model?.provider,
+					enabled: true,
+				}),
 				policy,
 				{
 					agentName,

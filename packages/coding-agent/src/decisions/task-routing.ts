@@ -180,11 +180,19 @@ function buildQuestions(): Record<string, Question> {
 				backendArchitecture:
 					"Designing or reviewing backend structure: APIs, data models, services, storage, infrastructure.",
 				frontendDesign:
-					"Designing or reviewing an interface: layout, visual design, interaction, components, styling.",
+					"Designing or reviewing an interface: layout, visual design, interaction, design systems, styling direction.",
+				research:
+					"Exploring an unfamiliar codebase, mapping architecture, comparing libraries, or synthesizing documentation without editing files.",
 				implementation:
-					"Writing or changing code against an established pattern, where the approach is already settled.",
-				testing: "Designing, writing, debugging or running tests and verification.",
-				review: "Judging existing work for correctness, regressions, or maintainability.",
+					"Writing or changing backend, CLI, or general code against an established pattern, where the approach is already settled.",
+				frontendImplementation:
+					"Building or updating UI components, CSS/styling, animations, client-side state, or responsive frontend code.",
+				debugging:
+					"Investigating a failure, tracing root cause across call stacks, logs, or state, reproducing regressions, or fixing subtle bugs.",
+				testing: "Designing, writing, debugging, or running automated tests and verification suites.",
+				review: "Reviewing code, diffs, or plans for correctness, regressions, edge cases, or maintainability.",
+				security:
+					"Auditing code, authentication, permissions, boundaries, or dependencies for vulnerabilities, injection, or privilege escalation.",
 				[TASK_MODEL_SPECIALTY_NONE]:
 					"General, mixed, or unclear work that does not sit in exactly one of the categories above.",
 			},

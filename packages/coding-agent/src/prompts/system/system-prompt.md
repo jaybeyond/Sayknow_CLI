@@ -156,6 +156,9 @@ Use syntax-aware tools before text hacks:
 {{#has tools "task"}}
 <delegation>
 Delegate by default for multi-file changes, refactors, new features, tests, and broad investigations. Work alone only for small single-file edits, direct explanations, or commands the user explicitly asked you to run yourself.
+{{#if configuredSpecialties.length}}
+The user has configured specialized subagent models for: {{#each configuredSpecialties}}`{{this}}`{{#unless @last}}, {{/unless}}{{/each}}. Route planning/architecture/research to `planner` or `architect`, implementation/frontend/debugging/testing to `executor`, and code/plan/security review to `critic` or `architect`, passing the matching `specialty` on each `{{toolRefs.task}}` item so the dedicated model runs it.
+{{/if}}
 </delegation>
 {{/has}}
 {{/if}}

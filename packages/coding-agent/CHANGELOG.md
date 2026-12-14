@@ -15,6 +15,16 @@
   - Migrated all `PI_*` environment variables to `SKC_*` (`SKC_TERMINAL_NOTIFICATIONS`, `SKC_EVAL_SESSION_FILE`, `SKC_OPENAI_CODE_*`, `SKC_COMPILED`, etc.), renamed `icon.pi` to `icon.skc`, removed the legacy `"pi"` status-line segment, and renamed `skills.enablePi*` to `skills.enableSkc*`.
   - Renamed internal Rust crates and native artifacts from `pi-{natives,shell,ast,iso}` (`pi_natives.*.node`, `__piNatives*`) to `skc-{natives,shell,ast,iso}` (`skc_natives.*.node`, `__skcNatives*`), `@sayknow-cli/ai` CLI bin from `pi-ai` to `skc-ai`, and `python/roboskc` (`Dockerfile.roboskc*`) to `python/skc-bot` (`Dockerfile.skc-bot*`).
 
+### Added
+
+- Expanded `task.modelRouting.specialtyModels` from 5 to 9 specialties (`backendArchitecture`, `frontendDesign`, `research`, `implementation`, `frontendImplementation`, `debugging`, `testing`, `review`, `security`) across `/model`, `task` tool schema, auto-routing classifier, JSON schemas, and all 7 locales, while expanding `architect` eligibility to `review`, `security`, `debugging`, and `research`.
+
+### Fixed
+
+- Surface a visible `auth_unavailable` model substitution warning (and record `unauthenticated` instead of `unknown_model`) in `resolveModelOverrideWithAuthFallback` when an explicitly configured specialty/role model exists in the catalog without active credentials and falls back to the next entry in the chain.
+- Automatically enable `<delegation>` guidance and surface configured specialties in the main system prompt whenever the user has configured `task.agentModelOverrides` or `task.modelRouting.specialtyModels` (unless `task.eager` is explicitly set to `false`).
+- Pass the active session's `preferredProvider` and `sessionId` to `createDecisionService` in `TaskTool` so auto-routing selects fast small models from the user's active provider first.
+
 ## [0.8.14] - 2026-12-13
 
 ### Fixed

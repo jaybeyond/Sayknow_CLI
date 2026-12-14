@@ -236,7 +236,7 @@ describe("goal runtime", () => {
 		expect(second).toBe(first);
 		expect(first).toContain("Fix &lt;root&gt;&amp;keep&gt;safe");
 		expect(first).not.toContain(objective);
-		expect(first).toContain('goal({op:"get"})` returns the current goal and usage state');
+		expect(first).toContain('mission({op:"get"})` returns the current goal and usage state');
 		expect(first).not.toContain("Tokens used");
 		expect(first).not.toContain("Time used");
 	});

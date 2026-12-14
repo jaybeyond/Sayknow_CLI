@@ -141,15 +141,18 @@ describe("second level", () => {
 
 		expect(rendered).toContain("General (whole role)");
 		expect(rendered).toContain("Implementation");
+		expect(rendered).toContain("Frontend implementation");
+		expect(rendered).toContain("Debugging");
 		expect(rendered).toContain("Testing");
 		// Planning and review work belong to other roles; offering them here would
 		// let the user write a setting the router is required to ignore.
 		expect(rendered).not.toContain("Backend architecture");
 		expect(rendered).not.toContain("Frontend design");
 		expect(rendered).not.toContain("Review");
+		expect(rendered).not.toContain("Security audit");
 	});
 
-	test("a planner is offered the two design specialties and neither executor one", async () => {
+	test("a planner is offered the planning/research specialties and no executor ones", async () => {
 		installTestTheme();
 		const selector = createSelector(Settings.isolated());
 		await Bun.sleep(0);
@@ -160,11 +163,12 @@ describe("second level", () => {
 
 		expect(rendered).toContain("Backend architecture");
 		expect(rendered).toContain("Frontend design");
+		expect(rendered).toContain("Research & exploration");
 		expect(rendered).not.toContain("Implementation");
 		expect(rendered).not.toContain("Testing");
 	});
 
-	test("a critic is offered review only", async () => {
+	test("a critic is offered review and security specialties only", async () => {
 		installTestTheme();
 		const selector = createSelector(Settings.isolated());
 		await Bun.sleep(0);
@@ -174,6 +178,7 @@ describe("second level", () => {
 		const rendered = normalize(selector.render(220).join("\n"));
 
 		expect(rendered).toContain("Review");
+		expect(rendered).toContain("Security audit");
 		expect(rendered).not.toContain("Implementation");
 		expect(rendered).not.toContain("Backend architecture");
 	});
@@ -238,8 +243,10 @@ describe("selection", () => {
 		await Bun.sleep(0);
 		installTestTheme();
 
-		// executor: General, implementation, testing, reset
+		// executor: General, implementation, frontendImplementation, debugging, testing, reset
 		openRole(selector, 1);
+		selector.handleInput(DOWN);
+		selector.handleInput(DOWN);
 		selector.handleInput(DOWN);
 		selector.handleInput(DOWN);
 		selector.handleInput(DOWN);

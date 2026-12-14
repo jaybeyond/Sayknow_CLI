@@ -9,6 +9,7 @@ import { $ } from "bun";
 import { contextFileCapability } from "./capability/context-file";
 import { systemPromptCapability } from "./capability/system-prompt";
 import type { SkillsSettings } from "./config/settings";
+import type { TaskModelSpecialty } from "./config/task-model-specialties";
 import { type ContextFile, loadCapability, type SystemPrompt as SystemPromptFile } from "./discovery";
 import type { Skill } from "./extensibility/skills";
 import customSystemPromptTemplate from "./prompts/system/custom-system-prompt.md" with { type: "text" };
@@ -395,6 +396,8 @@ export interface BuildSystemPromptOptions {
 	reverseEngineerAvailable?: boolean;
 	/** Encourage the agent to delegate via tasks unless changes are trivial. */
 	eagerTasks?: boolean;
+	/** User-configured task model specialties to surface in delegation guidance. */
+	configuredSpecialties?: readonly TaskModelSpecialty[];
 	/** Rules with alwaysApply=true — their full content is injected into the prompt. */
 	alwaysApplyRules?: AlwaysApplyRule[];
 	/** Whether secret obfuscation is active. When true, explains the redaction format in the prompt. */
@@ -477,6 +480,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		toolDiscoveryActive = false,
 		reverseEngineerAvailable = false,
 		eagerTasks = false,
+		configuredSpecialties = [],
 		secretsEnabled = false,
 		reasoningLanguage = "off",
 		workspaceTree: providedWorkspaceTree,
@@ -678,6 +682,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		toolDiscoveryActive: toolDiscoveryActive && hasHiddenToolDiscoveryTool,
 		reverseEngineerAvailable,
 		eagerTasks,
+		configuredSpecialties: subagent ? [] : [...configuredSpecialties],
 		secretsEnabled,
 		reasoningLanguageEnglish: reasoningLanguage === "english",
 		subagent,

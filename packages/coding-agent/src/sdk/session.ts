@@ -53,6 +53,7 @@ import {
 import { normalizeModelSelectorValue } from "../config/model-selector-value";
 import { loadPromptTemplates as loadPromptTemplatesInternal, type PromptTemplate } from "../config/prompt-templates";
 import { Settings, type SkillsSettings } from "../config/settings";
+import { TASK_MODEL_SPECIALTY_IDS, type TaskModelSpecialty } from "../config/task-model-specialties";
 import { CursorExecHandlers } from "../cursor";
 import type { BashRestrictionProfile } from "../tools/bash-allowed-prefixes";
 import "../discovery";
@@ -2264,7 +2265,28 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 
 		const repeatToolDescriptions = settings.get("repeatToolDescriptions");
-		const eagerTasks = settings.get("task.eager");
+		const hasConfiguredSelector = (value: unknown): boolean =>
+			Array.isArray(value)
+				? value.some(entry => typeof entry === "string" && entry.trim().length > 0)
+				: typeof value === "string" && value.trim().length > 0;
+		const resolveDelegationPromptConfig = (): {
+			eagerTasks: boolean;
+			configuredSpecialties: TaskModelSpecialty[];
+		} => {
+			if (options.parentTaskPrefix !== undefined) {
+				return { eagerTasks: settings.get("task.eager"), configuredSpecialties: [] };
+			}
+			const specialtyModels = settings.get("task.modelRouting.specialtyModels") ?? {};
+			const configuredSpecialties = TASK_MODEL_SPECIALTY_IDS.filter(id =>
+				hasConfiguredSelector(specialtyModels[id]),
+			);
+			const agentOverrides = settings.get("task.agentModelOverrides") ?? {};
+			const hasRoleOverrides = Object.values(agentOverrides).some(hasConfiguredSelector);
+			const eagerTasks = settings.has("task.eager")
+				? settings.get("task.eager")
+				: configuredSpecialties.length > 0 || hasRoleOverrides;
+			return { eagerTasks, configuredSpecialties };
+		};
 		const reasoningLanguage = settings.get("reasoningLanguage");
 		const intentTracingEnabled = resolveIntentTracingEnabled(
 			settings.get("tools.intentTracing"),
@@ -2318,6 +2340,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			} catch (error) {
 				logger.warn("Failed to render SKC plugin system appendices", { error });
 			}
+			const delegationPromptConfig = resolveDelegationPromptConfig();
 			const defaultPrompt = await buildSystemPromptInternal({
 				cwd,
 				skills,
@@ -2333,7 +2356,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				intentField,
 				toolDiscoveryActive: effectiveDiscoveryMode === "all" || mcpDiscoveryEnabled,
 				reverseEngineerAvailable: toolRegistry.has("reverse_engineer"),
-				eagerTasks,
+				eagerTasks: delegationPromptConfig.eagerTasks,
+				configuredSpecialties: delegationPromptConfig.configuredSpecialties,
 				secretsEnabled,
 				reasoningLanguage,
 				workspaceTree: workspaceTreePromise,
@@ -2483,6 +2507,14 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			const alwaysActiveDiscoveredBuiltinNames = new Set(
 				(options.alwaysActiveToolNames ?? []).map(name => name.toLowerCase()),
 			);
+			// When eager delegation is active (explicitly via task.eager or automatically
+			// because the user configured specialized role/specialty models), keep `task`
+			// and `subagent` in the initial active set so the main model can delegate on
+			// turn 1 without hiding `<delegation>` behind search_tool_bm25.
+			if (options.parentTaskPrefix === undefined && resolveDelegationPromptConfig().eagerTasks) {
+				alwaysActiveDiscoveredBuiltinNames.add("task");
+				alwaysActiveDiscoveredBuiltinNames.add("subagent");
+			}
 			const essentialBuiltinNames = new Set(computeEssentialBuiltinNames(settings));
 			const allowedDiscoveredBuiltinNames = options.discoverableToolAllowedNames
 				? new Set(options.discoverableToolAllowedNames.map(name => name.toLowerCase()))

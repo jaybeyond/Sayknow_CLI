@@ -126,9 +126,13 @@ export const en = {
 	"modelSelector.resetSpecialties": "Clear detailed-use overrides",
 	"modelSelector.specialty.backendArchitecture": "Backend architecture",
 	"modelSelector.specialty.frontendDesign": "Frontend design",
+	"modelSelector.specialty.research": "Research & exploration",
 	"modelSelector.specialty.implementation": "Implementation",
+	"modelSelector.specialty.frontendImplementation": "Frontend implementation",
+	"modelSelector.specialty.debugging": "Debugging",
 	"modelSelector.specialty.testing": "Testing",
 	"modelSelector.specialty.review": "Review",
+	"modelSelector.specialty.security": "Security audit",
 	"modelSelector.specialtySaved": "{specialty} will use {value}.",
 	"modelSelector.specialtySavedRoutingOff":
 		"{specialty} will use {value} whenever a task declares that work. Auto-detection from assignment text stays off until you enable task.modelRouting.enabled.",

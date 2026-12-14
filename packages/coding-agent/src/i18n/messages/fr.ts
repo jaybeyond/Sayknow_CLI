@@ -92,9 +92,13 @@ export const fr: Partial<Record<MsgKey, string>> = {
 	"modelSelector.resetSpecialties": "Effacer les usages detailles",
 	"modelSelector.specialty.backendArchitecture": "Architecture backend",
 	"modelSelector.specialty.frontendDesign": "Design frontend",
+	"modelSelector.specialty.research": "Recherche et exploration",
 	"modelSelector.specialty.implementation": "Implementation",
+	"modelSelector.specialty.frontendImplementation": "Implémentation frontend",
+	"modelSelector.specialty.debugging": "Débogage",
 	"modelSelector.specialty.testing": "Tests",
 	"modelSelector.specialty.review": "Revue",
+	"modelSelector.specialty.security": "Audit de sécurité",
 	"modelSelector.specialtySaved": "{specialty} utilisera {value}.",
 	"modelSelector.specialtySavedRoutingOff":
 		"{specialty} utilisera {value} des qu'une tache declare ce travail. La detection automatique depuis le texte reste inactive sans task.modelRouting.enabled.",

@@ -109,9 +109,13 @@ export const ko: Partial<Record<MsgKey, string>> = {
 	"modelSelector.resetSpecialties": "세부 업무 설정 해제",
 	"modelSelector.specialty.backendArchitecture": "백엔드 아키텍처",
 	"modelSelector.specialty.frontendDesign": "프런트엔드 디자인",
+	"modelSelector.specialty.research": "리서치·탐색",
 	"modelSelector.specialty.implementation": "구현",
+	"modelSelector.specialty.frontendImplementation": "프런트엔드 구현",
+	"modelSelector.specialty.debugging": "디버깅",
 	"modelSelector.specialty.testing": "테스트",
 	"modelSelector.specialty.review": "리뷰",
+	"modelSelector.specialty.security": "보안 감사",
 	"modelSelector.specialtySaved": "{specialty} 작업에 {value}을(를) 사용합니다.",
 	"modelSelector.specialtySavedRoutingOff":
 		"{specialty} 작업으로 선언된 태스크는 {value}을(를) 사용합니다. 지시문에서 자동 감지하려면 task.modelRouting.enabled를 켜야 합니다.",

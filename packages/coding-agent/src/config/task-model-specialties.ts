@@ -20,9 +20,13 @@ import { normalizeModelSelectorValue } from "./model-selector-value";
 export const TASK_MODEL_SPECIALTY_IDS = [
 	"backendArchitecture",
 	"frontendDesign",
+	"research",
 	"implementation",
+	"frontendImplementation",
+	"debugging",
 	"testing",
 	"review",
+	"security",
 ] as const;
 
 export type TaskModelSpecialty = (typeof TASK_MODEL_SPECIALTY_IDS)[number];
@@ -30,17 +34,22 @@ export type TaskModelSpecialty = (typeof TASK_MODEL_SPECIALTY_IDS)[number];
 /**
  * Which canonical role agents may receive each specialty.
  *
- * Planning roles share the two design specialties on purpose: the user's intent is
- * "a backend-strong model plans backend work", not "planner and architect each get
- * their own private backend model". Implementation roles never take a design
- * specialty, mirroring the existing frontend-domain rule.
+ * Planning roles share the design and research specialties on purpose: the user's
+ * intent is "a backend-strong model plans backend work", not "planner and architect
+ * each get their own private backend model". Implementation roles take
+ * implementation/frontendImplementation/debugging/testing (never design), while
+ * architect and critic share review and security auditing.
  */
 export const TASK_MODEL_SPECIALTY_ROLES: Readonly<Record<TaskModelSpecialty, readonly string[]>> = {
 	backendArchitecture: ["planner", "architect"],
 	frontendDesign: ["planner", "architect"],
+	research: ["planner", "architect"],
 	implementation: ["executor"],
+	frontendImplementation: ["executor"],
+	debugging: ["executor", "architect"],
 	testing: ["executor"],
-	review: ["critic"],
+	review: ["critic", "architect"],
+	security: ["critic", "architect"],
 };
 
 /** Neutral classifier outcome: the work does not clearly belong to one specialty. */

@@ -129,7 +129,7 @@ const createTaskItemSchema = (_contextEnabled: boolean) =>
 			.enum(TASK_MODEL_SPECIALTY_IDS)
 			.optional()
 			.describe(
-				"kind of work, so the model the user assigned to it under /model runs this child: backendArchitecture, frontendDesign, implementation, testing, or review. Declaring it is deterministic — no classifier, no routing switch; the child only leaves that model if it errors (429, 5xx, auth, quota). Omit to keep the agent's role model, or to let auto-detection decide when task.modelRouting.enabled is on.",
+				"Kind of work, so the model the user assigned to it under /model runs this child: backendArchitecture, frontendDesign, research, implementation, frontendImplementation, debugging, testing, review, or security. Declaring it is deterministic — no classifier, no routing switch; the child only leaves that model if it errors (429, 5xx, auth, quota). Omit to keep the agent's role model, or to let auto-detection decide when task.modelRouting.enabled is on.",
 			),
 		inheritContext: z
 			.enum(["none", "receipt", "last-turn", "bounded", "full"])

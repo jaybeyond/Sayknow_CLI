@@ -96,9 +96,13 @@ export const ja: Partial<Record<MsgKey, string>> = {
 	"modelSelector.resetSpecialties": "詳細用途の設定を解除",
 	"modelSelector.specialty.backendArchitecture": "バックエンド設計",
 	"modelSelector.specialty.frontendDesign": "フロントエンドデザイン",
+	"modelSelector.specialty.research": "調査・探索",
 	"modelSelector.specialty.implementation": "実装",
+	"modelSelector.specialty.frontendImplementation": "フロントエンド実装",
+	"modelSelector.specialty.debugging": "デバッグ",
 	"modelSelector.specialty.testing": "テスト",
 	"modelSelector.specialty.review": "レビュー",
+	"modelSelector.specialty.security": "セキュリティ監査",
 	"modelSelector.specialtySaved": "{specialty} には {value} を使用します。",
 	"modelSelector.specialtySavedRoutingOff":
 		"{specialty} として宣言されたタスクには {value} を使用します。指示文からの自動判定は task.modelRouting.enabled を有効にするまで無効です。",

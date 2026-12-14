@@ -247,7 +247,7 @@ describe("an explicitly empty tool selection disables built-in tools", () => {
 		return await fs.mkdtemp(path.join(os.tmpdir(), "skc-empty-tools-"));
 	}
 
-	it("keeps goal out of an empty selection while preserving it for non-empty selections", async () => {
+	it("keeps mission out of an empty selection while preserving it for non-empty selections", async () => {
 		const cwd = await tempDir();
 		const agentDir = await tempDir();
 		try {
@@ -262,7 +262,7 @@ describe("an explicitly empty tool selection disables built-in tools", () => {
 			const some = await createAgentSession({ cwd, agentDir, toolNames: ["read"] });
 			try {
 				expect(some.session.hasExplicitlyDisabledTools()).toBe(false);
-				expect(some.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "goal"]));
+				expect(some.session.getActiveToolNames()).toEqual(expect.arrayContaining(["read", "mission"]));
 			} finally {
 				await some.session.dispose();
 			}

@@ -120,7 +120,7 @@ describe("createTools", () => {
 		expect(names).toContain("todo_write");
 		expect(names).toContain("web_search");
 		expect(names).toContain("resolve");
-		expect(names).toContain("goal");
+		expect(names).toContain("mission");
 		expect(names).not.toContain("fetch");
 		expect(names).not.toContain("vim");
 	});
@@ -187,7 +187,7 @@ describe("createTools", () => {
 		const tools = await createTools(session, ["read", "lsp", "write"]);
 		const names = tools.map(t => t.name);
 
-		expect(names).toEqual(["read", "write", "goal", "resolve"]);
+		expect(names).toEqual(["read", "write", "mission", "resolve"]);
 	});
 
 	it("excludes lsp tool when disabled", async () => {
@@ -203,7 +203,7 @@ describe("createTools", () => {
 		const tools = await createTools(session, ["read", "write"]);
 		const names = tools.map(t => t.name);
 
-		expect(names).toEqual(["read", "write", "goal", "resolve"]);
+		expect(names).toEqual(["read", "write", "mission", "resolve"]);
 	});
 
 	it("ignores vim as an unknown requested tool even when vim edit mode is active", async () => {
@@ -215,7 +215,7 @@ describe("createTools", () => {
 		const tools = await createTools(session, ["read", "vim"]);
 		const names = tools.map(t => t.name);
 
-		expect(names).toEqual(["read", "goal", "resolve"]);
+		expect(names).toEqual(["read", "mission", "resolve"]);
 	});
 
 	it("lowercases requested tool subset", async () => {
@@ -223,7 +223,7 @@ describe("createTools", () => {
 		const tools = await createTools(session, ["Read", "Write"]);
 		const names = tools.map(t => t.name);
 
-		expect(names).toEqual(["read", "write", "goal", "resolve"]);
+		expect(names).toEqual(["read", "write", "mission", "resolve"]);
 	});
 
 	it("includes hidden tools when explicitly requested", async () => {
@@ -231,7 +231,7 @@ describe("createTools", () => {
 		const tools = await createTools(session, ["report_finding"]);
 		const names = tools.map(t => t.name);
 
-		expect(names).toEqual(["report_finding", "goal", "resolve"]);
+		expect(names).toEqual(["report_finding", "mission", "resolve"]);
 	});
 
 	it("includes yield tool when required", async () => {
@@ -296,10 +296,10 @@ describe("createTools", () => {
 		expect(defaultTools.map(t => t.name)).not.toContain("exit_plan_mode");
 
 		const requestedTools = await createTools(session, ["read"]);
-		expect(requestedTools.map(t => t.name)).toEqual(["read", "goal", "resolve"]);
+		expect(requestedTools.map(t => t.name)).toEqual(["read", "mission", "resolve"]);
 	});
 
-	it("excludes the unified goal tool only when mission mode is disabled", async () => {
+	it("excludes the unified mission tool only when mission mode is disabled", async () => {
 		const session = createTestSession({
 			settings: createSettingsWithOverrides({
 				"mission.enabled": false,
@@ -307,12 +307,12 @@ describe("createTools", () => {
 		});
 
 		const defaultTools = await createTools(session);
-		expect(defaultTools.map(t => t.name)).not.toContain("goal");
+		expect(defaultTools.map(t => t.name)).not.toContain("mission");
 
-		const requestedTools = await createTools(session, ["read", "goal"]);
+		const requestedTools = await createTools(session, ["read", "mission"]);
 		expect(requestedTools.map(t => t.name)).toEqual(["read", "resolve"]);
 	});
-	it("auto-includes the unified goal tool when mission mode is enabled", async () => {
+	it("auto-includes the unified mission tool when mission mode is enabled", async () => {
 		const session = createTestSession({
 			settings: createSettingsWithOverrides({
 				"mission.enabled": true,
@@ -324,10 +324,10 @@ describe("createTools", () => {
 		const tools = await createTools(session, ["read"]);
 		const names = tools.map(t => t.name);
 
-		expect(names).toEqual(["read", "goal", "resolve"]);
+		expect(names).toEqual(["read", "mission", "resolve"]);
 	});
 
-	it("exposes the unified goal tool even when no goal is active", async () => {
+	it("exposes the unified mission tool even when no goal is active", async () => {
 		const session = createTestSession({
 			settings: createSettingsWithOverrides({
 				"mission.enabled": true,
@@ -338,7 +338,7 @@ describe("createTools", () => {
 		const tools = await createTools(session, ["read"]);
 		const names = tools.map(t => t.name);
 
-		expect(names).toEqual(["read", "goal", "resolve"]);
+		expect(names).toEqual(["read", "mission", "resolve"]);
 	});
 
 	it("includes search_tool_bm25 when MCP tool discovery is enabled and executable", async () => {
@@ -354,9 +354,9 @@ describe("createTools", () => {
 		expect(names).toContain("search_tool_bm25");
 	});
 
-	it("exposes only the unified goal tool as a builtin goal surface", () => {
+	it("exposes only the unified mission tool as a builtin mission surface", () => {
 		expect(Object.keys(HIDDEN_TOOLS).sort()).toEqual(["report_finding", "resolve", "yield"]);
-		expect(Object.keys(BUILTIN_TOOLS)).toContain("goal");
+		expect(Object.keys(BUILTIN_TOOLS)).toContain("mission");
 		expect(Object.keys(BUILTIN_TOOLS)).not.toEqual(
 			expect.arrayContaining(["get_goal", "create_goal", "update_goal"]),
 		);

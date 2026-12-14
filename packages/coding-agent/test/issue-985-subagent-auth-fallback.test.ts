@@ -346,3 +346,29 @@ test("skips a Cursor subagent chain head when managed fallback is enabled", asyn
 	expect(result.activeIndex).toBe(1);
 	expect(result.skips[0]?.reason).toContain("cannot be used in a retryable fallback chain");
 });
+
+test("surfaces auth_unavailable substitution warning when specialty head is known in catalog but unauthenticated", async () => {
+	// Simulates a specialty chain [specialtyModel, roleBaseline] where the specialty
+	// provider is not logged in (so getAvailable() omits it, while getAll() knows it).
+	const registry = {
+		getAvailable: () => [parentModel],
+		getAll: () => [parentModel, unauthedTaskModel],
+		getApiKey: async (model: Model<Api>) => (model.provider === "deepseek" ? "sk-test-token" : undefined),
+	} as unknown as ModelLookupRegistry & { getApiKey(model: Model<Api>): Promise<string | undefined> };
+
+	const result = await resolveModelOverrideWithAuthFallback(
+		["opencode-zen/qwen3.6-plus-free", "deepseek/deepseek-v4-pro"],
+		"deepseek/deepseek-v4-pro",
+		registry,
+		undefined,
+		undefined,
+		{ managedFallback: true },
+	);
+
+	expect(result.model).toBe(parentModel);
+	expect(result.activeIndex).toBe(1);
+	expect(result.authFallbackUsed).toBe(true);
+	expect(result.fallbackReason).toBe("auth_unavailable");
+	expect(result.requestedModel).toBe(unauthedTaskModel);
+	expect(result.skips).toEqual([{ selector: "opencode-zen/qwen3.6-plus-free", reason: "unauthenticated" }]);
+});

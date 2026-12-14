@@ -92,9 +92,13 @@ export const es: Partial<Record<MsgKey, string>> = {
 	"modelSelector.resetSpecialties": "Borrar los usos detallados",
 	"modelSelector.specialty.backendArchitecture": "Arquitectura de backend",
 	"modelSelector.specialty.frontendDesign": "Diseño de frontend",
+	"modelSelector.specialty.research": "Investigación y exploración",
 	"modelSelector.specialty.implementation": "Implementación",
+	"modelSelector.specialty.frontendImplementation": "Implementación de frontend",
+	"modelSelector.specialty.debugging": "Depuración",
 	"modelSelector.specialty.testing": "Pruebas",
 	"modelSelector.specialty.review": "Revisión",
+	"modelSelector.specialty.security": "Auditoría de seguridad",
 	"modelSelector.specialtySaved": "{specialty} usará {value}.",
 	"modelSelector.specialtySavedRoutingOff":
 		"{specialty} usará {value} cuando una tarea declare ese trabajo. La detección automática desde el texto de la tarea sigue desactivada hasta que actives task.modelRouting.enabled.",
