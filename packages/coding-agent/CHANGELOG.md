@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
 ### Breaking Changes
 
 - Complete SKC-native brand cutover (no legacy aliases):
