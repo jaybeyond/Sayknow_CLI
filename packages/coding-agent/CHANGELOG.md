@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-15
+
 ### Added
 
 - Added interactive TUI `/night` slash command (`status`, `pin <task>`, `ideas`, `report`) and automatic morning Telegram briefing delivery when a `skc night run` finishes with Telegram notifications configured.
