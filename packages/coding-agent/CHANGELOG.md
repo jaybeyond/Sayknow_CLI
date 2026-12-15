@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-15
+
 ### Fixed
 
 - Added non-destructive chunk iteration (`[Symbol.iterator]`) to `BoundedChunkAccumulator` so `OutputSink` artifact write failures preserve the pending raw replay queue and retry cleanly without overwriting or dropping prior bytes (`sayknow-v0.9.4` failed CI before publish; re-releasing all `0.9.4` optimizations and the QuickJS WASM sandbox as `0.9.5`).
