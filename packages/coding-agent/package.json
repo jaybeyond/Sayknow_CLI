@@ -61,6 +61,7 @@
 		"@sayknow-cli/natives": "catalog:",
 		"@sayknow-cli/tui": "catalog:",
 		"@sayknow-cli/utils": "catalog:",
+		"@jitl/quickjs-wasmfile-release-sync": "0.32.0",
 		"@puppeteer/browsers": "catalog:",
 		"@types/turndown": "catalog:",
 		"@xterm/headless": "catalog:",
@@ -72,6 +73,7 @@
 		"lru-cache": "catalog:",
 		"markit-ai": "catalog:",
 		"puppeteer-core": "catalog:",
+		"quickjs-emscripten-core": "0.32.0",
 		"turndown": "catalog:",
 		"turndown-plugin-gfm": "catalog:",
 		"zod": "catalog:"

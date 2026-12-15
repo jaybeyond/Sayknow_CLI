@@ -107,8 +107,6 @@ class ManagedAttemptSnapshotError extends Error {
 	}
 }
 
-const managedAttemptTextEncoder = new TextEncoder();
-
 const ABORTED: unique symbol = Symbol("agent-loop-aborted");
 
 /**
@@ -378,7 +376,7 @@ export function agentLoop(
 			messages: [...context.messages, ...prompts],
 		};
 		const transaction = config.fallbackManaged
-			? new ManagedAttemptTransaction(stream, config.onAssistantMessageEvent, config.model)
+			? new ManagedAttemptTransaction(stream, config, config.model)
 			: undefined;
 		const attemptStream = transaction ?? stream;
 		if (!config.fallbackManaged || emitManagedAgentStart) stream.push({ type: "agent_start" });
@@ -427,7 +425,7 @@ export function agentLoopContinue(
 		const newMessages: AgentMessage[] = [];
 		const currentContext: AgentContext = { ...context };
 		const transaction = config.fallbackManaged
-			? new ManagedAttemptTransaction(stream, config.onAssistantMessageEvent, config.model)
+			? new ManagedAttemptTransaction(stream, config, config.model)
 			: undefined;
 		const attemptStream = transaction ?? stream;
 		if (!config.fallbackManaged || emitManagedAgentStart) stream.push({ type: "agent_start" });
@@ -594,7 +592,277 @@ export function sanitizedDetachedClone<T>(value: T, maxNodes: number = MANAGED_S
  * legacy payload), and a thrown `DataCloneError` here would mask the real
  * provider outcome and burn the whole fallback chain.
  */
+const MANAGED_SIZE_SENTINEL = Symbol("skc.managed-staging-size-exceeded");
+const MANAGED_STRING_BYTE_CACHE_LIMIT = 64;
+const MANAGED_STRING_BYTE_CACHE_MAX_BYTES = 256 * 1024;
+const MANAGED_PLAIN_ASCII = /[^\x20-\x21\x23-\x5b\x5d-\x7e]/;
+
+/**
+ * Per-transaction LRU cache of measured serialized JSON string byte lengths.
+ * Strictly bounded by entry count and aggregate retained bytes, and cleared on
+ * release/flush/discard.
+ */
+class ManagedStringByteCache {
+	readonly #entries = new Map<string, { jsonBytes: number; retainedBytes: number }>();
+	readonly #hardCapBytes: number;
+	#retainedBytes = 0;
+
+	constructor(maxStagedBytes: number) {
+		this.#hardCapBytes = Math.min(MANAGED_STRING_BYTE_CACHE_MAX_BYTES, Math.max(0, Math.floor(maxStagedBytes / 8)));
+	}
+
+	get(text: string): number | undefined {
+		const entry = this.#entries.get(text);
+		if (entry === undefined) return undefined;
+		this.#entries.delete(text);
+		this.#entries.set(text, entry);
+		return entry.jsonBytes;
+	}
+
+	set(text: string, jsonBytes: number): void {
+		if (text.length < 64 || this.#hardCapBytes <= 0) return;
+		const retainedBytes = Math.max(text.length * 2, jsonBytes);
+		if (retainedBytes > this.#hardCapBytes) return;
+		const existing = this.#entries.get(text);
+		if (existing !== undefined) {
+			this.#retainedBytes -= existing.retainedBytes;
+			this.#entries.delete(text);
+		}
+		while (
+			this.#entries.size >= MANAGED_STRING_BYTE_CACHE_LIMIT ||
+			this.#retainedBytes + retainedBytes > this.#hardCapBytes
+		) {
+			const oldest = this.#entries.entries().next().value;
+			if (oldest === undefined) break;
+			this.#entries.delete(oldest[0]);
+			this.#retainedBytes -= oldest[1].retainedBytes;
+		}
+		this.#entries.set(text, { jsonBytes, retainedBytes });
+		this.#retainedBytes += retainedBytes;
+	}
+
+	clear(): void {
+		this.#entries.clear();
+		this.#retainedBytes = 0;
+	}
+}
+
+function managedChargeStringBytes(
+	text: string,
+	add: (bytes: number) => void,
+	stringByteCache?: ManagedStringByteCache,
+): void {
+	if (stringByteCache !== undefined && text.length >= 64) {
+		const cached = stringByteCache.get(text);
+		if (cached !== undefined) {
+			add(cached);
+			return;
+		}
+	}
+	if (!MANAGED_PLAIN_ASCII.test(text)) {
+		const total = text.length + 2;
+		add(total);
+		if (stringByteCache !== undefined) stringByteCache.set(text, total);
+		return;
+	}
+	add(1);
+	if (text.isWellFormed()) {
+		const utf8Bytes = Buffer.byteLength(text, "utf8");
+		add(utf8Bytes);
+		let escapeBytes = 0;
+		for (let index = 0; index < text.length; index++) {
+			const code = text.charCodeAt(index);
+			if (
+				code === 0x22 ||
+				code === 0x5c ||
+				code === 0x08 ||
+				code === 0x0c ||
+				code === 0x0a ||
+				code === 0x0d ||
+				code === 0x09
+			) {
+				escapeBytes += 1;
+			} else if (code < 0x20) {
+				escapeBytes += 5;
+			}
+		}
+		add(escapeBytes);
+		add(1);
+		if (stringByteCache !== undefined) {
+			stringByteCache.set(text, 2 + utf8Bytes + escapeBytes);
+		}
+		return;
+	}
+	for (let index = 0; index < text.length; ) {
+		const code = text.charCodeAt(index);
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = index + 1 < text.length ? text.charCodeAt(index + 1) : 0;
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				add(4);
+				index += 2;
+			} else {
+				add(6);
+				index += 1;
+			}
+		} else if (code >= 0xdc00 && code <= 0xdfff) {
+			add(6);
+			index += 1;
+		} else if (
+			code === 0x22 ||
+			code === 0x5c ||
+			code === 0x08 ||
+			code === 0x0c ||
+			code === 0x0a ||
+			code === 0x0d ||
+			code === 0x09
+		) {
+			add(2);
+			index += 1;
+		} else if (code < 0x20) {
+			add(6);
+			index += 1;
+		} else if (code < 0x80) {
+			add(1);
+			index += 1;
+		} else if (code < 0x800) {
+			add(2);
+			index += 1;
+		} else {
+			add(3);
+			index += 1;
+		}
+	}
+	add(1);
+}
+
+/**
+ * Detached `AssistantMessage` shells minted in `streamAssistantResponse` for
+ * streaming provisional frames, mapped to cached serialized JSON byte lengths
+ * (`-1` until measured).
+ */
+const managedDetachedShellJsonBytes = new WeakMap<object, number>();
+/** Detached `AssistantMessageEvent` shells minted in `streamAssistantResponse`. */
+const managedDetachedPartialEvents = new WeakSet<object>();
+/** Cached JSON byte lengths for minted `AssistantMessageEvent` shells (`-1` until measured). */
+const managedDetachedPartialEventBytes = new WeakMap<object, number>();
+/** Detached `message_start` / `message_update` envelopes minted in `streamAssistantResponse`. */
+const managedDetachedAgentEvents = new WeakSet<object>();
+
+function managedJsonByteLengthWithin(
+	value: unknown,
+	limit: number,
+	stringByteCache?: ManagedStringByteCache,
+): number | undefined {
+	let seen = 0;
+	const add = (bytes: number): void => {
+		seen += bytes;
+		if (seen > limit) throw MANAGED_SIZE_SENTINEL;
+	};
+	const addString = (text: string): void => managedChargeStringBytes(text, add, stringByteCache);
+	const seenObjects = new WeakSet<object>();
+	const prepare = (input: unknown, key: string): { omitted: boolean; value?: unknown } => {
+		if ((typeof input !== "object" || input === null) && typeof input !== "function") {
+			return { omitted: false, value: input };
+		}
+		if (managedDetachedShellJsonBytes.has(input) || managedDetachedPartialEventBytes.has(input)) {
+			return { omitted: false, value: input };
+		}
+		const toJSON = (input as { toJSON?: unknown }).toJSON;
+		const resolved = typeof toJSON === "function" ? toJSON.call(input, key) : input;
+		if (resolved === undefined || typeof resolved === "function" || typeof resolved === "symbol") {
+			return { omitted: true };
+		}
+		return { omitted: false, value: resolved };
+	};
+	const visitPreparedObject = (input: object): void => {
+		if (Array.isArray(input)) {
+			add(1);
+			for (let index = 0; index < input.length; index++) {
+				if (index > 0) add(1);
+				const prepared = prepare(input[index], String(index));
+				if (prepared.omitted) add(4);
+				else walkPrepared(prepared.value, true);
+			}
+			add(1);
+			return;
+		}
+		add(1);
+		let emitted = 0;
+		const record = input as Record<string, unknown>;
+		for (const property of Object.keys(input)) {
+			const prepared = prepare(record[property], property);
+			if (prepared.omitted || prepared.value === undefined) continue;
+			if (emitted > 0) add(1);
+			emitted++;
+			addString(property);
+			add(1);
+			walkPrepared(prepared.value, false);
+		}
+		add(1);
+	};
+	const walkPrepared = (input: unknown, inArray: boolean): boolean => {
+		if (input === null) {
+			add(4);
+			return true;
+		}
+		if (input === undefined || typeof input === "function" || typeof input === "symbol") {
+			if (inArray) {
+				add(4);
+				return true;
+			}
+			return false;
+		}
+		if (typeof input === "boolean") {
+			add(input ? 4 : 5);
+			return true;
+		}
+		if (typeof input === "string") {
+			addString(input);
+			return true;
+		}
+		if (typeof input === "number") {
+			const encoded = JSON.stringify(input);
+			if (encoded === undefined) throw new Error("JSON number failed");
+			add(encoded.length);
+			return true;
+		}
+		if (typeof input === "bigint") throw new Error("JSON bigint failed");
+		if (typeof input !== "object") throw new Error("JSON value failed");
+		if (seenObjects.has(input)) throw new Error("JSON cycle detected");
+		const cachedShellBytes = managedDetachedShellJsonBytes.get(input);
+		if (cachedShellBytes !== undefined && cachedShellBytes >= 0) {
+			add(cachedShellBytes);
+			return true;
+		}
+		const cachedEventBytes = managedDetachedPartialEventBytes.get(input);
+		if (cachedEventBytes !== undefined && cachedEventBytes >= 0) {
+			add(cachedEventBytes);
+			return true;
+		}
+		const startSeen = seen;
+		seenObjects.add(input);
+		try {
+			visitPreparedObject(input);
+			const nodeBytes = seen - startSeen;
+			if (cachedShellBytes === -1) managedDetachedShellJsonBytes.set(input, nodeBytes);
+			if (cachedEventBytes === -1) managedDetachedPartialEventBytes.set(input, nodeBytes);
+			return true;
+		} finally {
+			seenObjects.delete(input);
+		}
+	};
+	const root = prepare(value, "");
+	if (root.omitted) return undefined;
+	return walkPrepared(root.value, false) ? seen : undefined;
+}
+
 function managedAttemptSnapshotDetailed<T>(value: T): { snapshot: T; degraded: boolean } {
+	if (value === null || typeof value !== "object") {
+		if (typeof value === "function" || typeof value === "symbol") {
+			return { snapshot: "[unserializable]" as unknown as T, degraded: true };
+		}
+		return { snapshot: value, degraded: false };
+	}
 	try {
 		return { snapshot: structuredClone(value), degraded: false };
 	} catch {
@@ -614,15 +882,20 @@ function managedAttemptSnapshot<T>(value: T): T {
  */
 function managedAssistantShell(value: unknown, model: AgentLoopConfig["model"]): AssistantMessage {
 	const detailed = managedAttemptSnapshotDetailed(value);
-	const source = isManagedPlainRecord(detailed.snapshot) ? detailed.snapshot : value;
+	const sourceDetached = isManagedPlainRecord(detailed.snapshot);
+	const source = sourceDetached ? detailed.snapshot : value;
 	if (managedProperty(source, "role") !== "assistant") throw new ManagedAttemptSnapshotError();
-	const rawContent = managedAttemptSnapshot(managedProperty(source, "content"));
+	const rawContent = sourceDetached
+		? managedProperty(source, "content")
+		: managedAttemptSnapshot(managedProperty(source, "content"));
 	if (!Array.isArray(rawContent)) throw new ManagedAttemptSnapshotError();
 	const content = rawContent.flatMap(block => {
 		const normalized = managedAssistantContent(block);
 		return normalized ? [normalized] : [];
 	});
-	const usage = managedAssistantUsage(managedAttemptSnapshot(managedProperty(source, "usage")));
+	const usage = managedAssistantUsage(
+		sourceDetached ? managedProperty(source, "usage") : managedAttemptSnapshot(managedProperty(source, "usage")),
+	);
 	const api = managedProperty(source, "api");
 	const provider = managedProperty(source, "provider");
 	const messageModel = managedProperty(source, "model");
@@ -742,8 +1015,38 @@ function managedAssistantUsage(value: unknown): AssistantMessage["usage"] {
 	};
 }
 
+function stripEventMessageRefsForSnapshot<T>(event: T): T {
+	if (!isManagedPlainRecord(event)) return event;
+	const out: Record<string, unknown> = {};
+	let remaining = MANAGED_SNAPSHOT_MAX_NODES;
+	for (const key of Object.keys(event)) {
+		if (remaining-- <= 0) break;
+		if (key === "partial" || key === "message" || key === "error") continue;
+		const descriptor = Object.getOwnPropertyDescriptor(event, key);
+		if (!descriptor) continue;
+		Object.defineProperty(out, key, descriptor);
+	}
+	return out as T;
+}
+
 function managedAssistantEventSnapshot(event: AssistantMessageEvent, message: AssistantMessage): AssistantMessageEvent {
-	const snapshot = managedAttemptSnapshot(event);
+	if (isManagedPlainRecord(event)) {
+		const typeDescriptor = Object.getOwnPropertyDescriptor(event, "type");
+		const directType = typeDescriptor && "value" in typeDescriptor ? typeDescriptor.value : undefined;
+		if (
+			directType === "text_delta" ||
+			directType === "thinking_delta" ||
+			directType === "reasoning_summary_delta" ||
+			directType === "toolcall_delta"
+		) {
+			const contentIndex = managedProperty(event, "contentIndex");
+			if (!Number.isInteger(contentIndex) || (contentIndex as number) < 0) throw new ManagedAttemptSnapshotError();
+			const delta = managedProperty(event, "delta");
+			if (typeof delta !== "string") throw new ManagedAttemptSnapshotError();
+			return { type: directType, contentIndex: contentIndex as number, delta, partial: message };
+		}
+	}
+	const snapshot = managedAttemptSnapshot(stripEventMessageRefsForSnapshot(event));
 	if (!isManagedPlainRecord(snapshot)) throw new ManagedAttemptSnapshotError();
 	const type = managedProperty(snapshot, "type");
 	const contentIndex = managedProperty(snapshot, "contentIndex");
@@ -1089,6 +1392,11 @@ class ManagedAttemptObserverError extends Error {
  * Inventory measures retained provisional ownership, never process RSS or
  * postcommit EventStream/consumer snapshots.
  */
+type AssistantMessageEventConsumer = Pick<
+	AgentLoopConfig,
+	"onAssistantMessageEvent" | "isAssistantMessageEventConsumerActive"
+>;
+
 export class ManagedAttemptTransaction {
 	#entries: Array<ManagedLedgerEntry | undefined> = [];
 	#versions: Array<ManagedVersion | undefined> = [];
@@ -1104,18 +1412,43 @@ export class ManagedAttemptTransaction {
 	#publishedAssistant: AssistantMessage | undefined;
 	#stream: EventStream<AgentEvent, AgentMessage[]>;
 	#observer: ((message: AssistantMessage, event: AssistantMessageEvent) => void) | undefined;
+	#isObserverActive: (() => boolean) | undefined;
 	#model: AgentLoopConfig["model"];
+	#stringByteCache = new ManagedStringByteCache(MANAGED_ATTEMPT_MAX_STAGED_BYTES);
 
 	#visibleSince: number | undefined;
 
 	constructor(
 		stream: EventStream<AgentEvent, AgentMessage[]>,
-		observer: ((message: AssistantMessage, event: AssistantMessageEvent) => void) | undefined,
+		observer:
+			| ((message: AssistantMessage, event: AssistantMessageEvent) => void)
+			| AssistantMessageEventConsumer
+			| undefined,
 		model: AgentLoopConfig["model"],
 	) {
 		this.#stream = stream;
-		this.#observer = observer;
+		if (typeof observer === "function") {
+			this.#observer = observer;
+		} else if (observer) {
+			this.#observer = observer.onAssistantMessageEvent;
+			this.#isObserverActive = observer.isAssistantMessageEventConsumerActive;
+		}
 		this.#model = model;
+	}
+
+	#hasActiveObserver(): boolean {
+		if (!this.#observer) return false;
+		return this.#isObserverActive?.() ?? true;
+	}
+
+	#emitObserver(message: AssistantMessage, event: AssistantMessageEvent): void {
+		if (!this.#hasActiveObserver()) return;
+		if (managedDetachedShellJsonBytes.has(message)) {
+			const copy = managedAssistantShell(message, this.#model);
+			this.#observer?.(copy, managedAssistantEventSnapshot(event, copy));
+			return;
+		}
+		this.#observer?.(message, event);
 	}
 
 	#string(value: string): ManagedOwnedString {
@@ -1305,9 +1638,9 @@ export class ManagedAttemptTransaction {
 	}
 
 	stageAssistantMessageEvent(message: AssistantMessage, event: AssistantMessageEvent): void {
-		if (!this.#observer) return;
+		if (!this.#hasActiveObserver()) return;
 		if (this.#committed) {
-			this.#observer(message, event);
+			this.#emitObserver(message, event);
 			return;
 		}
 		this.#stage("callback", { message, event });
@@ -1329,15 +1662,15 @@ export class ManagedAttemptTransaction {
 	/** Returns whether the input is JSON-serializable, or "overflow" when it cannot be staged within the caps. */
 	#preflight(input: unknown): boolean | "overflow" {
 		if (this.#entries.length + 1 > MANAGED_ATTEMPT_MAX_STAGED_EVENTS) return "overflow";
-		let serialized: string | undefined;
 		try {
-			serialized = JSON.stringify(input);
-		} catch {
+			const bytes = managedJsonByteLengthWithin(input, MANAGED_ATTEMPT_MAX_STAGED_BYTES, this.#stringByteCache);
+			if (bytes === undefined) throw new ManagedAttemptSnapshotError();
+			return true;
+		} catch (error) {
+			if (error === MANAGED_SIZE_SENTINEL) return "overflow";
+			if (error instanceof ManagedAttemptSnapshotError) throw error;
 			return false;
 		}
-		if (serialized === undefined) throw new ManagedAttemptSnapshotError();
-		if (managedAttemptTextEncoder.encode(serialized).byteLength > MANAGED_ATTEMPT_MAX_STAGED_BYTES) return "overflow";
-		return true;
 	}
 
 	/**
@@ -1358,7 +1691,7 @@ export class ManagedAttemptTransaction {
 			return;
 		}
 		const callback = input as { message: AssistantMessage; event: AssistantMessageEvent };
-		this.#observer?.(callback.message, callback.event);
+		this.#emitObserver(callback.message, callback.event);
 	}
 
 	#stage(
@@ -1379,10 +1712,20 @@ export class ManagedAttemptTransaction {
 			let normalized: unknown;
 			if (kind === "callback") {
 				const callback = input as { message: AssistantMessage; event: AssistantMessageEvent };
-				const message = managedAssistantShell(callback.message, this.#model);
-				normalized = { message, event: managedAssistantEventSnapshot(callback.event, message) };
+				const message = managedDetachedShellJsonBytes.has(callback.message)
+					? callback.message
+					: managedAssistantShell(callback.message, this.#model);
+				const event =
+					managedDetachedPartialEvents.has(callback.event) &&
+					(callback.event as { partial?: unknown }).partial === message
+						? callback.event
+						: managedAssistantEventSnapshot(callback.event, message);
+				normalized = { message, event };
 			} else {
-				normalized = managedAttemptSnapshotDetailed(this.#repairAssistantEvent(input as AgentEvent)).snapshot;
+				const repaired = this.#repairAssistantEvent(input as AgentEvent);
+				normalized = managedDetachedAgentEvents.has(repaired)
+					? repaired
+					: managedAttemptSnapshotDetailed(repaired).snapshot;
 				if (!measured) {
 					try {
 						JSON.stringify(normalized);
@@ -1908,6 +2251,7 @@ export class ManagedAttemptTransaction {
 		this.#keys.clear();
 		this.#paths = [];
 		this.#retainedBytes = 0;
+		this.#stringByteCache.clear();
 	}
 
 	discard(): void {
@@ -1916,24 +2260,33 @@ export class ManagedAttemptTransaction {
 	}
 
 	#repairAssistantEvent(event: AgentEvent): AgentEvent {
+		if (managedDetachedAgentEvents.has(event)) return event;
 		if (event.type === "message_start" || event.type === "message_end" || event.type === "turn_end") {
-			return event.message.role === "assistant"
+			return event.message.role === "assistant" && !managedDetachedShellJsonBytes.has(event.message)
 				? { ...event, message: managedAssistantShell(event.message, this.#model) }
 				: event;
 		}
 		if (event.type === "message_update") {
-			const message = managedAssistantShell(event.message, this.#model);
-			return {
-				...event,
-				message,
-				assistantMessageEvent: managedAssistantEventSnapshot(event.assistantMessageEvent, message),
-			};
+			const message: AssistantMessage =
+				event.message.role === "assistant" && managedDetachedShellJsonBytes.has(event.message)
+					? event.message
+					: managedAssistantShell(event.message, this.#model);
+			const assistantMessageEvent =
+				managedDetachedPartialEvents.has(event.assistantMessageEvent) &&
+				(event.assistantMessageEvent as { partial?: unknown }).partial === message
+					? event.assistantMessageEvent
+					: managedAssistantEventSnapshot(event.assistantMessageEvent, message);
+			return message === event.message && assistantMessageEvent === event.assistantMessageEvent
+				? event
+				: { ...event, message, assistantMessageEvent };
 		}
 		if (event.type === "agent_end")
 			return {
 				...event,
 				messages: event.messages.map(message =>
-					message.role === "assistant" ? managedAssistantShell(message, this.#model) : message,
+					message.role === "assistant" && !managedDetachedShellJsonBytes.has(message)
+						? managedAssistantShell(message, this.#model)
+						: message,
 				),
 			};
 		return event;
@@ -2415,9 +2768,7 @@ async function runLoopBody(
 			lastAttemptAcceptedFinalAssistantMessage = false;
 			const transaction =
 				initialTransaction ??
-				(config.fallbackManaged
-					? new ManagedAttemptTransaction(stream, config.onAssistantMessageEvent, config.model)
-					: undefined);
+				(config.fallbackManaged ? new ManagedAttemptTransaction(stream, config, config.model) : undefined);
 			initialTransaction = undefined;
 			const attemptStream = transaction ?? stream;
 			if (!firstTurn) {
@@ -3247,14 +3598,25 @@ async function streamAssistantResponse(
 					const event = next.value;
 
 					switch (event.type) {
-						case "start":
-							partialMessage = config.fallbackManaged
-								? managedAssistantShell(event.partial, config.model)
-								: event.partial;
+						case "start": {
+							if (config.fallbackManaged) {
+								partialMessage = managedAssistantShell(event.partial, config.model);
+								managedDetachedShellJsonBytes.set(partialMessage, -1);
+							} else {
+								partialMessage = event.partial;
+							}
 							context.messages.push(partialMessage);
 							addedPartial = true;
-							stream.push({ type: "message_start", message: { ...partialMessage } });
+							const startEvent: AgentEvent = {
+								type: "message_start",
+								message: config.fallbackManaged ? partialMessage : { ...partialMessage },
+							};
+							if (config.fallbackManaged) {
+								managedDetachedAgentEvents.add(startEvent);
+							}
+							stream.push(startEvent);
 							break;
+						}
 
 						case "toolChoiceIncapability":
 							config.onToolChoiceIncapability?.(event);
@@ -3273,18 +3635,29 @@ async function streamAssistantResponse(
 						case "toolcall_delta":
 						case "toolcall_end":
 							if (partialMessage) {
-								partialMessage = config.fallbackManaged
-									? managedAssistantShell(event.partial, config.model)
-									: event.partial;
-								const partialEvent = config.fallbackManaged ? { ...event, partial: partialMessage } : event;
+								let partialEvent: AssistantMessageEvent;
+								if (config.fallbackManaged) {
+									partialMessage = managedAssistantShell(event.partial, config.model);
+									managedDetachedShellJsonBytes.set(partialMessage, -1);
+									partialEvent = managedAssistantEventSnapshot(event, partialMessage);
+									managedDetachedPartialEvents.add(partialEvent);
+									managedDetachedPartialEventBytes.set(partialEvent, -1);
+								} else {
+									partialMessage = event.partial;
+									partialEvent = event;
+								}
 								context.messages[context.messages.length - 1] = partialMessage;
 								config.onAssistantMessageEvent?.(partialMessage, partialEvent);
 								if (signal?.aborted) continue;
-								stream.push({
+								const updateEvent: AgentEvent = {
 									type: "message_update",
 									assistantMessageEvent: partialEvent,
-									message: { ...partialMessage },
-								});
+									message: config.fallbackManaged ? partialMessage : { ...partialMessage },
+								};
+								if (config.fallbackManaged) {
+									managedDetachedAgentEvents.add(updateEvent);
+								}
+								stream.push(updateEvent);
 							}
 							break;
 

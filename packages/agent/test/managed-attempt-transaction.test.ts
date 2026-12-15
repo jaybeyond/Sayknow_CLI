@@ -365,7 +365,7 @@ describe("managed compact ledger", () => {
 		).toBeNull();
 	});
 
-	for (const failAt of [1, 7]) {
+	for (const failAt of [1, 4]) {
 		it(`prevalidates the entire log before dispatch when replay clone ${failAt} fails`, () => {
 			const { transaction, update, callbacks, events } = ledgerFixture();
 			update("one");

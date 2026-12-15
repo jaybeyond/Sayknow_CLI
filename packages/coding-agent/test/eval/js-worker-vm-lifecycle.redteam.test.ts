@@ -80,7 +80,7 @@ describe("JS worker VM lifecycle redteam", () => {
 			sessionId: key,
 			cwd: process.cwd(),
 			session,
-			code: "await new Promise(() => {})",
+			code: "await sleep(60_000)",
 			filename: "pending-reset.js",
 			runState: {},
 		});
@@ -223,7 +223,7 @@ describe("JS worker VM lifecycle redteam", () => {
 			sessionId: key,
 			cwd: process.cwd(),
 			session,
-			code: "await new Promise(() => {})",
+			code: "await sleep(60_000)",
 			filename: "pending-kill.js",
 			runState: { signal: controller.signal },
 		});

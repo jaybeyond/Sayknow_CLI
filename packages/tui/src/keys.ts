@@ -19,11 +19,7 @@
  */
 
 import type { KeyEventType } from "@sayknow-cli/natives";
-import {
-	matchesKey as matchesKeyNative,
-	parseKey as parseKeyNative,
-	parseKittySequence as parseKittySequenceNative,
-} from "@sayknow-cli/natives";
+import * as nativeKeys from "@sayknow-cli/natives";
 
 // =============================================================================
 // Platform Detection
@@ -65,6 +61,7 @@ let kittyProtocolActive = false;
  */
 export function setKittyProtocolActive(active: boolean): void {
 	kittyProtocolActive = active;
+	lastEscData = undefined;
 }
 
 /**
@@ -445,6 +442,258 @@ const KITTY_NUMPAD_TEXT: Record<number, string> = {
 	57409: ".",
 };
 
+const SINGLE_BYTE_PARSE_KEY: ReadonlyArray<string | undefined> = Array.from({ length: 128 }, (_, code) => {
+	if (code === 0x1b) return "escape";
+	if (code === 0x09) return "tab";
+	if (code === 0x0d || code === 0x0a) return "enter";
+	if (code === 0x00) return "ctrl+space";
+	if (code === 0x20) return "space";
+	if (code === 0x7f || code === 0x08) return "backspace";
+	if (code === 28) return "ctrl+\\";
+	if (code === 29) return "ctrl+]";
+	if (code === 30) return "ctrl+^";
+	if (code === 31) return "ctrl+_";
+	if (code >= 1 && code <= 26) return `ctrl+${String.fromCharCode(code + 96)}`;
+	if (code >= 33 && code <= 126) return String.fromCharCode(code);
+	return undefined;
+});
+
+const SINGLE_BYTE_CANONICAL_MATCH_KEY: ReadonlyArray<string | undefined> = Array.from({ length: 128 }, (_, code) => {
+	if (code >= 0x41 && code <= 0x5a) return `shift+${String.fromCharCode(code + 32)}`;
+	return SINGLE_BYTE_PARSE_KEY[code];
+});
+
+const CANONICAL_NAMED_BASE_KEYS = new Set<string>([
+	"escape",
+	"space",
+	"tab",
+	"enter",
+	"backspace",
+	"insert",
+	"delete",
+	"clear",
+	"home",
+	"end",
+	"up",
+	"down",
+	"left",
+	"right",
+	"f1",
+	"f2",
+	"f3",
+	"f4",
+	"f5",
+	"f6",
+	"f7",
+	"f8",
+	"f9",
+	"f10",
+	"f11",
+	"f12",
+]);
+
+const CANONICAL_KEY_ID_CACHE = new Map<string, string | null>();
+const MAX_CANONICAL_KEY_ID_CACHE_SIZE = 512;
+
+function formatWithModifiers(modifier: number, keyName: string): string {
+	if (modifier === 0) return keyName;
+	let result = "";
+	if ((modifier & KITTY_MOD_SHIFT) !== 0) {
+		result += "shift+";
+	}
+	if ((modifier & KITTY_MOD_CTRL) !== 0) {
+		result += "ctrl+";
+	}
+	if ((modifier & KITTY_MOD_ALT) !== 0) {
+		result += "alt+";
+	}
+	if ((modifier & KITTY_MOD_SUPER) !== 0) {
+		result += "super+";
+	}
+	return result + keyName;
+}
+
+function normalizeCanonicalBaseKey(rawKey: string, modifier: number): string | undefined {
+	if (rawKey.length === 1) {
+		const code = rawKey.charCodeAt(0);
+		if (code < 0x21 || code > 0x7e) return undefined;
+		return code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 32) : rawKey;
+	}
+	for (let i = 0; i < rawKey.length; i++) {
+		if (rawKey.charCodeAt(i) > 0x7f) return undefined;
+	}
+	const lower = rawKey.toLowerCase();
+	switch (lower) {
+		case "plus":
+			return "+";
+		case "esc":
+			return "escape";
+		case "return":
+			return "enter";
+		case "pageup":
+			return "pageUp";
+		case "pagedown":
+			return "pageDown";
+		default:
+			if (!CANONICAL_NAMED_BASE_KEYS.has(lower)) return undefined;
+			// Native matches_legacy_key checks function keys ("f1".."f12") case-sensitively when unmodified.
+			if (modifier === 0 && lower.charCodeAt(0) === 0x66 /* 'f' */ && rawKey !== lower) {
+				return undefined;
+			}
+			return lower;
+	}
+}
+
+function computeCanonicalKeyId(keyId: string): string | undefined {
+	const s = keyId.trim();
+	if (s.length === 0) return undefined;
+
+	let prefix: string;
+	let forcedKeyPlus = false;
+	if (s === "+") {
+		prefix = "";
+		forcedKeyPlus = true;
+	} else if (s.endsWith("++")) {
+		prefix = s.slice(0, -2);
+		forcedKeyPlus = true;
+	} else {
+		prefix = s;
+	}
+
+	let modifier = 0;
+	let key: string | undefined = forcedKeyPlus ? "+" : undefined;
+	for (const part of prefix.split("+")) {
+		const trimmed = part.trim();
+		if (trimmed.length === 0) continue;
+		const lower = trimmed.toLowerCase();
+		if (lower === "ctrl") {
+			modifier |= KITTY_MOD_CTRL;
+		} else if (lower === "shift") {
+			modifier |= KITTY_MOD_SHIFT;
+		} else if (lower === "alt") {
+			modifier |= KITTY_MOD_ALT;
+		} else if (lower === "super") {
+			modifier |= KITTY_MOD_SUPER;
+		} else {
+			key = trimmed;
+		}
+	}
+
+	if (key === undefined) return undefined;
+	const canonicalBase = normalizeCanonicalBaseKey(key, modifier);
+	if (canonicalBase === undefined) return undefined;
+	return formatWithModifiers(modifier, canonicalBase);
+}
+
+/**
+ * Normalize a key identifier into the canonical `parseKey()` output format
+ * (memoized for hot dispatch loops). Returns undefined for invalid key IDs.
+ */
+export function canonicalizeKeyId(keyId: string): string | undefined {
+	const cached = CANONICAL_KEY_ID_CACHE.get(keyId);
+	if (cached !== undefined) {
+		return cached ?? undefined;
+	}
+	const computed = computeCanonicalKeyId(keyId);
+	if (CANONICAL_KEY_ID_CACHE.size >= MAX_CANONICAL_KEY_ID_CACHE_SIZE) {
+		CANONICAL_KEY_ID_CACHE.clear();
+	}
+	CANONICAL_KEY_ID_CACHE.set(keyId, computed ?? null);
+	return computed;
+}
+
+let lastEscData: string | undefined;
+let lastEscKittyActive = false;
+let lastEscParsedChecked = false;
+let lastEscParsedKey: string | undefined;
+
+function resetEscCacheIfNeeded(data: string): void {
+	if (lastEscData !== data || lastEscKittyActive !== kittyProtocolActive) {
+		lastEscData = data;
+		lastEscKittyActive = kittyProtocolActive;
+		lastEscParsedChecked = false;
+		lastEscParsedKey = undefined;
+	}
+}
+
+function isEscapeEdgeCaseRequiringNativeMatch(data: string): boolean {
+	// Unwrapped double-ESC (e.g. "\x1b\x1b" or "\x1b\x1ba") differs between parseKey and matchesKey.
+	if (
+		data.charCodeAt(1) === 0x1b &&
+		(data.length < 3 || (data.charCodeAt(2) !== 0x5b && data.charCodeAt(2) !== 0x4f))
+	) {
+		return true;
+	}
+	// Legacy ESC+letter sequences that also alias alt+arrow keys in skc-natives.
+	if (data.length === 2) {
+		const c = data.charCodeAt(1);
+		if (c === 0x70 || c === 0x6e || c === 0x62 || c === 0x66 || c === 0x42 || c === 0x46) {
+			return true;
+		}
+	}
+	if (data.length >= 6 && data.charCodeAt(1) === 0x5b) {
+		const last = data.charCodeAt(data.length - 1);
+		if (last === 0x75 /* 'u' */) {
+			const firstSemi = data.indexOf(";", 2);
+			if (firstSemi !== -1 && data.indexOf(";", firstSemi + 1) !== -1) {
+				return true;
+			}
+			if (!kittyProtocolActive) return true;
+		} else if (last === 0x7e /* '~' */ && data.startsWith("\x1b[27;")) {
+			return true;
+		} else if (data.includes(";1")) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Resolve a single non-ESC or cached ESC sequence to its primary and optional secondary
+ * canonical key names without calling native `matchesKey` per binding.
+ */
+export function resolveKeyMatchCandidates(data: string): {
+	primary: string | undefined;
+	secondary: string | undefined;
+	useFallback: boolean;
+} {
+	const len = data.length;
+	if (len === 1) {
+		const code = data.charCodeAt(0);
+		if (code > 0x7f) return { primary: undefined, secondary: undefined, useFallback: false };
+		if (code === 0x08) {
+			return {
+				primary: isWindowsTerminalSession() ? "ctrl+backspace" : "backspace",
+				secondary: undefined,
+				useFallback: false,
+			};
+		}
+		return {
+			primary: SINGLE_BYTE_CANONICAL_MATCH_KEY[code],
+			secondary: code === 0x00 ? "ctrl+@" : code === 0x1f ? "ctrl+-" : undefined,
+			useFallback: false,
+		};
+	}
+	if (len === 0 || data.charCodeAt(0) !== 0x1b) {
+		return { primary: undefined, secondary: undefined, useFallback: false };
+	}
+	if (isEscapeEdgeCaseRequiringNativeMatch(data)) {
+		return { primary: undefined, secondary: undefined, useFallback: true };
+	}
+	const parsed = parseKey(data);
+	if (parsed !== undefined) {
+		const canonicalParsed = parsed.startsWith("alt+shift+")
+			? `shift+alt+${parsed.slice("alt+shift+".length)}`
+			: parsed;
+		return {
+			primary: canonicalParsed,
+			secondary: !kittyProtocolActive && data === "\x1b\x1f" ? "ctrl+alt+-" : undefined,
+			useFallback: false,
+		};
+	}
+	return { primary: undefined, secondary: undefined, useFallback: false };
+}
+
 /**
  * Check if the input is a key release event.
  * Only meaningful when Kitty keyboard protocol with flag 2 is active.
@@ -452,12 +701,14 @@ const KITTY_NUMPAD_TEXT: Record<number, string> = {
  */
 export function isKeyRelease(data: string): boolean {
 	// Only detect release events when Kitty protocol is active
-	if (!kittyProtocolActive) {
-		return false;
-	}
-
-	// Don't treat bracketed paste content as key release
-	if (data.includes("\x1b[200~")) {
+	if (
+		!kittyProtocolActive ||
+		data.length < 6 ||
+		data.charCodeAt(0) !== 0x1b ||
+		data.charCodeAt(1) !== 0x5b ||
+		data.charCodeAt(data.length - 3) !== 0x3a ||
+		data.charCodeAt(data.length - 2) !== 0x33
+	) {
 		return false;
 	}
 
@@ -472,12 +723,14 @@ export function isKeyRelease(data: string): boolean {
  */
 export function isKeyRepeat(data: string): boolean {
 	// Only detect repeat events when Kitty protocol is active
-	if (!kittyProtocolActive) {
-		return false;
-	}
-
-	// Don't treat bracketed paste content as key repeat
-	if (data.includes("\x1b[200~")) {
+	if (
+		!kittyProtocolActive ||
+		data.length < 6 ||
+		data.charCodeAt(0) !== 0x1b ||
+		data.charCodeAt(1) !== 0x5b ||
+		data.charCodeAt(data.length - 3) !== 0x3a ||
+		data.charCodeAt(data.length - 2) !== 0x32
+	) {
 		return false;
 	}
 
@@ -486,7 +739,7 @@ export function isKeyRepeat(data: string): boolean {
 }
 
 export function parseKittySequence(data: string): ParsedKittySequence | null {
-	const result = parseKittySequenceNative(data);
+	const result = nativeKeys.parseKittySequence(data);
 	if (!result) return null;
 	return {
 		codepoint: result.codepoint,
@@ -498,7 +751,8 @@ export function parseKittySequence(data: string): ParsedKittySequence | null {
 }
 
 function parsePsmuxModifiedEnter(data: string): string | undefined {
-	const match = data.match(PSMUX_MODIFIED_ENTER_PATTERN);
+	if (data.length !== 7 || data.charCodeAt(0) !== 0x1b || data.charCodeAt(1) !== 0x5b) return undefined;
+	const match = PSMUX_MODIFIED_ENTER_PATTERN.exec(data);
 	if (!match) return undefined;
 	return match[1] === "6" ? "shift+ctrl+enter" : "shift+enter";
 }
@@ -512,14 +766,30 @@ function matchesPsmuxModifiedEnter(data: string, keyId: KeyId): boolean {
 }
 
 function hasControlChars(data: string): boolean {
-	return [...data].some(ch => {
-		const code = ch.charCodeAt(0);
+	const len = data.length;
+	if (len === 1) {
+		const code = data.charCodeAt(0);
 		return code < 32 || code === 0x7f || (code >= 0x80 && code <= 0x9f);
-	});
+	}
+	for (let i = 0; i < len; i++) {
+		const code = data.charCodeAt(i);
+		if (code < 32 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 function decodeKittyPrintable(data: string): string | undefined {
-	const match = data.match(KITTY_CSI_U_PATTERN);
+	if (
+		data.length < 4 ||
+		data.charCodeAt(0) !== 0x1b ||
+		data.charCodeAt(1) !== 0x5b ||
+		data.charCodeAt(data.length - 1) !== 0x75
+	) {
+		return undefined;
+	}
+	const match = KITTY_CSI_U_PATTERN.exec(data);
 	if (!match) return undefined;
 
 	const codepoint = Number.parseInt(match[1] ?? "", 10);
@@ -584,9 +854,20 @@ function decodeKittyPrintable(data: string): string | undefined {
  * keypad digits, keypad operators, and shifted symbols the same as direct character input.
  */
 export function extractPrintableText(data: string): string | undefined {
-	const printable = decodePrintableKey(data);
-	if (printable !== undefined) return printable;
-	if (data.length === 0 || hasControlChars(data)) return undefined;
+	const len = data.length;
+	if (len === 0) return undefined;
+	if (len === 1) {
+		const code = data.charCodeAt(0);
+		if ((code >= 0x20 && code <= 0x7e) || code > 0x9f) {
+			return data;
+		}
+		return undefined;
+	}
+	if (data.charCodeAt(0) === 0x1b) {
+		const printable = decodePrintableKey(data);
+		if (printable !== undefined && !hasControlChars(printable)) return printable;
+	}
+	if (hasControlChars(data)) return undefined;
 	return data;
 }
 
@@ -600,7 +881,18 @@ interface ParsedModifyOtherKeysSequence {
  * Modifier values are 1-indexed in the wire format; we normalize to a 0-based bitmask.
  */
 function parseModifyOtherKeysSequence(data: string): ParsedModifyOtherKeysSequence | null {
-	const match = data.match(MODIFY_OTHER_KEYS_PATTERN);
+	if (
+		data.length < 9 ||
+		data.charCodeAt(0) !== 0x1b ||
+		data.charCodeAt(1) !== 0x5b ||
+		data.charCodeAt(2) !== 0x32 ||
+		data.charCodeAt(3) !== 0x37 ||
+		data.charCodeAt(4) !== 0x3b ||
+		data.charCodeAt(data.length - 1) !== 0x7e
+	) {
+		return null;
+	}
+	const match = MODIFY_OTHER_KEYS_PATTERN.exec(data);
 	if (!match) return null;
 	const modValue = Number.parseInt(match[1] ?? "", 10);
 	const codepoint = Number.parseInt(match[2] ?? "", 10);
@@ -634,6 +926,7 @@ function decodeModifyOtherKeysPrintable(data: string): string | undefined {
  * undefined for control sequences and modifier-only events.
  */
 export function decodePrintableKey(data: string): string | undefined {
+	if (data.length < 3 || data.charCodeAt(0) !== 0x1b) return undefined;
 	const input = normalizeKeypadText(data);
 	if (input !== data && input.length === 1) return input;
 	return decodeKittyPrintable(input) ?? decodeModifyOtherKeysPrintable(input);
@@ -641,7 +934,9 @@ export function decodePrintableKey(data: string): string | undefined {
 
 /** Legacy terminals can encode Alt+digit as ESC followed by the digit. */
 function parseLegacyAltDigit(data: string): string | undefined {
-	return /^\x1b[0-9]$/.test(data) && data.length === 2 ? `alt+${data[1]}` : undefined;
+	if (data.length !== 2 || data.charCodeAt(0) !== 0x1b) return undefined;
+	const code = data.charCodeAt(1);
+	return code >= 0x30 && code <= 0x39 ? `alt+${data[1]}` : undefined;
 }
 
 const KITTY_KEYPAD_TEXT_PATTERN = /^\x1b\[(\d+)(?::\d*)?(?::\d+)?(?:;(\d+)(?::(\d+))?)?(?:;[\d:]*)?u$/;
@@ -672,9 +967,14 @@ const SS3_KEYPAD_TEXT: Record<string, string> = {
  * Application-keypad mode sends the same keys as SS3 sequences.
  */
 function normalizeKeypadText(data: string): string {
-	const ss3Text = data.length === 3 && data.startsWith("\x1bO") ? SS3_KEYPAD_TEXT[data[2] ?? ""] : undefined;
-	if (ss3Text) return ss3Text;
-	const match = data.match(KITTY_KEYPAD_TEXT_PATTERN);
+	if (data.length < 3 || data.charCodeAt(0) !== 0x1b) return data;
+	if (data.length === 3 && data.charCodeAt(1) === 0x4f) {
+		return SS3_KEYPAD_TEXT[data[2]!] ?? data;
+	}
+	if (data.length < 4 || data.charCodeAt(1) !== 0x5b || data.charCodeAt(data.length - 1) !== 0x75) {
+		return data;
+	}
+	const match = KITTY_KEYPAD_TEXT_PATTERN.exec(data);
 	if (!match || match[3] === "3") return data;
 	const codepoint = Number.parseInt(match[1] ?? "", 10);
 	const text = KITTY_NUMPAD_TEXT[codepoint] ?? KITTY_KEYPAD_OPERATOR_TEXT[codepoint];
@@ -699,11 +999,44 @@ function normalizeKeypadText(data: string): string {
  * @param keyId - Key identifier (e.g., "ctrl+c", "escape", Key.ctrl("c"))
  */
 export function matchesKey(data: string, keyId: KeyId): boolean {
+	if (data === "\x08") {
+		if (keyId === "ctrl+backspace") return matchesRawBackspace(data, 4);
+		if (keyId === "backspace") return matchesRawBackspace(data, 0);
+		return canonicalizeKeyId(keyId) === "backspace";
+	}
+	const len = data.length;
+	if (len === 1) {
+		const code = data.charCodeAt(0);
+		if (code > 0x7f) return false;
+		const canonicalKeyId = canonicalizeKeyId(keyId);
+		if (canonicalKeyId === undefined) return false;
+		if (canonicalKeyId === SINGLE_BYTE_CANONICAL_MATCH_KEY[code]) return true;
+		if (code === 0x00) return canonicalKeyId === "ctrl+@";
+		if (code === 0x1f) return canonicalKeyId === "ctrl+-";
+		return false;
+	}
+	if (len === 0 || data.charCodeAt(0) !== 0x1b) {
+		return false;
+	}
+	if (!isEscapeEdgeCaseRequiringNativeMatch(data)) {
+		const canonicalKeyId = canonicalizeKeyId(keyId);
+		if (canonicalKeyId === undefined) return false;
+		const parsed = parseKey(data);
+		if (parsed !== undefined) {
+			const canonicalParsed = parsed.startsWith("alt+shift+")
+				? `shift+alt+${parsed.slice("alt+shift+".length)}`
+				: parsed;
+			if (canonicalKeyId === canonicalParsed) return true;
+			if (!kittyProtocolActive && data === "\x1b\x1f" && canonicalKeyId === "ctrl+alt+-") return true;
+			return false;
+		}
+		return false;
+	}
 	const input = normalizeKeypadText(data);
 	return (
 		matchesPsmuxModifiedEnter(input, keyId) ||
 		parseLegacyAltDigit(input) === keyId.trim().toLowerCase() ||
-		matchesKeyNative(input, keyId, kittyProtocolActive)
+		nativeKeys.matchesKey(input, keyId, kittyProtocolActive)
 	);
 }
 
@@ -716,11 +1049,28 @@ export function matchesKey(data: string, keyId: KeyId): boolean {
  * @param data - Raw input data from terminal
  */
 export function parseKey(data: string): string | undefined {
-	const input = normalizeKeypadText(data);
-	return (
-		parsePsmuxModifiedEnter(input) ??
-		parseLegacyAltDigit(input) ??
-		parseKeyNative(input, kittyProtocolActive) ??
-		undefined
-	);
+	const len = data.length;
+	if (len === 1) {
+		const code = data.charCodeAt(0);
+		return code <= 0x7f ? SINGLE_BYTE_PARSE_KEY[code] : undefined;
+	}
+	if (len === 0 || data.charCodeAt(0) !== 0x1b) {
+		return undefined;
+	}
+	resetEscCacheIfNeeded(data);
+	if (!lastEscParsedChecked) {
+		const input = normalizeKeypadText(data);
+		if (input !== data && input.length === 1) {
+			const code = input.charCodeAt(0);
+			lastEscParsedKey = code <= 0x7f ? SINGLE_BYTE_PARSE_KEY[code] : undefined;
+		} else {
+			lastEscParsedKey =
+				parsePsmuxModifiedEnter(input) ??
+				parseLegacyAltDigit(input) ??
+				nativeKeys.parseKey(input, kittyProtocolActive) ??
+				undefined;
+		}
+		lastEscParsedChecked = true;
+	}
+	return lastEscParsedKey;
 }

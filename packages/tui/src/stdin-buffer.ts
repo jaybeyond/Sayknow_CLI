@@ -26,9 +26,20 @@ const BRACKETED_PASTE_END = "\x1b[201~";
 const SGR_QUARANTINE_MAX_BYTES = 256;
 const SGR_QUARANTINE_TIMEOUT_MS = 100;
 
+const SGR_MOUSE_SEQUENCE_PATTERN = /^\x1b\[<\d+;\d+;\d+[Mm]$/;
+const UNMODIFIED_KITTY_PRINTABLE_PATTERN = /^\x1b\[(\d+)(?::\d*)?(?::\d+)?u$/;
+
 /** True for complete SGR mouse CSI reports. These remain control input, never text. */
 export function isSgrMouseSequence(sequence: string): boolean {
-	return /^\x1b\[<\d+;\d+;\d+[Mm]$/.test(sequence);
+	if (
+		sequence.length < 9 ||
+		sequence.charCodeAt(0) !== 0x1b ||
+		sequence.charCodeAt(1) !== 0x5b ||
+		sequence.charCodeAt(2) !== 0x3c
+	) {
+		return false;
+	}
+	return SGR_MOUSE_SEQUENCE_PATTERN.test(sequence);
 }
 
 /** True when a buffered sequence begins an SGR mouse report, valid or not. */
@@ -231,7 +242,15 @@ function isCompleteApcSequence(data: string): "complete" | "incomplete" {
  * Split accumulated buffer into complete sequences
  */
 function parseUnmodifiedKittyPrintableCodepoint(sequence: string): number | undefined {
-	const match = sequence.match(/^\x1b\[(\d+)(?::\d*)?(?::\d+)?u$/);
+	if (
+		sequence.length < 4 ||
+		sequence.charCodeAt(0) !== 0x1b ||
+		sequence.charCodeAt(1) !== 0x5b ||
+		sequence.charCodeAt(sequence.length - 1) !== 0x75
+	) {
+		return undefined;
+	}
+	const match = UNMODIFIED_KITTY_PRINTABLE_PATTERN.exec(sequence);
 	if (!match) return undefined;
 
 	const codepoint = parseInt(match[1]!, 10);

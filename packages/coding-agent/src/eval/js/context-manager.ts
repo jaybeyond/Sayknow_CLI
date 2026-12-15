@@ -9,14 +9,7 @@ import { WorkerCore } from "./worker-core";
 // Bun's `--compile` bundler discovers, the `new URL` form is what makes dev
 // runs portable across cwds. The worker is registered as an additional
 // `--compile` entrypoint in `scripts/build-binary.ts`.
-import type {
-	JsDisplayOutput,
-	RunErrorPayload,
-	SessionSnapshot,
-	Transport,
-	WorkerInbound,
-	WorkerOutbound,
-} from "./worker-protocol";
+import type { JsDisplayOutput, RunErrorPayload, Transport, WorkerInbound, WorkerOutbound } from "./worker-protocol";
 
 export { rewriteImports, wrapCode } from "./shared/rewrite-imports";
 export type { JsDisplayOutput } from "./worker-protocol";
@@ -62,6 +55,7 @@ interface JsSession {
 	state: "starting" | "alive" | "dead";
 	ownerId?: string;
 	pending: Map<string, PendingRun>;
+	inFlight: number;
 	queue: Promise<void>;
 	queuedWaiters: Set<(error: Error) => void>;
 	queueTail: QueueDeferred;
@@ -100,14 +94,16 @@ function getSessionWaiters(sessionKey: string): Set<(error: Error) => void> {
 
 export async function executeInVmContext(options: {
 	sessionKey: string;
-	sessionId: string;
-	cwd: string;
+	sessionId?: string;
+	cwd?: string;
 	session: ToolSession;
 	ownerId?: string;
 	reset?: boolean;
 	code: string;
 	filename: string;
 	timeoutMs?: number;
+	/** Wall-clock deadline (epoch ms) enforced inside the worker by the QuickJS runtime. */
+	deadlineMs?: number;
 	runState: VmRunState;
 }): Promise<{ value: unknown }> {
 	if (options.reset) {
@@ -118,13 +114,11 @@ export async function executeInVmContext(options: {
 	contextResetPromise.catch(() => undefined);
 	waiters.add(rejectContextReset);
 	const runPromise = (async (): Promise<{ value: unknown }> => {
-		const session = await acquireSession(
-			options.sessionKey,
-			{ cwd: options.cwd, sessionId: options.sessionId },
-			options.ownerId,
-			options.timeoutMs,
-		);
-		return await runQueued(session, () => runOnce(session, options));
+		const session = await acquireSession(options.sessionKey, options.ownerId, options.timeoutMs);
+		return await runQueued(session, () => runOnce(session, options), {
+			signal: options.runState.signal,
+			deadlineMs: options.deadlineMs,
+		});
 	})();
 	try {
 		return await Promise.race([runPromise, contextResetPromise]);
@@ -163,10 +157,17 @@ export function liveVmContextCount(): number {
 	return [...sessions.values()].filter(session => session.state !== "dead").length;
 }
 
-async function runQueued<T>(session: JsSession, work: () => Promise<T>): Promise<T> {
+async function runQueued<T>(
+	session: JsSession,
+	work: () => Promise<T>,
+	waitOptions?: { signal?: AbortSignal; deadlineMs?: number },
+): Promise<T> {
 	if (session.state !== "alive") throw new ToolError("JS worker is not alive");
+	const queuedBehindAnother = session.inFlight > 0;
+	session.inFlight++;
 	const previous = session.queue;
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
+	promise.catch(() => undefined);
 	const queueController = new AbortController();
 	const queueItem: QueueDeferred = { promise, resolve, reject };
 	const rejectWaiter = (error: Error): void => queueItem.reject(error);
@@ -177,17 +178,52 @@ async function runQueued<T>(session: JsSession, work: () => Promise<T>): Promise
 		await previous.catch(() => undefined);
 		await queueItem.promise;
 	})().catch(() => undefined);
+	const queueAbortWaiter = createAbortWaiter(queueController.signal, "JS worker is not alive");
 	try {
-		await Promise.race([previous.catch(() => undefined), queueItem.promise, abortPromise(queueController.signal)]);
+		const waitCandidates: Promise<unknown>[] = [
+			previous.catch(() => undefined),
+			queueItem.promise,
+			queueAbortWaiter.promise,
+		];
+		let callerAbortWaiter: { promise: Promise<never>; cleanup: () => void } | undefined;
+		let deadlineWaiter: { promise: Promise<never>; cleanup: () => void } | undefined;
+		if (queuedBehindAnother) {
+			if (waitOptions?.signal) {
+				callerAbortWaiter = createAbortWaiter(waitOptions.signal, "Execution aborted");
+				waitCandidates.push(callerAbortWaiter.promise);
+			}
+			if (waitOptions?.deadlineMs !== undefined && Number.isFinite(waitOptions.deadlineMs)) {
+				deadlineWaiter = createDeadlineWaiter(waitOptions.deadlineMs);
+				waitCandidates.push(deadlineWaiter.promise);
+			}
+		}
+		try {
+			await Promise.race(waitCandidates);
+		} finally {
+			callerAbortWaiter?.cleanup();
+			deadlineWaiter?.cleanup();
+		}
 		if (session.runSignal?.aborted) throw reasonToError(session.runSignal.reason, "JS worker is not alive");
 		if (session.state !== "alive") throw new ToolError("JS worker is not alive");
+		if (queuedBehindAnother && waitOptions?.signal?.aborted) {
+			throw reasonToError(waitOptions.signal.reason, "Execution aborted");
+		}
+		if (
+			waitOptions?.deadlineMs !== undefined &&
+			Number.isFinite(waitOptions.deadlineMs) &&
+			Date.now() >= waitOptions.deadlineMs
+		) {
+			throw createQueueTimeoutError();
+		}
 		session.queuedWaiters.delete(rejectWaiter);
 		return await Promise.race([
 			work(),
 			queueItem.promise.then(() => new Promise<never>(() => {})),
-			abortPromise(queueController.signal),
+			queueAbortWaiter.promise,
 		]);
 	} finally {
+		queueAbortWaiter.cleanup();
+		session.inFlight = Math.max(0, session.inFlight - 1);
 		session.queuedWaiters.delete(rejectWaiter);
 		session.controllers.delete(queueController);
 		queueItem.resolve();
@@ -197,11 +233,10 @@ async function runQueued<T>(session: JsSession, work: () => Promise<T>): Promise
 async function runOnce(
 	session: JsSession,
 	options: {
-		sessionId: string;
-		cwd: string;
 		session: ToolSession;
 		code: string;
 		filename: string;
+		deadlineMs?: number;
 		runState: VmRunState;
 	},
 ): Promise<{ value: unknown }> {
@@ -242,7 +277,7 @@ async function runOnce(
 				runId,
 				code: options.code,
 				filename: options.filename,
-				snapshot: { cwd: options.cwd, sessionId: options.sessionId },
+				deadlineMs: options.deadlineMs,
 			})
 		) {
 			settleRunWithError(session, pending, new ToolError("JS worker send failed"));
@@ -255,12 +290,7 @@ async function runOnce(
 	}
 }
 
-async function acquireSession(
-	sessionKey: string,
-	snapshot: SessionSnapshot,
-	ownerId: string | undefined,
-	timeoutMs?: number,
-): Promise<JsSession> {
+async function acquireSession(sessionKey: string, ownerId: string | undefined, timeoutMs?: number): Promise<JsSession> {
 	ensureVmResourceCleanup();
 	const existing = sessions.get(sessionKey);
 	if (existing && existing.state !== "dead") return await existing.ready.promise;
@@ -272,6 +302,7 @@ async function acquireSession(
 		state: "starting",
 		ownerId,
 		pending: new Map(),
+		inFlight: 0,
 		queue: Promise.resolve(),
 		queuedWaiters: new Set(),
 		queueTail: settledQueueDeferred(),
@@ -315,7 +346,7 @@ async function acquireSession(
 				Promise.reject(new ToolError("JS context replaced during initialization"))
 			);
 		}
-		worker.send({ type: "init", snapshot });
+		worker.send({ type: "init" });
 		session.state = "alive";
 		session.ready.resolve(session);
 		return session;
@@ -385,11 +416,16 @@ function settlePending(session: JsSession, msg: Extract<WorkerOutbound, { type: 
 	const pending = session.pending.get(msg.runId);
 	if (!pending || pending.settled) return;
 	pending.settled = true;
-	if (msg.ok) {
-		pending.resolve({ value: undefined });
+	if (!msg.ok) {
+		// The in-worker QuickJS deadline settles the run before the grace-delayed host
+		// timeout fires; cancel host tool calls the cell was still awaiting.
+		const error = errorFromPayload(msg.error);
+		for (const ctrl of pending.toolCalls.values()) ctrl.abort(error);
+		pending.toolCalls.clear();
+		pending.reject(error);
 		return;
 	}
-	pending.reject(errorFromPayload(msg.error));
+	pending.resolve({ value: undefined });
 }
 
 async function killSessionFor(session: JsSession, error: Error): Promise<void> {
@@ -432,13 +468,42 @@ function settledQueueDeferred(): QueueDeferred {
 	return { promise, resolve, reject };
 }
 
-function abortPromise(signal: AbortSignal): Promise<never> {
-	if (signal.aborted) return Promise.reject(reasonToError(signal.reason, "JS worker is not alive"));
+function createQueueTimeoutError(): Error {
+	const error = new Error("JS cell exceeded its wall-time limit while queued");
+	error.name = "TimeoutError";
+	return error;
+}
+
+function createAbortWaiter(signal: AbortSignal, fallback: string): { promise: Promise<never>; cleanup: () => void } {
+	if (signal.aborted) {
+		const rejected = Promise.reject(reasonToError(signal.reason, fallback));
+		rejected.catch(() => undefined);
+		return { promise: rejected, cleanup: () => {} };
+	}
 	const { promise, reject } = Promise.withResolvers<never>();
-	const onAbort = (): void => reject(reasonToError(signal.reason, "JS worker is not alive"));
+	promise.catch(() => undefined);
+	const onAbort = (): void => reject(reasonToError(signal.reason, fallback));
 	signal.addEventListener("abort", onAbort, { once: true });
-	promise.finally(() => signal.removeEventListener("abort", onAbort)).catch(() => undefined);
-	return promise;
+	return {
+		promise,
+		cleanup: () => signal.removeEventListener("abort", onAbort),
+	};
+}
+
+function createDeadlineWaiter(deadlineMs: number): { promise: Promise<never>; cleanup: () => void } {
+	const remainingMs = deadlineMs - Date.now();
+	if (remainingMs <= 0) {
+		const rejected = Promise.reject(createQueueTimeoutError());
+		rejected.catch(() => undefined);
+		return { promise: rejected, cleanup: () => {} };
+	}
+	const { promise, reject } = Promise.withResolvers<never>();
+	promise.catch(() => undefined);
+	const timer = setTimeout(() => reject(createQueueTimeoutError()), remainingMs);
+	return {
+		promise,
+		cleanup: () => clearTimeout(timer),
+	};
 }
 
 function safeSend(session: JsSession, msg: WorkerInbound): boolean {

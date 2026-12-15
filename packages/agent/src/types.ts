@@ -344,6 +344,12 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * Callers may abort synchronously to stop consuming buffered provider events.
 	 */
 	onAssistantMessageEvent?: (message: AssistantMessage, event: AssistantMessageEvent) => void;
+	/**
+	 * Reports whether `onAssistantMessageEvent` currently forwards to a consumer. Hosts that keep a
+	 * run-scoped dispatcher so an interceptor installed mid-run still sees later events use it to let
+	 * the loop skip consumer snapshots while nothing is installed. Omitted means the callback is a consumer.
+	 */
+	isAssistantMessageEventConsumerActive?: () => boolean;
 
 	/** Called for non-content tool-choice incapability stream events. */
 	onToolChoiceIncapability?: (event: Extract<AssistantMessageEvent, { type: "toolChoiceIncapability" }>) => void;

@@ -316,6 +316,99 @@ function stripHtmlComments(raw: string): string {
 	return result;
 }
 
+interface StreamingPrefixCache {
+	source: string;
+	fullSource: string;
+	tokens: Token[];
+	srcOffset: number;
+	envKey: string;
+	contentLines: string[];
+	wrappedSpans?: Array<ViewportAnchorSpan | null>;
+}
+
+function hasLinkDefinitions(tokens: Token[]): boolean {
+	const links = (tokens as { links?: Record<string, unknown> }).links;
+	if (links && Object.keys(links).length > 0) return true;
+	for (let i = 0; i < tokens.length; i += 1) {
+		if (tokens[i]?.type === "def") return true;
+	}
+	return false;
+}
+
+/**
+ * Inline lexer state left after `token`, or `undefined` when the token holds no inline HTML.
+ * Marked keeps `inLink` and `inRawBlock` across blocks, and each inline `html` token records
+ * the state after itself, so the last one in document order is the state the lexer carries on.
+ */
+function inlineHtmlStateAfter(token: Token): { inLink: boolean; inRawBlock: boolean } | undefined {
+	let state: { inLink: boolean; inRawBlock: boolean } | undefined;
+	const visit = (current: Token): void => {
+		const node = current as {
+			type: string;
+			block?: boolean;
+			inLink?: boolean;
+			inRawBlock?: boolean;
+			tokens?: Token[];
+			items?: Token[];
+			header?: Array<{ tokens?: Token[] }>;
+			rows?: Array<Array<{ tokens?: Token[] }>>;
+		};
+		if (node.type === "html" && node.block === false) {
+			state = { inLink: node.inLink === true, inRawBlock: node.inRawBlock === true };
+		}
+		for (const child of node.tokens ?? []) visit(child);
+		for (const item of node.items ?? []) visit(item);
+		for (const cell of node.header ?? []) for (const child of cell.tokens ?? []) visit(child);
+		for (const row of node.rows ?? []) for (const cell of row) for (const child of cell.tokens ?? []) visit(child);
+	};
+	visit(token);
+	return state;
+}
+
+/**
+ * Find the latest top-level block boundary in `tokens` whose prefix is safe to
+ * freeze across append-only streaming updates.
+ *
+ * Freezing stops immediately after a blank-line `space` token that is followed
+ * by a non-space block whose first line is already terminated (or followed by a
+ * later token). Appending at EOF cannot alter any frozen token or its rendered
+ * lines unless a later tail introduces a reference link definition (checked via
+ * `hasLinkDefinitions` on the tail).
+ */
+function findStableStreamingPrefixSplit(
+	tokens: Token[],
+	expectedTextLength: number,
+): { split: number; rawLength: number } | undefined {
+	if (tokens.length < 2 || hasLinkDefinitions(tokens)) return undefined;
+	let totalRaw = 0;
+	const prefixRawLengths: number[] = new Array(tokens.length);
+	const defaultInlineStateAfter: boolean[] = new Array(tokens.length);
+	let inlineStateIsDefault = true;
+	for (let i = 0; i < tokens.length; i += 1) {
+		const raw = (tokens[i] as { raw?: unknown }).raw;
+		if (typeof raw !== "string") return undefined;
+		totalRaw += raw.length;
+		prefixRawLengths[i] = totalRaw;
+		const htmlState = inlineHtmlStateAfter(tokens[i]!);
+		if (htmlState) inlineStateIsDefault = !htmlState.inLink && !htmlState.inRawBlock;
+		defaultInlineStateAfter[i] = inlineStateIsDefault;
+	}
+	if (totalRaw !== expectedTextLength) return undefined;
+
+	for (let split = tokens.length - 1; split >= 1; split -= 1) {
+		const sep = tokens[split - 1]!;
+		const next = tokens[split]!;
+		if (sep.type !== "space" || next.type === "space") continue;
+		if (!defaultInlineStateAfter[split - 1]) continue;
+		const sepRaw = (sep as { raw: string }).raw;
+		const nextRaw = (next as { raw: string }).raw;
+		if (!sepRaw.endsWith("\n")) continue;
+		if (split === tokens.length - 1 && !nextRaw.includes("\n")) continue;
+		return { split, rawLength: prefixRawLengths[split - 1]! };
+	}
+	return undefined;
+}
+
 export class Markdown implements Component {
 	#text: string;
 	#paddingX: number; // Left/right padding
@@ -332,11 +425,12 @@ export class Markdown implements Component {
 	#cachedLines?: string[];
 	#cachedAnchorSpans?: Array<ViewportAnchorSpan | null>;
 	#cachedLinkContextKey?: string;
+	#streamPrefix?: StreamingPrefixCache;
 
 	#streaming = false;
 	#lastFullParseAt = 0;
 	#onStaleThrottle?: () => void;
-	#staleThrottleTimer?: ReturnType<typeof setTimeout>;
+	#staleThrottleTimer?: NodeJS.Timeout;
 
 	constructor(
 		text: string,
@@ -374,6 +468,7 @@ export class Markdown implements Component {
 		this.#streaming = streaming;
 		if (!streaming) {
 			this.#clearStaleThrottleTimer();
+			this.#streamPrefix = undefined;
 			this.#lastFullParseAt = 0;
 			this.invalidate();
 		}
@@ -401,6 +496,7 @@ export class Markdown implements Component {
 
 	dispose(): void {
 		this.#clearStaleThrottleTimer();
+		this.#streamPrefix = undefined;
 	}
 
 	invalidate(): void {
@@ -409,6 +505,7 @@ export class Markdown implements Component {
 		this.#cachedLines = undefined;
 		this.#cachedAnchorSpans = undefined;
 		this.#cachedLinkContextKey = undefined;
+		this.#streamPrefix = undefined;
 	}
 
 	#exceedsHighlightCap(code: string): boolean {
@@ -491,6 +588,7 @@ export class Markdown implements Component {
 
 		// Don't render anything if there's no actual text
 		if (!this.#text || this.#text.trim() === "") {
+			this.#streamPrefix = undefined;
 			const result: string[] = [];
 			// Update per-instance cache
 			this.#cachedText = this.#text;
@@ -514,7 +612,9 @@ export class Markdown implements Component {
 		const bgColorProbe = this.#defaultTextStyle?.bgColor ? this.#defaultTextStyle.bgColor("\x01") : "";
 		const headingProbe = this.#theme.heading("");
 		const linkContextSuffix = linkContextKey ? `\x00${linkContextKey}` : "";
-		const cacheKey = `${contentKey}\x00${width}\x00${this.#paddingX}\x00${this.#paddingY}\x00${this.#codeBlockIndent}\x00${objectId(this.#theme)}\x00${this.#defaultTextStyle ? objectId(this.#defaultTextStyle) : -1}\x00${TERMINAL.imageProtocol ?? ""}\x00${TERMINAL.hyperlinks ? 1 : 0}${linkContextSuffix}\x00${bgColorProbe}\x00${headingProbe}`;
+		const envKey = `${width}\x00${this.#paddingX}\x00${this.#paddingY}\x00${this.#codeBlockIndent}\x00${objectId(this.#theme)}\x00${this.#defaultTextStyle ? objectId(this.#defaultTextStyle) : -1}\x00${TERMINAL.imageProtocol ?? ""}\x00${TERMINAL.hyperlinks ? 1 : 0}${linkContextSuffix}\x00${bgColorProbe}\x00${headingProbe}`;
+		const cacheKey = `${contentKey}\x00${envKey}`;
+		const streamEnvKey = `${envKey}\x00${includeAnchors ? 1 : 0}`;
 		const cached = renderCache.get(cacheKey);
 		if (
 			cached !== undefined &&
@@ -527,22 +627,199 @@ export class Markdown implements Component {
 			this.#cachedLines = cached.lines;
 			this.#cachedAnchorSpans = cached.anchorSpans;
 			this.#cachedLinkContextKey = linkContextKey;
+			this.#streamPrefix = undefined;
 			return { lines: cached.lines, spans: cached.anchorSpans };
 		}
 
-		// Parse markdown to marked tokens. Parse cache is width/theme independent,
-		// so the same content can be reused across resize/layout renders even when
-		// final wrapped output must differ by width.
-		const cachedParse = parseCache.get(contentKey);
-		let tokens: Token[];
-		if (cachedParse !== undefined && cachedParse.source === normalizedText) {
-			tokens = cachedParse.tokens;
-		} else {
+		// Incremental streaming path: when appending to a previously rendered
+		// streaming prefix in the same render environment, lex and render only the
+		// mutable tail after the last guaranteed-closed block boundary.
+		const existingPrefix =
+			this.#streaming &&
+			this.#streamPrefix !== undefined &&
+			this.#streamPrefix.envKey === streamEnvKey &&
+			normalizedText.length > this.#streamPrefix.fullSource.length &&
+			normalizedText.startsWith(this.#streamPrefix.fullSource) &&
+			normalizedText.length > this.#streamPrefix.source.length &&
+			normalizedText.startsWith(this.#streamPrefix.source)
+				? this.#streamPrefix
+				: undefined;
+
+		let tokens: Token[] | undefined;
+		let contentLines: string[];
+		let wrappedSpans: Array<ViewportAnchorSpan | null> | undefined;
+		let incrementalSlice:
+			| {
+					prefix: StreamingPrefixCache;
+					tailText: string;
+					tailTokens: Token[];
+					tailContentLines: string[];
+					tailWrappedSpans?: Array<ViewportAnchorSpan | null>;
+					tokenEndLine: number[];
+					tokenEndSrcOffset: number[];
+			  }
+			| undefined;
+
+		if (existingPrefix) {
+			const tailText = normalizedText.slice(existingPrefix.source.length);
 			__markdownPerfCounters.lexerInvocations += 1;
-			__markdownPerfCounters.lexedBytes += normalizedText.length;
-			tokens = markdownParser.lexer(normalizedText);
-			parseCache.set(contentKey, { source: normalizedText, tokens });
+			__markdownPerfCounters.lexedBytes += tailText.length;
+			const tailTokens = markdownParser.lexer(tailText);
+			if (tailTokens.length > 0 && tailTokens[0]!.type !== "space" && !hasLinkDefinitions(tailTokens)) {
+				tokens = existingPrefix.tokens.concat(tailTokens);
+				const renderedTail = this.#renderTokensToContentLines({
+					tokens: tailTokens,
+					initialSrcOffset: existingPrefix.srcOffset,
+					width,
+					contentWidth,
+					includeAnchors,
+				});
+				contentLines = existingPrefix.contentLines.concat(renderedTail.contentLines);
+				wrappedSpans = includeAnchors
+					? (existingPrefix.wrappedSpans ?? []).concat(renderedTail.wrappedSpans ?? [])
+					: undefined;
+				incrementalSlice = {
+					prefix: existingPrefix,
+					tailText,
+					tailTokens,
+					tailContentLines: renderedTail.contentLines,
+					tailWrappedSpans: renderedTail.wrappedSpans,
+					tokenEndLine: renderedTail.tokenEndLine,
+					tokenEndSrcOffset: renderedTail.tokenEndSrcOffset,
+				};
+			} else {
+				this.#streamPrefix = undefined;
+			}
 		}
+
+		let fullRendered:
+			| {
+					contentLines: string[];
+					wrappedSpans?: Array<ViewportAnchorSpan | null>;
+					tokenEndLine: number[];
+					tokenEndSrcOffset: number[];
+			  }
+			| undefined;
+
+		if (!tokens) {
+			// Parse markdown to marked tokens. Parse cache is width/theme independent,
+			// so the same content can be reused across resize/layout renders even when
+			// final wrapped output must differ by width.
+			const cachedParse = parseCache.get(contentKey);
+			if (cachedParse !== undefined && cachedParse.source === normalizedText) {
+				tokens = cachedParse.tokens;
+			} else {
+				__markdownPerfCounters.lexerInvocations += 1;
+				__markdownPerfCounters.lexedBytes += normalizedText.length;
+				tokens = markdownParser.lexer(normalizedText);
+				if (!this.#streaming) {
+					parseCache.set(contentKey, { source: normalizedText, tokens });
+				}
+			}
+			fullRendered = this.#renderTokensToContentLines({
+				tokens,
+				initialSrcOffset: 0,
+				width,
+				contentWidth,
+				includeAnchors,
+			});
+			contentLines = fullRendered.contentLines;
+			wrappedSpans = fullRendered.wrappedSpans;
+		}
+
+		// Add top/bottom padding (empty lines)
+		const bgFn = this.#defaultTextStyle?.bgColor;
+		const emptyLine = padding(width);
+		const emptyLines: string[] = [];
+		for (let i = 0; i < this.#paddingY; i++) {
+			const line = bgFn ? applyBackgroundToLine(emptyLine, width, bgFn) : emptyLine;
+			emptyLines.push(line);
+		}
+
+		const rawResult = [...emptyLines, ...contentLines!, ...emptyLines];
+		const rawAnchorSpans = wrappedSpans && [
+			...emptyLines.map(() => null),
+			...wrappedSpans,
+			...emptyLines.map(() => null),
+		];
+		const result = rawResult.length > 0 ? rawResult : [""];
+		const anchorSpans = rawResult.length > 0 ? rawAnchorSpans : wrappedSpans ? [null] : undefined;
+
+		if (!this.#streaming) {
+			this.#streamPrefix = undefined;
+		} else if (incrementalSlice) {
+			incrementalSlice.prefix.fullSource = normalizedText;
+			const nextSplit = findStableStreamingPrefixSplit(
+				incrementalSlice.tailTokens,
+				incrementalSlice.tailText.length,
+			);
+			if (nextSplit) {
+				const frozenEndLine = incrementalSlice.tokenEndLine[nextSplit.split - 1] ?? 0;
+				const frozenSrcOffset =
+					incrementalSlice.tokenEndSrcOffset[nextSplit.split - 1] ?? incrementalSlice.prefix.srcOffset;
+				incrementalSlice.prefix.source += incrementalSlice.tailText.slice(0, nextSplit.rawLength);
+				for (let i = 0; i < nextSplit.split; i += 1) {
+					incrementalSlice.prefix.tokens.push(incrementalSlice.tailTokens[i]!);
+				}
+				for (let i = 0; i < frozenEndLine; i += 1) {
+					incrementalSlice.prefix.contentLines.push(incrementalSlice.tailContentLines[i]!);
+				}
+				if (includeAnchors && incrementalSlice.prefix.wrappedSpans && incrementalSlice.tailWrappedSpans) {
+					for (let i = 0; i < frozenEndLine; i += 1) {
+						incrementalSlice.prefix.wrappedSpans.push(incrementalSlice.tailWrappedSpans[i] ?? null);
+					}
+				}
+				incrementalSlice.prefix.srcOffset = frozenSrcOffset;
+			}
+		} else if (fullRendered) {
+			const initialSplit = findStableStreamingPrefixSplit(tokens, normalizedText.length);
+			if (initialSplit) {
+				const frozenEndLine = fullRendered.tokenEndLine[initialSplit.split - 1] ?? 0;
+				const frozenSrcOffset = fullRendered.tokenEndSrcOffset[initialSplit.split - 1] ?? 0;
+				this.#streamPrefix = {
+					source: normalizedText.slice(0, initialSplit.rawLength),
+					fullSource: normalizedText,
+					tokens: tokens.slice(0, initialSplit.split),
+					srcOffset: frozenSrcOffset,
+					envKey: streamEnvKey,
+					contentLines: fullRendered.contentLines.slice(0, frozenEndLine),
+					...(includeAnchors ? { wrappedSpans: (fullRendered.wrappedSpans ?? []).slice(0, frozenEndLine) } : {}),
+				};
+			} else {
+				this.#streamPrefix = undefined;
+			}
+		}
+
+		// Update L1 per-instance cache
+		this.#cachedText = this.#text;
+		this.#cachedWidth = width;
+		this.#cachedLines = result;
+		this.#cachedAnchorSpans = anchorSpans;
+		this.#cachedLinkContextKey = linkContextKey;
+		this.#lastFullParseAt = markdownNow();
+
+		// Update L2 module-level LRU only for finalized renders so ephemeral
+		// streaming prefixes do not evict completed session messages.
+		if (!this.#streaming) {
+			renderCache.set(cacheKey, { source: normalizedText, lines: result, ...(anchorSpans ? { anchorSpans } : {}) });
+		}
+
+		return { lines: result, spans: anchorSpans };
+	}
+
+	#renderTokensToContentLines(params: {
+		tokens: Token[];
+		initialSrcOffset: number;
+		width: number;
+		contentWidth: number;
+		includeAnchors: boolean;
+	}): {
+		contentLines: string[];
+		wrappedSpans?: Array<ViewportAnchorSpan | null>;
+		tokenEndLine: number[];
+		tokenEndSrcOffset: number[];
+	} {
+		const { tokens, initialSrcOffset, width, contentWidth, includeAnchors } = params;
 
 		// Convert tokens to styled terminal output. When anchoring, record each
 		// top-level token's rendered-line range plus a width-invariant source-text
@@ -551,7 +828,8 @@ export class Markdown implements Component {
 		// stream (#2031).
 		const renderedLines: string[] = [];
 		const tokenBoundaries: Array<{ start: number; end: number; srcLo: number; srcHi: number; units: number[] }> = [];
-		let srcOffset = 0;
+		const tokenEndSrcOffset: number[] = new Array(tokens.length);
+		let srcOffset = initialSrcOffset;
 
 		for (let i = 0; i < tokens.length; i++) {
 			const token = tokens[i];
@@ -560,46 +838,34 @@ export class Markdown implements Component {
 			const units: number[] | undefined = includeAnchors ? [] : undefined;
 			const tokenLines = this.#renderToken(token, contentWidth, nextToken?.type, undefined, units);
 			renderedLines.push(...tokenLines);
-			if (includeAnchors) {
-				const rawLength = "raw" in token && typeof token.raw === "string" ? token.raw.length : 0;
-				const srcLo = srcOffset;
-				srcOffset += Math.max(1, rawLength);
-				// units must align 1:1 with the token's rendered lines; if a renderer
-				// path emitted none, treat the whole token as a single unit.
-				const lineUnits =
-					units && units.length === tokenLines.length ? units : new Array<number>(tokenLines.length).fill(0);
-				tokenBoundaries.push({
-					start: tokenStart,
-					end: renderedLines.length,
-					srcLo,
-					srcHi: srcOffset,
-					units: lineUnits,
-				});
-			}
+			const rawLength = "raw" in token && typeof token.raw === "string" ? token.raw.length : 0;
+			const srcLo = srcOffset;
+			srcOffset += Math.max(1, rawLength);
+			tokenEndSrcOffset[i] = srcOffset;
+			const lineUnits =
+				includeAnchors && units && units.length === tokenLines.length
+					? units
+					: new Array<number>(tokenLines.length).fill(0);
+			tokenBoundaries.push({
+				start: tokenStart,
+				end: renderedLines.length,
+				srcLo,
+				srcHi: srcOffset,
+				units: lineUnits,
+			});
 		}
 
 		let wrappedLines: string[];
 		let wrappedSpans: Array<ViewportAnchorSpan | null> | undefined;
+		const tokenEndLine: number[] = new Array(tokens.length);
 		if (includeAnchors) {
 			wrappedLines = [];
 			const spans: Array<ViewportAnchorSpan | null> = [];
-			for (const boundary of tokenBoundaries) {
-				// Number this token's width-invariant source-text band [lo, hi) over its
-				// source units — width-invariant structural spans (a list item, a table
-				// row, a blockquote child block; a simple token is one unit) — rather than
-				// over the width-dependent count of final content rows. Each unit reserves
-				// a fixed sub-band, so an earlier unit's rows no longer move when a *later*
-				// unit of the same top-level token rewraps into more rows. That
-				// within-token drift was the P2 the first #2031 pass reintroduced: a
-				// page-down anchor pinned to list item 1 (or a table header) slid into item
-				// 2 (or a data row) once the later unit rewrapped, because every unit shared
-				// one content-row count the later unit inflated.
+			for (let bi = 0; bi < tokenBoundaries.length; bi++) {
+				const boundary = tokenBoundaries[bi]!;
 				const lo = boundary.srcLo * ANCHOR_SOURCE_SCALE;
 				const hi = boundary.srcHi * ANCHOR_SOURCE_SCALE;
 				const lineCount = boundary.end - boundary.start;
-				// Wrap the token's rendered lines exactly as the plain path does (so the
-				// emitted `lines` stay byte-identical to render()), recording each wrapped
-				// row's source unit and its position in `wrappedLines`.
 				const firstWrapped = wrappedLines.length;
 				const rowUnit: number[] = [];
 				let unitCount = 1;
@@ -616,7 +882,6 @@ export class Markdown implements Component {
 						rowUnit.push(unit);
 					}
 				}
-				// Blank, decoration-only whitespace, and image rows carry no anchor.
 				const contentRowsByUnit: number[][] = Array.from({ length: unitCount }, () => []);
 				for (let j = 0; j < rowUnit.length; j++) {
 					const globalIdx = firstWrapped + j;
@@ -636,13 +901,19 @@ export class Markdown implements Component {
 						spans[rows[c]] = { graphemeStart: start, graphemeEnd: end, cellStart: start, cellEnd: end };
 					}
 				}
+				tokenEndLine[bi] = wrappedLines.length;
 			}
 			wrappedSpans = spans;
 		} else {
 			wrappedLines = [];
-			for (const line of renderedLines) {
-				if (TERMINAL.isImageLine(line)) wrappedLines.push(line);
-				else wrappedLines.push(...wrapTextIfNeeded(line, contentWidth));
+			for (let bi = 0; bi < tokenBoundaries.length; bi++) {
+				const boundary = tokenBoundaries[bi]!;
+				for (let lineIndex = boundary.start; lineIndex < boundary.end; lineIndex++) {
+					const line = renderedLines[lineIndex]!;
+					if (TERMINAL.isImageLine(line)) wrappedLines.push(line);
+					else wrappedLines.push(...wrapTextIfNeeded(line, contentWidth));
+				}
+				tokenEndLine[bi] = wrappedLines.length;
 			}
 		}
 
@@ -671,36 +942,7 @@ export class Markdown implements Component {
 			}
 		}
 
-		// Add top/bottom padding (empty lines)
-		const emptyLine = padding(width);
-		const emptyLines: string[] = [];
-		for (let i = 0; i < this.#paddingY; i++) {
-			const line = bgFn ? applyBackgroundToLine(emptyLine, width, bgFn) : emptyLine;
-			emptyLines.push(line);
-		}
-
-		const rawResult = [...emptyLines, ...contentLines, ...emptyLines];
-		const rawAnchorSpans = wrappedSpans && [
-			...emptyLines.map(() => null),
-			...wrappedSpans,
-			...emptyLines.map(() => null),
-		];
-		const result = rawResult.length > 0 ? rawResult : [""];
-		const anchorSpans = rawResult.length > 0 ? rawAnchorSpans : wrappedSpans ? [null] : undefined;
-
-		// Update L1 per-instance cache
-		this.#cachedText = this.#text;
-		this.#cachedWidth = width;
-		this.#cachedLines = result;
-		this.#cachedAnchorSpans = anchorSpans;
-		this.#cachedLinkContextKey = linkContextKey;
-		this.#lastFullParseAt = markdownNow();
-
-		// Update L2 module-level LRU so future instances with the same key skip
-		// the marked.lexer + highlightCode (Rust FFI) work entirely.
-		renderCache.set(cacheKey, { source: normalizedText, lines: result, ...(anchorSpans ? { anchorSpans } : {}) });
-
-		return { lines: result, spans: anchorSpans };
+		return { contentLines, wrappedSpans, tokenEndLine, tokenEndSrcOffset };
 	}
 
 	renderWithViewportAnchorSource(

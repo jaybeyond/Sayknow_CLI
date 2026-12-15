@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Added single-byte ASCII and ESC fast paths for keystroke parsing and matching (`keys.ts`, `keybindings.ts`, `stdin-buffer.ts`, `tui.ts`), replaced `JSON.stringify` layout cache keys and `structuredClone` undo snapshots in `Editor` with flat scalar comparisons and shallow line-array copies, and guarded NFC normalization for ASCII input. (gajae #8241)
+- Added incremental `StreamingPrefixCache` to `Markdown` so settled prefix blocks are rendered once during streaming instead of re-parsing the full buffer on every token, and skipped L2 `parseCache`/`renderCache` writes while streaming. (gajae #8309)
+
 ## [0.9.3] - 2026-12-15
 
 ## [0.9.2] - 2026-12-14

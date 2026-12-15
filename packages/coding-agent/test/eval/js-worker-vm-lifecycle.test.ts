@@ -5,6 +5,7 @@ import {
 	executeInVmContext,
 	liveVmContextCount,
 } from "../../src/eval/js/context-manager";
+import { executeJs } from "../../src/eval/js/executor";
 import { WorkerCore } from "../../src/eval/js/worker-core";
 import type { Transport, WorkerInbound, WorkerOutbound } from "../../src/eval/js/worker-protocol";
 import { disposeAllResourceOwners } from "../../src/runtime/process-lifecycle";
@@ -68,7 +69,7 @@ describe("JS worker VM lifecycle", () => {
 			sessionId: key,
 			cwd: process.cwd(),
 			session,
-			code: "await new Promise(() => {})",
+			code: "await sleep(60_000)",
 			filename: "blocked.js",
 			runState: { signal: controller.signal },
 		});
@@ -217,5 +218,89 @@ describe("JS worker VM lifecycle", () => {
 		} finally {
 			(globalThis as unknown as { Worker: typeof Worker }).Worker = OriginalWorker;
 		}
+	});
+
+	it("times out a queued cell at its deadline without disturbing the running cell or later queued cells", async () => {
+		const key = `u5-queue-timeout-${crypto.randomUUID()}`;
+		const session = makeSession();
+		// Warm the worker first so the queue wait timing is deterministic.
+		await executeJs("globalThis.order = []", { sessionId: key, session });
+
+		const firstPromise = executeJs("order.push('a-start'); await sleep(350); order.push('a-end'); 'a-ok'", {
+			sessionId: key,
+			session,
+			timeoutMs: 2_000,
+		});
+		await Bun.sleep(20);
+
+		const t0 = performance.now();
+		const queuedTimedOutPromise = executeJs("order.push('b-should-not-run'); 'b-ok'", {
+			sessionId: key,
+			session,
+			timeoutMs: 80,
+		});
+		const thirdPromise = executeJs("order.push('c-ran'); order.join(',')", {
+			sessionId: key,
+			session,
+			timeoutMs: 2_000,
+		});
+
+		const timedOut = await expectSettles(queuedTimedOutPromise, "queued timed-out cell");
+		const elapsedMs = performance.now() - t0;
+		expect(timedOut.cancelled).toBe(true);
+		expect(timedOut.exitCode).toBeUndefined();
+		expect(timedOut.output).toContain("Command timed out");
+		// Must time out promptly while cell A (350ms) is still running, well before HOST_TIMEOUT_GRACE_MS (2s).
+		expect(elapsedMs).toBeLessThan(300);
+
+		const [first, third] = await Promise.all([firstPromise, thirdPromise]);
+		expect(first.exitCode).toBe(0);
+		expect(first.output).toContain("a-ok");
+		expect(third.exitCode).toBe(0);
+		expect(third.output).toContain("a-start,a-end,c-ran");
+		expect(liveVmContextCount()).toBe(1);
+	});
+
+	it("aborts a queued cell via its own signal without killing the running cell or shared worker", async () => {
+		const key = `u5-queue-abort-${crypto.randomUUID()}`;
+		const session = makeSession();
+		await executeJs("globalThis.events = []", { sessionId: key, session });
+
+		const firstPromise = executeJs("events.push('first-start'); await sleep(250); events.push('first-end'); 'ok'", {
+			sessionId: key,
+			session,
+			timeoutMs: 2_000,
+		});
+		await Bun.sleep(20);
+
+		const abortController = new AbortController();
+		const t0 = performance.now();
+		const queuedAbortedPromise = executeJs("events.push('aborted-ran')", {
+			sessionId: key,
+			session,
+			signal: abortController.signal,
+			timeoutMs: 2_000,
+		});
+		const thirdPromise = executeJs("events.push('third-ran'); events.join(',')", {
+			sessionId: key,
+			session,
+			timeoutMs: 2_000,
+		});
+
+		await Bun.sleep(40);
+		abortController.abort(new Error("caller cancelled queued cell"));
+
+		const aborted = await expectSettles(queuedAbortedPromise, "queued aborted cell");
+		const elapsedMs = performance.now() - t0;
+		expect(aborted.cancelled).toBe(true);
+		expect(aborted.exitCode).toBeUndefined();
+		expect(aborted.output).not.toContain("Command timed out");
+		expect(elapsedMs).toBeLessThan(220);
+
+		const [first, third] = await Promise.all([firstPromise, thirdPromise]);
+		expect(first.exitCode).toBe(0);
+		expect(third.exitCode).toBe(0);
+		expect(third.output).toContain("first-start,first-end,third-ran");
+		expect(liveVmContextCount()).toBe(1);
 	});
 });

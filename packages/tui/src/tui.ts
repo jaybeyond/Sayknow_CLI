@@ -110,9 +110,15 @@ type MouseSelectionPoint = {
 const TERMINAL_REPLY_PATTERN =
 	/^(?:\x1b\[\?[\d;]*[\x20-\x2f]*[\x40-\x7e]|\x1b\]\d+;[^\x07\x1b]*(?:\x07|\x1b\\)|\x1b_G[^\x1b]*\x1b\\)$/;
 
+const SGR_MOUSE_EVENT_PATTERN = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
+const CELL_SIZE_RESPONSE_PATTERN = /^\x1b\[6;(\d+);(\d+)t$/;
+
 /** Parse xterm SGR mouse reports for wheel, left-click, drag, and release events. */
 export function parseSgrMouseEvent(data: string): MouseEvent | undefined {
-	const match = data.match(/^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/);
+	if (data.length < 9 || data.charCodeAt(0) !== 0x1b || data.charCodeAt(1) !== 0x5b || data.charCodeAt(2) !== 0x3c) {
+		return undefined;
+	}
+	const match = SGR_MOUSE_EVENT_PATTERN.exec(data);
 	if (!match) return undefined;
 	const button = Number(match[1]);
 	const x = Number(match[2]);
@@ -2192,68 +2198,70 @@ export class TUI extends Container {
 			data = current;
 		}
 
-		const mouse = parseSgrMouseEvent(data);
-		if (mouse) {
-			// Coordinates outside the current terminal cannot name a visible cell.
-			if (mouse.x > this.terminal.columns || mouse.y > this.terminal.rows) return;
-			if (mouse.kind === "wheel") {
-				this.#clearMouseSelection();
-				this.scrollViewportBy(mouse.direction! * DEFAULT_WHEEL_LINES, { pin: "stable" });
-			} else if (mouse.kind === "click") {
-				if (this.#dispatchChildClick(mouse)) {
-					this.requestRender(false, "mouse");
-					return;
+		if (data.charCodeAt(0) === 0x1b) {
+			const mouse = parseSgrMouseEvent(data);
+			if (mouse) {
+				// Coordinates outside the current terminal cannot name a visible cell.
+				if (mouse.x > this.terminal.columns || mouse.y > this.terminal.rows) return;
+				if (mouse.kind === "wheel") {
+					this.#clearMouseSelection();
+					this.scrollViewportBy(mouse.direction! * DEFAULT_WHEEL_LINES, { pin: "stable" });
+				} else if (mouse.kind === "click") {
+					if (this.#dispatchChildClick(mouse)) {
+						this.requestRender(false, "mouse");
+						return;
+					}
+					this.#beginMouseSelection(mouse);
+					const focusedOverlay = this.overlayStack.find(o => o.component === this.#focusedComponent);
+					if (focusedOverlay) {
+						if (!this.#isOverlayVisible(focusedOverlay)) {
+							focusedOverlay.mouseBounds = undefined;
+							return;
+						}
+						const bounds = focusedOverlay.mouseBounds;
+						if (bounds?.termWidth !== this.terminal.columns || bounds.termHeight !== this.terminal.rows) {
+							return;
+						}
+
+						if (
+							!bounds ||
+							mouse.x < bounds.col + 1 ||
+							mouse.x > bounds.col + bounds.width ||
+							mouse.y < bounds.row + 1 ||
+							mouse.y > bounds.row + bounds.height
+						)
+							return;
+						this.#focusedComponent?.handleMouse?.({
+							...mouse,
+							localX: mouse.x - bounds.col,
+							localY: mouse.y - bounds.row,
+						});
+					} else this.#focusedComponent?.handleMouse?.(mouse);
+				} else if (mouse.kind === "drag") {
+					this.#updateMouseSelection(mouse);
+				} else {
+					this.#finishMouseSelection(mouse);
 				}
-				this.#beginMouseSelection(mouse);
-				const focusedOverlay = this.overlayStack.find(o => o.component === this.#focusedComponent);
-				if (focusedOverlay) {
-					if (!this.#isOverlayVisible(focusedOverlay)) {
-						focusedOverlay.mouseBounds = undefined;
-						return;
-					}
-					const bounds = focusedOverlay.mouseBounds;
-					if (bounds?.termWidth !== this.terminal.columns || bounds.termHeight !== this.terminal.rows) {
-						return;
-					}
-
-					if (
-						!bounds ||
-						mouse.x < bounds.col + 1 ||
-						mouse.x > bounds.col + bounds.width ||
-						mouse.y < bounds.row + 1 ||
-						mouse.y > bounds.row + bounds.height
-					)
-						return;
-					this.#focusedComponent?.handleMouse?.({
-						...mouse,
-						localX: mouse.x - bounds.col,
-						localY: mouse.y - bounds.row,
-					});
-				} else this.#focusedComponent?.handleMouse?.(mouse);
-			} else if (mouse.kind === "drag") {
-				this.#updateMouseSelection(mouse);
-			} else {
-				this.#finishMouseSelection(mouse);
+				this.requestRender(false, "mouse");
+				return;
 			}
-			this.requestRender(false, "mouse");
-			return;
-		}
-		// SGR-looking reports, including malformed reports, are terminal controls.
-		if (data.startsWith("\x1b[<")) return;
+			// SGR-looking reports, including malformed reports, are terminal controls.
+			if (data.startsWith("\x1b[<")) return;
 
-		// A reply that arrives after its probe stopped listening (or a terminal
-		// that answers one query twice) must not reach the focused component: the
-		// editor ignores it, but an interactive PTY console would forward it to the
-		// child, whose tty echoes it as `^[[?62;4;9;22c` garbage.
-		if (TERMINAL_REPLY_PATTERN.test(data)) return;
+			// A reply that arrives after its probe stopped listening (or a terminal
+			// that answers one query twice) must not reach the focused component: the
+			// editor ignores it, but an interactive PTY console would forward it to the
+			// child, whose tty echoes it as `^[[?62;4;9;22c` garbage.
+			if (TERMINAL_REPLY_PATTERN.test(data)) return;
 
-		// Consume terminal cell size responses without blocking unrelated input.
-		if (this.#consumeCellSizeResponse(data)) {
-			return;
+			// Consume terminal cell size responses without blocking unrelated input.
+			if (this.#consumeCellSizeResponse(data)) {
+				return;
+			}
 		}
 
 		// Global debug key handler (registry: tui.global.debug, default Shift+Ctrl+D)
-		if (getKeybindings().matches(data, "tui.global.debug") && this.onDebug) {
+		if (this.onDebug && getKeybindings().matches(data, "tui.global.debug")) {
 			this.onDebug();
 			return;
 		}
@@ -2287,7 +2295,7 @@ export class TUI extends Container {
 		// The focused component can decide how to handle Ctrl+C
 		if (this.#focusedComponent?.handleInput) {
 			// Filter out key release events unless component opts in
-			if (isKeyRelease(data) && !this.#focusedComponent.wantsKeyRelease) {
+			if (!this.#focusedComponent.wantsKeyRelease && isKeyRelease(data)) {
 				return;
 			}
 			const previous = this.#terminalInputTarget;
@@ -2460,7 +2468,17 @@ export class TUI extends Container {
 
 	#consumeCellSizeResponse(data: string): boolean {
 		// Response format: ESC [ 6 ; height ; width t
-		const match = data.match(/^\x1b\[6;(\d+);(\d+)t$/);
+		if (
+			data.length < 8 ||
+			data.charCodeAt(0) !== 0x1b ||
+			data.charCodeAt(1) !== 0x5b ||
+			data.charCodeAt(2) !== 0x36 ||
+			data.charCodeAt(3) !== 0x3b ||
+			data.charCodeAt(data.length - 1) !== 0x74
+		) {
+			return false;
+		}
+		const match = CELL_SIZE_RESPONSE_PATTERN.exec(data);
 		if (!match) {
 			return false;
 		}

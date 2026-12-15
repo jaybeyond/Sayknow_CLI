@@ -1513,12 +1513,12 @@ export class Agent {
 						return result;
 					}
 				: undefined,
-			onAssistantMessageEvent: this.#onAssistantMessageEvent
-				? (message, event) => {
-						if (this.#activeRunId !== runId) return;
-						this.#onAssistantMessageEvent?.(message, event);
-					}
-				: undefined,
+			onAssistantMessageEvent: (message, event) => {
+				if (this.#activeRunId !== runId) return;
+				this.#onAssistantMessageEvent?.(message, event);
+			},
+			isAssistantMessageEventConsumerActive: () =>
+				this.#activeRunId === runId && this.#onAssistantMessageEvent !== undefined,
 			onToolChoiceIncapability: this.#onToolChoiceIncapability
 				? event => {
 						if (this.#activeRunId !== runId) return;
