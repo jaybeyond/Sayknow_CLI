@@ -1198,6 +1198,16 @@ export class BoundedChunkAccumulator {
 		return blocks + this.#batch.length;
 	}
 
+	*[Symbol.iterator](): IterableIterator<string> {
+		for (let i = this.#blocks.length - 1; i >= 0; i--) {
+			const block = this.#blocks[i];
+			if (block !== undefined) yield block;
+		}
+		for (const chunk of this.#batch) {
+			yield chunk;
+		}
+	}
+
 	consume(): string {
 		const parts: string[] = [];
 		for (let i = this.#blocks.length - 1; i >= 0; i--) {
@@ -1688,15 +1698,15 @@ export class OutputSink {
 
 		if (!this.#artifactPath) return false;
 		if (this.#fileReady) return this.#file != null;
-		let initial: string | undefined;
 		try {
 			const sink = Bun.file(this.#artifactPath).writer();
 			this.#file = { path: this.#artifactPath, artifactId: this.#artifactId, sink };
 
 			const pending = this.#pendingFileWrites;
 			if (pending) {
-				initial = pending.consume();
-				if (initial.length > 0) sink.write(initial);
+				for (const chunk of pending) {
+					if (chunk.length > 0) sink.write(chunk);
+				}
 			}
 
 			this.#fileReady = true;
@@ -1711,11 +1721,15 @@ export class OutputSink {
 				/* ignore */
 			}
 			this.#file = undefined;
-			if (initial && initial.length > 0) {
-				this.#pendingFileWrites = new BoundedChunkAccumulator();
-				this.#pendingFileWrites.push(initial);
-				this.#pendingFileWriteBytes = Buffer.byteLength(initial, "utf-8");
+			// Keep #pendingFileWriteBytes in sync with the preserved queue so
+			// later retry/threshold decisions don't undercount retained bytes.
+			let retainedBytes = 0;
+			if (this.#pendingFileWrites) {
+				for (const chunk of this.#pendingFileWrites) {
+					retainedBytes += Buffer.byteLength(chunk, "utf-8");
+				}
 			}
+			this.#pendingFileWriteBytes = retainedBytes;
 			return false;
 		}
 	}
