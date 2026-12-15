@@ -2,13 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-15
+
 ### Changed
 
 - Deduplicated streaming delta snapshots and byte-budget walks in `agent-loop.ts` (`ManagedStringByteCache`, detached shell/event byte tracking, fast-path primitive/delta snapshots) and gated assistant-message event fan-out behind `isAssistantMessageEventConsumerActive`. (gajae #8307)
-
-## [0.9.3] - 2026-12-15
-
-## [0.9.1] - 2026-12-14
 
 ## [0.8.10] - 2026-12-12
 

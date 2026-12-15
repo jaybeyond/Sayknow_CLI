@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-15
+
 ### Changed
 
 - **QuickJS (WASM) JavaScript `eval` sandbox**: replaced the Bun `vm` JavaScript eval runtime with a QuickJS WebAssembly sandbox (`quickjs-emscripten-core` + `@jitl/quickjs-wasmfile-release-sync`) running inside a dedicated worker thread with 256 MiB heap, 256 KiB guest stack (safe on macOS 512 KiB worker threads), interrupt-driven wall-clock deadlines (including queue-wait cancellation/timeout in `runQueued`), and JSON-only host tool bridging (`tool.<name>(args)`). Host globals (`Bun`, `process`, `require`, `fetch`, `Buffer`, `fs`, `import`) are no longer exposed directly inside JS cells. (gajae #7801)

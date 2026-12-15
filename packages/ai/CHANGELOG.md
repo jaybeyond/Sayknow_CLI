@@ -2,15 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-15
+
 ### Changed
 
 - Replaced per-chunk `setTimeout`/`clearTimeout`/`Promise.race` churn in `iterateWithIdleTimeout` with a single lazy watchdog timer and stream-lifetime abort listener while preserving `firstItemStartedAt` and `strictDeadline` semantics. (gajae #8239)
-
-## [0.9.3] - 2026-12-15
-
-## [0.9.2] - 2026-12-14
-
-## [0.9.1] - 2026-12-14
 
 ## [0.8.1] - 2026-11-30
 

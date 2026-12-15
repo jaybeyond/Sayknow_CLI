@@ -2,15 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-15
+
 ### Changed
 
 - Replaced per-byte `readSseJson` chunk buffering with zero-copy `Uint8Array.indexOf` line scanning (`SseLineBuffer`) and direct `ReadableStream.getReader()` consumption with a single abort listener, eliminating per-chunk byte copying and intermediate string allocations during LLM streaming. (gajae #8238)
-
-## [0.9.3] - 2026-12-15
-
-## [0.9.2] - 2026-12-14
-
-## [0.9.1] - 2026-12-14
 
 ## [0.7.26] - 2026-11-24
 
