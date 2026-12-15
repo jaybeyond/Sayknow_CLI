@@ -36,6 +36,9 @@ import {
 	canApplyComposerSubmission,
 	type InteractiveModeContext,
 } from "../modes/types";
+import { NightBudgetTracker } from "../night/budget";
+import { appendPinnedIdea, getDefaultNightHome, mineNightIdeas, readPinnedQueue } from "../night/miner";
+import { findLatestNightDir } from "../night/report";
 import {
 	buildNotificationStatusReport,
 	checkNotificationHealth,
@@ -2046,6 +2049,95 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 			}
 			runtime.ctx.editor.setText("");
 			await runtime.ctx.handleMoveCommand(targetPath);
+		},
+	},
+	{
+		name: "night",
+		description: "Inspect overnight quota, pin tasks, mine ideas, or read the latest night report",
+		acp: false,
+		inlineHint: "[status|pin <task>|ideas|report]",
+		allowArgs: true,
+		subcommands: [
+			{ name: "status", description: "Show provider quota budgets and pinned overnight task count" },
+			{ name: "pin", description: "Pin a task into the overnight queue" },
+			{ name: "ideas", description: "Preview candidate tasks mined from queue, sessions, and TODOs" },
+			{ name: "report", description: "Show the latest morning REPORT.md summary" },
+		],
+		handleTui: async (command, runtime) => {
+			const rawArgs = command.args.trim();
+			const firstSpace = rawArgs.indexOf(" ");
+			const sub = (firstSpace === -1 ? rawArgs : rawArgs.slice(0, firstSpace)).toLowerCase() || "status";
+			const rest = firstSpace === -1 ? "" : rawArgs.slice(firstSpace + 1).trim();
+			const nightHome = getDefaultNightHome();
+			const cwd = runtime.ctx.sessionManager.getCwd();
+			if (canClearComposer(runtime)) {
+				runtime.ctx.editor.setText("");
+			}
+			try {
+				if (sub === "pin") {
+					if (!rest) {
+						runtime.ctx.showError('Usage: /night pin "<task description>"');
+						return;
+					}
+					const cleanTask = rest.replace(/^["']|["']$/g, "").trim();
+					if (!cleanTask) {
+						runtime.ctx.showError('Usage: /night pin "<task description>"');
+						return;
+					}
+					const queuePath = await appendPinnedIdea(cleanTask, nightHome);
+					runtime.ctx.showStatus(`Pinned for skc night: "${cleanTask}" (${queuePath})`);
+					return;
+				}
+				if (sub === "ideas") {
+					const ideas = await mineNightIdeas({ cwd, nightHome, limit: 8 });
+					if (ideas.length === 0) {
+						runtime.ctx.showStatus('No overnight ideas found. Use /night pin "<task>" to queue one.');
+						return;
+					}
+					const lines = [
+						`SKC Night candidate ideas (${ideas.length}):`,
+						...ideas.map((idea, idx) => `  ${idx + 1}. [${idea.source}] ${idea.title}`),
+					];
+					runtime.ctx.showStatus(lines.join("\n"));
+					return;
+				}
+				if (sub === "report") {
+					const latestDir = await findLatestNightDir(path.join(nightHome, "runs"));
+					if (!latestDir) {
+						runtime.ctx.showStatus("No night run report found yet. Run `skc night run` from a terminal.");
+						return;
+					}
+					const reportPath = path.join(latestDir, "REPORT.md");
+					const content = await Bun.file(reportPath).text();
+					const preview = content.length > 2_000 ? `${content.slice(0, 2_000)}\n…(see ${reportPath})` : content;
+					runtime.ctx.showStatus(preview);
+					return;
+				}
+				if (sub === "status") {
+					const tracker = await NightBudgetTracker.create({
+						modelRegistry: runtime.ctx.session.modelRegistry,
+						settings: runtime.ctx.settings,
+						reservePercent: 20,
+					});
+					const budgets = tracker.getSnapshots();
+					const pinned = await readPinnedQueue(nightHome);
+					const lines = [`SKC Night Status (reserve: 20%, pinned: ${pinned.length})`];
+					if (budgets.length === 0) {
+						lines.push("  No authenticated providers found. Run /login first.");
+					} else {
+						for (const b of budgets) {
+							const pct = b.remainingPercent !== undefined ? `${b.remainingPercent}% left` : "quota unknown";
+							const state = b.eligible ? "ready" : (b.reason ?? "ineligible");
+							lines.push(`  • ${b.modelSpec} — ${pct} [${state}]`);
+						}
+					}
+					runtime.ctx.showStatus(lines.join("\n"));
+					return;
+				}
+				runtime.ctx.showError("Usage: /night [status | pin <task> | ideas | report]");
+			} catch (err) {
+				runtime.ctx.showError(`Night command failed: ${errorMessage(err)}`);
+			}
 		},
 	},
 	{

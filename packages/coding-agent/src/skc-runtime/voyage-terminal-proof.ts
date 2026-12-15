@@ -104,12 +104,7 @@ function semanticDigest(
 	if (!value || Object.keys(value).length !== 2 || value.manifestDigest !== manifestDigest) return undefined;
 	if (role === "criticReview") {
 		const outcome = record(value.reviewOutcome);
-		if (
-			!outcome ||
-			outcome.verdict !== "OKAY" ||
-			!Array.isArray(outcome.findingKeys) ||
-			outcome.findingKeys.length !== 0
-		)
+		if (outcome?.verdict !== "OKAY" || !Array.isArray(outcome.findingKeys) || outcome.findingKeys.length !== 0)
 			return undefined;
 		return digest(
 			JSON.stringify({
@@ -119,12 +114,7 @@ function semanticDigest(
 		);
 	}
 	const outcome = record(value.qaOutcome);
-	if (
-		!outcome ||
-		outcome.passed !== true ||
-		!Array.isArray(outcome.failedCheckKeys) ||
-		outcome.failedCheckKeys.length !== 0
-	)
+	if (outcome?.passed !== true || !Array.isArray(outcome.failedCheckKeys) || outcome.failedCheckKeys.length !== 0)
 		return undefined;
 	return digest(
 		JSON.stringify({
@@ -194,8 +184,7 @@ export async function resolveVoyageTerminalProof(input: {
 			]);
 			const meta = record(JSON.parse(metadata));
 			if (
-				!meta ||
-				meta.exitCode !== 0 ||
+				meta?.exitCode !== 0 ||
 				meta.outputSha256 !== resolved.receipt.outputSha256 ||
 				semanticDigest(role, output, input.manifest) !== resolved.receipt.semanticDigest
 			)

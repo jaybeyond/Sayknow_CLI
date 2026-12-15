@@ -2,6 +2,7 @@ import type { Model, UsageReport } from "@sayknow-cli/ai";
 import { ANTIGRAVITY_ACP_PROVIDER_ID } from "../antigravity/acp-runtime";
 import { fetchAntigravityUsageReport, summarizeAntigravityGeminiBudget } from "../antigravity/usage";
 import type { ModelRegistry } from "../config/model-registry";
+import type { Settings } from "../config/settings";
 import type { NightProviderBudget } from "./types";
 
 const DEFAULT_COOLDOWN_MS = 45 * 60 * 1000;
@@ -44,22 +45,74 @@ function summarizeReportRemaining(report: UsageReport): { remainingPercent?: num
 	return { remainingPercent: minRemaining, resetsAt: earliestResetAt };
 }
 
-function pickPreferredModelForProvider(models: readonly Model[]): Model | undefined {
+function versionScore(id: string): number {
+	// Extract the primary numeric version (e.g. "gpt-5.4" -> 504, "claude-opus-5-5" -> 505,
+	// "gpt-6.3-astra" -> 603, "gpt-5" -> 500) so newer flagship versions beat older ones.
+	const match = id.match(/(\d+)(?:[.-](\d+))?/);
+	if (!match) return 0;
+	const major = Number.parseInt(match[1] ?? "0", 10);
+	const minor = Number.parseInt(match[2] ?? "0", 10);
+	return major * 100 + Math.min(99, Number.isFinite(minor) ? minor : 0);
+}
+
+function isNonCodingSpecialModel(id: string): boolean {
+	return /(^|[-_/])(image|imagen|tts|audio|speech|realtime|live|transcribe|whisper|embed|rerank|moderation|veo|sora|mini|nano|lite|haiku|flash-lite)([-_./:]|$)/i.test(
+		id,
+	);
+}
+
+function extractConfiguredProviderModelIds(settings?: Settings): Map<string, string[]> {
+	const map = new Map<string, string[]>();
+	if (!settings) return map;
+	const roles = ["default", "plan", "slow", "vision"] as const;
+	for (const role of roles) {
+		const raw = settings.getModelRole?.(role);
+		if (!raw || typeof raw !== "string") continue;
+		const stripped = raw.split(":")[0]?.trim();
+		if (!stripped) continue;
+		const slash = stripped.indexOf("/");
+		if (slash <= 0) continue;
+		const provider = stripped.slice(0, slash);
+		const modelId = stripped.slice(slash + 1);
+		if (!provider || !modelId) continue;
+		const list = map.get(provider) ?? [];
+		if (!list.includes(modelId)) list.push(modelId);
+		map.set(provider, list);
+	}
+	return map;
+}
+
+function pickPreferredModelForProvider(
+	models: readonly Model[],
+	configuredModelIds?: readonly string[],
+): Model | undefined {
 	if (models.length === 0) return undefined;
-	// Prefer flagship coding models per provider when the user did not specify --models.
+	// 1. Respect models explicitly configured by the user (e.g. modelRoles.default).
+	if (configuredModelIds && configuredModelIds.length > 0) {
+		for (const configuredId of configuredModelIds) {
+			const exact = models.find(model => model.id === configuredId);
+			if (exact) return exact;
+		}
+	}
+	// 2. Prefer flagship coding models per provider, breaking ties by highest version.
 	const preferredPatterns = [
 		/gemini-4-neon/i,
 		/claude-opus/i,
 		/claude-sonnet/i,
-		/gpt-5/i,
+		/gpt-\d/i,
 		/o3|codex/i,
-		/gemini-2\.5-pro|gemini-3/i,
+		/gemini-\d.*pro|gemini-4|gemini-3/i,
 	];
 	for (const pattern of preferredPatterns) {
-		const hit = models.find(model => pattern.test(model.id));
-		if (hit) return hit;
+		const matches = models
+			.filter(model => pattern.test(model.id) && !isNonCodingSpecialModel(model.id))
+			.sort((a, b) => versionScore(b.id) - versionScore(a.id) || b.id.localeCompare(a.id));
+		if (matches.length > 0) return matches[0];
 	}
-	return models[0];
+	const nonSpecial = models
+		.filter(model => !isNonCodingSpecialModel(model.id))
+		.sort((a, b) => versionScore(b.id) - versionScore(a.id) || b.id.localeCompare(a.id));
+	return nonSpecial[0] ?? models[0];
 }
 
 export interface NightProviderEntry {
@@ -87,12 +140,14 @@ export class NightBudgetTracker {
 
 	static async create(options: {
 		modelRegistry: ModelRegistry;
+		settings?: Settings;
 		agentDir?: string;
 		reservePercent?: number;
 		explicitModels?: readonly string[];
 	}): Promise<NightBudgetTracker> {
 		const reservePercent = options.reservePercent ?? 20;
 		const available = options.modelRegistry.getAvailable();
+		const configuredByProvider = extractConfiguredProviderModelIds(options.settings);
 		const selectedModels: Model[] = [];
 
 		if (options.explicitModels && options.explicitModels.length > 0) {
@@ -120,21 +175,22 @@ export class NightBudgetTracker {
 				list.push(model);
 				byProvider.set(model.provider, list);
 			}
-			for (const models of byProvider.values()) {
-				const chosen = pickPreferredModelForProvider(models);
+			for (const [provider, models] of byProvider.entries()) {
+				const chosen = pickPreferredModelForProvider(models, configuredByProvider.get(provider));
 				if (chosen) selectedModels.push(chosen);
 			}
 		}
 
+		const hasAntigravityAuth =
+			available.some(model => model.provider === ANTIGRAVITY_ACP_PROVIDER_ID) ||
+			options.modelRegistry.authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID);
 		const [storedReports, antigravityReport] = await Promise.all([
 			options.modelRegistry.authStorage.fetchUsageReports
 				? options.modelRegistry.authStorage.fetchUsageReports({
 						baseUrlResolver: provider => options.modelRegistry.getProviderBaseUrl?.(provider),
 					})
 				: Promise.resolve(null),
-			options.modelRegistry.authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)
-				? fetchAntigravityUsageReport({ agentDir: options.agentDir })
-				: Promise.resolve(null),
+			hasAntigravityAuth ? fetchAntigravityUsageReport({ agentDir: options.agentDir }) : Promise.resolve(null),
 		]);
 
 		const reportByProvider = new Map<string, UsageReport>();

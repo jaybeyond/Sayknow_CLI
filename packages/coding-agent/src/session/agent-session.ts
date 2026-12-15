@@ -18034,6 +18034,7 @@ export class AgentSession {
 						signal,
 					})
 				: Promise.resolve(null),
+			this.#modelRegistry.getAvailable().some(model => model.provider === ANTIGRAVITY_ACP_PROVIDER_ID) ||
 			authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)
 				? fetchAntigravityUsageReport({ signal })
 				: Promise.resolve(null),
@@ -18051,7 +18052,10 @@ export class AgentSession {
 						logDetails: false,
 					})
 				: Promise.resolve(null),
-			authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID) ? fetchAntigravityUsageReport() : Promise.resolve(null),
+			this.#modelRegistry.getAvailable().some(model => model.provider === ANTIGRAVITY_ACP_PROVIDER_ID) ||
+			authStorage.hasAuth(ANTIGRAVITY_ACP_PROVIDER_ID)
+				? fetchAntigravityUsageReport()
+				: Promise.resolve(null),
 		]);
 		if (!antigravityReport) return storedReports;
 		return [...(storedReports ?? []), antigravityReport];

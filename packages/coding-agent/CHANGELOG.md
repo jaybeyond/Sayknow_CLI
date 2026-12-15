@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added interactive TUI `/night` slash command (`status`, `pin <task>`, `ideas`, `report`) and automatic morning Telegram briefing delivery when a `skc night run` finishes with Telegram notifications configured.
+- Exported `@sayknow-cli/natives/loader-state` from `packages/natives/package.json` so `@sayknow-cli/coding-agent` no longer relies on a monorepo-only relative path (`../../natives/native/loader-state.js`) that breaks nested npm/Bun global installations.
+
+### Fixed
+
+- Added an activity-aware stream idle watchdog (pausing during user permission prompts and active SKC MCP bridge tool calls) to `AntigravityAcpRuntime` so stalled ACP turns cleanly recover instead of spinning `Working…` indefinitely until aborted.
+- Classified Antigravity ACP `429` quota/rate-limit, `503` overload, and stream-timeout errors with structured `errorStatus` so SKC auto-retry and auto-fallback handoff work seamlessly.
+- Captured ACP `usage_update.used` token counts into turn `usage.input` so TUI context `%` and auto-compaction reflect real Antigravity context fullness, and checked live registered models when fetching Antigravity `/usage` and `skc night` quotas.
+- Fixed `subagent` `action: "steer"` on live `running` subagents without a `sessionFile` so steering uses the live handle instead of throwing `has no session file`.
+- Filtered non-chat/non-tool models (`image`, `tts`, `audio`, `realtime`, `embed`, etc.) out of `decisions/llm-backend` candidate ranking to stop multi-second 400/429 stalls and `http-400-requests` log buildup.
+- Updated `NightBudgetTracker` to honor configured `modelRoles` defaults and rank newest flagship coding models first instead of picking older or mini/image variants.
+- Cleared remaining Biome optional-chain warnings in `voyage-terminal-proof.ts`.
+
 ## [0.9.2] - 2026-12-14
 
 ### Fixed

@@ -697,3 +697,47 @@ test("a caller that already aborted gets null at once, not an attempt budget of 
 	expect(attempts).toBe(0);
 	expect(Date.now() - started).toBeLessThan(100);
 });
+
+test("skips image and tts flash models that do not support function calling", async () => {
+	clearDeadModelCache();
+	const tried: string[] = [];
+	const models = [
+		{ id: "gemini-3.1-flash-image", provider: "google", cost: { input: 0.1 }, input: ["text"], reasoning: false },
+		{
+			id: "gemini-3.1-flash-tts-preview",
+			provider: "google",
+			cost: { input: 0.1 },
+			input: ["text"],
+			reasoning: false,
+		},
+		{ id: "gemini-2.5-flash", provider: "google", cost: { input: 0.2 }, input: ["text"], reasoning: false },
+	];
+	const registry = {
+		getAvailable: () => models,
+		getApiKey: async () => "key",
+	};
+	const completeImpl = (async (model: { provider: string; id: string }) => {
+		tried.push(`${model.provider}/${model.id}`);
+		return {
+			role: "assistant",
+			content: [
+				{
+					type: "toolCall",
+					id: "t",
+					name: "emit_decisions",
+					arguments: { dept: "billing", urgent: "probably_yes", sev: "mid" },
+				},
+			],
+			stopReason: "toolUse",
+		};
+	}) as never;
+	const backend = createLlmDecisionBackend({
+		registry: registry as never,
+		settings: settingsStub("unset-role"),
+		completeImpl,
+		preferredProvider: "google",
+	});
+	const result = await backend.decide({ state: "check routing", questions: tsQuestions });
+	expect(result?.model).toBe("google/gemini-2.5-flash");
+	expect(tried).toEqual(["google/gemini-2.5-flash"]);
+});

@@ -115,7 +115,7 @@ export default class Night extends Command {
 					const modelRegistry = new ModelRegistry(authStorage);
 					modelRegistry.applyConfiguredModelBindings(settings);
 					await hydrateAntigravityAcpProvider(modelRegistry, { cwd, agentDir });
-					const tracker = await NightBudgetTracker.create({ modelRegistry, agentDir, reservePercent });
+					const tracker = await NightBudgetTracker.create({ modelRegistry, settings, agentDir, reservePercent });
 					const budgets = tracker.getSnapshots();
 					const pinned = await readPinnedQueue(nightHome);
 					if (json) {

@@ -10,6 +10,7 @@ import {
 	type AntigravitySessionBridge,
 	type AntigravityToolActivity,
 	buildCompactSystemPromptAppend,
+	classifyAntigravityTurnError,
 	hydrateAntigravityAcpProvider,
 	registerAntigravityAcpProvider,
 	resolveAntigravityAutoPermission,
@@ -857,6 +858,114 @@ for await (const line of lines) {
 			} else {
 				process.env.SKC_OCTO_WORKER = prevWorker;
 			}
+			await fs.rm(root, { recursive: true, force: true });
+		}
+	}, 15000);
+
+	test("classifies 429/503/timeout ACP errors for SKC auto-retry & fallback, and captures usage_update.used + idle stall timeout", async () => {
+		expect(classifyAntigravityTurnError(new Error("429 RESOURCE_EXHAUSTED: quota exceeded"))).toEqual({
+			message: "Antigravity ACP rate limit / quota exceeded (429).",
+			status: 429,
+		});
+		expect(classifyAntigravityTurnError(new Error("HTTP 503 service unavailable"))).toEqual({
+			message: "Antigravity ACP service temporarily overloaded (503).",
+			status: 503,
+		});
+		expect(
+			classifyAntigravityTurnError(new Error("Antigravity ACP stream stalled after 10s with no activity.")),
+		).toEqual({
+			message: "Antigravity ACP stream stalled after 10s with no activity.",
+			shouldDisposeConnection: true,
+		});
+
+		const root = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-usage-idle-"));
+		const agentDir = path.join(root, "agent");
+		const workspaceDir = path.join(root, "ws");
+		const serverScript = path.join(root, "fake-acp-usage-idle");
+		await fs.mkdir(workspaceDir, { recursive: true });
+		await fs.mkdir(agentDir, { recursive: true });
+		try {
+			await Bun.write(
+				serverScript,
+				`#!${process.execPath}
+import * as readline from "node:readline";
+const lines = readline.createInterface({ input: process.stdin });
+const send = msg => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\\n");
+for await (const line of lines) {
+  if (!line.trim()) continue;
+  const r = JSON.parse(line);
+  if (r.method === "initialize") {
+    send({ id: r.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: true } }, authMethods: [{ id: "oauth-personal", name: "Personal" }] } });
+  } else if (r.method === "authenticate") {
+    send({ id: r.id, result: {} });
+  } else if (r.method === "session/new") {
+    send({
+      id: r.id,
+      result: {
+        sessionId: "sess-usage-idle",
+        configOptions: [
+          { id: "model", name: "Model", category: "model", type: "select", currentValue: "gemini-4-neon", options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }] },
+        ],
+      },
+    });
+  } else if (r.method === "session/set_config_option") {
+    send({ id: r.id, result: { configOptions: [] } });
+  } else if (r.method === "session/prompt") {
+    const text = (r.params?.prompt ?? []).map(b => b.type === "text" ? b.text : "").join(" ");
+    if (text.includes("HANG_NOW")) {
+      // Deliberately stay silent so the idle watchdog must fire.
+      continue;
+    }
+    send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "usage_update", used: 42000, size: 1000000 } } });
+    send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+    send({ id: r.id, result: { stopReason: "end_turn" } });
+  } else if (r.method === "session/cancel") {
+    // No-op on cancel
+  }
+}
+`,
+			);
+			await fs.chmod(serverScript, 0o700);
+
+			const runtime = new AntigravityAcpRuntime();
+			runtime.setPermissionPolicy("yolo");
+			runtime.configureContext({ cwd: workspaceDir, agentDir, serverOverride: serverScript });
+			const model: Model = {
+				id: "gemini-4-neon",
+				name: "Gemini 4 Neon",
+				api: "antigravity-acp" as Model["api"],
+				provider: ANTIGRAVITY_ACP_PROVIDER_ID,
+				baseUrl: "antigravity-acp://local",
+				reasoning: true,
+				input: ["text", "image"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 1_000_000,
+				maxTokens: 65_536,
+			};
+
+			try {
+				// 1. usage_update.used populates partial.usage.input even when PromptResponse.usage is absent
+				const okMsg = await runtime
+					.streamTurn(model, { messages: [{ role: "user", content: "hello", timestamp: 1 }] })
+					.result();
+				expect(okMsg.stopReason).toBe("stop");
+				expect(okMsg.usage.input).toBe(42_000);
+				expect(okMsg.usage.totalTokens).toBe(42_000);
+
+				// 2. Idle watchdog terminates a stalled turn instead of spinning forever
+				const stalledMsg = await runtime
+					.streamTurn(
+						model,
+						{ messages: [{ role: "user", content: "HANG_NOW", timestamp: 2 }] },
+						{ streamIdleTimeoutMs: 250 },
+					)
+					.result();
+				expect(stalledMsg.stopReason).toBe("error");
+				expect(stalledMsg.errorMessage).toContain("stalled");
+			} finally {
+				await runtime.dispose();
+			}
+		} finally {
 			await fs.rm(root, { recursive: true, force: true });
 		}
 	}, 15000);

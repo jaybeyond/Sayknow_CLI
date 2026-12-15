@@ -6,10 +6,10 @@
  */
 import "@sayknow-cli/utils/postmortem";
 import { THINKING_EFFORTS } from "@sayknow-cli/ai";
+import { loadNative as loadNativeBindings } from "@sayknow-cli/natives/loader-state";
 import { Args, type CliConfig, Command, type CommandEntry, Flags, run } from "@sayknow-cli/utils/cli";
 import { APP_NAME, formatBunRuntimeError, MIN_BUN_VERSION, VERSION } from "@sayknow-cli/utils/dirs";
 import { isMacOSMallocStackLoggingEnvName } from "@sayknow-cli/utils/spawn-env";
-import { loadNative as loadNativeBindings } from "../../natives/native/loader-state.js";
 import { runFixtureReport } from "./cli/fixture-report";
 import Antigravity from "./commands/antigravity";
 import { admitManagedOwnerBeforeCli, completeManagedOwnerRecovery } from "./skc-runtime/managed-owner-admission";

@@ -6,6 +6,8 @@ import { getAgentDir } from "@sayknow-cli/utils/dirs";
 import { ANTIGRAVITY_ACP_PROVIDER_ID, hydrateAntigravityAcpProvider } from "../antigravity/acp-runtime";
 import { ModelRegistry } from "../config/model-registry";
 import { Settings } from "../config/settings";
+import { getNotificationConfig, isTelegramConfigured } from "../notifications/config";
+import { sendNotificationTest } from "../notifications/notification-service";
 import nightBuildPrompt from "../prompts/night/build.md" with { type: "text" };
 import nightSelfGrillPrompt from "../prompts/night/self-grill.md" with { type: "text" };
 import { createAgentSession, discoverAuthStorage } from "../sdk/session";
@@ -235,22 +237,66 @@ async function defaultExecuteNightPhase(params: NightPhaseExecutionParams): Prom
 	}
 }
 
-async function sendOptionalNightNotification(notifyUrl: string | undefined, summary: NightRunSummary): Promise<void> {
-	if (!notifyUrl) return;
-	const trimmed = notifyUrl.trim();
-	if (!/^https?:\/\//i.test(trimmed)) return;
-	try {
-		const doneCount = summary.tasks.filter(t => t.status === "done").length;
-		const body = `SKC Night complete: ${doneCount}/${summary.tasks.length} done (${summary.totalRuns} runs, ${summary.limitsHit} limits, ${summary.handoffs} handoffs). Report: ${summary.reportPath}`;
-		await fetch(trimmed, {
-			method: "POST",
-			headers: { "Content-Type": "text/plain; charset=utf-8", Title: "SKC Night Morning Report" },
-			body,
-		});
-	} catch (error) {
-		logger.debug("skc night: notify webhook failed", {
-			error: error instanceof Error ? error.message : String(error),
-		});
+export function formatNightTelegramSummary(summary: NightRunSummary): string {
+	const done = summary.tasks.filter(t => t.status === "done");
+	const failed = summary.tasks.filter(t => t.status === "failed");
+	const inProgress = summary.tasks.filter(t => t.status === "in_progress");
+	const lines = [
+		`SKC Night Morning Report (${done.length}/${summary.tasks.length} done)`,
+		`Runs: ${summary.totalRuns} · Limits: ${summary.limitsHit} · Handoffs: ${summary.handoffs}`,
+	];
+	for (const task of summary.tasks.slice(0, 6)) {
+		const icon = task.status === "done" ? "✓" : task.status === "failed" ? "✗" : "◐";
+		const branchPart = task.branchName ? ` [${task.branchName}]` : "";
+		const guessPart =
+			task.guesses.length > 0 ? ` (${task.guesses.length} guess${task.guesses.length > 1 ? "es" : ""})` : "";
+		lines.push(`${icon} ${task.title}${branchPart}${guessPart}`);
+	}
+	if (summary.tasks.length > 6) {
+		lines.push(`…and ${summary.tasks.length - 6} more`);
+	}
+	if (failed.length > 0 || inProgress.length > 0) {
+		lines.push(`Attention: ${failed.length} failed, ${inProgress.length} partial`);
+	}
+	lines.push(`Report: ${summary.reportPath}`);
+	return lines.join("\n").slice(0, 3_500);
+}
+
+async function sendOptionalNightNotification(
+	notifyUrl: string | undefined,
+	summary: NightRunSummary,
+	settings: Settings,
+): Promise<void> {
+	const trimmed = notifyUrl?.trim();
+	if (trimmed && /^https?:\/\//i.test(trimmed)) {
+		try {
+			const doneCount = summary.tasks.filter(t => t.status === "done").length;
+			const body = `SKC Night complete: ${doneCount}/${summary.tasks.length} done (${summary.totalRuns} runs, ${summary.limitsHit} limits, ${summary.handoffs} handoffs). Report: ${summary.reportPath}`;
+			await fetch(trimmed, {
+				method: "POST",
+				headers: { "Content-Type": "text/plain; charset=utf-8", Title: "SKC Night Morning Report" },
+				body,
+			});
+		} catch (error) {
+			logger.debug("skc night: notify webhook failed", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	if (isTelegramConfigured(getNotificationConfig(settings))) {
+		try {
+			const result = await sendNotificationTest({
+				settings,
+				text: formatNightTelegramSummary(summary),
+			});
+			if (!result.ok) {
+				logger.debug("skc night: telegram morning briefing failed", { detail: result.detail });
+			}
+		} catch (error) {
+			logger.debug("skc night: telegram morning briefing error", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
 	}
 }
 
@@ -305,6 +351,7 @@ export async function runNightSession(options: NightRunOptions, deps?: RunNightD
 		deps?.budgetTracker ??
 		(await NightBudgetTracker.create({
 			modelRegistry,
+			settings,
 			agentDir,
 			reservePercent,
 			explicitModels: options.models,
@@ -638,7 +685,7 @@ export async function runNightSession(options: NightRunOptions, deps?: RunNightD
 			type: "finish",
 			message: `${completedTitles.length}/${tasks.length} done · report at ${reportPath}`,
 		});
-		await sendOptionalNightNotification(options.notifyUrl, finalSummary);
+		await sendOptionalNightNotification(options.notifyUrl, finalSummary, settings);
 		log(renderMorningReport(finalSummary));
 		return finalSummary;
 	} finally {

@@ -52,6 +52,7 @@ export const ANTIGRAVITY_ACP_BASE_URL = "antigravity-acp://local";
 const AUTH_METHOD = "oauth-personal";
 const REQUEST_TIMEOUT_MS = 30_000;
 const SIGN_IN_TIMEOUT_MS = 300_000;
+const DEFAULT_TURN_IDLE_TIMEOUT_MS = 180_000;
 const CANCEL_GRACE_MS = 500;
 const DEFAULT_CONTEXT_WINDOW = 1_048_576;
 const DEFAULT_MAX_TOKENS = 65_536;
@@ -160,6 +161,8 @@ interface ActiveTurnState {
 	thinkingIndex: number | undefined;
 	textIndex: number | undefined;
 	ttft: number | undefined;
+	lastUsageUsed?: number;
+	onActivity?: () => void;
 	cancelled: boolean;
 }
 
@@ -181,6 +184,7 @@ interface LiveConnection {
 	configOptions: SessionConfigOption[];
 	tierName?: string;
 	contextWindow: number;
+	contextUsed?: number;
 	syncedMessageCount: number;
 	syncedLastSignature?: string;
 	systemPromptHash?: string;
@@ -944,14 +948,21 @@ function emptyUsage(): Usage {
 	};
 }
 
-function usageFromPromptResponse(response: PromptResponse): Usage {
+function usageFromPromptResponse(response: PromptResponse, fallbackUsedTokens?: number): Usage {
 	const usage = response.usage;
-	if (!usage) return emptyUsage();
-	const input = Math.max(0, usage.inputTokens ?? 0);
-	const output = Math.max(0, usage.outputTokens ?? 0);
-	const cacheRead = Math.max(0, usage.cachedReadTokens ?? 0);
-	const cacheWrite = Math.max(0, usage.cachedWriteTokens ?? 0);
-	const totalTokens = Math.max(input + output, usage.totalTokens ?? 0);
+	const reportedInput = Math.max(0, usage?.inputTokens ?? 0);
+	const fallbackInput =
+		typeof fallbackUsedTokens === "number" && Number.isFinite(fallbackUsedTokens) && fallbackUsedTokens > 0
+			? Math.floor(fallbackUsedTokens)
+			: 0;
+	const input = reportedInput > 0 ? reportedInput : fallbackInput;
+	const output = Math.max(0, usage?.outputTokens ?? 0);
+	const cacheRead = Math.max(0, usage?.cachedReadTokens ?? 0);
+	const cacheWrite = Math.max(0, usage?.cachedWriteTokens ?? 0);
+	const totalTokens = Math.max(input + output, usage?.totalTokens ?? 0);
+	if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0 && totalTokens === 0) {
+		return emptyUsage();
+	}
 	return {
 		input,
 		output,
@@ -960,6 +971,61 @@ function usageFromPromptResponse(response: PromptResponse): Usage {
 		totalTokens,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};
+}
+
+const ACP_QUOTA_ERROR_PATTERN =
+	/\b(429|resource[_ ]exhausted|rate[_ -]?limit|quota|too many requests|limit reached|usage[_ -]?limit|weekly limit|5[- ]hour limit)\b/i;
+const ACP_OVERLOADED_ERROR_PATTERN =
+	/\b(503|502|504|overloaded|service[_ ]unavailable|temporarily unavailable|capacity|backend error|internal error)\b/i;
+const ACP_TIMEOUT_ERROR_PATTERN = /\b(timed?\s*out|stalled|deadline exceeded|etimedout)\b/i;
+
+export function classifyAntigravityTurnError(error: unknown): {
+	message: string;
+	status?: number;
+	shouldDisposeConnection?: boolean;
+} {
+	if (error instanceof AntigravityLoginError) {
+		return { message: error.message };
+	}
+	const raw = error instanceof Error ? error.message : String(error ?? "");
+	if (ACP_QUOTA_ERROR_PATTERN.test(raw)) {
+		return {
+			message: "Antigravity ACP rate limit / quota exceeded (429).",
+			status: 429,
+		};
+	}
+	if (ACP_OVERLOADED_ERROR_PATTERN.test(raw)) {
+		return {
+			message: "Antigravity ACP service temporarily overloaded (503).",
+			status: 503,
+		};
+	}
+	if (ACP_TIMEOUT_ERROR_PATTERN.test(raw)) {
+		return {
+			message: raw.startsWith("Antigravity ")
+				? raw
+				: "Antigravity ACP stream timed out while waiting for a response.",
+			shouldDisposeConnection: true,
+		};
+	}
+	if (error instanceof Error && (raw.startsWith("Antigravity ") || raw.startsWith("Install the official"))) {
+		return { message: raw };
+	}
+	return { message: "Antigravity ACP turn failed. Run /login google to reconnect." };
+}
+
+function resolveTurnIdleTimeoutMs(overrideMs?: number): number {
+	if (typeof overrideMs === "number" && Number.isFinite(overrideMs)) {
+		return overrideMs > 0 ? overrideMs : 0;
+	}
+	const envRaw = process.env.SKC_ANTIGRAVITY_IDLE_TIMEOUT_MS?.trim();
+	if (envRaw) {
+		const parsed = Number.parseInt(envRaw, 10);
+		if (Number.isFinite(parsed)) {
+			return parsed > 0 ? parsed : 0;
+		}
+	}
+	return DEFAULT_TURN_IDLE_TIMEOUT_MS;
 }
 
 function extractToolDisplayTitle(
@@ -1076,6 +1142,7 @@ export class AntigravityAcpRuntime {
 	#mcpBridge: AntigravityMcpBridge | undefined;
 	#permissionPolicy: AntigravityPermissionPolicy = "prompt";
 	#permissionReviewer: AntigravityPermissionReviewer | undefined;
+	#activePermissionRequests = 0;
 	#turnQueue: Promise<void> = Promise.resolve();
 	#activeServerOverride: string | undefined;
 	#activeCwd: string | undefined;
@@ -1339,51 +1406,58 @@ export class AntigravityAcpRuntime {
 					if (!turn || turn.cancelled || isAbortSignalAborted(turn.signal)) {
 						return { outcome: { outcome: "cancelled" } };
 					}
+					turn.onActivity?.();
 					const autoDecision = resolveAntigravityAutoPermission(request, this.#permissionPolicy);
 					if (autoDecision) {
 						return autoDecision;
 					}
-					const reviewer = this.#permissionReviewer;
-					if (reviewer) {
+					this.#activePermissionRequests += 1;
+					try {
+						const reviewer = this.#permissionReviewer;
+						if (reviewer) {
+							try {
+								const verdict = await reviewer(request, turn.signal);
+								if (turn.cancelled || isAbortSignalAborted(turn.signal)) {
+									return { outcome: { outcome: "cancelled" } };
+								}
+								if (verdict === "allow") {
+									this.#hooks?.onToolActivity?.({
+										toolCallId: request.toolCall.toolCallId,
+										title: `Auto-reviewed allow: ${displaySanitized(request.toolCall.title ?? request.toolCall.kind ?? "tool").slice(0, 90)}`,
+										kind: request.toolCall.kind ?? undefined,
+										status: "completed",
+									});
+									return selectAllowOption(request, true);
+								}
+								if (verdict === "deny") {
+									this.#hooks?.onToolActivity?.({
+										toolCallId: request.toolCall.toolCallId,
+										title: `Auto-reviewed deny: ${displaySanitized(request.toolCall.title ?? request.toolCall.kind ?? "tool").slice(0, 90)}`,
+										kind: request.toolCall.kind ?? undefined,
+										status: "failed",
+									});
+									return selectRejectOption(request);
+								}
+							} catch {
+								// Fall through to interactive confirmation on reviewer error.
+							}
+						}
+						const handler = this.#hooks?.onPermissionRequest;
+						if (!handler) {
+							return { outcome: { outcome: "cancelled" } };
+						}
 						try {
-							const verdict = await reviewer(request, turn.signal);
+							const decision = await handler(request, turn.signal);
 							if (turn.cancelled || isAbortSignalAborted(turn.signal)) {
 								return { outcome: { outcome: "cancelled" } };
 							}
-							if (verdict === "allow") {
-								this.#hooks?.onToolActivity?.({
-									toolCallId: request.toolCall.toolCallId,
-									title: `Auto-reviewed allow: ${displaySanitized(request.toolCall.title ?? request.toolCall.kind ?? "tool").slice(0, 90)}`,
-									kind: request.toolCall.kind ?? undefined,
-									status: "completed",
-								});
-								return selectAllowOption(request, true);
-							}
-							if (verdict === "deny") {
-								this.#hooks?.onToolActivity?.({
-									toolCallId: request.toolCall.toolCallId,
-									title: `Auto-reviewed deny: ${displaySanitized(request.toolCall.title ?? request.toolCall.kind ?? "tool").slice(0, 90)}`,
-									kind: request.toolCall.kind ?? undefined,
-									status: "failed",
-								});
-								return selectRejectOption(request);
-							}
+							return decision;
 						} catch {
-							// Fall through to interactive confirmation on reviewer error.
-						}
-					}
-					const handler = this.#hooks?.onPermissionRequest;
-					if (!handler) {
-						return { outcome: { outcome: "cancelled" } };
-					}
-					try {
-						const decision = await handler(request, turn.signal);
-						if (turn.cancelled || isAbortSignalAborted(turn.signal)) {
 							return { outcome: { outcome: "cancelled" } };
 						}
-						return decision;
-					} catch {
-						return { outcome: { outcome: "cancelled" } };
+					} finally {
+						this.#activePermissionRequests = Math.max(0, this.#activePermissionRequests - 1);
+						turn.onActivity?.();
 					}
 				},
 				sessionUpdate: (notification: SessionNotification) => {
@@ -1549,6 +1623,7 @@ export class AntigravityAcpRuntime {
 
 	#handleSessionUpdate(live: LiveConnection, notification: SessionNotification): void {
 		const { update } = notification;
+		this.#activeTurn?.onActivity?.();
 		if (update.sessionUpdate === "config_option_update") {
 			live.configOptions = update.configOptions;
 			return;
@@ -1556,6 +1631,12 @@ export class AntigravityAcpRuntime {
 		if (update.sessionUpdate === "usage_update") {
 			if (typeof update.size === "number" && update.size > 0) {
 				live.contextWindow = update.size;
+			}
+			if (typeof update.used === "number" && Number.isFinite(update.used) && update.used > 0) {
+				live.contextUsed = Math.floor(update.used);
+				if (this.#activeTurn) {
+					this.#activeTurn.lastUsageUsed = live.contextUsed;
+				}
 			}
 			return;
 		}
@@ -1777,6 +1858,7 @@ export class AntigravityAcpRuntime {
 
 		let live = this.#connection;
 		let abortHandler: (() => void) | undefined;
+		let idleTimer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			if (!live || live.closed || live.cwd !== cwd || live.agentDir !== agentDir) {
 				await this.disposeConnection();
@@ -1848,13 +1930,38 @@ export class AntigravityAcpRuntime {
 				options.signal.addEventListener("abort", abortHandler, { once: true });
 			}
 
+			const idleDeferred = Promise.withResolvers<never>();
+			const idleTimeoutMs = resolveTurnIdleTimeoutMs(options?.streamIdleTimeoutMs);
+			const armIdleWatchdog = () => {
+				if (idleTimer) clearTimeout(idleTimer);
+				if (idleTimeoutMs <= 0 || turn.cancelled) return;
+				idleTimer = setTimeout(() => {
+					if (turn.cancelled) return;
+					// Do not trip the watchdog while waiting on user permission or an active SKC MCP tool.
+					if (this.#activePermissionRequests > 0 || (this.#mcpBridge?.activeCallCount ?? 0) > 0) {
+						armIdleWatchdog();
+						return;
+					}
+					const seconds = Math.max(1, Math.round(idleTimeoutMs / 1000));
+					void activeLive.connection.cancel({ sessionId: activeLive.sessionId }).catch(() => undefined);
+					idleDeferred.reject(new Error(`Antigravity ACP stream stalled after ${seconds}s with no activity.`));
+				}, idleTimeoutMs);
+				idleTimer.unref?.();
+			};
+			turn.onActivity = armIdleWatchdog;
+			armIdleWatchdog();
+
 			const childExited = activeLive.child.exited.then(() => {
 				throw new Error("Antigravity ACP server exited unexpectedly.");
 			});
 
-			const response = await Promise.race([promptPromise, abortDeferred.promise, childExited]);
+			const response = await Promise.race([promptPromise, abortDeferred.promise, idleDeferred.promise, childExited]);
+			if (idleTimer) {
+				clearTimeout(idleTimer);
+				idleTimer = undefined;
+			}
 			this.#closeOpenContentBlocks(turn);
-			partial.usage = usageFromPromptResponse(response);
+			partial.usage = usageFromPromptResponse(response, turn.lastUsageUsed ?? activeLive.contextUsed);
 			partial.duration = Date.now() - startTime;
 			partial.ttft = turn.ttft;
 
@@ -1883,6 +1990,10 @@ export class AntigravityAcpRuntime {
 			stream.push({ type: "done", reason: doneReason, message: partial });
 			stream.end(partial);
 		} catch (error) {
+			if (idleTimer) {
+				clearTimeout(idleTimer);
+				idleTimer = undefined;
+			}
 			this.#closeOpenContentBlocks(turn);
 			partial.duration = Date.now() - startTime;
 			partial.ttft = turn.ttft;
@@ -1893,18 +2004,19 @@ export class AntigravityAcpRuntime {
 				stream.end(partial);
 				return;
 			}
-			const safeMessage =
-				error instanceof AntigravityLoginError
-					? error.message
-					: error instanceof Error &&
-							(error.message.startsWith("Antigravity ") || error.message.startsWith("Install the official"))
-						? error.message
-						: "Antigravity ACP turn failed. Run /login google to reconnect.";
+			const classified = classifyAntigravityTurnError(error);
+			if (classified.shouldDisposeConnection) {
+				await this.disposeConnection();
+			}
 			partial.stopReason = "error";
-			partial.errorMessage = safeMessage;
+			partial.errorMessage = classified.message;
+			if (classified.status !== undefined) {
+				partial.errorStatus = classified.status;
+			}
 			stream.push({ type: "error", reason: "error", error: partial });
 			stream.end(partial);
 		} finally {
+			if (idleTimer) clearTimeout(idleTimer);
 			if (abortHandler && options?.signal) {
 				options.signal.removeEventListener("abort", abortHandler);
 			}

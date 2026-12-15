@@ -199,11 +199,13 @@ function isTextOnly(model: Model<Api>): boolean {
 }
 
 /**
- * Local runtimes list embedding models next to chat models with identical metadata.
- * Measured: `ollama/nomic-embed-text:latest` was ranked as a candidate and answered
- * HTTP 400 "does not support chat". Nothing in `Model` says so; the id does.
+ * Local and hosted catalogs include non-chat / non-tool modalities (embedding,
+ * image-generation, TTS, audio/realtime) whose metadata often leaves `output`
+ * unset. Sending forced-tool decisions to them produces guaranteed HTTP 400/429
+ * errors and multi-second stalls on every turn.
  */
-const EMBEDDING_MODEL_ID = /embed/i;
+const NON_TOOL_CHAT_MODEL_ID =
+	/(^|[-_/])(embed|embedding|image|imagen|tts|audio|speech|realtime|live|transcribe|whisper|rerank|moderation|veo|sora|robotics|computer-use)([-_./:]|$)/i;
 
 /**
  * Parameter count from a local model id (`qwen3:1.7b`, `gemma4:e4b`, `lfm2-24b-a2b`),
@@ -338,7 +340,9 @@ async function rankSmallModels(
 	// decisions straight to the hosted candidate.
 	const ranked: Model<Api>[] = [];
 	const local = available
-		.filter(model => LOCAL_PROVIDERS.has(model.provider) && isTextOnly(model) && !EMBEDDING_MODEL_ID.test(model.id))
+		.filter(
+			model => LOCAL_PROVIDERS.has(model.provider) && isTextOnly(model) && !NON_TOOL_CHAT_MODEL_ID.test(model.id),
+		)
 		.sort((a, b) => localModelSize(a.id) - localModelSize(b.id) || a.id.localeCompare(b.id));
 	for (const model of local) {
 		// The smallest one missing parks the whole runtime for the TTL; trying the next
@@ -355,6 +359,7 @@ async function rankSmallModels(
 		.filter(
 			model =>
 				isTextOnly(model) &&
+				!NON_TOOL_CHAT_MODEL_ID.test(model.id) &&
 				model.cost.input <= costCeiling &&
 				SMALL_MODEL_ID.test(model.id) &&
 				!LOCAL_PROVIDERS.has(model.provider),

@@ -18,7 +18,12 @@ import {
 	redactNightSecrets,
 } from "@sayknow-cli/coding-agent/night/miner";
 import { extractGuessesFromGrill, replayNightEvents } from "@sayknow-cli/coding-agent/night/report";
-import { parseDurationMs, parseWakeDeadline, runNightSession } from "@sayknow-cli/coding-agent/night/runner";
+import {
+	formatNightTelegramSummary,
+	parseDurationMs,
+	parseWakeDeadline,
+	runNightSession,
+} from "@sayknow-cli/coding-agent/night/runner";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 
 function makeModel(provider: string, id: string): Model {
@@ -334,5 +339,70 @@ describe("SKC Night miner, budget tracker, and runner", () => {
 		} finally {
 			await fs.rm(root, { recursive: true, force: true });
 		}
+	});
+
+	test("NightBudgetTracker respects configured default role and prefers newest flagship over older/image/mini variants", async () => {
+		const fakeRegistry = {
+			getAvailable: () => [
+				makeModel("openai-codex", "gpt-5"),
+				makeModel("openai-codex", "gpt-5.4"),
+				makeModel("openai-codex", "gpt-5-mini"),
+				makeModel("google", "gemini-3.1-flash-image"),
+				makeModel("google", "gemini-4-neon"),
+				makeModel("anthropic", "claude-opus-4-6"),
+				makeModel("anthropic", "claude-opus-5-5"),
+			],
+			hasAuth: () => false,
+			authStorage: { hasAuth: () => false },
+		} as unknown as ModelRegistry;
+		const settings = Settings.isolated({
+			modelRoles: { default: "openai-codex/gpt-5.4:high" },
+		});
+		const tracker = await NightBudgetTracker.create({ modelRegistry: fakeRegistry, settings, reservePercent: 20 });
+		const specs = tracker.getSnapshots().map(s => s.modelSpec);
+		expect(specs).toContain("openai-codex/gpt-5.4");
+		expect(specs).not.toContain("openai-codex/gpt-5");
+		expect(specs).toContain("google/gemini-4-neon");
+		expect(specs).toContain("anthropic/claude-opus-5-5");
+
+		const telegramText = formatNightTelegramSummary({
+			startedAt: 1_000,
+			finishedAt: 2_000,
+			deadlineAt: 3_000,
+			dryRun: false,
+			outDir: "/tmp/night",
+			reportPath: "/tmp/night/REPORT.md",
+			eventsPath: "/tmp/night/events.jsonl",
+			totalRuns: 2,
+			limitsHit: 1,
+			handoffs: 1,
+			tasks: [
+				{
+					id: "1",
+					slug: "fix-auth",
+					title: "Fix auth",
+					idea: {
+						id: "1",
+						title: "Fix auth",
+						summary: "Fix auth",
+						source: "pinned",
+						sources: ["pinned"],
+						evidence: [],
+						score: 100,
+						timestamp: 1_000,
+					},
+					status: "done",
+					branchName: "skc-night/fix-auth",
+					workspaceDir: "/tmp/night/ws-fix-auth",
+					modelsUsed: ["antigravity-acp/gemini-4-neon"],
+					guesses: ["default ttl 300s"],
+					attempts: 1,
+					artifactDir: "/tmp/night/1-fix-auth",
+				},
+			],
+		});
+		expect(telegramText).toContain("1/1 done");
+		expect(telegramText).toContain("skc-night/fix-auth");
+		expect(telegramText).toContain("1 guess");
 	});
 });

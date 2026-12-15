@@ -576,6 +576,37 @@ describe("SubagentTool", () => {
 		await manager.dispose({ timeoutMs: 100 });
 	});
 
+	it("steer running succeeds even when record.sessionFile is null", async () => {
+		const manager = createManager();
+		const tool = new SubagentTool(createSession());
+		let injected: string | undefined;
+		manager.registerSubagentRecord({
+			subagentId: "0-NoFile",
+			ownerId: "0-Main",
+			currentJobId: null,
+			historicalJobIds: [],
+			status: "running",
+			sessionFile: null,
+			resumable: false,
+		});
+		manager.registerLiveHandle("0-NoFile", {
+			requestPause() {},
+			async injectMessage(content) {
+				injected = content;
+			},
+		});
+
+		const result = await tool.execute("subagent-steer-nofile", {
+			action: "steer",
+			ids: ["0-NoFile"],
+			message: "check status",
+		});
+
+		expect(injected).toBe("check status");
+		expect(result.details?.subagents[0]?.steerState).toBe("queued");
+		await manager.dispose({ timeoutMs: 100 });
+	});
+
 	it("steer attributes the caller (nested parent) id, not main or the child id", async () => {
 		const manager = createManager();
 		const tool = new SubagentTool(createSession("1-Parent"));

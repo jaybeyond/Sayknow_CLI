@@ -269,6 +269,7 @@ export class AntigravityMcpBridge {
 	readonly #sessionId: string;
 	#server: Bun.Server<undefined> | undefined;
 	#url: string | undefined;
+	#activeCallCount = 0;
 
 	constructor(options: AntigravityMcpBridgeOptions) {
 		this.#options = options;
@@ -278,6 +279,10 @@ export class AntigravityMcpBridge {
 
 	get isRunning(): boolean {
 		return this.#server !== undefined;
+	}
+
+	get activeCallCount(): number {
+		return this.#activeCallCount;
 	}
 
 	get url(): string | undefined {
@@ -498,8 +503,14 @@ export class AntigravityMcpBridge {
 					return { jsonrpc: "2.0", id, result: {} };
 				case "tools/list":
 					return { jsonrpc: "2.0", id, result: this.#handleToolsList() };
-				case "tools/call":
-					return { jsonrpc: "2.0", id, result: await this.#handleToolsCall(req.params) };
+				case "tools/call": {
+					this.#activeCallCount += 1;
+					try {
+						return { jsonrpc: "2.0", id, result: await this.#handleToolsCall(req.params) };
+					} finally {
+						this.#activeCallCount = Math.max(0, this.#activeCallCount - 1);
+					}
+				}
 				default:
 					return {
 						jsonrpc: "2.0",

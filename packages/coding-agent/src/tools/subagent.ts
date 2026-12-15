@@ -266,30 +266,28 @@ export class SubagentTool implements AgentTool<typeof subagentSchema, SubagentTo
 			const verifiedOutputIds = await this.#verifiedOutputIds(record ? [record] : []);
 			if (!record) {
 				missing.push(this.#missingSnapshot(id, "not_found", "No visible detached subagent matches this id."));
+			} else if (record.status === "running") {
+				const handle = manager.getLiveHandle(record.subagentId);
+				if (!handle) throw new ToolError(`Subagent ${record.subagentId} has no live handle.`);
+				const fromAgentId = this.session.getAgentId?.() ?? undefined;
+				await handle.injectMessage(message, "steer", { fromAgentId });
+				if (params.pause === true) manager.pauseSubagent(record.subagentId, ownerFilter);
+				records.push(manager.getSubagentRecord(record.subagentId, ownerFilter) ?? record);
+				steerStates.set(record.subagentId, "queued");
 			} else {
 				if (!record.sessionFile) throw new ToolError(`Subagent ${record.subagentId} has no session file.`);
-				if (record.status === "running") {
-					const handle = manager.getLiveHandle(record.subagentId);
-					if (!handle) throw new ToolError(`Subagent ${record.subagentId} has no live handle.`);
-					const fromAgentId = this.session.getAgentId?.() ?? undefined;
-					await handle.injectMessage(message, "steer", { fromAgentId });
-					if (params.pause === true) manager.pauseSubagent(record.subagentId, ownerFilter);
-					records.push(manager.getSubagentRecord(record.subagentId, ownerFilter) ?? record);
-					steerStates.set(record.subagentId, "queued");
+				const result = manager.resumeSubagent(record.subagentId, ownerFilter, message);
+				if (!result.ok && result.reason === "not_found") {
+					missing.push(this.#missingSnapshot(id, "not_found", "No visible detached subagent matches this id."));
+				} else if (!result.ok) {
+					throw new ToolError(`Failed to resume subagent ${record.subagentId}: ${result.reason ?? "unknown"}.`);
 				} else {
-					const result = manager.resumeSubagent(record.subagentId, ownerFilter, message);
-					if (!result.ok && result.reason === "not_found") {
-						missing.push(this.#missingSnapshot(id, "not_found", "No visible detached subagent matches this id."));
-					} else if (!result.ok) {
-						throw new ToolError(`Failed to resume subagent ${record.subagentId}: ${result.reason ?? "unknown"}.`);
-					} else {
-						const snapshotRecord = manager.getSubagentRecord(record.subagentId, ownerFilter) ?? record;
-						records.push(snapshotRecord);
-						steerStates.set(
-							snapshotRecord.subagentId,
-							result.queued === true || result.status === "queued" ? "resume_queued" : "resume_started",
-						);
-					}
+					const snapshotRecord = manager.getSubagentRecord(record.subagentId, ownerFilter) ?? record;
+					records.push(snapshotRecord);
+					steerStates.set(
+						snapshotRecord.subagentId,
+						result.queued === true || result.status === "queued" ? "resume_queued" : "resume_started",
+					);
 				}
 			}
 			return this.#buildSnapshotResult(
