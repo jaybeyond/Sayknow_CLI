@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-16
+
 ### Changed
 
 - **Antigravity Code Mode MCP (`search` + `execute`)**: replaced the multi-tool Antigravity ACP HTTP MCP bridge (`packages/coding-agent/src/antigravity/mcp-bridge.ts`) with a pure Cloudflare-style Code Mode MCP server backed by an isolated QuickJS WASM sandbox (`packages/coding-agent/src/antigravity/code-mode-sandbox.ts`). `tools/list` now exposes only two fixed compact tools (`search` and `execute`) regardless of how many SKC, extension, or external MCP tools are active; `search` inspects the live tool catalog on demand, and `execute` runs sandboxed JS/TS with `skc.tools.<name>(args)`, `skc.call(name, args)`, `skc.readInternalUrl(url)`, and `skc.listTools()` for multi-step chaining, local filtering, image passthrough, inline `skill` instruction capture, and mid-script dynamic tool discovery without reopening the ACP session.
