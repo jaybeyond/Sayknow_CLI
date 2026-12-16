@@ -2,6 +2,12 @@
 
 Sayknow-CLI (`skc`) is this repository's coding-agent implementation. Treat this file as the repo-local operating contract for contributors and automated agents working in this tree.
 
+## Repository & remote policy
+
+- `origin` (`jaybeyond/Sayknow_CLI`) is the sole canonical repository for syncing, branching, testing, and releasing.
+- External reference repositories (including `Yeachan-Heo/gajae-code`) are **reference-only**: never treat them as an upstream sync/merge source, never pull/merge their commits or trees into this repo, and never push reference branches, tags, or raw upstream code to GitHub (`origin`).
+- Retain legally required MIT copyright/attribution notices in `LICENSE` and `NOTICE.md` for prior referenced lineage, without presenting Sayknow-CLI as a synced mirror.
+
 ## Public workflow surface
 
 SKC intentionally exposes exactly four default workflow skills. Do not add, document, install, or route to additional default workflow definitions without an explicit product decision and gate update. SKC also bundles exactly four source-defined task role agents for delegation; these are not workflow skills and are not committed repo-visible `.skc` defaults.
