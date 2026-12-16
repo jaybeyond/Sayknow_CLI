@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Antigravity Code Mode MCP (`search` + `execute`)**: replaced the multi-tool Antigravity ACP HTTP MCP bridge (`packages/coding-agent/src/antigravity/mcp-bridge.ts`) with a pure Cloudflare-style Code Mode MCP server backed by an isolated QuickJS WASM sandbox (`packages/coding-agent/src/antigravity/code-mode-sandbox.ts`). `tools/list` now exposes only two fixed compact tools (`search` and `execute`) regardless of how many SKC, extension, or external MCP tools are active; `search` inspects the live tool catalog on demand, and `execute` runs sandboxed JS/TS with `skc.tools.<name>(args)`, `skc.call(name, args)`, `skc.readInternalUrl(url)`, and `skc.listTools()` for multi-step chaining, local filtering, image passthrough, inline `skill` instruction capture, and mid-script dynamic tool discovery without reopening the ACP session.
+
+### Added
+
+- Added interactive automatic continuation (`InterruptedStepContinueController`, configured via `retry.autoContinueInterrupted` default `true` and `retry.autoContinueMaxAttempts` default `3`) so interrupted steps that cannot safely auto-resume in place (e.g., mid-thinking or non-replayable provider streams) automatically send a bounded, Esc-cancellable continuation turn instead of pausing on `"The interrupted step was not resumed automatically. Send a message to continue."`.
+
+### Fixed
+
+- Fixed Antigravity ACP multi-step context reporting and false-positive overflow recovery (`◫ 375.7%` / `Context overflow recovery skipped: nothing eligible to compact`): `AntigravityAcpRuntime` now prefers the authoritative live `usage_update.used` context fullness over `PromptResponse.usage`'s cumulative multi-sub-turn billing sum, deduplicates repeated `completed`/`failed` `tool_call_update` notifications per `toolCallId`, and collapses multiline tool titles onto a single line so `✔` completion badges stay visible.
+
 ## [0.9.5] - 2026-12-15
 
 ### Fixed

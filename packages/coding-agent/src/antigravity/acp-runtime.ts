@@ -35,8 +35,9 @@ import type { ModelRegistry } from "../config/model-registry";
 import {
 	AntigravityMcpBridge,
 	type AntigravitySessionBridge,
+	CODE_MODE_EXECUTE_TOOL_NAME,
+	CODE_MODE_SEARCH_TOOL_NAME,
 	listBridgedToolNames,
-	READ_INTERNAL_URL_TOOL_NAME,
 	SKC_ANTIGRAVITY_MCP_SERVER_NAME,
 } from "./mcp-bridge";
 
@@ -158,6 +159,7 @@ interface ActiveTurnState {
 	readonly signal?: AbortSignal;
 	readonly startTime: number;
 	readonly toolCalls: Map<string, { title: string; kind?: string }>;
+	readonly reportedToolCallIds: Set<string>;
 	thinkingIndex: number | undefined;
 	textIndex: number | undefined;
 	ttft: number | undefined;
@@ -179,7 +181,6 @@ interface LiveConnection {
 	readonly supportsHttpMcp: boolean;
 	readonly launchedWithSkipPermissions: boolean;
 	bridgeAttached: boolean;
-	bridgedToolsSignature?: string;
 	sessionId: string;
 	configOptions: SessionConfigOption[];
 	tierName?: string;
@@ -885,10 +886,11 @@ export function buildCompactSystemPromptAppend(
 		headerParts.push(
 			[
 				"<skc-acp-bridge>",
-				`SKC exposes live session tools through the \`${SKC_ANTIGRAVITY_MCP_SERVER_NAME}\` MCP server: ${listed}.`,
-				"- Whenever SKC instructions, workflows, or skills refer to `skill`, `skill_discovery`, `ask`, `task`, `subagent`, `todo_write`, `monitor`, `job`, `ast_grep`, `ast_edit`, `lsp`, or connected user MCP tools, call the matching tool from the SKC MCP server.",
-				`- Whenever SKC instructions reference internal virtual URLs (\`skill://...\`, \`rule://...\`, \`memory://...\`, \`artifact://...\`, \`skc://...\`, \`agent://...\`, \`local://...\`), call \`${READ_INTERNAL_URL_TOOL_NAME}\` from the SKC MCP server instead of a filesystem read.`,
-				"- Calling `skill` executes SKC's handoff/activation and returns the full rendered SKILL.md instructions directly in the tool response; follow them immediately.",
+				`SKC exposes live session tools through the \`${SKC_ANTIGRAVITY_MCP_SERVER_NAME}\` Code Mode MCP server with two fixed tools: \`${CODE_MODE_SEARCH_TOOL_NAME}\` and \`${CODE_MODE_EXECUTE_TOOL_NAME}\`.`,
+				`Active SKC tools reachable inside \`${CODE_MODE_EXECUTE_TOOL_NAME}\`: ${listed}.`,
+				`- Call \`${CODE_MODE_EXECUTE_TOOL_NAME}\` with JavaScript/TypeScript to invoke SKC tools via \`await skc.tools.<name>(args)\` or \`await skc.call(name, args)\`, read internal virtual URLs (\`skill://...\`, \`rule://...\`, \`memory://...\`, \`artifact://...\`, \`skc://...\`, \`agent://...\`, \`local://...\`) via \`await skc.readInternalUrl(url)\`, and chain or filter multiple SKC tool calls in a single script.`,
+				`- Call \`${CODE_MODE_SEARCH_TOOL_NAME}\` (with \`query\` or JS \`code\` inspecting \`catalog.tools\`) whenever you need exact parameter schemas, or call \`await skc.listTools()\` inside \`${CODE_MODE_EXECUTE_TOOL_NAME}\` to inspect live/dynamically discovered tools.`,
+				"- Calling `await skc.tools.skill({ name })` executes SKC's handoff/activation and returns the full rendered SKILL.md instructions directly in the tool response; follow them immediately.",
 				"- Use your built-in file and terminal tools for normal workspace files and shell commands.",
 				"</skc-acp-bridge>",
 			].join("\n"),
@@ -948,20 +950,49 @@ function emptyUsage(): Usage {
 	};
 }
 
-function usageFromPromptResponse(response: PromptResponse, fallbackUsedTokens?: number): Usage {
+function usageFromPromptResponse(response: PromptResponse, liveContextUsed?: number, contextWindow?: number): Usage {
 	const usage = response.usage;
-	const reportedInput = Math.max(0, usage?.inputTokens ?? 0);
-	const fallbackInput =
-		typeof fallbackUsedTokens === "number" && Number.isFinite(fallbackUsedTokens) && fallbackUsedTokens > 0
-			? Math.floor(fallbackUsedTokens)
-			: 0;
-	const input = reportedInput > 0 ? reportedInput : fallbackInput;
 	const output = Math.max(0, usage?.outputTokens ?? 0);
-	const cacheRead = Math.max(0, usage?.cachedReadTokens ?? 0);
-	const cacheWrite = Math.max(0, usage?.cachedWriteTokens ?? 0);
-	const totalTokens = Math.max(input + output, usage?.totalTokens ?? 0);
+	const authoritativeContextUsed =
+		typeof liveContextUsed === "number" && Number.isFinite(liveContextUsed) && liveContextUsed > 0
+			? Math.floor(liveContextUsed)
+			: 0;
+	// Antigravity ACP runs multiple internal tool-calling sub-turns per `session/prompt`
+	// and reports their cumulative sum in `PromptResponse.usage` (which exceeds 100% of
+	// `contextWindow` on long turns), whereas `usage_update.used` reports the true live
+	// context-window occupancy. Prefer `usage_update.used` whenever present so SKC's
+	// status bar % and `classifyContextOverflow` track actual context fullness.
+	if (authoritativeContextUsed > 0) {
+		return {
+			input: authoritativeContextUsed,
+			output,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: authoritativeContextUsed,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		};
+	}
+
+	let input = Math.max(0, usage?.inputTokens ?? 0);
+	let cacheRead = Math.max(0, usage?.cachedReadTokens ?? 0);
+	let cacheWrite = Math.max(0, usage?.cachedWriteTokens ?? 0);
+	let totalTokens = Math.max(input + output, usage?.totalTokens ?? 0);
 	if (input === 0 && output === 0 && cacheRead === 0 && cacheWrite === 0 && totalTokens === 0) {
 		return emptyUsage();
+	}
+	// Safety guard if `usage_update` was absent on a completed multi-step turn whose
+	// cumulative billing sum exceeds `contextWindow`: avoid falsely triggering silent overflow.
+	if (
+		contextWindow &&
+		contextWindow > 0 &&
+		response.stopReason !== "refusal" &&
+		(input + cacheRead + cacheWrite > contextWindow || totalTokens > contextWindow)
+	) {
+		const capped = Math.max(1, Math.floor(contextWindow * 0.95));
+		input = capped;
+		cacheRead = 0;
+		cacheWrite = 0;
+		totalTokens = capped;
 	}
 	return {
 		input,
@@ -1035,7 +1066,11 @@ function extractToolDisplayTitle(
 	const title = update.title?.trim();
 	const name = "name" in update && typeof update.name === "string" ? update.name.trim() : undefined;
 	const label = title || name || fallback || update.kind || "tool";
-	return displaySanitized(label).slice(0, 120);
+	const singleLine = label
+		.replace(/\r?\n+/g, " ")
+		.replace(/\s{2,}/g, " ")
+		.trim();
+	return displaySanitized(singleLine).slice(0, 120);
 }
 
 async function terminateChild(child: AcpChildProcess): Promise<void> {
@@ -1541,7 +1576,6 @@ export class AntigravityAcpRuntime {
 					supportsHttpMcp,
 					launchedWithSkipPermissions: resolved.launchArgs.includes("--dangerously-skip-permissions"),
 					bridgeAttached,
-					bridgedToolsSignature: bridgeAttached ? listBridgedToolNames(this.#sessionBridge).join("\0") : undefined,
 					sessionId: session.sessionId,
 					configOptions: session.configOptions ?? [],
 					tierName,
@@ -1592,7 +1626,6 @@ export class AntigravityAcpRuntime {
 		live.sessionId = session.sessionId;
 		live.configOptions = session.configOptions ?? [];
 		live.bridgeAttached = bridgeAttached;
-		live.bridgedToolsSignature = bridgeAttached ? listBridgedToolNames(this.#sessionBridge).join("\0") : undefined;
 		live.syncedMessageCount = 0;
 		live.syncedLastSignature = undefined;
 		live.systemPromptHash = systemPromptAppend;
@@ -1658,12 +1691,15 @@ export class AntigravityAcpRuntime {
 			const kind = update.kind ?? existing?.kind ?? undefined;
 			if (update.status === "completed" || update.status === "failed") {
 				turn.toolCalls.delete(update.toolCallId);
-				this.#hooks?.onToolActivity?.({
-					toolCallId: update.toolCallId,
-					title,
-					kind,
-					status: update.status,
-				});
+				if (!turn.reportedToolCallIds.has(update.toolCallId)) {
+					turn.reportedToolCallIds.add(update.toolCallId);
+					this.#hooks?.onToolActivity?.({
+						toolCallId: update.toolCallId,
+						title,
+						kind,
+						status: update.status,
+					});
+				}
 				const remaining = [...turn.toolCalls.values()].at(-1);
 				this.#hooks?.onProgress?.(remaining ? `Antigravity: ${remaining.title.slice(0, 100)}` : undefined);
 			} else {
@@ -1832,6 +1868,7 @@ export class AntigravityAcpRuntime {
 			signal: options?.signal,
 			startTime,
 			toolCalls: new Map(),
+			reportedToolCallIds: new Set(),
 			thinkingIndex: undefined,
 			textIndex: undefined,
 			ttft: undefined,
@@ -1853,7 +1890,6 @@ export class AntigravityAcpRuntime {
 		const agentDir = this.#activeAgentDir ?? getAgentDir();
 		const serverOverride = this.#activeServerOverride ?? process.env.SKC_ANTIGRAVITY_ACP_SERVER;
 		const bridgedToolNames = listBridgedToolNames(this.#sessionBridge);
-		const bridgedToolsSignature = bridgedToolNames.join("\0");
 		const systemPromptAppend = buildCompactSystemPromptAppend(context.systemPrompt, cwd, bridgedToolNames);
 
 		let live = this.#connection;
@@ -1874,12 +1910,11 @@ export class AntigravityAcpRuntime {
 			}
 
 			// If login opened a session before the SKC session bridge or full SKC
-			// system prompt was attached, or if dynamic tool discovery changed the
-			// active bridged tool set, open a fresh ACP session so Antigravity
-			// refreshes tools/list and receives the updated SKC system prompt.
+			// system prompt was attached, open a fresh ACP session so Antigravity
+			// connects to the Code Mode MCP bridge (`search` + `execute`) and
+			// receives the SKC system prompt. Dynamic tool discovery (`search_tool_bm25`)
+			// is seen live by `search` and `execute` without reopening the ACP session.
 			const needsBridgeAttach = live.supportsHttpMcp && Boolean(this.#sessionBridge) && !live.bridgeAttached;
-			const needsToolsRefresh =
-				live.supportsHttpMcp && live.bridgeAttached && live.bridgedToolsSignature !== bridgedToolsSignature;
 			const needsInitialPromptSync =
 				live.supportsSystemPromptAppend &&
 				live.syncedMessageCount === 0 &&
@@ -1896,12 +1931,7 @@ export class AntigravityAcpRuntime {
 			const isFreshEmptySession = live.syncedMessageCount === 0 && !hasPriorAssistantMessage;
 
 			let includePriorHandoff = false;
-			if (
-				needsBridgeAttach ||
-				needsToolsRefresh ||
-				needsInitialPromptSync ||
-				(!prefixMatches && !isFreshEmptySession)
-			) {
+			if (needsBridgeAttach || needsInitialPromptSync || (!prefixMatches && !isFreshEmptySession)) {
 				await this.#openFreshAcpSession(live, systemPromptAppend);
 				includePriorHandoff = hasPriorAssistantMessage;
 			}
@@ -1961,7 +1991,11 @@ export class AntigravityAcpRuntime {
 				idleTimer = undefined;
 			}
 			this.#closeOpenContentBlocks(turn);
-			partial.usage = usageFromPromptResponse(response, turn.lastUsageUsed ?? activeLive.contextUsed);
+			partial.usage = usageFromPromptResponse(
+				response,
+				turn.lastUsageUsed ?? activeLive.contextUsed,
+				model.contextWindow || activeLive.contextWindow,
+			);
 			partial.duration = Date.now() - startTime;
 			partial.ttft = turn.ttft;
 

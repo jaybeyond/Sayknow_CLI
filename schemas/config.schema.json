@@ -993,6 +993,14 @@
 					"type": "boolean",
 					"default": true
 				},
+				"autoContinueInterrupted": {
+					"type": "boolean",
+					"default": true
+				},
+				"autoContinueMaxAttempts": {
+					"type": "number",
+					"default": 3
+				},
 				"maxSilentTimeouts": {
 					"type": "number",
 					"default": 3

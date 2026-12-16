@@ -34,6 +34,7 @@ import { parseIrcMessage } from "../utils/irc-message";
 import { ringTerminalBell } from "../utils/terminal-bell";
 
 import { addChatChild, argsWithPartialJson } from "../utils/ui-helpers";
+import { InterruptedStepContinueController } from "./interrupted-continue";
 
 type AgentSessionEventKind = AgentSessionEvent["type"];
 
@@ -131,8 +132,50 @@ export class EventController {
 	#visibleTranscriptChanged = false;
 	#handlingEvent = false;
 	#eventQueue: Promise<void> = Promise.resolve();
+	readonly #interruptedContinue: InterruptedStepContinueController;
 
 	constructor(private ctx: InteractiveModeContext) {
+		this.#interruptedContinue = new InterruptedStepContinueController({
+			isEnabled: () =>
+				this.ctx.settings.get("retry.enabled") !== false &&
+				this.ctx.settings.get("retry.autoResume") !== false &&
+				this.ctx.settings.get("retry.autoContinueInterrupted") !== false,
+			maxAttempts: () => this.ctx.settings.get("retry.autoContinueMaxAttempts"),
+			hasQueuedUserInput: () => this.ctx.session.agent.hasQueuedMessages(),
+			isSessionBusy: () =>
+				this.ctx.session.isStreaming || this.ctx.session.isRetrying || this.ctx.session.isCompacting,
+			waitForIdle: () => this.ctx.session.waitForIdle(),
+			getLastAssistantMessage: () => {
+				const messages = this.ctx.session.messages;
+				for (let i = messages.length - 1; i >= 0; i--) {
+					const msg = messages[i];
+					if (msg?.role === "assistant") return msg as AssistantMessage;
+				}
+				return undefined;
+			},
+			showStatus: message => {
+				this.ctx.showStatus(message);
+				this.ctx.ui.requestRender();
+			},
+			installEscapeHandler: onCancel => {
+				const previousEscape = this.ctx.editor.onEscape;
+				const cancelHandler = (): void => {
+					onCancel();
+				};
+				this.ctx.editor.onEscape = cancelHandler;
+				return () => {
+					if (this.ctx.editor.onEscape === cancelHandler) {
+						this.ctx.editor.onEscape = previousEscape;
+					}
+				};
+			},
+			sendContinuationPrompt: async prompt => {
+				await this.ctx.session.prompt(prompt, {
+					expandPromptTemplates: false,
+					attribution: "agent",
+				});
+			},
+		});
 		this.#handlers = {
 			agent_start: e => this.#handleAgentStart(e),
 			agent_end: e => this.#handleAgentEnd(e),
@@ -161,6 +204,7 @@ export class EventController {
 	}
 
 	dispose(): void {
+		this.#interruptedContinue.dispose();
 		this.#cancelIdleCompaction();
 		this.#clearRetryCountdown();
 		if (this.ctx.retryEscapeHandler) {
@@ -284,6 +328,7 @@ export class EventController {
 	}
 
 	async #handleAgentStart(_event: Extract<AgentSessionEvent, { type: "agent_start" }>): Promise<void> {
+		this.#interruptedContinue.onAgentStart();
 		this.ctx.promptSuggestion?.onAgentStart();
 		this.#lastIntent = undefined;
 		this.#readToolCallArgs.clear();
@@ -566,6 +611,9 @@ export class EventController {
 	}
 
 	async #handleNotice(event: Extract<AgentSessionEvent, { type: "notice" }>): Promise<void> {
+		if (this.#interruptedContinue.handleRetryPauseNotice(event)) {
+			return;
+		}
 		const message = event.source ? `${event.source}: ${event.message}` : event.message;
 		if (event.level === "error") {
 			this.ctx.showError(message);
@@ -735,6 +783,9 @@ export class EventController {
 			this.ctx.streamingMessage = undefined;
 			this.ctx.statusLine.invalidate();
 			this.ctx.updateEditorTopBorder();
+		}
+		if (event.message.role === "assistant") {
+			this.#interruptedContinue.onAssistantMessageEnd(event.message);
 		}
 		this.ctx.ui.requestRender();
 	}

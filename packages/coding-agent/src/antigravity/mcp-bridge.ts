@@ -5,10 +5,28 @@ import { flattenToolRootCombinators, toolWireSchema } from "@sayknow-cli/ai/util
 import { validateToolArguments } from "@sayknow-cli/ai/utils/validation";
 import { logger, sanitizeText } from "@sayknow-cli/utils";
 import { VERSION } from "@sayknow-cli/utils/dirs";
+import {
+	CODE_MODE_DEFAULT_EXECUTE_TIMEOUT_MS,
+	CODE_MODE_DEFAULT_SEARCH_TIMEOUT_MS,
+	type CodeModeCatalogSnapshot,
+	type CodeModeToolCatalogEntry,
+	clampCodeModeTimeoutMs,
+	runCodeModeExecute,
+	runCodeModeSearch,
+} from "./code-mode-sandbox";
 
 export const SKC_ANTIGRAVITY_MCP_SERVER_NAME = "skc";
-export const READ_INTERNAL_URL_TOOL_NAME = "read_internal_url";
-export const INVOKE_SKC_TOOL_NAME = "invoke_skc_tool";
+export const CODE_MODE_SEARCH_TOOL_NAME = "search";
+export const CODE_MODE_EXECUTE_TOOL_NAME = "execute";
+export const INTERNAL_URL_SCHEMES = [
+	"skill://",
+	"rule://",
+	"memory://",
+	"artifact://",
+	"skc://",
+	"agent://",
+	"local://",
+] as const;
 
 const DEFAULT_MCP_PROTOCOL_VERSION = "2025-03-26";
 const SUPPORTED_MCP_PROTOCOL_VERSIONS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
@@ -19,7 +37,7 @@ const MAX_MCP_TOOL_NAME_LENGTH = 64;
  * loop-internal tools that have no meaning inside an ACP turn. All other active
  * SKC tools (skill, skill_discovery, ask, task, subagent, todo_write, monitor,
  * job, ast_grep, ast_edit, lsp, extensions, and connected user MCP tools) are
- * bridged to Antigravity over the local authenticated HTTP MCP server.
+ * exposed through Code Mode MCP (`search` + `execute`).
  */
 export const ANTIGRAVITY_EXCLUDED_BRIDGE_TOOLS: ReadonlySet<string> = new Set([
 	"read",
@@ -101,7 +119,7 @@ interface McpToolContentBlock {
 interface BridgedToolEntry {
 	exposedName: string;
 	tool: AgentTool;
-	descriptor: McpToolDescriptor;
+	catalogEntry: CodeModeToolCatalogEntry;
 }
 
 function sanitizeMcpToolName(rawName: string): string {
@@ -143,60 +161,85 @@ function constantTimeTokenMatch(header: string | null, expectedToken: string): b
 	return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
-function convertToolResultContent(result: AgentToolResult<unknown>): McpToolContentBlock[] {
-	const blocks: McpToolContentBlock[] = [];
+function extractTextAndImages(result: AgentToolResult<unknown>): {
+	text: string;
+	images: Array<{ data: string; mimeType: string }>;
+} {
+	const textParts: string[] = [];
+	const images: Array<{ data: string; mimeType: string }> = [];
 	for (const item of result.content ?? []) {
 		if (item.type === "text") {
-			blocks.push({ type: "text", text: item.text });
+			textParts.push(item.text);
 		} else if (item.type === "image") {
-			blocks.push({ type: "image", data: item.data, mimeType: item.mimeType });
+			images.push({ data: item.data, mimeType: item.mimeType });
 		}
 	}
-	if (blocks.length === 0) {
-		blocks.push({ type: "text", text: "(completed with no output)" });
-	}
-	return blocks;
+	return {
+		text: textParts.length > 0 ? textParts.join("\n") : "(completed with no output)",
+		images,
+	};
 }
 
-function buildReadInternalUrlDescriptor(): McpToolDescriptor {
+function firstLineSummary(description: string): string {
+	const trimmed = description.trim();
+	const nl = trimmed.indexOf("\n");
+	const line = nl >= 0 ? trimmed.slice(0, nl).trim() : trimmed;
+	return line.length > 160 ? `${line.slice(0, 157)}...` : line;
+}
+
+function buildCodeModeSearchDescriptor(): McpToolDescriptor {
 	return {
-		name: READ_INTERNAL_URL_TOOL_NAME,
-		description:
-			"Read an SKC internal virtual resource URL such as skill://<name>, skill://<name>/<relative-path>, rule://<name>, memory://<path>, artifact://<id>, skc://<path>, agent://<path>, or local://<path>. Always use this tool instead of filesystem read whenever instructions reference an internal URL scheme.",
+		name: CODE_MODE_SEARCH_TOOL_NAME,
+		description: [
+			"Search and inspect live SKC tool schemas on demand (Code Mode MCP).",
+			"Pass `code` (a JS expression or `async () => { ... }` run in a read-only QuickJS sandbox with global `catalog`) OR `query` (keyword search), or omit both to list compact tool summaries.",
+			"Global `catalog` shape: `{ tools: Array<{ name, exposedName, description, inputSchema }>, internalUrlSchemes: string[], hasInternalUrls: boolean }`.",
+			'Example: `async () => catalog.tools.filter(t => t.name.includes("ast")).map(t => ({ name: t.name, schema: t.inputSchema }))`',
+		].join("\n"),
 		inputSchema: {
 			type: "object",
 			properties: {
-				url: {
+				code: {
 					type: "string",
-					description:
-						"Internal SKC URL to read (e.g. skill://stageshow, skill://unslop/references/guide.md, rule://style, artifact://123).",
+					description: "JavaScript/TypeScript code evaluated against the read-only `catalog` object.",
+				},
+				query: {
+					type: "string",
+					description: "Optional plain keyword filter across tool names and descriptions.",
 				},
 			},
-			required: ["url"],
 			additionalProperties: false,
 		},
 	};
 }
 
-function buildInvokeSkcToolDescriptor(): McpToolDescriptor {
+function buildCodeModeExecuteDescriptor(): McpToolDescriptor {
 	return {
-		name: INVOKE_SKC_TOOL_NAME,
-		description:
-			"Invoke any currently active SKC tool by exact name and JSON arguments object. Use this in the same turn right after `search_tool_bm25` activates a new tool whose schema is not yet listed directly in your MCP tools.",
+		name: CODE_MODE_EXECUTE_TOOL_NAME,
+		description: [
+			"Execute JavaScript/TypeScript inside an isolated QuickJS sandbox with live access to SKC session tools (Code Mode MCP).",
+			"Chain multiple SKC calls, filter large outputs locally, and return only the concise result you need.",
+			"Available sandbox globals:",
+			"- `await skc.tools.<name>(args)` — invoke any active SKC tool (e.g. `skc.tools.skill({ name })`, `skc.tools.todo_write(...)`, `skc.tools.ast_grep(...)`, `skc.tools.task(...)`).",
+			"- `await skc.call(name, args)` — invoke any active SKC tool by exact string name (including newly activated tools from `search_tool_bm25` in the same script).",
+			"- `await skc.readInternalUrl(url)` — read `skill://`, `rule://`, `memory://`, `artifact://`, `skc://`, `agent://`, or `local://` virtual URLs.",
+			"- `await skc.listTools()` — inspect live active SKC tools (reflects tools discovered mid-script).",
+			"- `console.log(...)` / `print(...)` / `await sleep(ms)`.",
+			"Accepts either `async () => { ... }` or top-level `await` / `return` statements. No filesystem, network, process, or import access exists inside the sandbox.",
+		].join("\n"),
 		inputSchema: {
 			type: "object",
 			properties: {
-				name: {
+				code: {
 					type: "string",
-					description: "Exact name of the active SKC tool to execute (e.g. ast_grep, lsp, github).",
+					description: "JavaScript/TypeScript code to execute in the QuickJS sandbox.",
 				},
-				arguments: {
-					type: "object",
-					description: "JSON arguments object for the target SKC tool.",
-					additionalProperties: true,
+				timeoutMs: {
+					type: "number",
+					description: "Optional execution timeout in milliseconds (1000..600000, default 120000).",
 				},
 			},
-			required: ["name"],
+			required: ["code"],
 			additionalProperties: false,
 		},
 	};
@@ -208,29 +251,29 @@ function formatToolDisplayTitle(toolName: string, args: Record<string, unknown>)
 			? args.name
 			: typeof args.url === "string"
 				? args.url
-				: typeof args.agent === "string"
-					? args.agent
-					: typeof args.command === "string"
-						? args.command
-						: undefined;
+				: typeof args.query === "string"
+					? args.query
+					: typeof args.agent === "string"
+						? args.agent
+						: typeof args.command === "string"
+							? args.command
+							: undefined;
 	const raw = detail ? `SKC:${toolName}(${detail})` : `SKC:${toolName}`;
 	return sanitizeText(raw).replaceAll("\t", " ").slice(0, 120);
 }
 
+/**
+ * List the underlying active SKC tool names accessible through Code Mode MCP
+ * (`skc.tools.<name>` / `skc.call`). Excludes filesystem/shell tools provided
+ * natively by Antigravity ACP.
+ */
 export function listBridgedToolNames(sessionBridge: AntigravitySessionBridge | undefined): string[] {
 	if (!sessionBridge) return [];
-	const usedNames = new Set<string>([READ_INTERNAL_URL_TOOL_NAME, INVOKE_SKC_TOOL_NAME]);
+	const usedNames = new Set<string>([CODE_MODE_SEARCH_TOOL_NAME, CODE_MODE_EXECUTE_TOOL_NAME]);
 	const names: string[] = [];
-	if (sessionBridge.resolveInternalUrl) {
-		names.push(READ_INTERNAL_URL_TOOL_NAME);
-	}
-	let hasDiscoveryTool = false;
 	for (const tool of sessionBridge.getActiveTools()) {
 		if (!tool?.name || ANTIGRAVITY_EXCLUDED_BRIDGE_TOOLS.has(tool.name)) {
 			continue;
-		}
-		if (tool.name === "search_tool_bm25") {
-			hasDiscoveryTool = true;
 		}
 		const baseName = sanitizeMcpToolName(tool.name);
 		let exposedName = baseName;
@@ -242,9 +285,6 @@ export function listBridgedToolNames(sessionBridge: AntigravitySessionBridge | u
 		}
 		usedNames.add(exposedName);
 		names.push(exposedName);
-	}
-	if (hasDiscoveryTool) {
-		names.push(INVOKE_SKC_TOOL_NAME);
 	}
 	return names;
 }
@@ -258,10 +298,11 @@ export interface AntigravityMcpBridgeOptions {
 }
 
 /**
- * In-process authenticated Streamable HTTP MCP server exposing live SKC tools
- * (skills, internal URLs, interactive `ask` gates, `task` subagent delegation,
- * `todo_write`, `monitor`, `job`, AST/LSP, extensions, and connected user MCP
- * tools) to the local Antigravity ACP server.
+ * In-process authenticated Streamable HTTP Code Mode MCP server for Antigravity ACP.
+ *
+ * Exposes a fixed 2-tool surface (`search` + `execute`) backed by an isolated QuickJS
+ * WASM sandbox, keeping the MCP schema footprint constant regardless of how many SKC,
+ * extension, or external MCP tools are active while enabling multi-step composition.
  */
 export class AntigravityMcpBridge {
 	readonly #options: AntigravityMcpBridgeOptions;
@@ -300,7 +341,7 @@ export class AntigravityMcpBridge {
 		};
 	}
 
-	/** List exposed bridged tool names for prompt guidance. */
+	/** List underlying active SKC tool names reachable through Code Mode MCP. */
 	getExposedToolNames(): string[] {
 		return listBridgedToolNames(this.#options.getSessionBridge());
 	}
@@ -312,7 +353,7 @@ export class AntigravityMcpBridge {
 		const server = Bun.serve({
 			hostname: "127.0.0.1",
 			port: 0,
-			// Bridged tools like `ask` (waiting on human input) and `task` (running subagents)
+			// Code Mode execute scripts calling `ask` (human input) or `task` (subagents)
 			// routinely run longer than Bun's default 10s idle timeout.
 			idleTimeout: 0,
 			fetch: request => this.#handleHttpRequest(request),
@@ -333,7 +374,7 @@ export class AntigravityMcpBridge {
 
 	#collectBridgedTools(sessionBridge: AntigravitySessionBridge): BridgedToolEntry[] {
 		const activeTools = sessionBridge.getActiveTools();
-		const usedNames = new Set<string>([READ_INTERNAL_URL_TOOL_NAME, INVOKE_SKC_TOOL_NAME]);
+		const usedNames = new Set<string>([CODE_MODE_SEARCH_TOOL_NAME, CODE_MODE_EXECUTE_TOOL_NAME]);
 		const entries: BridgedToolEntry[] = [];
 
 		for (const tool of activeTools) {
@@ -352,14 +393,15 @@ export class AntigravityMcpBridge {
 
 			const description =
 				tool.name === "skill"
-					? `${tool.description}\n\nNote: When called through SKC MCP, this tool executes the skill handoff/activation and returns the full rendered SKILL.md instructions directly in the tool result.`
+					? `${tool.description}\n\nNote: Returns the full rendered SKILL.md instructions directly inside \`result.text\`.`
 					: tool.description || tool.summary || tool.label || tool.name;
 
 			entries.push({
 				exposedName,
 				tool,
-				descriptor: {
-					name: exposedName,
+				catalogEntry: {
+					name: tool.name,
+					exposedName,
 					description,
 					inputSchema: buildInputSchema(tool),
 				},
@@ -367,6 +409,15 @@ export class AntigravityMcpBridge {
 		}
 
 		return entries;
+	}
+
+	#buildCatalogSnapshot(sessionBridge: AntigravitySessionBridge): CodeModeCatalogSnapshot {
+		const entries = this.#collectBridgedTools(sessionBridge);
+		return {
+			tools: entries.map(entry => entry.catalogEntry),
+			internalUrlSchemes: [...INTERNAL_URL_SCHEMES],
+			hasInternalUrls: typeof sessionBridge.resolveInternalUrl === "function",
+		};
 	}
 
 	async #handleHttpRequest(request: Request): Promise<Response> {
@@ -493,7 +544,7 @@ export class AntigravityMcpBridge {
 								tools: { listChanged: false },
 							},
 							serverInfo: {
-								name: "skc-antigravity-bridge",
+								name: "skc-antigravity-code-mode-bridge",
 								version: VERSION,
 							},
 						},
@@ -535,22 +586,9 @@ export class AntigravityMcpBridge {
 		if (!sessionBridge) {
 			return { tools: [] };
 		}
-		const descriptors: McpToolDescriptor[] = [];
-		if (sessionBridge.resolveInternalUrl) {
-			descriptors.push(buildReadInternalUrlDescriptor());
-		}
-		const bridged = this.#collectBridgedTools(sessionBridge);
-		let hasDiscoveryTool = false;
-		for (const entry of bridged) {
-			if (entry.tool.name === "search_tool_bm25") {
-				hasDiscoveryTool = true;
-			}
-			descriptors.push(entry.descriptor);
-		}
-		if (hasDiscoveryTool) {
-			descriptors.push(buildInvokeSkcToolDescriptor());
-		}
-		return { tools: descriptors };
+		return {
+			tools: [buildCodeModeSearchDescriptor(), buildCodeModeExecuteDescriptor()],
+		};
 	}
 
 	async #handleToolsCall(params: unknown): Promise<{ content: McpToolContentBlock[]; isError?: boolean }> {
@@ -581,49 +619,192 @@ export class AntigravityMcpBridge {
 				? ({ ...(rawArgs as Record<string, unknown>) } as Record<string, unknown>)
 				: {};
 
-		const callId = `skc-acp-${crypto.randomUUID().slice(0, 12)}`;
-		const displayTitle = formatToolDisplayTitle(toolName, argsObject);
+		if (toolName === CODE_MODE_SEARCH_TOOL_NAME) {
+			return await this.#handleCodeModeSearch(sessionBridge, argsObject);
+		}
+		if (toolName === CODE_MODE_EXECUTE_TOOL_NAME) {
+			return await this.#handleCodeModeExecute(sessionBridge, argsObject);
+		}
+
+		return {
+			isError: true,
+			content: [
+				{
+					type: "text",
+					text: `Unknown Code Mode MCP tool: ${toolName}. Call '${CODE_MODE_SEARCH_TOOL_NAME}' to inspect available SKC tool schemas or '${CODE_MODE_EXECUTE_TOOL_NAME}' to run JS using skc.tools.<name>(args) / skc.call(name, args) / skc.readInternalUrl(url).`,
+				},
+			],
+		};
+	}
+
+	async #handleCodeModeSearch(
+		sessionBridge: AntigravitySessionBridge,
+		args: Record<string, unknown>,
+	): Promise<{ content: McpToolContentBlock[]; isError?: boolean }> {
+		const callId = `skc-acp-search-${crypto.randomUUID().slice(0, 12)}`;
+		const displayTitle = formatToolDisplayTitle(CODE_MODE_SEARCH_TOOL_NAME, args);
 		this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "in_progress" });
 
 		try {
-			if (toolName === READ_INTERNAL_URL_TOOL_NAME) {
-				const result = await this.#executeReadInternalUrl(sessionBridge, argsObject);
+			const catalog = this.#buildCatalogSnapshot(sessionBridge);
+			const rawCode = typeof args.code === "string" ? args.code.trim() : "";
+			const rawQuery = typeof args.query === "string" ? args.query.trim() : "";
+
+			if (rawCode.length > 0) {
+				const result = await runCodeModeSearch({
+					code: rawCode,
+					catalog,
+					timeoutMs: CODE_MODE_DEFAULT_SEARCH_TIMEOUT_MS,
+					signal: this.#options.getActiveTurnSignal?.(),
+				});
 				this.#options.onToolActivity?.({
 					toolCallId: callId,
 					title: displayTitle,
 					status: result.isError ? "failed" : "completed",
 				});
-				return result;
+				return {
+					...(result.isError ? { isError: true } : {}),
+					content: [{ type: "text", text: result.text }],
+				};
 			}
 
-			let targetToolName = toolName;
-			let targetArgs = argsObject;
-			if (toolName === INVOKE_SKC_TOOL_NAME) {
-				const delegatedName = typeof argsObject.name === "string" ? argsObject.name.trim() : "";
-				if (!delegatedName || delegatedName === INVOKE_SKC_TOOL_NAME) {
-					this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "failed" });
-					return {
-						isError: true,
-						content: [{ type: "text", text: "invoke_skc_tool requires a concrete active tool `name`." }],
-					};
-				}
-				targetToolName = delegatedName;
-				targetArgs =
-					argsObject.arguments && typeof argsObject.arguments === "object" && !Array.isArray(argsObject.arguments)
-						? ({ ...(argsObject.arguments as Record<string, unknown>) } as Record<string, unknown>)
-						: {};
+			if (rawQuery.length > 0) {
+				const tokens = rawQuery
+					.toLowerCase()
+					.split(/\s+/)
+					.filter(token => token.length > 0);
+				const matches = catalog.tools.filter(entry => {
+					const haystack = `${entry.name} ${entry.exposedName} ${entry.description}`.toLowerCase();
+					return tokens.every(token => haystack.includes(token));
+				});
+				this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "completed" });
+				return {
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify(
+								{
+									query: rawQuery,
+									matchCount: matches.length,
+									tools: matches,
+									internalUrlSchemes: catalog.internalUrlSchemes,
+									hasInternalUrls: catalog.hasInternalUrls,
+								},
+								null,
+								2,
+							),
+						},
+					],
+				};
 			}
 
+			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "completed" });
+			return {
+				content: [
+					{
+						type: "text",
+						text: JSON.stringify(
+							{
+								toolCount: catalog.tools.length,
+								tools: catalog.tools.map(entry => ({
+									name: entry.name,
+									exposedName: entry.exposedName,
+									summary: firstLineSummary(entry.description),
+								})),
+								internalUrlSchemes: catalog.internalUrlSchemes,
+								hasInternalUrls: catalog.hasInternalUrls,
+							},
+							null,
+							2,
+						),
+					},
+				],
+			};
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "failed" });
+			return { isError: true, content: [{ type: "text", text: message }] };
+		}
+	}
+
+	async #handleCodeModeExecute(
+		sessionBridge: AntigravitySessionBridge,
+		args: Record<string, unknown>,
+	): Promise<{ content: McpToolContentBlock[]; isError?: boolean }> {
+		const rawCode = typeof args.code === "string" ? args.code.trim() : "";
+		if (!rawCode) {
+			return {
+				isError: true,
+				content: [{ type: "text", text: "Code Mode execute requires a non-empty `code` string." }],
+			};
+		}
+
+		const timeoutMs = clampCodeModeTimeoutMs(args.timeoutMs, CODE_MODE_DEFAULT_EXECUTE_TIMEOUT_MS);
+		const collectedImages: Array<{ data: string; mimeType: string }> = [];
+		const capturedSkillBlocks: Array<{ skillName: string; block: string }> = [];
+
+		const result = await runCodeModeExecute({
+			code: rawCode,
+			timeoutMs,
+			signal: this.#options.getActiveTurnSignal?.(),
+			bridge: {
+				callTool: async (targetToolName, targetArgs, callSignal) => {
+					return await this.#executeBridgedTool(
+						sessionBridge,
+						targetToolName,
+						targetArgs,
+						callSignal,
+						collectedImages,
+						capturedSkillBlocks,
+					);
+				},
+				readInternalUrl: async (url, _callSignal) => {
+					return await this.#executeReadInternalUrl(sessionBridge, url);
+				},
+				listTools: () => this.#buildCatalogSnapshot(sessionBridge).tools,
+			},
+		});
+
+		const blocks: McpToolContentBlock[] = [];
+		let finalText = result.text;
+		// Preserve rendered skill instructions even if the guest script didn't explicitly return them.
+		for (const captured of capturedSkillBlocks) {
+			const rawTag = `<loaded-skill-instructions name="${captured.skillName}">`;
+			const jsonEscapedTag = `<loaded-skill-instructions name=\\"${captured.skillName}\\">`;
+			if (!finalText.includes(rawTag) && !finalText.includes(jsonEscapedTag)) {
+				finalText = `${finalText}\n${captured.block}`;
+			}
+		}
+		blocks.push({ type: "text", text: finalText });
+		for (const image of collectedImages) {
+			blocks.push({ type: "image", data: image.data, mimeType: image.mimeType });
+		}
+
+		return {
+			...(result.isError ? { isError: true } : {}),
+			content: blocks,
+		};
+	}
+
+	async #executeBridgedTool(
+		sessionBridge: AntigravitySessionBridge,
+		targetToolName: string,
+		targetArgs: Record<string, unknown>,
+		signal: AbortSignal,
+		collectedImages: Array<{ data: string; mimeType: string }>,
+		capturedSkillBlocks: Array<{ skillName: string; block: string }>,
+	): Promise<{ text: string; imagesCount: number; details?: unknown }> {
+		const callId = `skc-acp-${crypto.randomUUID().slice(0, 12)}`;
+		const displayTitle = formatToolDisplayTitle(targetToolName, targetArgs);
+		this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "in_progress" });
+
+		try {
 			const entries = this.#collectBridgedTools(sessionBridge);
 			const matched = entries.find(
 				entry => entry.exposedName === targetToolName || entry.tool.name === targetToolName,
 			);
 			if (!matched) {
-				this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "failed" });
-				return {
-					isError: true,
-					content: [{ type: "text", text: `Unknown or inactive SKC tool: ${targetToolName}` }],
-				};
+				throw new Error(`Unknown or inactive SKC tool: ${targetToolName}`);
 			}
 
 			const transformedArgs = sessionBridge.transformToolCallArguments
@@ -640,7 +821,6 @@ export class AntigravityMcpBridge {
 				name: matched.tool.name,
 				arguments: validatedArgs,
 			});
-			const signal = this.#options.getActiveTurnSignal?.();
 
 			const requestedSkillName =
 				matched.tool.name === "skill" && typeof validatedArgs.name === "string" ? validatedArgs.name.trim() : "";
@@ -656,11 +836,13 @@ export class AntigravityMcpBridge {
 			} else {
 				result = await matched.tool.execute(callId, validatedArgs, signal, undefined, toolContext);
 			}
-			const blocks = convertToolResultContent(result);
 
-			// SkillTool delivers the rendered SKILL.md via `sendCustomMessage` for SKC's native
-			// AgentLoop, which Antigravity does not see mid-turn. Inline the rendered skill body
-			// directly into the MCP tool result so Antigravity can execute the skill immediately.
+			const { text, images } = extractTextAndImages(result);
+			for (const image of images) {
+				collectedImages.push(image);
+			}
+
+			let combinedText = text;
 			if (matched.tool.name === "skill" && requestedSkillName) {
 				let rendered = capturedSkillPrompt ?? sessionBridge.getLatestSkillPrompt?.(requestedSkillName);
 				if (!rendered && sessionBridge.resolveInternalUrl) {
@@ -672,60 +854,56 @@ export class AntigravityMcpBridge {
 					}
 				}
 				if (rendered) {
-					blocks.push({
-						type: "text",
-						text: `\n<loaded-skill-instructions name="${requestedSkillName}">\n${rendered}\n</loaded-skill-instructions>`,
-					});
+					const block = `\n<loaded-skill-instructions name="${requestedSkillName}">\n${rendered}\n</loaded-skill-instructions>`;
+					combinedText = `${combinedText}${block}`;
+					capturedSkillBlocks.push({ skillName: requestedSkillName, block });
 				}
 			}
 
-			if (matched.tool.name === "search_tool_bm25") {
-				blocks.push({
-					type: "text",
-					text: `\nNote: Newly activated SKC tools are immediately callable in this turn via \`${INVOKE_SKC_TOOL_NAME}\` (pass \`name\` and \`arguments\`) and will appear directly in your MCP tool list on the next turn.`,
-				});
-			}
-
 			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "completed" });
-			return { content: blocks };
+			return {
+				text: combinedText,
+				imagesCount: images.length,
+				...(result.details !== undefined ? { details: result.details } : {}),
+			};
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			logger.debug("Antigravity MCP bridge tool call failed", { tool: toolName, error: message });
+			logger.debug("Antigravity Code Mode MCP bridged tool call failed", { tool: targetToolName, error: message });
 			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "failed" });
-			return {
-				isError: true,
-				content: [{ type: "text", text: message }],
-			};
+			throw new Error(message);
 		}
 	}
 
 	async #executeReadInternalUrl(
 		sessionBridge: AntigravitySessionBridge,
-		args: Record<string, unknown>,
-	): Promise<{ content: McpToolContentBlock[]; isError?: boolean }> {
-		if (!sessionBridge.resolveInternalUrl) {
+		rawUrlInput: string,
+	): Promise<{ content: string; sourcePath?: string; contentType?: string; notes?: readonly string[] }> {
+		const callId = `skc-acp-url-${crypto.randomUUID().slice(0, 12)}`;
+		const displayTitle = formatToolDisplayTitle("readInternalUrl", { url: rawUrlInput });
+		this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "in_progress" });
+
+		try {
+			if (!sessionBridge.resolveInternalUrl) {
+				throw new Error("Internal URL resolution is not available in this session.");
+			}
+			const rawUrl = rawUrlInput.trim();
+			if (!rawUrl.includes("://")) {
+				throw new Error(
+					"A valid SKC internal URL is required (e.g. skill://<name>, rule://<name>, artifact://<id>).",
+				);
+			}
+			const resolved = await sessionBridge.resolveInternalUrl(rawUrl);
+			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "completed" });
 			return {
-				isError: true,
-				content: [{ type: "text", text: "Internal URL resolution is not available in this session." }],
+				content: resolved.content,
+				...(resolved.sourcePath ? { sourcePath: resolved.sourcePath } : {}),
+				...(resolved.contentType ? { contentType: resolved.contentType } : {}),
+				...(resolved.notes ? { notes: resolved.notes } : {}),
 			};
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "failed" });
+			throw new Error(message);
 		}
-		const rawUrl = typeof args.url === "string" ? args.url.trim() : "";
-		if (!rawUrl?.includes("://")) {
-			return {
-				isError: true,
-				content: [
-					{
-						type: "text",
-						text: "A valid SKC internal URL is required (e.g. skill://<name>, rule://<name>, artifact://<id>).",
-					},
-				],
-			};
-		}
-		const resolved = await sessionBridge.resolveInternalUrl(rawUrl);
-		const headerParts: string[] = [];
-		if (resolved.sourcePath) headerParts.push(`Source: ${resolved.sourcePath}`);
-		if (resolved.notes && resolved.notes.length > 0) headerParts.push(`Notes: ${resolved.notes.join("; ")}`);
-		const text = headerParts.length > 0 ? `${headerParts.join("\n")}\n\n${resolved.content}` : resolved.content;
-		return { content: [{ type: "text", text }] };
 	}
 }

@@ -1280,6 +1280,13 @@ export const SETTINGS_SCHEMA = {
 	 * resumed turn only gets built-in read-only tools.
 	 */
 	"retry.autoResume": { type: "boolean", default: true },
+	/**
+	 * Automatically send a bounded continuation turn in interactive sessions when an
+	 * interrupted step pauses and cannot auto-resume in place.
+	 */
+	"retry.autoContinueInterrupted": { type: "boolean", default: true },
+	/** Maximum automatic continuation turns per user request after an interrupted step pause (0-10). */
+	"retry.autoContinueMaxAttempts": { type: "number", default: 3 },
 	/** Consecutive timeouts without any output that stop a step early (1-7). */
 	"retry.maxSilentTimeouts": { type: "number", default: 3 },
 

@@ -1,0 +1,251 @@
+// QuickJS Code Mode MCP guest prelude.
+// Receives a single host bridge object `__host` (unreachable from globalThis after install)
+// and installs read-only `catalog` (search mode) or `skc` + `sleep` (execute mode) plus
+// captured console/print formatting and `__skc_cm_final__` / `__skc_import__` hooks.
+((__host) => {
+	"use strict";
+
+	const _parse = JSON.parse;
+	const _stringify = JSON.stringify;
+	const _defineProperty = Object.defineProperty;
+	const _freeze = Object.freeze;
+	const _create = Object.create;
+	const _isArray = Array.isArray;
+	const _getPrototypeOf = Object.getPrototypeOf;
+	const _keys = Object.keys;
+	const _Error = Error;
+	const _TypeError = TypeError;
+	const _Promise = Promise;
+	const _Proxy = Proxy;
+	const _Set = Set;
+	const _String = String;
+	const _Number = Number;
+
+	function formatValue(val, depth, seen) {
+		if (val === null) return "null";
+		if (val === undefined) return "undefined";
+		const t = typeof val;
+		if (t === "string") return depth === 0 ? val : _stringify(val);
+		if (t === "number" || t === "boolean" || t === "symbol") return _String(val);
+		if (t === "bigint") return `${_String(val)}n`;
+		if (t === "function") return `[Function${val.name ? `: ${val.name}` : ""}]`;
+		if (val instanceof _Error) return val.stack || `${val.name || "Error"}: ${val.message || ""}`;
+		if (seen.has(val)) return "[Circular]";
+		if (depth > 4) return _isArray(val) ? "[Array]" : "[Object]";
+		seen.add(val);
+		try {
+			if (_isArray(val)) {
+				const parts = [];
+				const limit = val.length > 50 ? 50 : val.length;
+				for (let i = 0; i < limit; i++) parts.push(formatValue(val[i], depth + 1, seen));
+				if (val.length > 50) parts.push(`... ${val.length - 50} more items`);
+				return `[ ${parts.join(", ")} ]`;
+			}
+			const ks = _keys(val);
+			if (ks.length === 0) return "{}";
+			const parts = [];
+			const limit = ks.length > 50 ? 50 : ks.length;
+			for (let i = 0; i < limit; i++) {
+				const k = ks[i];
+				parts.push(`${k}: ${formatValue(val[k], depth + 1, seen)}`);
+			}
+			if (ks.length > 50) parts.push(`... ${ks.length - 50} more keys`);
+			return `{ ${parts.join(", ")} }`;
+		} finally {
+			seen.delete(val);
+		}
+	}
+
+	function formatArgs(args) {
+		const out = [];
+		for (let i = 0; i < args.length; i++) {
+			out.push(formatValue(args[i], 0, new _Set()));
+		}
+		return out.join(" ");
+	}
+
+	function emitLog(level, args) {
+		const line = formatArgs(args);
+		__host.log(level, line);
+	}
+
+	function safeJsonStringify(value) {
+		try {
+			const encoded = _stringify(value, (_k, v) => (typeof v === "bigint" ? _String(v) : v));
+			return encoded === undefined ? "null" : encoded;
+		} catch {
+			return _stringify(formatValue(value, 0, new _Set()));
+		}
+	}
+
+	function isPlainObject(value) {
+		if (value === null || typeof value !== "object" || _isArray(value)) return false;
+		const proto = _getPrototypeOf(value);
+		return proto === Object.prototype || proto === null;
+	}
+
+	function presentFinalValue(value) {
+		if (value === undefined) {
+			return _stringify({ kind: "undefined" });
+		}
+		if (typeof value === "string") {
+			return _stringify({ kind: "text", text: value });
+		}
+		if (typeof value === "number" || typeof value === "boolean" || value === null) {
+			return _stringify({ kind: "json", json: _stringify(value) });
+		}
+		if (typeof value === "bigint") {
+			return _stringify({ kind: "text", text: `${_String(value)}n` });
+		}
+		if (isPlainObject(value) || _isArray(value)) {
+			try {
+				const json = _stringify(value, (_k, v) => (typeof v === "bigint" ? _String(v) : v), 2);
+				if (json !== undefined) {
+					return _stringify({ kind: "json", json });
+				}
+			} catch {
+				// Fall back to formatted text on circular structures.
+			}
+		}
+		return _stringify({ kind: "text", text: formatValue(value, 0, new _Set()) });
+	}
+
+	const consoleObj = _freeze({
+		log(...args) {
+			emitLog("log", args);
+		},
+		info(...args) {
+			emitLog("info", args);
+		},
+		warn(...args) {
+			emitLog("warn", args);
+		},
+		error(...args) {
+			emitLog("error", args);
+		},
+		debug(...args) {
+			emitLog("debug", args);
+		},
+	});
+
+	function print(...args) {
+		emitLog("log", args);
+	}
+
+	_defineProperty(globalThis, "console", { value: consoleObj, writable: true, configurable: true });
+	_defineProperty(globalThis, "print", { value: print, writable: true, configurable: true });
+
+	_defineProperty(globalThis, "__skc_import__", {
+		value(specifier) {
+			throw new _Error(`import of ${safeJsonStringify(_String(specifier))} is not available in Code Mode MCP`);
+		},
+		writable: false,
+		configurable: false,
+		enumerable: false,
+	});
+
+	let capturedValue;
+	let hasCaptured = false;
+
+	_defineProperty(globalThis, "__skc_set_final_expr__", {
+		value(val) {
+			capturedValue = val;
+			hasCaptured = true;
+			return val;
+		},
+		writable: false,
+		configurable: false,
+		enumerable: false,
+	});
+
+	if (__host.mode === "search") {
+		const catalogData = _parse(__host.catalogJson);
+		_defineProperty(globalThis, "catalog", {
+			value: _freeze(catalogData),
+			writable: false,
+			configurable: false,
+			enumerable: true,
+		});
+	} else {
+		function invokeTool(name, args) {
+			if (typeof name !== "string" || name.trim().length === 0) {
+				return _Promise.reject(new _TypeError("skc.call(name, args): name must be a non-empty string"));
+			}
+			const payload = args === undefined ? "{}" : safeJsonStringify(args);
+			return __host.callTool(name, payload).then((rawJson) => _parse(rawJson));
+		}
+
+		function readInternalUrl(url) {
+			if (typeof url !== "string" || url.trim().length === 0) {
+				return _Promise.reject(new _TypeError("skc.readInternalUrl(url): url must be a non-empty string"));
+			}
+			return __host.readInternalUrl(url).then((rawJson) => _parse(rawJson));
+		}
+
+		function listTools() {
+			return __host.listTools().then((rawJson) => _parse(rawJson));
+		}
+
+		function sleep(ms) {
+			const n = _Number(ms);
+			const clamped = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+			return __host.sleep(clamped);
+		}
+
+		const toolsProxy = new _Proxy(_create(null), {
+			get(_target, prop) {
+				if (typeof prop !== "string" || prop === "then" || prop === "toJSON") return undefined;
+				return (args) => invokeTool(prop, args);
+			},
+		});
+
+		const skcApi = _freeze({
+			call: invokeTool,
+			tools: toolsProxy,
+			readInternalUrl,
+			listTools,
+		});
+
+		_defineProperty(globalThis, "skc", {
+			value: skcApi,
+			writable: false,
+			configurable: false,
+			enumerable: true,
+		});
+		_defineProperty(globalThis, "sleep", {
+			value: sleep,
+			writable: false,
+			configurable: false,
+			enumerable: true,
+		});
+	}
+
+	async function settleCaptured(rawResult) {
+		let resolvedRaw = rawResult;
+		if (
+			resolvedRaw &&
+			(typeof resolvedRaw === "object" || typeof resolvedRaw === "function") &&
+			typeof resolvedRaw.then === "function"
+		) {
+			resolvedRaw = await resolvedRaw;
+		}
+		let candidate = hasCaptured ? capturedValue : resolvedRaw;
+		if (
+			candidate &&
+			(typeof candidate === "object" || typeof candidate === "function") &&
+			typeof candidate.then === "function"
+		) {
+			candidate = await candidate;
+		}
+		// Cloudflare Code Mode style: `async () => { ... }` or `() => ...`
+		if (typeof candidate === "function") {
+			candidate = await candidate();
+		}
+		return presentFinalValue(candidate);
+	}
+
+	return {
+		settleCaptured,
+		parseJson: _parse,
+	};
+});

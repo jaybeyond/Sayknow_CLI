@@ -381,11 +381,20 @@ function requiresAsyncWrapper(code: string): boolean {
  */
 function stripTypeScript(code: string): string {
 	if (!LOOKS_LIKE_TS.test(code)) return code;
+	const transpiler = new Bun.Transpiler({ loader: "ts" });
 	try {
-		return new Bun.Transpiler({ loader: "ts" }).transformSync(code);
+		return transpiler.transformSync(code);
 	} catch {
-		// Transpiler failed (e.g. unrecoverable syntax). Hand the original source back so the
-		// downstream rewriter / VM surfaces the real error to the user.
+		// Bun's TS transpiler parses modules, where top-level `return` is rejected.
+		// Retry inside an async function shell so top-level `await` + `return` scripts
+		// (common in JS eval cells and Code Mode MCP) still get TypeScript stripped cleanly.
+		try {
+			const wrapped = transpiler.transformSync(`async function __skc_ts_wrap__() {\n${code}\n}`);
+			const match = wrapped.match(/^async function __skc_ts_wrap__\(\)\s*\{\n([\s\S]*)\n\}\s*$/);
+			if (match) return match[1];
+		} catch {
+			// Fall through to original source so the VM surfaces the real syntax error.
+		}
 		return code;
 	}
 }

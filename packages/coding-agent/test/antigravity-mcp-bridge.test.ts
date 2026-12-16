@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool } from "@sayknow-cli/agent-core";
-import type { Context, Model } from "@sayknow-cli/ai";
+import { type Context, classifyContextOverflow, type Model } from "@sayknow-cli/ai";
 import {
 	ANTIGRAVITY_ACP_PROVIDER_ID,
 	AntigravityAcpRuntime,
@@ -19,9 +19,9 @@ import {
 } from "@sayknow-cli/coding-agent/antigravity/acp-runtime";
 import {
 	AntigravityMcpBridge,
-	INVOKE_SKC_TOOL_NAME,
+	CODE_MODE_EXECUTE_TOOL_NAME,
+	CODE_MODE_SEARCH_TOOL_NAME,
 	listBridgedToolNames,
-	READ_INTERNAL_URL_TOOL_NAME,
 	SKC_ANTIGRAVITY_MCP_SERVER_NAME,
 } from "@sayknow-cli/coding-agent/antigravity/mcp-bridge";
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
@@ -111,8 +111,8 @@ for await (const line of lines) {
   if (req.method === "session/prompt") {
     const skcServer = lastMcpServers.find((s) => s.name === "skc" && s.type === "http");
     let listedTools = [];
-    let skillCallText = "";
-    let internalUrlText = "";
+    let searchResultText = "";
+    let executeResultText = "";
     if (skcServer) {
       await callMcp(skcServer, {
         jsonrpc: "2.0",
@@ -123,27 +123,41 @@ for await (const line of lines) {
       await callMcp(skcServer, { jsonrpc: "2.0", method: "notifications/initialized" });
       const listRes = await callMcp(skcServer, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
       listedTools = (listRes?.result?.tools ?? []).map((t) => t.name);
-      const skillRes = await callMcp(skcServer, {
+      const searchRes = await callMcp(skcServer, {
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
-        params: { name: "skill", arguments: { name: "stageshow" } },
+        params: {
+          name: "search",
+          arguments: {
+            code: "async () => catalog.tools.map(t => t.name)",
+          },
+        },
       });
-      skillCallText = (skillRes?.result?.content ?? []).map((c) => c.text ?? "").join("\\n");
-      const urlRes = await callMcp(skcServer, {
+      searchResultText = (searchRes?.result?.content ?? []).map((c) => c.text ?? "").join("\\n");
+      const execRes = await callMcp(skcServer, {
         jsonrpc: "2.0",
         id: 4,
         method: "tools/call",
-        params: { name: "read_internal_url", arguments: { url: "skill://stageshow/guide.md" } },
+        params: {
+          name: "execute",
+          arguments: {
+            code: \`async () => {
+              const skillRes = await skc.tools.skill({ name: "stageshow" });
+              const urlRes = await skc.readInternalUrl("skill://stageshow/guide.md");
+              return { skillText: skillRes.text, urlContent: urlRes.content };
+            }\`,
+          },
+        },
       });
-      internalUrlText = (urlRes?.result?.content ?? []).map((c) => c.text ?? "").join("\\n");
+      executeResultText = (execRes?.result?.content ?? []).map((c) => c.text ?? "").join("\\n");
     }
     const payload = JSON.stringify({
       sessionSeq,
       hasSkcMcp: Boolean(skcServer),
       listedTools,
-      skillCallText,
-      internalUrlText,
+      searchResultText,
+      executeResultText,
       hasBridgeHintInPrompt: lastSystemPromptAppend.includes("<skc-acp-bridge>"),
     });
     send({
@@ -215,9 +229,21 @@ describe("AntigravityMcpBridge", () => {
 			z.object({}),
 		);
 
+		const imageTool = makeFakeTool(
+			"chart_render",
+			async () => ({
+				content: [
+					{ type: "text", text: "chart-ok" },
+					{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+				],
+				details: { width: 800 },
+			}),
+			z.object({}),
+		);
+
 		const controller = new AbortController();
 		const sessionBridge: AntigravitySessionBridge = {
-			getActiveTools: () => [readTool, bashTool, yieldTool, skillTool, askTool, userMcpTool, failingTool],
+			getActiveTools: () => [readTool, bashTool, yieldTool, skillTool, askTool, userMcpTool, failingTool, imageTool],
 			getToolContext: () => ({ hasUI: true }) as never,
 			transformToolCallArguments: args => ({
 				...args,
@@ -235,11 +261,11 @@ describe("AntigravityMcpBridge", () => {
 		};
 
 		expect(listBridgedToolNames(sessionBridge)).toEqual([
-			READ_INTERNAL_URL_TOOL_NAME,
 			"skill",
 			"ask",
 			"github_list_issues",
 			"broken_tool",
+			"chart_render",
 		]);
 
 		const bridge = new AntigravityMcpBridge({
@@ -280,9 +306,10 @@ describe("AntigravityMcpBridge", () => {
 		interface RpcPayload {
 			result?: {
 				protocolVersion?: string;
-				tools?: Array<{ name: string }>;
+				serverInfo?: { name?: string };
+				tools?: Array<{ name: string; description?: string; inputSchema?: Record<string, unknown> }>;
 				isError?: boolean;
-				content?: Array<{ text?: string }>;
+				content?: Array<{ type?: string; text?: string; data?: string; mimeType?: string }>;
 			};
 		}
 		const rpc = async (body: unknown): Promise<{ status: number; json: RpcPayload | null }> => {
@@ -303,71 +330,133 @@ describe("AntigravityMcpBridge", () => {
 		});
 		expect(initRes.status).toBe(200);
 		expect(initRes.json?.result?.protocolVersion).toBe("2025-03-26");
+		expect(initRes.json?.result?.serverInfo?.name).toBe("skc-antigravity-code-mode-bridge");
 
 		const notifRes = await rpc({ jsonrpc: "2.0", method: "notifications/initialized" });
 		expect(notifRes.status).toBe(202);
 
-		// tools/list excludes read/bash/yield and exposes sanitized SKC + user MCP tools
+		// tools/list exposes ONLY the fixed 2-tool Code Mode surface (`search` + `execute`)
 		const listRes = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
 		const names = (listRes.json?.result?.tools ?? []).map(t => t.name);
-		expect(names).toEqual([READ_INTERNAL_URL_TOOL_NAME, "skill", "ask", "github_list_issues", "broken_tool"]);
-		expect(names).not.toContain("read");
-		expect(names).not.toContain("bash");
-		expect(names).not.toContain("yield");
+		expect(names).toEqual([CODE_MODE_SEARCH_TOOL_NAME, CODE_MODE_EXECUTE_TOOL_NAME]);
 
-		// tools/call on skill returns receipt + full rendered SKILL.md inline
-		const skillRes = await rpc({
+		// search with no arguments returns compact summary excluding native read/bash/yield
+		const summarySearch = await rpc({
 			jsonrpc: "2.0",
 			id: 3,
 			method: "tools/call",
-			params: { name: "skill", arguments: { name: "stageshow" } },
+			params: { name: CODE_MODE_SEARCH_TOOL_NAME, arguments: {} },
 		});
-		expect(skillRes.json?.result?.isError).toBeUndefined();
-		const skillText = (skillRes.json?.result?.content ?? []).map(c => c.text ?? "").join("\n");
-		expect(skillText).toContain('"callee":"stageshow"');
-		expect(skillText).toContain('<loaded-skill-instructions name="stageshow">');
-		expect(skillText).toContain("Follow the design bar.");
+		expect(summarySearch.json?.result?.isError).toBeUndefined();
+		const summaryPayload = JSON.parse(summarySearch.json?.result?.content?.[0]?.text ?? "{}");
+		expect(summaryPayload.toolCount).toBe(5);
+		expect(summaryPayload.hasInternalUrls).toBe(true);
+		expect(summaryPayload.tools.map((t: { exposedName: string }) => t.exposedName)).toEqual([
+			"skill",
+			"ask",
+			"github_list_issues",
+			"broken_tool",
+			"chart_render",
+		]);
 
-		// tools/call on ask runs transformToolCallArguments + passes context & signal
-		const askRes = await rpc({
+		// search with keyword query filters tools and includes inputSchema
+		const querySearch = await rpc({
 			jsonrpc: "2.0",
 			id: 4,
 			method: "tools/call",
-			params: { name: "ask", arguments: { question: "Approve plan?", timeout: 999 } },
+			params: { name: CODE_MODE_SEARCH_TOOL_NAME, arguments: { query: "github" } },
 		});
-		expect(askRes.json?.result?.content?.[0]?.text).toBe("answered:Approve plan?:true");
-		expect(seenArgs[0]).toEqual({ question: "Approve plan?", timeout: 30 });
-		expect(capturedSignalAborted).toBe(false);
+		const queryPayload = JSON.parse(querySearch.json?.result?.content?.[0]?.text ?? "{}");
+		expect(queryPayload.matchCount).toBe(1);
+		expect(queryPayload.tools[0].name).toBe("github:list_issues");
+		expect(queryPayload.tools[0].exposedName).toBe("github_list_issues");
 
-		// tools/call on sanitized user MCP tool works
-		const mcpRes = await rpc({
+		// search with QuickJS code inspects catalog.tools directly
+		const codeSearch = await rpc({
 			jsonrpc: "2.0",
 			id: 5,
 			method: "tools/call",
-			params: { name: "github_list_issues", arguments: {} },
+			params: {
+				name: CODE_MODE_SEARCH_TOOL_NAME,
+				arguments: {
+					code: 'async () => catalog.tools.filter(t => t.name === "ask").map(t => ({ name: t.name, required: t.inputSchema.required }))',
+				},
+			},
 		});
-		expect(mcpRes.json?.result?.content?.[0]?.text).toBe("issue#42");
+		expect(codeSearch.json?.result?.isError).toBeUndefined();
+		const codeSearchPayload = JSON.parse(codeSearch.json?.result?.content?.[0]?.text ?? "[]");
+		expect(codeSearchPayload).toEqual([{ name: "ask", required: ["question"] }]);
 
-		// tools/call on read_internal_url resolves virtual scheme
-		const urlRes = await rpc({
+		// execute chains skill + ask + sanitized user MCP tool + internal URL + image tool in ONE script
+		const execRes = await rpc({
 			jsonrpc: "2.0",
 			id: 6,
 			method: "tools/call",
-			params: { name: READ_INTERNAL_URL_TOOL_NAME, arguments: { url: "skill://stageshow/guide.md" } },
+			params: {
+				name: CODE_MODE_EXECUTE_TOOL_NAME,
+				arguments: {
+					code: `async () => {
+						const sk = await skc.tools.skill({ name: "stageshow" });
+						const ans = await skc.tools.ask({ question: "Approve plan?", timeout: 999 });
+						const issue = await skc.tools.github_list_issues({});
+						const doc = await skc.readInternalUrl("skill://stageshow/guide.md");
+						const chart = await skc.tools.chart_render({});
+						return {
+							skillOk: sk.text.includes("stageshow"),
+							ans: ans.text,
+							issue: issue.text,
+							docSource: doc.sourcePath,
+							docContent: doc.content,
+							chartText: chart.text,
+							chartImages: chart.imagesCount,
+						};
+					}`,
+				},
+			},
 		});
-		expect(urlRes.json?.result?.content?.[0]?.text).toContain("Source: /virtual/stageshow/guide.md");
-		expect(urlRes.json?.result?.content?.[0]?.text).toContain("resolved:skill://stageshow/guide.md");
+		expect(execRes.json?.result?.isError).toBeUndefined();
+		const execText = execRes.json?.result?.content?.[0]?.text ?? "";
+		// Rendered skill instructions are preserved inline even when script only returned a boolean
+		expect(execText).toContain('<loaded-skill-instructions name="stageshow">');
+		expect(execText).toContain("Follow the design bar.");
+		expect(execText).toContain('"ans": "answered:Approve plan?:true"');
+		expect(execText).toContain('"issue": "issue#42"');
+		expect(execText).toContain('"docSource": "/virtual/stageshow/guide.md"');
+		expect(execText).toContain('"docContent": "resolved:skill://stageshow/guide.md"');
+		expect(execText).toContain('"chartText": "chart-ok"');
+		expect(execText).toContain('"chartImages": 1');
+		// Image content block is passed through alongside text
+		const imageBlock = execRes.json?.result?.content?.find(c => c.type === "image");
+		expect(imageBlock).toEqual({ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" });
+		expect(seenArgs[0]).toEqual({ question: "Approve plan?", timeout: 30 });
+		expect(capturedSignalAborted).toBe(false);
 
-		// tools/call on failing tool returns MCP tool error without crashing server
+		// execute on failing inner tool returns MCP tool error without crashing server
 		const errRes = await rpc({
 			jsonrpc: "2.0",
 			id: 7,
 			method: "tools/call",
-			params: { name: "broken_tool", arguments: {} },
+			params: {
+				name: CODE_MODE_EXECUTE_TOOL_NAME,
+				arguments: { code: "await skc.tools.broken_tool({})" },
+			},
 		});
 		expect(errRes.json?.result?.isError).toBe(true);
 		expect(errRes.json?.result?.content?.[0]?.text).toContain("boom from tool");
+
+		// Direct call to non-Code-Mode tool name fails with actionable guidance
+		const directRes = await rpc({
+			jsonrpc: "2.0",
+			id: 8,
+			method: "tools/call",
+			params: { name: "skill", arguments: { name: "stageshow" } },
+		});
+		expect(directRes.json?.result?.isError).toBe(true);
+		expect(directRes.json?.result?.content?.[0]?.text).toContain(CODE_MODE_SEARCH_TOOL_NAME);
+		expect(directRes.json?.result?.content?.[0]?.text).toContain(CODE_MODE_EXECUTE_TOOL_NAME);
+
 		expect(activities.some(entry => entry.startsWith("completed:SKC:skill"))).toBe(true);
+		expect(activities.some(entry => entry.startsWith("failed:SKC:broken_tool"))).toBe(true);
 	});
 
 	test("AntigravityAcpRuntime attaches SKC HTTP MCP bridge on session/new and re-opens session when bridge attaches after login", async () => {
@@ -393,16 +482,17 @@ describe("AntigravityMcpBridge", () => {
 					onToolActivity: act => toolActivities.push(act),
 				});
 
-				// Attach bridge before first turn so ACP server connects to SKC MCP bridge
+				// Attach bridge before first turn so ACP server connects to SKC Code Mode MCP bridge
+				const dynamicTools: AgentTool[] = [
+					makeFakeTool(
+						"skill",
+						async () => ({ content: [{ type: "text", text: '{"callee":"stageshow"}' }], details: {} }),
+						z.object({ name: z.string() }),
+					),
+					makeFakeTool("task", async () => ({ content: [{ type: "text", text: "delegated" }], details: {} })),
+				];
 				const bridge: AntigravitySessionBridge = {
-					getActiveTools: () => [
-						makeFakeTool(
-							"skill",
-							async () => ({ content: [{ type: "text", text: '{"callee":"stageshow"}' }], details: {} }),
-							z.object({ name: z.string() }),
-						),
-						makeFakeTool("task", async () => ({ content: [{ type: "text", text: "delegated" }], details: {} })),
-					],
+					getActiveTools: () => dynamicTools,
 					resolveInternalUrl: async url => ({ content: `content-for:${url}` }),
 					runWithSkillCapture: async (skillName, fn) => ({
 						result: await fn(),
@@ -437,13 +527,32 @@ describe("AntigravityMcpBridge", () => {
 				const textBlock = result.content.find(block => block.type === "text");
 				const parsed = textBlock && textBlock.type === "text" ? JSON.parse(textBlock.text) : null;
 				expect(parsed).toMatchObject({
+					sessionSeq: 1,
 					hasSkcMcp: true,
 					hasBridgeHintInPrompt: true,
 				});
-				expect(parsed.listedTools).toEqual([READ_INTERNAL_URL_TOOL_NAME, "skill", "task"]);
-				expect(parsed.skillCallText).toContain("FULL_SKILL_BODY:stageshow");
-				expect(parsed.internalUrlText).toContain("content-for:skill://stageshow/guide.md");
+				expect(parsed.listedTools).toEqual([CODE_MODE_SEARCH_TOOL_NAME, CODE_MODE_EXECUTE_TOOL_NAME]);
+				expect(JSON.parse(parsed.searchResultText)).toEqual(["skill", "task"]);
+				expect(parsed.executeResultText).toContain("FULL_SKILL_BODY:stageshow");
+				expect(parsed.executeResultText).toContain("content-for:skill://stageshow/guide.md");
 				expect(toolActivities.some(act => act.title.includes("SKC:skill(stageshow)"))).toBe(true);
+
+				// Dynamically adding a new SKC tool between turns does NOT reopen the ACP session
+				// because Code Mode's `tools/list` stays fixed at [`search`, `execute`] while `search`
+				// inspects the live tool catalog immediately.
+				dynamicTools.push(
+					makeFakeTool("ast_grep", async () => ({ content: [{ type: "text", text: "ok" }], details: {} })),
+				);
+				const turn2Context: Context = {
+					systemPrompt: context.systemPrompt,
+					messages: [...context.messages, result, { role: "user", content: "Inspect AST", timestamp: 2 }],
+				};
+				const turn2Result = await runtime.streamTurn(neon, turn2Context).result();
+				expect(turn2Result.stopReason).toBe("stop");
+				const turn2Text = turn2Result.content.find(block => block.type === "text");
+				const parsedTurn2 = turn2Text && turn2Text.type === "text" ? JSON.parse(turn2Text.text) : null;
+				expect(parsedTurn2.sessionSeq).toBe(1);
+				expect(JSON.parse(parsedTurn2.searchResultText)).toEqual(["skill", "task", "ast_grep"]);
 			} finally {
 				authStorage.close();
 			}
@@ -463,13 +572,13 @@ describe("AntigravityMcpBridge", () => {
 			"[PROJECT]<context>AGENTS_MD_MARKER</context>[/PROJECT]",
 		].join("\n\n");
 
-		const compacted = buildCompactSystemPromptAppend(promptText, "/workspace", [
-			"read_internal_url",
-			"skill",
-			"task",
-		]);
+		const compacted = buildCompactSystemPromptAppend(promptText, "/workspace", ["skill", "task", "ast_grep"]);
 		expect(compacted).toBeDefined();
 		expect(compacted!).toContain("<skc-acp-bridge>");
+		expect(compacted!).toContain("Code Mode MCP");
+		expect(compacted!).toContain(`\`${CODE_MODE_SEARCH_TOOL_NAME}\``);
+		expect(compacted!).toContain(`\`${CODE_MODE_EXECUTE_TOOL_NAME}\``);
+		expect(compacted!).toContain("skc.tools.");
 		expect(compacted!).toContain("ROUTE_MARKER");
 		expect(compacted!).toContain("SPECIALTY_DELEGATION_MARKER");
 		expect(compacted!).toContain("SOUL_MARKER");
@@ -636,7 +745,7 @@ describe("AntigravityMcpBridge", () => {
 		}
 	});
 
-	test("exposes invoke_skc_tool when search_tool_bm25 is active so dynamically discovered tools run in the same turn", async () => {
+	test("Code Mode execute discovers tools mid-script via search_tool_bm25, supports TypeScript, and keeps tools/list constant at 2 tools even with 50+ tools", async () => {
 		const activeTools: AgentTool[] = [];
 		const astTool = makeFakeTool(
 			"ast_grep",
@@ -655,6 +764,18 @@ describe("AntigravityMcpBridge", () => {
 			z.object({ query: z.string() }),
 		);
 		activeTools.push(discoveryTool);
+		for (let i = 0; i < 50; i++) {
+			activeTools.push(
+				makeFakeTool(
+					`ext_tool_${i}`,
+					async (_id, params) => ({
+						content: [{ type: "text", text: `ext:${i}:${(params as { value?: string }).value ?? ""}` }],
+						details: {},
+					}),
+					z.object({ value: z.string().optional(), limit: z.number().optional() }),
+				),
+			);
+		}
 
 		const bridge = new AntigravityMcpBridge({
 			getSessionBridge: () => ({
@@ -676,29 +797,206 @@ describe("AntigravityMcpBridge", () => {
 			};
 		};
 
+		// Even with 51 active SKC tools, tools/list stays fixed at 2 compact tools (< 3.5 KB total)
 		const initialList = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
-		expect((initialList.result?.tools ?? []).map(t => t.name)).toEqual(["search_tool_bm25", INVOKE_SKC_TOOL_NAME]);
+		expect((initialList.result?.tools ?? []).map(t => t.name)).toEqual([
+			CODE_MODE_SEARCH_TOOL_NAME,
+			CODE_MODE_EXECUTE_TOOL_NAME,
+		]);
+		expect(JSON.stringify(initialList.result?.tools ?? []).length).toBeLessThan(3_500);
 
-		const discoverRes = await rpc({
+		// Single Code Mode execute script discovers ast_grep, checks live skc.listTools(), uses TS syntax, and invokes ast_grep immediately
+		const execRes = await rpc({
 			jsonrpc: "2.0",
 			id: 2,
 			method: "tools/call",
-			params: { name: "search_tool_bm25", arguments: { query: "ast" } },
+			params: {
+				name: CODE_MODE_EXECUTE_TOOL_NAME,
+				arguments: {
+					code: `
+						const beforeList: Array<{ name: string }> = await skc.listTools();
+						const discover = await skc.tools.search_tool_bm25({ query: "ast" });
+						const afterList: Array<{ name: string }> = await skc.listTools();
+						const grep = await skc.tools.ast_grep({ pattern: "foo($X)" });
+						await sleep(5);
+						console.log("discovered:", discover.text);
+						return {
+							hadAstBefore: beforeList.some((t: { name: string }) => t.name === "ast_grep"),
+							hasAstAfter: afterList.some((t: { name: string }) => t.name === "ast_grep"),
+							matched: grep.text,
+						};
+					`,
+				},
+			},
 		});
-		const discoverText = (discoverRes.result?.content ?? []).map(c => c.text ?? "").join("\n");
-		expect(discoverText).toContain("Activated ast_grep");
-		expect(discoverText).toContain(INVOKE_SKC_TOOL_NAME);
+		expect(execRes.result?.isError).toBeUndefined();
+		const text = execRes.result?.content?.[0]?.text ?? "";
+		expect(text).toContain("discovered: Activated ast_grep");
+		expect(text).toContain('"hadAstBefore": false');
+		expect(text).toContain('"hasAstAfter": true');
+		expect(text).toContain('"matched": "matched:foo($X)"');
+	});
 
-		// Immediately invoke newly activated tool in the same turn via invoke_skc_tool
-		const invokeRes = await rpc({
+	test("Code Mode QuickJS sandbox isolates host globals, enforces timeouts/stack limits/abort, and rejects dangling promises", async () => {
+		let abortObserved = false;
+		const slowTool = makeFakeTool(
+			"slow_tool",
+			async (_id, _params, signal) => {
+				const deferred = Promise.withResolvers<void>();
+				signal?.addEventListener(
+					"abort",
+					() => {
+						abortObserved = true;
+						deferred.reject(new Error("cancelled by host"));
+					},
+					{ once: true },
+				);
+				await deferred.promise;
+				return { content: [{ type: "text", text: "never" }], details: {} };
+			},
+			z.object({}),
+		);
+		const echoTool = makeFakeTool(
+			"echo_args",
+			async (_id, params) => ({
+				content: [{ type: "text", text: JSON.stringify(Object.keys(params as Record<string, unknown>)) }],
+				details: {},
+			}),
+			z.object({}).passthrough(),
+		);
+
+		let turnController = new AbortController();
+		const bridge = new AntigravityMcpBridge({
+			getSessionBridge: () => ({ getActiveTools: () => [slowTool, echoTool] }),
+			getActiveTurnSignal: () => turnController.signal,
+		});
+		bridges.push(bridge);
+		const cfg = await bridge.start();
+		const authHeader = cfg.headers[0]!;
+
+		const rpc = async (body: unknown) => {
+			const res = await fetch(cfg.url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", [authHeader.name]: authHeader.value },
+				body: JSON.stringify(body),
+			});
+			return (await res.json()) as {
+				result?: { isError?: boolean; content?: Array<{ text?: string }> };
+			};
+		};
+
+		// 1. Host globals are completely absent inside QuickJS
+		const globalsRes = await rpc({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "tools/call",
+			params: {
+				name: CODE_MODE_EXECUTE_TOOL_NAME,
+				arguments: {
+					code: `async () => ({
+						bun: typeof Bun,
+						proc: typeof process,
+						req: typeof require,
+						fet: typeof fetch,
+						buf: typeof Buffer,
+					})`,
+				},
+			},
+		});
+		expect(globalsRes.result?.isError).toBeUndefined();
+		expect(JSON.parse(globalsRes.result?.content?.[0]?.text ?? "{}")).toEqual({
+			bun: "undefined",
+			proc: "undefined",
+			req: "undefined",
+			fet: "undefined",
+			buf: "undefined",
+		});
+
+		// 2. Static & dynamic imports fail closed
+		const importRes = await rpc({
+			jsonrpc: "2.0",
+			id: 2,
+			method: "tools/call",
+			params: {
+				name: CODE_MODE_EXECUTE_TOOL_NAME,
+				arguments: { code: 'await import("node:fs")' },
+			},
+		});
+		expect(importRes.result?.isError).toBe(true);
+		expect(importRes.result?.content?.[0]?.text).toContain("not available in Code Mode MCP");
+
+		// 3. Infinite loop is interrupted cleanly by timeoutMs
+		const loopRes = await rpc({
 			jsonrpc: "2.0",
 			id: 3,
 			method: "tools/call",
-			params: { name: INVOKE_SKC_TOOL_NAME, arguments: { name: "ast_grep", arguments: { pattern: "foo($X)" } } },
+			params: {
+				name: CODE_MODE_EXECUTE_TOOL_NAME,
+				arguments: { code: "while (true) {}", timeoutMs: 1_000 },
+			},
 		});
-		expect(invokeRes.result?.isError).toBeUndefined();
-		expect(invokeRes.result?.content?.[0]?.text).toBe("matched:foo($X)");
-	});
+		expect(loopRes.result?.isError).toBe(true);
+		expect(loopRes.result?.content?.[0]?.text).toContain("timed out");
+
+		// 4. Infinite recursion raises catchable QuickJS stack overflow instead of crashing Bun
+		const stackRes = await rpc({
+			jsonrpc: "2.0",
+			id: 4,
+			method: "tools/call",
+			params: {
+				name: CODE_MODE_EXECUTE_TOOL_NAME,
+				arguments: { code: "function recurse() { return recurse(); } recurse();" },
+			},
+		});
+		expect(stackRes.result?.isError).toBe(true);
+		expect(stackRes.result?.content?.[0]?.text?.toLowerCase()).toContain("stack");
+
+		// 5. Dangling un-settled promise fails fast instead of hanging
+		const danglingRes = await rpc({
+			jsonrpc: "2.0",
+			id: 5,
+			method: "tools/call",
+			params: {
+				name: CODE_MODE_EXECUTE_TOOL_NAME,
+				arguments: { code: "await new Promise(() => {})" },
+			},
+		});
+		expect(danglingRes.result?.isError).toBe(true);
+		expect(danglingRes.result?.content?.[0]?.text).toContain("never settled");
+
+		// 6. __proto__ key in guest args does not pollute Object.prototype
+		const protoRes = await rpc({
+			jsonrpc: "2.0",
+			id: 6,
+			method: "tools/call",
+			params: {
+				name: CODE_MODE_EXECUTE_TOOL_NAME,
+				arguments: { code: 'await skc.call("echo_args", JSON.parse(\'{"__proto__":{"polluted":true},"ok":1}\'))' },
+			},
+		});
+		expect(protoRes.result?.isError).toBeUndefined();
+		expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+
+		// 7. Turn AbortSignal propagates into QuickJS and aborts in-flight host tool call
+		turnController = new AbortController();
+		const abortTimer = setTimeout(() => turnController.abort(new Error("user cancelled")), 100);
+		try {
+			const abortRes = await rpc({
+				jsonrpc: "2.0",
+				id: 7,
+				method: "tools/call",
+				params: {
+					name: CODE_MODE_EXECUTE_TOOL_NAME,
+					arguments: { code: "await skc.tools.slow_tool({})" },
+				},
+			});
+			expect(abortRes.result?.isError).toBe(true);
+			expect(abortRes.result?.content?.[0]?.text).toContain("cancelled");
+			expect(abortObserved).toBe(true);
+		} finally {
+			clearTimeout(abortTimer);
+		}
+	}, 15000);
 
 	test("YOLO mode auto-approves without prompting and hydrates cleanly in worker/subagent sessions in parallel", async () => {
 		const root = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-yolo-"));
@@ -916,6 +1214,16 @@ for await (const line of lines) {
       // Deliberately stay silent so the idle watchdog must fire.
       continue;
     }
+    if (text.includes("MULTI_STEP_USAGE")) {
+      send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "tc-dup", status: "in_progress", title: "echo \\"line1\\"\\nrg foo", kind: "execute" } } });
+      send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-dup", status: "completed", title: "echo \\"line1\\"\\nrg foo", kind: "execute" } } });
+      send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-dup", status: "completed", title: "echo \\"line1\\"\\nrg foo", kind: "execute" } } });
+      send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "usage_update", used: 185000, size: 1048576 } } });
+      send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } } });
+      // Cumulative multi-step PromptResponse.usage (3.94M = 375.7% of 1M window!) must NOT override usage_update.used
+      send({ id: r.id, result: { stopReason: "end_turn", usage: { inputTokens: 2100000, cachedReadTokens: 1839000, outputTokens: 4200, totalTokens: 3943200 } } });
+      continue;
+    }
     send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "usage_update", used: 42000, size: 1000000 } } });
     send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
     send({ id: r.id, result: { stopReason: "end_turn" } });
@@ -928,6 +1236,8 @@ for await (const line of lines) {
 			await fs.chmod(serverScript, 0o700);
 
 			const runtime = new AntigravityAcpRuntime();
+			const observedActivities: AntigravityToolActivity[] = [];
+			runtime.setUiHooks({ onToolActivity: act => observedActivities.push(act) });
 			runtime.setPermissionPolicy("yolo");
 			runtime.configureContext({ cwd: workspaceDir, agentDir, serverOverride: serverScript });
 			const model: Model = {
@@ -952,11 +1262,31 @@ for await (const line of lines) {
 				expect(okMsg.usage.input).toBe(42_000);
 				expect(okMsg.usage.totalTokens).toBe(42_000);
 
-				// 2. Idle watchdog terminates a stalled turn instead of spinning forever
+				// 2. Multi-step cumulative PromptResponse.usage (375.7%) prefers live usage_update.used (185k),
+				// never triggers false-positive context overflow, deduplicates repeated tool_call_update completions,
+				// and flattens multiline tool titles onto one line.
+				const multiMsg = await runtime
+					.streamTurn(model, {
+						messages: [
+							{ role: "user", content: "hello", timestamp: 1 },
+							okMsg,
+							{ role: "user", content: "MULTI_STEP_USAGE", timestamp: 2 },
+						],
+					})
+					.result();
+				expect(multiMsg.stopReason).toBe("stop");
+				expect(multiMsg.usage.input).toBe(185_000);
+				expect(multiMsg.usage.cacheRead).toBe(0);
+				expect(multiMsg.usage.totalTokens).toBe(185_000);
+				expect(classifyContextOverflow(multiMsg, undefined, model.contextWindow)).toBe(false);
+				expect(observedActivities.filter(act => act.toolCallId === "tc-dup")).toHaveLength(1);
+				expect(observedActivities.find(act => act.toolCallId === "tc-dup")?.title).toBe('echo "line1" rg foo');
+
+				// 3. Idle watchdog terminates a stalled turn instead of spinning forever
 				const stalledMsg = await runtime
 					.streamTurn(
 						model,
-						{ messages: [{ role: "user", content: "HANG_NOW", timestamp: 2 }] },
+						{ messages: [{ role: "user", content: "HANG_NOW", timestamp: 3 }] },
 						{ streamIdleTimeoutMs: 250 },
 					)
 					.result();
