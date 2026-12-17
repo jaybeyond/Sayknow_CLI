@@ -1,24 +1,23 @@
-import { afterAll, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { PlanModeController } from "../../../src/modes/controllers/plan-mode-controller";
 import type { AgentSession } from "../../../src/session/agent-session";
 import type { SessionManager } from "../../../src/session/session-manager";
-import * as realEditor from "../../../src/utils/external-editor";
+import * as externalEditor from "../../../src/utils/external-editor";
 
 let editorText: string | null = null;
 
-mock.module("../../../src/utils/external-editor", () => ({
-	...realEditor,
-	getEditorCommand: () => "test-editor",
-	openInEditor: async () => editorText,
-}));
+beforeEach(() => {
+	editorText = null;
+	vi.spyOn(externalEditor, "getEditorCommand").mockReturnValue("test-editor");
+	vi.spyOn(externalEditor, "openInEditor").mockImplementation(async () => editorText);
+});
 
-const { PlanModeController } = await import("../../../src/modes/controllers/plan-mode-controller");
-
-afterAll(() => {
-	mock.module("../../../src/utils/external-editor", () => realEditor);
+afterEach(() => {
+	vi.restoreAllMocks();
 });
 
 function controllerFor(artifacts: string, root: string, warnings: string[]) {

@@ -29,7 +29,7 @@ describe("AgentSession workflow intent-diff tracking", () => {
 		if (!model) throw new Error("Expected bundled Anthropic test model to exist");
 
 		const mock = createMockModel({
-			responses: Array.from({ length: 12 }, () => ({ content: ["ack"] })),
+			handler: () => ({ content: ["ack"] }),
 		});
 		const agent = new Agent({
 			getApiKey: provider => `${provider}-test-key`,
