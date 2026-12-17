@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-17
+
 ### Added
 
 - **macOS `ComputerController` Freefall-inspired native primitives** (`crates/skc-natives/src/computer/`):
@@ -13,8 +15,6 @@
 
 - Made `hotkey::start()` retryable across Accessibility permission grants and unexpected `CGEventTap` exits instead of latching once per process, and pre-checked Accessibility permission before starting the tap in `ComputerController::openTarget`.
 - Added `lsappinfo list` bundle/executable basename fallback in `ComputerController::inspectElements` so English `.app` names (e.g., `"Calculator"`, `"TextEdit"`) resolve running apps even on localized macOS systems where LaunchServices exposes localized display names.
-
-## [0.9.6] - 2026-12-16
 
 ## [0.7.26] - 2026-11-24
 

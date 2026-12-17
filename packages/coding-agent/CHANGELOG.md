@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-17
+
 ### Added
 
 - **macOS `computer` tool Freefall-inspired extensions** (`packages/coding-agent/src/tools/computer.ts`, `packages/coding-agent/src/tools/computer/safety-gate.ts`):
