@@ -60,6 +60,12 @@ import {
 	parseProviderCompatibility,
 } from "../setup/provider-onboarding";
 import { parseThinkingLevel } from "../thinking";
+import {
+	getComputerSupervisorStatusForUser,
+	isComputerCallable,
+	isComputerSupportedPlatform,
+	resetComputerSupervisorForUser,
+} from "../tools/computer";
 import { getDisplayChangelogEntries } from "../utils/changelog";
 import {
 	beginSessionTitleGeneration,
@@ -2137,6 +2143,64 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 				runtime.ctx.showError("Usage: /night [status | pin <task> | ideas | report]");
 			} catch (err) {
 				runtime.ctx.showError(`Night command failed: ${errorMessage(err)}`);
+			}
+		},
+	},
+	{
+		name: "computer",
+		description: "Inspect macOS computer-use status or resume after a kill-switch stop",
+		acp: false,
+		inlineHint: "[status|resume]",
+		allowArgs: true,
+		subcommands: [
+			{ name: "status", description: "Show computer-use mode, availability, and supervisor state" },
+			{ name: "resume", description: "Clear kill-switch suspension and resume computer control" },
+		],
+		handleTui: async (command, runtime) => {
+			const sub = command.args.trim().toLowerCase() || "status";
+			if (canClearComposer(runtime)) {
+				runtime.ctx.editor.setText("");
+			}
+			try {
+				if (sub === "resume" || sub === "reset") {
+					if (!isComputerSupportedPlatform()) {
+						runtime.ctx.showStatus("Computer control is only supported on Apple Silicon macOS.");
+						return;
+					}
+					const status = resetComputerSupervisorForUser();
+					runtime.ctx.showStatus(
+						`Computer supervisor resumed (suspended: ${status.suspended}, userTakeover: ${status.userTakeover}, stopReason: ${status.stopReason}).`,
+					);
+					return;
+				}
+				if (sub === "status") {
+					const mode = String(runtime.ctx.settings.get("computer.mode") ?? "auto");
+					const tolerance = String(runtime.ctx.settings.get("computer.pointerTolerance") ?? "standard");
+					if (!isComputerSupportedPlatform()) {
+						runtime.ctx.showStatus(
+							`Computer control: unsupported on ${process.platform}/${process.arch} (requires darwin/arm64).`,
+						);
+						return;
+					}
+					const enabled = isComputerCallable({ settings: runtime.ctx.settings });
+					const lines = [
+						`Computer control: ${enabled ? "enabled" : "disabled"} (mode: ${mode}, pointerTolerance: ${tolerance})`,
+					];
+					const status = getComputerSupervisorStatusForUser();
+					if (status) {
+						lines.push(
+							`  Supervisor: suspended=${status.suspended}, userTakeover=${status.userTakeover}, stopReason=${status.stopReason}, hotkeyLive=${status.hotkeyLive}, heartbeatFresh=${status.heartbeatFresh}`,
+						);
+						if (status.suspended) {
+							lines.push("  Run /computer resume to clear kill-switch suspension.");
+						}
+					}
+					runtime.ctx.showStatus(lines.join("\n"));
+					return;
+				}
+				runtime.ctx.showError("Usage: /computer [status | resume]");
+			} catch (err) {
+				runtime.ctx.showError(`Computer command failed: ${errorMessage(err)}`);
 			}
 		},
 	},

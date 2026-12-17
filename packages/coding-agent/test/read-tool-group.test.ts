@@ -4,6 +4,7 @@ import { ReadToolGroupComponent, readArgsTargetInternalUrl } from "../src/modes/
 import { InputController } from "../src/modes/controllers/input-controller";
 import * as themeModule from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
+import { formatExpandHint } from "../src/tools/render-utils";
 
 describe("ReadToolGroupComponent", () => {
 	beforeEach(async () => {
@@ -29,10 +30,11 @@ describe("ReadToolGroupComponent", () => {
 		);
 
 		const rendered = Bun.stripANSI(component.render(120).join("\n"));
+		const expectedHint = Bun.stripANSI(formatExpandHint(themeModule.theme, false, true));
 
 		expect(rendered).toContain("Read /tmp/example.ts");
 		expect(rendered).not.toContain("line 1");
-		expect(rendered.toLowerCase()).not.toContain("ctrl+o");
+		expect(rendered).not.toContain(expectedHint);
 	});
 
 	it("consumes each semantic visible read mutation exactly once", () => {
@@ -136,10 +138,12 @@ describe("ReadToolGroupComponent", () => {
 		const rendered = Bun.stripANSI(component.render(120).join("\n"));
 		const highlightedInput = highlightSpy.mock.calls[0]?.[0];
 
+		const expectedHint = Bun.stripANSI(formatExpandHint(themeModule.theme, false, true));
+
 		expect(highlightedInput).toBe("line 1\nline 2\nline 3");
 		expect(rendered).toContain("line 1");
 		expect(rendered).not.toContain("line 4");
-		expect(rendered.toLowerCase()).toContain("ctrl+o");
+		expect(rendered).toContain(expectedHint);
 	});
 
 	it("does not render a duplicate summary row when inline previews are enabled", () => {

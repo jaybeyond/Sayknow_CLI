@@ -292,6 +292,7 @@ mod mac {
 
 	use super::{EventSink, InputController, MouseButton};
 	use crate::computer::{
+		arbiter::SKC_EVENT_USER_DATA,
 		coords::LogicalPoint,
 		permissions::{PermissionError, require_accessibility_for_input},
 	};
@@ -325,6 +326,8 @@ mod mac {
 	const HID_EVENT_TAP: u32 = 0;
 	// kCGScrollEventUnitPixel.
 	const SCROLL_UNIT_PIXEL: u32 = 0;
+	// kCGEventSourceUserData.
+	const EVENT_SOURCE_USER_DATA_FIELD: u32 = 42;
 
 	#[link(name = "CoreGraphics", kind = "framework")]
 	unsafe extern "C" {
@@ -350,6 +353,7 @@ mod mac {
 			key_down: bool,
 		) -> CgEventRef;
 		fn CGEventKeyboardSetUnicodeString(event: CgEventRef, length: usize, string: *const u16);
+		fn CGEventSetIntegerValueField(event: CgEventRef, field: u32, value: i64);
 		fn CGEventPost(tap: u32, event: CgEventRef);
 		fn CGEventCreate(source: CgEventSourceRef) -> CgEventRef;
 		fn CGEventGetLocation(event: CgEventRef) -> CgPoint;
@@ -381,10 +385,15 @@ mod mac {
 		fn post_mouse(&self, at: LogicalPoint, event_type: u32, button: u32) {
 			let position = CgPoint { x: at.x, y: at.y };
 			// SAFETY: `source` is the owned event source; the created event is
-			// posted and released exactly once.
+			// tagged, posted, and released exactly once.
 			unsafe {
 				let event = CGEventCreateMouseEvent(self.source, event_type, position, button);
 				if !event.is_null() {
+					CGEventSetIntegerValueField(
+						event,
+						EVENT_SOURCE_USER_DATA_FIELD,
+						SKC_EVENT_USER_DATA,
+					);
 					CGEventPost(HID_EVENT_TAP, event);
 					CFRelease(event.cast_const());
 				}
@@ -418,7 +427,7 @@ mod mac {
 		}
 
 		fn scroll(&mut self, dx: f64, dy: f64) {
-			// SAFETY: created scroll event is posted and released exactly once.
+			// SAFETY: created scroll event is tagged, posted, and released exactly once.
 			unsafe {
 				let event = CGEventCreateScrollWheelEvent(
 					self.source,
@@ -428,6 +437,11 @@ mod mac {
 					dx as i32,
 				);
 				if !event.is_null() {
+					CGEventSetIntegerValueField(
+						event,
+						EVENT_SOURCE_USER_DATA_FIELD,
+						SKC_EVENT_USER_DATA,
+					);
 					CGEventPost(HID_EVENT_TAP, event);
 					CFRelease(event.cast_const());
 				}
@@ -436,7 +450,7 @@ mod mac {
 
 		fn type_unicode(&mut self, text: &str) {
 			let utf16: Vec<u16> = text.encode_utf16().collect();
-			// SAFETY: down/up keyboard events are created, populated with the
+			// SAFETY: down/up keyboard events are created, tagged, populated with the
 			// UTF-16 buffer (valid for the call), posted, and released once each.
 			unsafe {
 				for down in [true, false] {
@@ -444,6 +458,11 @@ mod mac {
 					if event.is_null() {
 						continue;
 					}
+					CGEventSetIntegerValueField(
+						event,
+						EVENT_SOURCE_USER_DATA_FIELD,
+						SKC_EVENT_USER_DATA,
+					);
 					CGEventKeyboardSetUnicodeString(event, utf16.len(), utf16.as_ptr());
 					CGEventPost(HID_EVENT_TAP, event);
 					CFRelease(event.cast_const());
@@ -452,10 +471,15 @@ mod mac {
 		}
 
 		fn key(&mut self, code: u16, down: bool) {
-			// SAFETY: created keyboard event is posted and released exactly once.
+			// SAFETY: created keyboard event is tagged, posted, and released exactly once.
 			unsafe {
 				let event = CGEventCreateKeyboardEvent(self.source, code, down);
 				if !event.is_null() {
+					CGEventSetIntegerValueField(
+						event,
+						EVENT_SOURCE_USER_DATA_FIELD,
+						SKC_EVENT_USER_DATA,
+					);
 					CGEventPost(HID_EVENT_TAP, event);
 					CFRelease(event.cast_const());
 				}

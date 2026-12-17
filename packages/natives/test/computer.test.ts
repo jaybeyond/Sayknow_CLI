@@ -26,6 +26,7 @@ describe.if(isMacOS)("ComputerController napi binding", () => {
 		expect(controller).toBeInstanceOf(ComputerController);
 		for (const method of [
 			"screenshot",
+			"checkInputPermissions",
 			"click",
 			"doubleClick",
 			"move",
@@ -34,9 +35,71 @@ describe.if(isMacOS)("ComputerController napi binding", () => {
 			"type",
 			"keypress",
 			"wait",
+			"inspectElements",
+			"axPress",
+			"axFocus",
+			"axType",
+			"openTarget",
+			"supervisorStatus",
+			"clearUserTakeover",
+			"resetSupervisor",
+			"setPointerTolerance",
 		]) {
 			expect(typeof controller[method]).toBe("function");
 		}
+	});
+
+	it("validates dry-run open targets, pointer tolerance, and supervisor status natively", async () => {
+		const { ComputerController } = await loadNativeComputerModule();
+		const controller = new ComputerController() as {
+			openTarget: (
+				target: string,
+				background?: boolean,
+				dryRun?: boolean,
+			) => {
+				kind: string;
+				resolved: string;
+				background: boolean;
+				dryRun: boolean;
+			};
+			supervisorStatus: () => {
+				suspended: boolean;
+				hotkeyLive: boolean;
+				heartbeatFresh: boolean;
+				userTakeover: boolean;
+				stopReason: string;
+			};
+			resetSupervisor: () => {
+				suspended: boolean;
+				hotkeyLive: boolean;
+				heartbeatFresh: boolean;
+				userTakeover: boolean;
+				stopReason: string;
+			};
+			setPointerTolerance: (tolerance: string) => void;
+		};
+
+		const link = controller.openTarget("https://example.com", true, true);
+		expect(link).toEqual({
+			kind: "link",
+			resolved: "https://example.com",
+			background: true,
+			dryRun: true,
+		});
+		expect(() => controller.openTarget("file:///etc/passwd", true, true)).toThrow("COMPUTER_SAFETY_DENIED");
+
+		controller.setPointerTolerance("assistive");
+		controller.setPointerTolerance("standard");
+		expect(() => controller.setPointerTolerance("bogus")).toThrow("COMPUTER_COORD_INVALID");
+
+		const status = controller.supervisorStatus();
+		expect(typeof status.suspended).toBe("boolean");
+		expect(typeof status.stopReason).toBe("string");
+
+		const resumed = controller.resetSupervisor();
+		expect(resumed.suspended).toBe(false);
+		expect(resumed.userTakeover).toBe(false);
+		expect(resumed.stopReason).toBe("none");
 	});
 });
 

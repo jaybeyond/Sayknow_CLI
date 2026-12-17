@@ -18,6 +18,7 @@ attribution visible:
 - [`oh-my-claudecode`](https://github.com/jaybeyond/oh-my-claudecode) — Claude Code workflow exploration.
 - [`jjongguet/gjc-plugin`](https://github.com/jjongguet/gjc-plugin) — contract reference for `packages/coding-agent/bundles/verification-receipts` (MIT License, Copyright (c) 2026 jjongguet). Independent re-implementation, no source copied; license text in that directory's `LICENSE.gjc-plugin`.
 - [`morluto/rea`](https://github.com/morluto/rea) — the `reverse_engineer` tool runs the pinned `rea-agents` npm release (MIT License, Copyright (c) 2026 morluto) on demand. REA is not vendored here; its CLI command list for the pinned version is mirrored in `packages/coding-agent/src/tools/reverse-engineer.ts`.
+- [`walidboulanouar/freefall`](https://github.com/walidboulanouar/freefall) — interaction and safety design reference for the native `computer` tool extensions (MIT License, Copyright (c) 2026 Walid Boulanouar): background Accessibility element control, password/secure-field exclusion, `dry_run`/`background`/`drive` modes, safe `open` validation, double-Escape kill-switch, Drive-mode human input takeover with pointer tolerance, and deterministic safety-gate rules. Independently implemented in Rust and TypeScript for Sayknow-CLI; no upstream source copied or synced.
 
 ## Vendored submodules
 

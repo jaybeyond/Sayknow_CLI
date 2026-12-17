@@ -1,4 +1,5 @@
 // UI Components barrel export
+export * from "./antigravity-tool-group";
 export * from "./assistant-message";
 export * from "./bash-execution";
 export * from "./bordered-loader";

@@ -3,25 +3,39 @@ import { Text } from "@sayknow-cli/tui";
 import type { RenderResultOptions } from "../../extensibility/custom-tools/types";
 import type { Theme } from "../../modes/theme/theme";
 import type { ComputerToolDetails } from "../computer";
-import { formatBadge, formatErrorMessage } from "../render-utils";
+import { formatBadge, formatErrorMessage, replaceTabs } from "../render-utils";
+
+const MAX_RENDER_TEXT = 64;
 
 function asRecord(value: unknown): Record<string, unknown> {
 	return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
+function sanitizeLabel(raw: string, maxLen = MAX_RENDER_TEXT): string {
+	const cleaned = replaceTabs(raw)
+		.replace(/[\r\n]+/g, " ")
+		.trim();
+	if (cleaned.length <= maxLen) return cleaned;
+	return `${cleaned.slice(0, maxLen - 1)}…`;
+}
+
 function summarizeArgs(args: unknown): string {
 	const input = asRecord(args);
+	const modePrefix = typeof input.mode === "string" ? `[${sanitizeLabel(input.mode, 16)}] ` : "";
 	if (input.action === "batch" && Array.isArray(input.actions)) {
-		return `batch ${input.actions.length} step${input.actions.length === 1 ? "" : "s"}`;
+		return `${modePrefix}batch ${input.actions.length} step${input.actions.length === 1 ? "" : "s"}`;
 	}
-	const action = typeof input.action === "string" ? input.action : "computer";
-	const parts = [action];
+	const action = typeof input.action === "string" ? sanitizeLabel(input.action, 32) : "computer";
+	const parts = [`${modePrefix}${action}`];
+	if (typeof input.app === "string") parts.push(sanitizeLabel(input.app));
+	if (typeof input.element_id === "number") parts.push(`#${input.element_id}`);
+	if (typeof input.target === "string") parts.push(sanitizeLabel(input.target));
 	if (typeof input.x === "number" && typeof input.y === "number") parts.push(`@ ${input.x},${input.y}`);
 	if (typeof input.to_x === "number" && typeof input.to_y === "number") parts.push(`→ ${input.to_x},${input.to_y}`);
 	if (typeof input.scroll_x === "number" || typeof input.scroll_y === "number") {
 		parts.push(`scroll ${input.scroll_x ?? 0},${input.scroll_y ?? 0}`);
 	}
-	if (Array.isArray(input.keys)) parts.push(`keys ${input.keys.join("+")}`);
+	if (Array.isArray(input.keys)) parts.push(`keys ${sanitizeLabel(input.keys.join("+"))}`);
 	if (typeof input.ms === "number") parts.push(`${input.ms}ms`);
 	return parts.join(" ");
 }
@@ -32,14 +46,43 @@ export function summarizeComputerDetails(
 	theme: Theme,
 ): string {
 	if (!details) return isError ? "Computer action failed" : "Computer action completed";
+	const modeTag =
+		details.dryRun || details.mode === "dry_run"
+			? "[dry-run]"
+			: details.mode === "background"
+				? "[bg]"
+				: details.mode === "drive"
+					? "[drive]"
+					: undefined;
 	if (details.action === "batch" && details.steps) {
 		const successCount = details.steps.filter(s => s.status === "success").length;
-		const parts: string[] = [`batch ${successCount}/${details.steps.length}`];
+		const parts: string[] = [];
+		if (modeTag) parts.push(modeTag);
+		parts.push(`batch ${successCount}/${details.steps.length}`);
 		if (details.screenshot) parts.push(`screenshot ${details.screenshot.widthPx}x${details.screenshot.heightPx}`);
 		if (details.code) parts.push(theme.fg(isError ? "error" : "muted", details.code));
 		return parts.join(" ");
 	}
-	const parts: string[] = [details.action];
+	const parts: string[] = [];
+	if (modeTag) parts.push(modeTag);
+	parts.push(details.action);
+	if (details.axSnapshot) {
+		parts.push(
+			`${sanitizeLabel(details.axSnapshot.appName)} #snap:${details.axSnapshot.snapshotId} (${details.axSnapshot.elementCount} elements)`,
+		);
+	} else if (details.axAction) {
+		parts.push(
+			`${sanitizeLabel(details.axAction.appName)} #${details.axAction.elementId} ${sanitizeLabel(details.axAction.label)}`,
+		);
+	} else if (details.openResult) {
+		parts.push(
+			`${details.openResult.kind} ${sanitizeLabel(details.openResult.resolved)}${details.openResult.background ? " (bg)" : ""}`,
+		);
+	} else {
+		if (details.app) parts.push(sanitizeLabel(details.app));
+		if (details.elementId !== undefined) parts.push(`#${details.elementId}`);
+		if (details.target) parts.push(sanitizeLabel(details.target));
+	}
 	if (details.x !== undefined && details.y !== undefined) parts.push(`@ ${details.x},${details.y}`);
 	if (details.toX !== undefined && details.toY !== undefined) parts.push(`→ ${details.toX},${details.toY}`);
 	if (details.scrollX !== undefined || details.scrollY !== undefined)
@@ -48,9 +91,12 @@ export function summarizeComputerDetails(
 		const shot = details.screenshot;
 		parts.push(`screenshot ${shot.widthPx}x${shot.heightPx}`);
 		if (shot.pngBytes !== undefined) parts.push(`${shot.pngBytes} bytes`);
-		if (shot.captureId) parts.push(`capture ${shot.captureId}`);
+		if (shot.captureId) parts.push(`capture ${sanitizeLabel(String(shot.captureId), 24)}`);
 	}
-	if (details.supervisor) parts.push(`supervisor ${details.supervisor}`);
+	if (details.safetyVerdict && details.safetyVerdict !== "allow") {
+		parts.push(`safety:${details.safetyVerdict}`);
+	}
+	if (details.supervisor) parts.push(`supervisor ${sanitizeLabel(details.supervisor, 24)}`);
 	if (details.code) parts.push(theme.fg(isError ? "error" : "muted", details.code));
 	return parts.join(" ");
 }

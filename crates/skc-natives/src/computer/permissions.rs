@@ -179,7 +179,7 @@ pub fn require_permissions_for_input() -> Result<(), PermissionError> {
 	input_permissions(preflight()).map_err(PermissionError::guide_user)
 }
 
-fn input_permissions(status: PreflightStatus) -> Result<(), PermissionError> {
+const fn input_permissions(status: PreflightStatus) -> Result<(), PermissionError> {
 	match (status.screen_recording, status.accessibility) {
 		(true, true) => Ok(()),
 		(true, false) => Err(PermissionError::Accessibility),

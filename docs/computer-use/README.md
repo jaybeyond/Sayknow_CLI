@@ -1,8 +1,12 @@
 # Native computer-use tool
 
-Status: **in progress (draft)** — coordinate contract + native `screenshot`
-capture landed and verified; input primitives, kill-switch, and napi/TS surface
-to follow.
+Status: **implemented (macOS Apple Silicon)** — coordinate contract, native
+`screenshot` capture, TCC preflight, supervisor-gated Drive input primitives,
+background Accessibility actions, safe `open`, deterministic safety gate,
+double-`Esc` kill-switch + `/computer [status|resume]` user-only reset, and
+Drive-mode human takeover detection are implemented and verified by automated
+unit/integration tests; operator-run live macOS desktop acceptance drills remain
+manual.
 
 A new, model-agnostic `computer` tool that lets any model drive the user's real
 macOS desktop via the OpenAI computer-use action set. Built fresh (the
@@ -33,12 +37,17 @@ the committed summary and roadmap.
 - **Permissions:** macOS TCC (Accessibility + Screen Recording) auto-preflighted;
   on a missing grant, open the relevant Settings pane and return a clear
   "grant then retry/relaunch" error.
-- **Gating:** off by default; opt-in config flag (per session) plus a persistent
-  always-on option.
-- **Safety:** no per-action approval (autonomous), **but** a daemon-enforced
-  global kill-switch outside model control (global hotkey OR TUI stop key) that
-  aborts queued actions, releases held keys/buttons, suspends further input, and
-  snapshots the last screen. Reset is user-only, never via the model-facing tool.
+- **Gating:** discoverable by default on Apple Silicon macOS (`darwin` /
+  `arm64`), with `computer.alwaysOn=false` as the off-switch and
+  `computer.enabled=true` for explicit enablement; `computer.mode` (`auto`,
+  `background`, `drive`, `dry_run`) caps execution and per-call `mode` cannot
+  escalate past a stricter setting.
+- **Safety:** deterministic safety gate (`safety-gate.ts`, hard-deny + user
+  confirmations via `computer.safetyConfirmations`) plus a global kill-switch
+  outside model control (`Esc` twice within 1 second or
+  `Control+Option+Command+Escape`) that aborts actions, releases held
+  keys/buttons, and suspends further input. Reset is strictly user-only
+  (`/computer resume`), never via the model-facing tool or remote ACP.
 - **Architecture:** every primitive delegates to one central Rust
   `execute_action` state machine (preflight, validation, cancellation, audit,
   screenshot policy, release-all) so per-primitive methods cannot drift past the
@@ -72,17 +81,45 @@ manual macOS E2E).
 
 | Slice | Scope | Status |
 |-------|-------|--------|
-| Coordinate contract + planning docs | `coords` module + unit tests + this doc | **done (this PR)** |
-| Native screen capture (`screenshot`) | `capture` module, primary display, PNG + scale | **done (this PR, verified live)** |
-| TCC preflight (`permissions`) | Accessibility + Screen Recording checks, Settings openers, fail-closed guards | **done (this PR, verified live)** |
-| napi screenshot binding (`computerScreenshot`) | napi → `packages/natives` → TS, verified live | **done (this PR)** |
-| Native input orchestration (`input`) | `InputController` click/double_click/move/drag/scroll/type/keypress + release_all over an `EventSink` | **done (this PR)** — logic unit-tested; **live cursor-move injection verified** (Accessibility granted) |
-| Central `execute_action` state machine | preflight + supervisor + cancellation + audit + release-all | planned |
-| Kill-switch supervisor + global-hotkey event-tap | `supervisor` (fail-closed `input_allowed`, user-only reset) + `hotkey` CGEventTap on a CFRunLoop thread | **done (this PR)** — supervisor unit-tested; **synthetic-hotkey latch verified live** |
-| Supervisor-gated `execute_action` + napi/TS `computer` tool | wire input through `input_allowed` + cancellation; `ComputerController` napi; `computer.ts` schema/gating/prompt/renderer | next |
-| Manual macOS E2E acceptance | TextEdit all-nine + kill-switch drill | planned (requires macOS hardware + granted TCC + human operator) |
+| Coordinate contract + planning docs | `coords` module + unit tests + this doc | **done** |
+| Native screen capture (`screenshot`) | `capture` module, primary display, PNG + scale | **done (verified live)** |
+| TCC preflight (`permissions`) | Accessibility + Screen Recording checks, Settings openers, fail-closed guards | **done (verified live)** |
+| napi screenshot binding (`computerScreenshot`) | napi → `packages/natives` → TS | **done (verified live)** |
+| Native input orchestration (`input`) | `InputController` click/double_click/move/drag/scroll/type/keypress + release_all over an `EventSink` | **done** (unit-tested + live cursor-move verified) |
+| Central `execute_input` / `gate_supervisor_action` gate | preflight + supervisor + human takeover + cancellation + release-all | **done** (unit-tested) |
+| Kill-switch supervisor + retryable `CGEventTap` listener | `supervisor` (fail-closed `input_allowed`, user-only `resetSupervisor` / `/computer resume`) + `arbiter` + retryable `hotkey` `CFRunLoop` thread | **done** (unit-tested) |
+| Background AX, safe `open`, modes & deterministic safety gate | `ax.rs`, `open_target.rs`, `safety-gate.ts`, `computer.ts`, `ComputerController` napi, turn-scoped `clearUserTakeover` | **done** (unit & integration tested) |
+| Manual macOS E2E acceptance | Live app background AX write, physical double-`Esc`, Drive mouse takeover, and `#[ignore]` live Rust drills | manual (requires macOS hardware + granted TCC + human operator) |
 
-The remaining input backend, kill-switch, napi/TS surface, and manual
-end-to-end acceptance still require injecting events into a live desktop and a
-human-operated drill, so they are tracked as follow-up work rather than landed
-in this draft.
+Automated Rust, native N-API, and TypeScript suites cover the coordinate
+contract, permission preflight, supervisor/arbiter state machines, retryable
+event-tap lifecycle, safety gate, turn-scoped takeover clearing, and `/computer`
+recovery. Live desktop acceptance drills (real app writes, physical double-`Esc`,
+Drive mouse intervention, and the 5 `#[ignore]` Rust live tests) require a human
+operator on granted Apple Silicon macOS hardware.
+
+## Freefall-inspired native extensions
+
+The native `computer` tool extends the low-level Drive primitives above (while
+keeping full backward compatibility):
+
+- **Background Accessibility (`ax.rs`)**: `inspect_elements`, `ax_press`,
+  `ax_type`, and `ax_focus` act on `#N` elements inside a target macOS app
+  without moving the user's cursor or stealing focus, re-verifying live element
+  PID/role/enabled state before every action and excluding/blocking
+  `AXSecureTextField` password fields.
+- **Safe `open` (`open_target.rs`)**: resolves installed macOS `.app` bundles,
+  plain folders, and `http`/`https`/`mailto` links without shell expansion,
+  opening in the background (`open -g`) by default in `auto`/`background` mode.
+- **Execution modes & ceiling (`computer.mode`)**: `auto`, `background`,
+  `drive`, and `dry_run` (preview only, zero OS events); per-call `mode` can
+  never escalate above a stricter user setting.
+- **Double-Esc kill-switch & Drive human takeover (`arbiter.rs`, `hotkey.rs`)**:
+  pressing Esc twice within 1 second latches global suspension in every mode;
+  untagged human input (keys, clicks, scrolls, or pointer movement past
+  `computer.pointerTolerance`) immediately aborts Drive-mode execution while
+  leaving background AX actions uninterrupted.
+- **Deterministic safety gate (`safety-gate.ts`)**: hard-denies shell-obfuscated
+  dangerous commands, refused URI schemes, and secure fields; requires user
+  confirmation for quit/close/delete/send chords, multi-line typed text, and
+  risky AX buttons/dialogs (with safe back-out button recognition).

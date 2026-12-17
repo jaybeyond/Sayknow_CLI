@@ -20,6 +20,15 @@ export declare class ComputerController {
   type(expectedEpoch: number | undefined | null, text: string): void
   keypress(expectedEpoch: number | undefined | null, keys: Array<string>): void
   wait(expectedEpoch: number | undefined | null, ms: number): void
+  inspectElements(app?: string | undefined | null, limit?: number | undefined | null): AxSnapshot
+  axPress(snapshotId: number, elementId: number): AxActionResult
+  axFocus(snapshotId: number, elementId: number): AxActionResult
+  axType(snapshotId: number, elementId: number, text: string, replace?: boolean | undefined | null): AxActionResult
+  openTarget(target: string, background?: boolean | undefined | null, dryRun?: boolean | undefined | null): OpenTargetResult
+  supervisorStatus(): ComputerSupervisorStatus
+  clearUserTakeover(): void
+  resetSupervisor(): ComputerSupervisorStatus
+  setPointerTolerance(tolerance: string): void
 }
 
 /**
@@ -707,6 +716,49 @@ export interface AstReplaceResult {
 }
 
 /**
+ * Result of a background Accessibility action (`axPress`, `axType`,
+ * `axFocus`).
+ */
+export interface AxActionResult {
+  snapshotId: number
+  elementId: number
+  role: string
+  label: string
+  appName: string
+  pid: number
+}
+
+/** One inspected macOS Accessibility element (password/secure fields excluded). */
+export interface AxElement {
+  id: number
+  role: string
+  subrole?: string
+  title?: string
+  label?: string
+  placeholder?: string
+  identifier?: string
+  valuePreview?: string
+  enabled: boolean
+  actionable: boolean
+  inDialog: boolean
+  dialogText?: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Snapshot of inspected Accessibility elements for one target application. */
+export interface AxSnapshot {
+  snapshotId: number
+  appName: string
+  bundleId?: string
+  pid: number
+  truncated: boolean
+  elements: Array<AxElement>
+}
+
+/**
  * Result of [`apply_bash_fixups`]: a possibly-rewritten command plus the
  * substrings that were removed (in source order).
  */
@@ -770,6 +822,15 @@ export interface ComputerScreenshot {
   displayEpoch: number
   /** Process-local opaque capture id. */
   captureId: number
+}
+
+/** Read-only snapshot of the native kill-switch and takeover supervisor. */
+export interface ComputerSupervisorStatus {
+  suspended: boolean
+  hotkeyLive: boolean
+  heartbeatFresh: boolean
+  userTakeover: boolean
+  stopReason: string
 }
 
 /** A context line (before or after a match). */
@@ -1859,6 +1920,14 @@ export interface NotificationEndpoint {
  * other platform returns a durable unsupported-platform result.
  */
 export declare function openRecoveryFsRoot(path: string): RecoveryFsRoot
+
+/** Result of resolving/opening an application, plain folder, or allowed URL. */
+export interface OpenTargetResult {
+  kind: string
+  resolved: string
+  background: boolean
+  dryRun: boolean
+}
 
 /** Parsed Kitty keyboard protocol sequence result for a Kitty input sequence. */
 export interface ParsedKittyResult {

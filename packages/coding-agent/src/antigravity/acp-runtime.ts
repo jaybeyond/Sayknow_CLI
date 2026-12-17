@@ -113,6 +113,15 @@ export interface AntigravityToolActivity {
 	readonly status: "completed" | "failed";
 }
 
+export interface AntigravityTitleNormalizeOptions {
+	workspaceCwd?: string;
+	workspaceRealpath?: string;
+	spawnCwd?: string;
+	kind?: string;
+	homeDir?: string;
+	maxLength?: number;
+}
+
 export type AntigravityToolActivityHandler = (activity: AntigravityToolActivity) => void;
 export type AntigravitySessionTitleHandler = (title: string) => void;
 export type AntigravityDesiredModeProvider = () => "default" | "plan";
@@ -173,6 +182,8 @@ interface LiveConnection {
 	readonly connection: ClientSideConnection;
 	readonly cleanupStage: () => Promise<void>;
 	readonly cwd: string;
+	readonly cwdRealpath: string;
+	readonly spawnCwd: string;
 	readonly agentDir: string;
 	readonly serverKey: string;
 	readonly supportsSystemPromptAppend: boolean;
@@ -1059,18 +1070,162 @@ function resolveTurnIdleTimeoutMs(overrideMs?: number): number {
 	return DEFAULT_TURN_IDLE_TIMEOUT_MS;
 }
 
+const DEFAULT_TOOL_TITLE_MAX_CHARS = 80;
+const SHELL_CHAIN_PATTERN = /\s(?:&&|\|\||\||;)\s/;
+const WHOLE_SUFFIX_PATH_PATTERN = /^([^\r\n]+?\s+)((?:\.\.\/)+.+|\/(?!\/).+)$/;
+const TRAVERSAL_PATH_TOKEN_PATTERN = /(^|[\s"'`(=:])((?:\.\.\/)+[^\s"'`<>|;,)]*)/g;
+const ABSOLUTE_PATH_TOKEN_PATTERN = /(^|[\s"'`(=:])(\/(?!\/)[^\s"'`<>|;,)]+)/g;
+
+function truncateWithEllipsis(text: string, maxChars: number): string {
+	if (maxChars <= 0) return "";
+	if (text.length <= maxChars) return text;
+	if (maxChars === 1) return "…";
+	return `${text.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isFilesystemRoot(dir: string): boolean {
+	return path.dirname(dir) === dir;
+}
+
+function formatDisplayPath(
+	resolvedPath: string,
+	workspaceRoots: readonly string[],
+	homeDir: string | undefined,
+): { formatted: string; shortened: boolean } {
+	const normalized = path.resolve(resolvedPath);
+	for (const root of workspaceRoots) {
+		if (normalized === root) {
+			return { formatted: ".", shortened: true };
+		}
+		if (isPathWithin(root, normalized)) {
+			return { formatted: path.relative(root, normalized), shortened: true };
+		}
+	}
+	if (homeDir && !isFilesystemRoot(homeDir)) {
+		if (normalized === homeDir) {
+			return { formatted: "~", shortened: true };
+		}
+		if (isPathWithin(homeDir, normalized)) {
+			return { formatted: `~/${path.relative(homeDir, normalized)}`, shortened: true };
+		}
+	}
+	return { formatted: normalized, shortened: false };
+}
+
+/**
+ * Normalize Antigravity ACP tool titles for compact display:
+ * resolves relative traversal paths emitted against the staged server cwd
+ * (e.g. `../../../../../../Volumes/.../README.md`) back into workspace-relative
+ * or `~`-shortened paths, flattens multiline strings, and truncates with `…`.
+ */
+export function normalizeAntigravityToolTitle(rawTitle: string, options?: AntigravityTitleNormalizeOptions): string {
+	const singleLine = displaySanitized(
+		rawTitle
+			.replace(/\r?\n+/g, " ")
+			.replace(/\s{2,}/g, " ")
+			.trim(),
+	);
+	if (!singleLine) return "";
+
+	const workspaceRoots: string[] = [];
+	for (const candidate of [options?.workspaceCwd, options?.workspaceRealpath]) {
+		if (!candidate) continue;
+		const resolved = path.resolve(candidate);
+		if (!isFilesystemRoot(resolved) && !workspaceRoots.includes(resolved)) {
+			workspaceRoots.push(resolved);
+		}
+	}
+	workspaceRoots.sort((a, b) => b.length - a.length);
+
+	const rawHome = options?.homeDir ?? os.homedir();
+	const homeDir = rawHome ? path.resolve(rawHome) : undefined;
+	const spawnCwd = options?.spawnCwd ? path.resolve(options.spawnCwd) : undefined;
+	const isExecute = options?.kind === "execute";
+
+	let text = singleLine;
+
+	if (!isExecute && !SHELL_CHAIN_PATTERN.test(text)) {
+		const wholeMatch = WHOLE_SUFFIX_PATH_PATTERN.exec(text);
+		if (wholeMatch) {
+			const prefix = wholeMatch[1];
+			const rawPath = wholeMatch[2];
+			const isTraversal = rawPath.startsWith("../");
+			const remainderAfterLeadingTraversal = isTraversal ? rawPath.replace(/^(?:\.\.\/)+/, "") : rawPath;
+			if (!remainderAfterLeadingTraversal.includes("..")) {
+				if (isTraversal) {
+					const base = spawnCwd ?? workspaceRoots[0];
+					const isMultiParent = rawPath.startsWith("../../");
+					if (base && (spawnCwd || isMultiParent)) {
+						const resolved = path.resolve(base, rawPath);
+						const { formatted, shortened } = formatDisplayPath(resolved, workspaceRoots, homeDir);
+						if (spawnCwd || shortened) {
+							text = `${prefix}${formatted}`;
+						}
+					}
+				} else {
+					const { formatted, shortened } = formatDisplayPath(rawPath, workspaceRoots, homeDir);
+					if (shortened) {
+						text = `${prefix}${formatted}`;
+					}
+				}
+			}
+		}
+	}
+
+	// Normalize relative traversal tokens first so workspace-prefix stripping never
+	// cuts through the middle of a `../../../../../../...` path.
+	text = text.replace(TRAVERSAL_PATH_TOKEN_PATTERN, (fullMatch, lead: string, token: string) => {
+		const isMultiParent = token.startsWith("../../");
+		const base = spawnCwd ?? workspaceRoots[0];
+		if (!base) return fullMatch;
+		if (isExecute) {
+			if (!isMultiParent) return fullMatch;
+			const resolved = path.resolve(base, token);
+			const inWorkspace = workspaceRoots.some(root => resolved === root || isPathWithin(root, resolved));
+			if (!inWorkspace) return fullMatch;
+			const { formatted } = formatDisplayPath(resolved, workspaceRoots, homeDir);
+			return `${lead}${formatted}`;
+		}
+		if (!spawnCwd && !isMultiParent) return fullMatch;
+		const resolved = path.resolve(base, token);
+		const { formatted, shortened } = formatDisplayPath(resolved, workspaceRoots, homeDir);
+		if (!spawnCwd && !shortened) return fullMatch;
+		return `${lead}${formatted}`;
+	});
+
+	for (const root of workspaceRoots) {
+		const prefixWithSep = `${root}/`;
+		if (!text.includes(prefixWithSep)) continue;
+		const pattern = new RegExp(`(^|[\\s"'\`(=:])${escapeRegExp(prefixWithSep)}`, "g");
+		text = text.replace(pattern, "$1");
+	}
+
+	text = text.replace(ABSOLUTE_PATH_TOKEN_PATTERN, (fullMatch, lead: string, token: string) => {
+		const { formatted, shortened } = formatDisplayPath(token, workspaceRoots, homeDir);
+		return shortened ? `${lead}${formatted}` : fullMatch;
+	});
+
+	const maxLength = options?.maxLength ?? DEFAULT_TOOL_TITLE_MAX_CHARS;
+	return truncateWithEllipsis(text, maxLength);
+}
+
 function extractToolDisplayTitle(
 	update: Extract<SessionNotification["update"], { sessionUpdate: "tool_call" | "tool_call_update" }>,
 	fallback?: string,
+	pathContext?: Pick<AntigravityTitleNormalizeOptions, "workspaceCwd" | "workspaceRealpath" | "spawnCwd">,
 ): string {
 	const title = update.title?.trim();
 	const name = "name" in update && typeof update.name === "string" ? update.name.trim() : undefined;
 	const label = title || name || fallback || update.kind || "tool";
-	const singleLine = label
-		.replace(/\r?\n+/g, " ")
-		.replace(/\s{2,}/g, " ")
-		.trim();
-	return displaySanitized(singleLine).slice(0, 120);
+	return normalizeAntigravityToolTitle(label, {
+		...pathContext,
+		kind: update.kind ?? undefined,
+		maxLength: DEFAULT_TOOL_TITLE_MAX_CHARS,
+	});
 }
 
 async function terminateChild(child: AcpChildProcess): Promise<void> {
@@ -1281,6 +1436,14 @@ export class AntigravityAcpRuntime {
 		await fs.rm(getAntigravityPersonalDir(agentDir), { recursive: true, force: true }).catch(() => {});
 	}
 
+	getPathDisplayContext(): Pick<AntigravityTitleNormalizeOptions, "workspaceCwd" | "workspaceRealpath" | "spawnCwd"> {
+		return {
+			workspaceCwd: this.#connection?.cwd ?? this.#activeCwd,
+			workspaceRealpath: this.#connection?.cwdRealpath,
+			spawnCwd: this.#connection?.spawnCwd,
+		};
+	}
+
 	async disposeConnection(): Promise<void> {
 		const live = this.#connection;
 		this.#connection = undefined;
@@ -1308,12 +1471,16 @@ export class AntigravityAcpRuntime {
 				getSessionBridge: () => this.#sessionBridge,
 				getActiveTurnSignal: () => this.#activeTurn?.signal,
 				onToolActivity: activity => {
+					const title = normalizeAntigravityToolTitle(activity.title, {
+						...this.getPathDisplayContext(),
+						maxLength: DEFAULT_TOOL_TITLE_MAX_CHARS,
+					});
 					if (activity.status === "in_progress") {
-						this.#hooks?.onProgress?.(activity.title);
+						this.#hooks?.onProgress?.(title);
 					} else {
 						this.#hooks?.onToolActivity?.({
 							toolCallId: activity.toolCallId,
-							title: activity.title,
+							title,
 							kind: "mcp",
 							status: activity.status,
 						});
@@ -1422,6 +1589,10 @@ export class AntigravityAcpRuntime {
 			includeShellEnv: true,
 			excludedPathRoots,
 		});
+		const spawnCwd = await fs
+			.realpath(path.dirname(resolved.server))
+			.catch(() => path.resolve(path.dirname(resolved.server)));
+		const cwdRealpath = await fs.realpath(params.cwd).catch(() => path.resolve(params.cwd));
 		const child = Bun.spawn(
 			[resolved.server, ...resolved.launchArgs, ...(process.platform === "linux" ? ["--uid="] : [])],
 			{
@@ -1456,18 +1627,38 @@ export class AntigravityAcpRuntime {
 									return { outcome: { outcome: "cancelled" } };
 								}
 								if (verdict === "allow") {
+									const normalized = normalizeAntigravityToolTitle(
+										request.toolCall.title ?? request.toolCall.kind ?? "tool",
+										{
+											workspaceCwd: liveRef?.cwd ?? params.cwd,
+											workspaceRealpath: liveRef?.cwdRealpath ?? cwdRealpath,
+											spawnCwd: liveRef?.spawnCwd ?? spawnCwd,
+											kind: request.toolCall.kind ?? undefined,
+											maxLength: 70,
+										},
+									);
 									this.#hooks?.onToolActivity?.({
 										toolCallId: request.toolCall.toolCallId,
-										title: `Auto-reviewed allow: ${displaySanitized(request.toolCall.title ?? request.toolCall.kind ?? "tool").slice(0, 90)}`,
+										title: `Auto-reviewed allow: ${normalized}`,
 										kind: request.toolCall.kind ?? undefined,
 										status: "completed",
 									});
 									return selectAllowOption(request, true);
 								}
 								if (verdict === "deny") {
+									const normalized = normalizeAntigravityToolTitle(
+										request.toolCall.title ?? request.toolCall.kind ?? "tool",
+										{
+											workspaceCwd: liveRef?.cwd ?? params.cwd,
+											workspaceRealpath: liveRef?.cwdRealpath ?? cwdRealpath,
+											spawnCwd: liveRef?.spawnCwd ?? spawnCwd,
+											kind: request.toolCall.kind ?? undefined,
+											maxLength: 70,
+										},
+									);
 									this.#hooks?.onToolActivity?.({
 										toolCallId: request.toolCall.toolCallId,
-										title: `Auto-reviewed deny: ${displaySanitized(request.toolCall.title ?? request.toolCall.kind ?? "tool").slice(0, 90)}`,
+										title: `Auto-reviewed deny: ${normalized}`,
 										kind: request.toolCall.kind ?? undefined,
 										status: "failed",
 									});
@@ -1568,6 +1759,8 @@ export class AntigravityAcpRuntime {
 					connection,
 					cleanupStage: resolved.cleanup,
 					cwd: params.cwd,
+					cwdRealpath,
+					spawnCwd,
 					agentDir: params.agentDir,
 					serverKey: params.serverOverride ?? "homebrew-cask",
 					supportsSystemPromptAppend,
@@ -1687,7 +1880,11 @@ export class AntigravityAcpRuntime {
 
 		if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
 			const existing = turn.toolCalls.get(update.toolCallId);
-			const title = extractToolDisplayTitle(update, existing?.title);
+			const title = extractToolDisplayTitle(update, existing?.title, {
+				workspaceCwd: live.cwd,
+				workspaceRealpath: live.cwdRealpath,
+				spawnCwd: live.spawnCwd,
+			});
 			const kind = update.kind ?? existing?.kind ?? undefined;
 			if (update.status === "completed" || update.status === "failed") {
 				turn.toolCalls.delete(update.toolCallId);
@@ -1701,10 +1898,14 @@ export class AntigravityAcpRuntime {
 					});
 				}
 				const remaining = [...turn.toolCalls.values()].at(-1);
-				this.#hooks?.onProgress?.(remaining ? `Antigravity: ${remaining.title.slice(0, 100)}` : undefined);
+				this.#hooks?.onProgress?.(
+					remaining
+						? `Antigravity: ${truncateWithEllipsis(remaining.title, DEFAULT_TOOL_TITLE_MAX_CHARS)}`
+						: undefined,
+				);
 			} else {
 				turn.toolCalls.set(update.toolCallId, { title, kind });
-				this.#hooks?.onProgress?.(`Antigravity: ${title.slice(0, 100)}`);
+				this.#hooks?.onProgress?.(`Antigravity: ${truncateWithEllipsis(title, DEFAULT_TOOL_TITLE_MAX_CHARS)}`);
 			}
 			return;
 		}
@@ -2137,8 +2338,15 @@ export async function hydrateAntigravityAcpProvider(
 	return true;
 }
 
-export function formatAntigravityPermissionTitle(request: RequestPermissionRequest): string {
+export function formatAntigravityPermissionTitle(
+	request: RequestPermissionRequest,
+	options?: Pick<AntigravityTitleNormalizeOptions, "workspaceCwd" | "workspaceRealpath" | "spawnCwd" | "homeDir">,
+): string {
 	const rawTitle = request.toolCall.title?.trim() || request.toolCall.kind || "tool action";
-	const cleanTitle = displaySanitized(rawTitle).slice(0, 140);
+	const cleanTitle = normalizeAntigravityToolTitle(rawTitle, {
+		...options,
+		kind: request.toolCall.kind ?? undefined,
+		maxLength: 140,
+	});
 	return `Antigravity permission: ${cleanTitle}`;
 }

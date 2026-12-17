@@ -9,7 +9,9 @@ import {
 	AntigravityAcpRuntime,
 	type AntigravityToolActivity,
 	buildAntigravitySpawnEnv,
+	formatAntigravityPermissionTitle,
 	hydrateAntigravityAcpProvider,
+	normalizeAntigravityToolTitle,
 	readAntigravityCachedState,
 	registerAntigravityAcpProvider,
 	sanitizeAntigravityPath,
@@ -17,6 +19,7 @@ import {
 } from "@sayknow-cli/coding-agent/antigravity/acp-runtime";
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
+import { createTrustedAntigravityTempDir } from "./helpers/antigravity-trusted-temp";
 
 const fakeAcpServerScript = (bun: string) => `#!${bun}
 import * as readline from "node:readline";
@@ -230,6 +233,72 @@ afterEach(async () => {
 });
 
 describe("AntigravityAcpRuntime SKC provider integration", () => {
+	test("normalizes staged-cwd traversal paths, workspace/home paths, and truncates long commands with ellipsis", () => {
+		const workspaceCwd = "/Volumes/jmin-G/Dev/SayKnowAI";
+		const spawnCwd = "/Users/jay/.skc/agent/antigravity-cli/en5p22";
+		const homeDir = "/Users/jay";
+		const opts = { workspaceCwd, workspaceRealpath: workspaceCwd, spawnCwd, homeDir };
+
+		expect(normalizeAntigravityToolTitle("File ../../../../../../Volumes/jmin-G/Dev/SayKnowAI/README.md", opts)).toBe(
+			"File README.md",
+		);
+		expect(
+			normalizeAntigravityToolTitle(
+				"File ../../../../../../Volumes/jmin-G/Dev/SayKnowAI/sayknowai-backend/package.json",
+				opts,
+			),
+		).toBe("File sayknowai-backend/package.json");
+		expect(
+			normalizeAntigravityToolTitle("File ../../../../../../Volumes/My Drive/SayKnowAI/README.md", {
+				workspaceCwd: "/Volumes/My Drive/SayKnowAI",
+				workspaceRealpath: "/Volumes/My Drive/SayKnowAI",
+				spawnCwd,
+				homeDir,
+			}),
+		).toBe("File README.md");
+		expect(normalizeAntigravityToolTitle("File ../../config.yml", opts)).toBe("File ~/.skc/agent/config.yml");
+		expect(normalizeAntigravityToolTitle("File /Users/jay/.skc/agent/config.yml", opts)).toBe(
+			"File ~/.skc/agent/config.yml",
+		);
+		expect(normalizeAntigravityToolTitle("File ../../../../../../etc/hosts", opts)).toBe("File /etc/hosts");
+		expect(normalizeAntigravityToolTitle("Read package.json", opts)).toBe("Read package.json");
+		expect(normalizeAntigravityToolTitle("Fetch https://example.com/a/b", opts)).toBe(
+			"Fetch https://example.com/a/b",
+		);
+
+		// Execute commands keep normal single-parent shell navigation intact while shortening staged-cwd traversals.
+		expect(normalizeAntigravityToolTitle("cd ../sibling && git status", { ...opts, kind: "execute" })).toBe(
+			"cd ../sibling && git status",
+		);
+		expect(
+			normalizeAntigravityToolTitle("cat ../../../../../../Volumes/jmin-G/Dev/SayKnowAI/README.md", {
+				...opts,
+				kind: "execute",
+			}),
+		).toBe("cat README.md");
+
+		const longCmd =
+			'git status -sb && echo "---" && git log -n 5 --oneline && echo "---" && git ls-tree --name-only HEAD && echo "---" && git diff --stat';
+		const normalizedCmd = normalizeAntigravityToolTitle(longCmd, { ...opts, kind: "execute" });
+		expect(normalizedCmd.length).toBeLessThanOrEqual(80);
+		expect(normalizedCmd.endsWith("…")).toBe(true);
+
+		expect(
+			formatAntigravityPermissionTitle(
+				{
+					sessionId: "sess-1",
+					toolCall: {
+						toolCallId: "tc-perm",
+						title: "Edit ../../../../../../Volumes/jmin-G/Dev/SayKnowAI/src/index.ts",
+						kind: "edit",
+					},
+					options: [],
+				},
+				opts,
+			),
+		).toBe("Antigravity permission: Edit src/index.ts");
+	});
+
 	test("sanitizes PATH and SHELL to external absolute entries while stripping provider API keys", () => {
 		const workspace = "/tmp/skc-sample-workspace";
 		const rawPath = [
@@ -320,7 +389,7 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 	test.skipIf(process.platform === "win32")(
 		"streams thinking/text/usage, syncs model & thinking, handles permissions, handoff, and abort",
 		async () => {
-			const root = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-rt-"));
+			const root = await createTrustedAntigravityTempDir(".skc-agy-rt-");
 			try {
 				const server = path.join(root, "fake-acp");
 				const workspace = path.join(root, "workspace");

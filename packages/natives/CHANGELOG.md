@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **macOS `ComputerController` Freefall-inspired native primitives** (`crates/skc-natives/src/computer/`):
+  - Added background Accessibility inspection and element actions (`inspectElements`, `axPress`, `axFocus`, `axType`) with live PID/role/enabled re-verification and `AXSecureTextField` exclusion/blocking (`COMPUTER_SECURE_FIELD_BLOCKED`).
+  - Added shell-free safe `openTarget` resolution for macOS `.app` bundles, plain folders, and `http`/`https`/`mailto` URLs (background `open -g` by default plus `dryRun` preview).
+  - Added `InputArbiter` double-`Esc` global kill-switch, `SKC_EVENT_USER_DATA` synthetic-event tagging, Drive-mode human takeover detection with configurable `setPointerTolerance`, `supervisorStatus`, `clearUserTakeover`, and user-only `resetSupervisor`.
+
+### Fixed
+
+- Made `hotkey::start()` retryable across Accessibility permission grants and unexpected `CGEventTap` exits instead of latching once per process, and pre-checked Accessibility permission before starting the tap in `ComputerController::openTarget`.
+- Added `lsappinfo list` bundle/executable basename fallback in `ComputerController::inspectElements` so English `.app` names (e.g., `"Calculator"`, `"TextEdit"`) resolve running apps even on localized macOS systems where LaunchServices exposes localized display names.
+
 ## [0.9.6] - 2026-12-16
 
 ## [0.7.26] - 2026-11-24

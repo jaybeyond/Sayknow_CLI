@@ -377,6 +377,7 @@ import {
 import { assertEditableFile } from "../tools/auto-generated-guard";
 import { releaseTabsForOwner } from "../tools/browser/tab-supervisor";
 import type { CheckpointState } from "../tools/checkpoint";
+import { clearComputerUserTakeoverForNewUserTurn } from "../tools/computer";
 import { githubPermissionIntent } from "../tools/github-side-effect";
 import { outputMeta, wrapToolWithMetaNotice } from "../tools/output-meta";
 import { normalizeLocalScheme, resolveReadPath, resolveToCwd } from "../tools/path-utils";
@@ -3766,6 +3767,7 @@ export class AgentSession {
 			if (epoch !== undefined) {
 				this.#sonarContinuationBudget = { epoch, committed: 0, reserved: 0 };
 				this.#sonarTurnOwnerEpoch = epoch;
+				clearComputerUserTakeoverForNewUserTurn();
 			}
 		}
 		const userMessageText =

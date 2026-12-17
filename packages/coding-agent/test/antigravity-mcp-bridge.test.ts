@@ -27,6 +27,7 @@ import {
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import * as z from "zod/v4";
+import { createTrustedAntigravityTempDir } from "./helpers/antigravity-trusted-temp";
 
 function makeFakeTool(
 	name: string,
@@ -460,7 +461,7 @@ describe("AntigravityMcpBridge", () => {
 	});
 
 	test("AntigravityAcpRuntime attaches SKC HTTP MCP bridge on session/new and re-opens session when bridge attaches after login", async () => {
-		const root = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-mcp-"));
+		const root = await createTrustedAntigravityTempDir(".skc-agy-mcp-");
 		try {
 			const serverPath = path.join(root, "fake-mcp-acp-server");
 			const workspace = path.join(root, "workspace");
@@ -999,7 +1000,7 @@ describe("AntigravityMcpBridge", () => {
 	}, 15000);
 
 	test("YOLO mode auto-approves without prompting and hydrates cleanly in worker/subagent sessions in parallel", async () => {
-		const root = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-yolo-"));
+		const root = await createTrustedAntigravityTempDir(".skc-agy-yolo-");
 		const prevWorker = process.env.SKC_OCTO_WORKER;
 		try {
 			const permServerScript = `#!${process.execPath}
@@ -1176,7 +1177,7 @@ for await (const line of lines) {
 			shouldDisposeConnection: true,
 		});
 
-		const root = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-usage-idle-"));
+		const root = await createTrustedAntigravityTempDir(".skc-agy-usage-idle-");
 		const agentDir = path.join(root, "agent");
 		const workspaceDir = path.join(root, "ws");
 		const serverScript = path.join(root, "fake-acp-usage-idle");

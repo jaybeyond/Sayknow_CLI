@@ -3080,7 +3080,43 @@ export const SETTINGS_SCHEMA = {
 		ui: {
 			tab: "tools",
 			label: "Computer Kill Switch Hotkey",
-			description: "Native stop/suspend hotkey shown to users for computer-use sessions.",
+			description:
+				"Native stop/suspend hotkey shown to users for computer-use sessions (Esc twice within 1s also stops).",
+		},
+	},
+
+	"computer.mode": {
+		type: "enum",
+		values: ["auto", "background", "drive", "dry_run"] as const,
+		default: "auto",
+		ui: {
+			tab: "tools",
+			label: "Computer Mode",
+			description:
+				"Execution mode ceiling for macOS computer control: auto (AX background + Drive fallback), background (AX/open only, cursor untouched), drive (real mouse/keyboard), or dry_run (preview only).",
+		},
+	},
+
+	"computer.safetyConfirmations": {
+		type: "boolean",
+		default: true,
+		ui: {
+			tab: "tools",
+			label: "Computer Safety Confirmations",
+			description:
+				"Require confirmation before irreversible computer actions (send, delete, pay, credentials, line-break typing). Hard-deny rules and quit/close shortcuts remain active.",
+		},
+	},
+
+	"computer.pointerTolerance": {
+		type: "enum",
+		values: ["standard", "sensitive", "assistive", "off"] as const,
+		default: "standard",
+		ui: {
+			tab: "tools",
+			label: "Computer Pointer Takeover Tolerance",
+			description:
+				"How much human pointer movement interrupts Drive mode (standard, sensitive, assistive for drifting pointers, or off).",
 		},
 	},
 

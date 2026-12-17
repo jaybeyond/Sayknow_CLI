@@ -259,7 +259,12 @@ function formatToolDisplayTitle(toolName: string, args: Record<string, unknown>)
 							? args.command
 							: undefined;
 	const raw = detail ? `SKC:${toolName}(${detail})` : `SKC:${toolName}`;
-	return sanitizeText(raw).replaceAll("\t", " ").slice(0, 120);
+	const clean = sanitizeText(raw)
+		.replaceAll("\t", " ")
+		.replace(/\r?\n+/g, " ")
+		.replace(/\s{2,}/g, " ")
+		.trim();
+	return clean.length > 80 ? `${clean.slice(0, 79).trimEnd()}…` : clean;
 }
 
 /**

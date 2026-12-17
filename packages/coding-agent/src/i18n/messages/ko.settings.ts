@@ -986,7 +986,17 @@ export const koSettings: Record<string, string> = {
 	"set:computer.screenshotMaxBytes:l": "스크린샷 최대 크기",
 	"set:computer.screenshotMaxBytes:d": "컴퓨터 제어 결과에 담는 스크린샷의 최대 크기.",
 	"set:computer.killSwitchHotkey:l": "컴퓨터 제어 긴급 정지 키",
-	"set:computer.killSwitchHotkey:d": "컴퓨터 제어 세션에서 안내하는 기본 정지, 일시중지 단축키.",
+	"set:computer.killSwitchHotkey:d":
+		"컴퓨터 제어 세션에서 안내하는 기본 정지, 일시중지 단축키 (1초 내 Esc 2연타도 정지).",
+	"set:computer.mode:l": "컴퓨터 제어 모드",
+	"set:computer.mode:d":
+		"macOS 컴퓨터 제어 실행 모드 상한: auto(AX 백그라운드+Drive 폴백), background(AX/열기 전용, 커서 미이동), drive(실제 마우스/키보드), dry_run(미리보기 전용).",
+	"set:computer.safetyConfirmations:l": "컴퓨터 제어 위험 동작 확인",
+	"set:computer.safetyConfirmations:d":
+		"전송·삭제·결제·자격 증명·줄바꿈 입력 등 되돌릴 수 없는 동작 전 확인을 요구합니다. 위험 명령 차단과 종료/닫기 단축키는 항상 유지됩니다.",
+	"set:computer.pointerTolerance:l": "사용자 포인터 개입 민감도",
+	"set:computer.pointerTolerance:d":
+		"Drive 모드 중 사용자 마우스 움직임으로 즉시 중단하는 민감도 (standard, sensitive, assistive, off).",
 	"set:computer.auditLog.enabled:l": "컴퓨터 제어 감사 기록",
 	"set:computer.auditLog.enabled:d": "켜진 컴퓨터 제어 동작의 감사 기록을 저장합니다.",
 	"set:computer.screenshotGc.enabled:l": "스크린샷 정리",

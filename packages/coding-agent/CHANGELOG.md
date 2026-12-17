@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- **macOS `computer` tool Freefall-inspired extensions** (`packages/coding-agent/src/tools/computer.ts`, `packages/coding-agent/src/tools/computer/safety-gate.ts`):
+  - Added background Accessibility control (`inspect_elements`, `ax_press`, `ax_type`, `ax_focus`) so native macOS apps can be inspected and controlled without moving the cursor or stealing focus, while excluding and blocking `AXSecureTextField` password fields (`COMPUTER_SECURE_FIELD_BLOCKED`).
+  - Added safe `open` action for installed macOS `.app` bundles, plain folders, and `http`/`https`/`mailto` links (background by default in `auto`/`background` mode, foreground in `drive`, preview-only in `dry_run`).
+  - Added `computer.mode` (`auto`, `background`, `drive`, `dry_run`) with a non-escalating ceiling, `computer.safetyConfirmations` deterministic safety gate (hard-denying obfuscated dangerous shell commands and refused URI schemes; confirming quit/close/delete/send chords, multiline typing, and risky AX buttons/dialogs while allowing safe back-out buttons), and `computer.pointerTolerance` (`standard`, `sensitive`, `assistive`, `off`) for Drive-mode human takeover detection (`COMPUTER_USER_TAKEOVER`).
+  - Added local TUI-only `/computer [status|resume]` slash command (excluded from model tool schemas and remote ACP) so users can inspect supervisor status and clear double-`Esc` / kill-switch suspension without restarting SKC.
+- **Antigravity ACP TUI tool grouping** (`packages/coding-agent/src/modes/components/antigravity-tool-group.ts`, `packages/coding-agent/src/antigravity/acp-runtime.ts`): grouped consecutive Antigravity ACP internal tool activities into a collapsible summary line (`ctrl+o` to expand) and normalized staged relative traversal paths into compact workspace-relative or `~`-shortened single-line titles.
+
+### Fixed
+
+- Scoped `computer` Drive-mode `clearUserTakeover()` to genuine new user turns in `AgentSession` (`message_start` for user-attributed prompts/steers/follow-ups only) so same-turn follow-up tool calls and synthetic continuations cannot clear an active `COMPUTER_USER_TAKEOVER` latch.
+
 ## [0.9.6] - 2026-12-16
 
 ### Changed

@@ -264,6 +264,7 @@ function listPluginFiles(dir: string, rel = ""): string[] {
 	if (!fs.existsSync(dir)) return [];
 	const files: string[] = [];
 	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		if (!entry.isSymbolicLink() && entry.isFile() && entry.name === ".DS_Store") continue;
 		const entryRel = path.join(rel, entry.name);
 		const entryPath = path.join(dir, entry.name);
 		if (entry.isDirectory()) {
@@ -319,6 +320,10 @@ function runSelfTest(): void {
 			const target = path.join(root, rel);
 			fs.mkdirSync(path.dirname(target), { recursive: true });
 			fs.writeFileSync(target, content);
+		}
+		fs.writeFileSync(path.join(root, ".DS_Store"), "finder metadata\n");
+		if (checkFiles(files, root, false) !== 0 || findUnexpectedPluginFiles(files, root).length !== 0) {
+			throw new Error("plugin file-set check did not ignore regular .DS_Store files");
 		}
 		for (const rel of [
 			path.join(PLUGIN_NAME, "commands", "stale.md"),

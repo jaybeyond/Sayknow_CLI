@@ -60,6 +60,15 @@ export declare class ComputerController {
   type(expectedEpoch: number | undefined | null, text: string): void
   keypress(expectedEpoch: number | undefined | null, keys: Array<string>): void
   wait(expectedEpoch: number | undefined | null, ms: number): void
+  inspectElements(app?: string | undefined | null, limit?: number | undefined | null): AxSnapshot
+  axPress(snapshotId: number, elementId: number): AxActionResult
+  axFocus(snapshotId: number, elementId: number): AxActionResult
+  axType(snapshotId: number, elementId: number, text: string, replace?: boolean | undefined | null): AxActionResult
+  openTarget(target: string, background?: boolean | undefined | null, dryRun?: boolean | undefined | null): OpenTargetResult
+  supervisorStatus(): ComputerSupervisorStatus
+  clearUserTakeover(): void
+  resetSupervisor(): ComputerSupervisorStatus
+  setPointerTolerance(tolerance: string): void
 }
 
 `;

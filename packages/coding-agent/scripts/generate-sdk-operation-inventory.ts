@@ -26,6 +26,8 @@ const LOCKED_EXCLUSIONS: Readonly<Record<string, string>> = {
 	"slash_command:agents": "visual/local-only command, not a user-facing SDK control seam",
 	"slash_command:monitors": "visual/local-only command, not a user-facing SDK control seam",
 	"slash_command:night": "local overnight queue/status/report inspection command, not a user-facing SDK control seam",
+	"slash_command:computer":
+		"local macOS desktop computer-use status and user-only kill-switch reset, not a remote SDK control seam",
 	"slash_command:tree": "visual/local-only command, not a user-facing SDK control seam",
 	"slash_command:provider": "visual/local-only command, not a user-facing SDK control seam",
 	"slash_command:logout": "visual/local-only command, not a user-facing SDK control seam",

@@ -13,10 +13,8 @@ import {
 	matchesKey,
 	onImageProtocolChanged,
 	ProcessTerminal,
-	replaceTabs,
 	Spacer,
 	Text,
-	TruncatedText,
 	TUI,
 } from "@sayknow-cli/tui";
 import { APP_NAME, adjustHsv, getProjectDir, logger, postmortem } from "@sayknow-cli/utils";
@@ -63,6 +61,7 @@ import { copyToClipboard } from "../utils/clipboard";
 import type { EventBus } from "../utils/event-bus";
 import { getSessionAccentAnsi, getSessionAccentHex } from "../utils/session-color";
 import { popTerminalTitle, pushTerminalTitle, setSessionTerminalTitle } from "../utils/title-generator";
+import { AntigravityToolGroupComponent } from "./components/antigravity-tool-group";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import type { BashExecutionComponent } from "./components/bash-execution";
 import type { CommandPaletteAction } from "./components/command-palette";
@@ -120,7 +119,7 @@ import {
 	type TranscriptRebuildPolicy,
 } from "./types";
 import type { ParsedIrcMessage } from "./utils/irc-message";
-import { addChatChild, prepareTranscriptRebuild, UiHelpers } from "./utils/ui-helpers";
+import { addChatChild, insertChatChildBefore, prepareTranscriptRebuild, UiHelpers } from "./utils/ui-helpers";
 
 /**
  * The empty composer names only what the keys do right now: what Enter does while a
@@ -485,6 +484,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	#ircSplitView: IrcSplitViewComponent;
 	#ircSidebarAvailable = false;
 	#ircSidebarRequestedVisible = false;
+	#activeAntigravityActivityGroup?: {
+		owner: AssistantMessageComponent | undefined;
+		group: AntigravityToolGroupComponent;
+	};
 
 	constructor(
 		session: AgentSession,
@@ -867,7 +870,7 @@ export class InteractiveMode implements InteractiveModeContext {
 					}
 					labels.push(declineLabel);
 				}
-				const title = formatAntigravityPermissionTitle(request);
+				const title = formatAntigravityPermissionTitle(request, getAntigravityAcpRuntime().getPathDisplayContext());
 				const chosen = await this.showHookSelector(title, labels, { signal });
 				if (!chosen) {
 					return { outcome: { outcome: "cancelled" } };
@@ -881,12 +884,30 @@ export class InteractiveMode implements InteractiveModeContext {
 				}
 			},
 			onToolActivity: activity => {
-				const icon =
-					activity.status === "failed"
-						? theme.fg("error", theme.status.error)
-						: theme.fg("success", theme.status.success);
-				const line = `${theme.fg("dim", `  ↳ Antigravity · ${replaceTabs(activity.title)}`)} ${icon}`;
-				this.chatContainer.addChild(new TruncatedText(line, 0, 0));
+				const owner = this.streamingComponent;
+				const active = this.#activeAntigravityActivityGroup;
+				const canReuse =
+					active !== undefined &&
+					this.chatContainer.children.includes(active.group) &&
+					(owner !== undefined
+						? active.owner === owner
+						: active.owner === undefined && this.chatContainer.children.at(-1) === active.group);
+
+				let group: AntigravityToolGroupComponent;
+				if (canReuse) {
+					group = active.group;
+				} else {
+					group = new AntigravityToolGroupComponent();
+					group.setExpanded(this.toolOutputExpanded);
+					if (owner && this.chatContainer.children.includes(owner)) {
+						insertChatChildBefore(this, group, owner);
+					} else {
+						addChatChild(this, group);
+					}
+					this.#activeAntigravityActivityGroup = { owner, group };
+				}
+				group.addActivity(activity);
+				this.recordVisibleTranscriptMutation();
 				this.ui.requestRender();
 			},
 			onSessionTitle: title => {

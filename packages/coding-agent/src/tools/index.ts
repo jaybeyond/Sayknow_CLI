@@ -467,7 +467,7 @@ export const BUILTIN_CAPABILITY_CATALOG: readonly BuiltinCapabilityCatalogEntry[
 				name: "computer",
 				label: "Computer",
 				summary:
-					"Apple Silicon macOS desktop screenshot and input control; enabled by default on supported hosts and supervisor-gated.",
+					"Apple Silicon macOS desktop control (background Accessibility elements, safe open, dry-run, and Drive screenshot/input) with safety gate and supervisor kill-switch.",
 				docsPath: "docs/tools/computer.md",
 				callableBuiltin: false,
 				defaultEnabled: true,

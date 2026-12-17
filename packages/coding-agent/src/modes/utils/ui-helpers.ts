@@ -291,6 +291,17 @@ export function addChatChild(ctx: InteractiveModeContext, component: Component):
 	trimChatChildren(ctx);
 }
 
+export function insertChatChildBefore(ctx: InteractiveModeContext, component: Component, anchor: Component): void {
+	const index = ctx.chatContainer.children.indexOf(anchor);
+	if (index === -1) {
+		addChatChild(ctx, component);
+		return;
+	}
+	ctx.chatContainer.children.splice(index, 0, component);
+	chatChildAddedAt.set(component, Date.now());
+	trimChatChildren(ctx);
+}
+
 export function trimChatChildren(ctx: InteractiveModeContext): void {
 	const children = ctx.chatContainer.children;
 

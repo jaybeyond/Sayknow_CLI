@@ -4,8 +4,19 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { validateAntigravityLoginServer, withInstalledAntigravityCli } from "../src/commands/antigravity";
+import { createTrustedAntigravityTempDir } from "./helpers/antigravity-trusted-temp";
 
 const cli = path.resolve(import.meta.dir, "../src/cli.ts");
+
+function buildIsolatedTuiEnv(overrides: Record<string, string | undefined>): Record<string, string | undefined> {
+	const env: Record<string, string | undefined> = {
+		TERM: process.env.TERM ?? "xterm-256color",
+	};
+	for (const key of ["PATH", "COLORTERM", "LANG", "LC_ALL", "TMPDIR", "SHELL", "USER", "LOGNAME", "XDG_RUNTIME_DIR"]) {
+		if (process.env[key] !== undefined) env[key] = process.env[key];
+	}
+	return { ...env, ...overrides };
+}
 
 const fixture = (
 	bun: string,
@@ -87,7 +98,7 @@ test("rejects noninteractive Antigravity before accessing the executable", async
 	expect(await proc.exited).toBe(1);
 });
 test.skipIf(process.platform !== "darwin")("rejects unsigned cask executables and Homebrew wrappers", async () => {
-	const root = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-cask-"));
+	const root = await createTrustedAntigravityTempDir(".skc-agy-cask-");
 	try {
 		const cask = path.join(root, "antigravity-cli", "1.5.27", "antigravity");
 		const workspace = path.join(root, "workspace");
@@ -133,7 +144,7 @@ test.skipIf(process.platform !== "darwin")("stages and launches a discovered off
 		}
 		if (hasInstalledCask) break;
 	}
-	const workspace = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-workspace-"));
+	const workspace = await createTrustedAntigravityTempDir(".skc-agy-workspace-");
 	try {
 		let staged: string | undefined;
 		const result = await withInstalledAntigravityCli(workspace, async server => {
@@ -240,7 +251,7 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 	test.skipIf(process.platform === "win32")(
 		`local ACP login via ${entry} stays inside SKC TUI`,
 		async () => {
-			const dir = await fs.mkdtemp(path.join(await fs.realpath(os.homedir()), ".skc-agy-test-"));
+			const dir = await createTrustedAntigravityTempDir(".skc-agy-test-");
 			try {
 				const server = path.join(dir, "fake-server");
 				const cwd = path.join(dir, "workspace");
@@ -249,9 +260,11 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 				await fs.mkdir(cwd);
 				await fs.mkdir(agentDir, { recursive: true });
 				const expectYoloAutoApprove = entry === "menu";
+				const configLines = ["disabledProviders:", "  - ollama", "  - lm-studio", "  - llama.cpp"];
 				if (!expectYoloAutoApprove) {
-					await Bun.write(path.join(agentDir, "config.yml"), "providers:\n  antigravityYolo: false\n");
+					configLines.push("providers:", "  antigravityYolo: false");
 				}
+				await Bun.write(path.join(agentDir, "config.yml"), `${configLines.join("\n")}\n`);
 				await Bun.write(
 					server,
 					fixture(process.execPath, {
@@ -277,18 +290,12 @@ for (const entry of ["menu", "direct", "denied", "crash", "remote"] as const) {
 					[process.execPath, cli, "--no-session", "--no-lsp", "--no-extensions", "--no-skills"],
 					{
 						cwd,
-						env: {
-							...process.env,
+						env: buildIsolatedTuiEnv({
 							HOME: home,
-							SKC_CODING_AGENT_DIR: path.join(home, "agent"),
+							SKC_CODING_AGENT_DIR: agentDir,
 							SKC_ANTIGRAVITY_ACP_SERVER: server,
-							SKC_SESSION_ID: undefined,
-							SKC_SESSION_CWD: undefined,
 							SSH_CONNECTION: entry === "remote" ? "192.0.2.1 12345 192.0.2.2 22" : undefined,
-							SSH_TTY: undefined,
-							SKC_OCTO_WORKER: undefined,
-							SKC_OCTO_INTERNAL_WORKER: undefined,
-						},
+						}),
 						terminal: {
 							cols: 120,
 							rows: 40,

@@ -7,6 +7,7 @@ import { prompt } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
 import computerDescription from "../prompts/tools/computer.md" with { type: "text" };
 import { formatDimensionNote, resizeImage } from "../utils/image-resize";
+import { evaluateComputerSafetyGate, type SafetyAxElementContext, type SafetyVerdict } from "./computer/safety-gate";
 import { markScreenshotFallbackDirCreatedForGc } from "./computer-gc";
 import type { ToolSession } from "./index";
 import type { OutputMeta } from "./output-meta";
@@ -15,9 +16,15 @@ import { toolResult } from "./tool-result";
 import { clampTimeout } from "./tool-timeouts";
 
 const buttonSchema = z.enum(["left", "right", "middle"]);
+const modeSchema = z.enum(["dry_run", "background", "drive"]);
 const shared = {
 	timeout: z.number().positive().optional().describe("Maximum time in seconds for this action."),
 	include_screenshot: z.boolean().optional().describe("Capture a bounded post-action screenshot when supported."),
+	mode: modeSchema
+		.optional()
+		.describe(
+			"Execution mode (dry_run previews without posting input, background restricts to AX/background open without moving the cursor, drive allows real mouse/keyboard). Cannot escalate above a stricter computer.mode setting.",
+		),
 };
 
 const screenshotSchema = z.object({ action: z.literal("screenshot"), ...shared }).strict();
@@ -62,6 +69,75 @@ const keypressSchema = z
 	.object({ action: z.literal("keypress"), keys: z.array(z.string()).min(1), ...shared })
 	.strict();
 const waitSchema = z.object({ action: z.literal("wait"), ms: z.number().int().nonnegative(), ...shared }).strict();
+const inspectElementsSchema = z
+	.object({
+		action: z.literal("inspect_elements"),
+		app: z
+			.string()
+			.min(1)
+			.optional()
+			.describe("Target app name, bundle identifier, or PID; defaults to the frontmost app."),
+		limit: z
+			.number()
+			.int()
+			.min(1)
+			.max(200)
+			.optional()
+			.describe("Maximum number of Accessibility elements to return (default 80, max 200)."),
+		...shared,
+	})
+	.strict();
+const axPressSchema = z
+	.object({
+		action: z.literal("ax_press"),
+		element_id: z.number().int().positive().describe("Element #N from inspect_elements."),
+		snapshot_id: z
+			.number()
+			.int()
+			.positive()
+			.optional()
+			.describe("Snapshot id from inspect_elements; defaults to the latest snapshot in this session."),
+		...shared,
+	})
+	.strict();
+const axTypeSchema = z
+	.object({
+		action: z.literal("ax_type"),
+		element_id: z.number().int().positive().describe("Element #N from inspect_elements."),
+		text: z.string().describe("Text to write into the Accessibility element."),
+		replace: z.boolean().optional().describe("Replace existing field value (true, default) or append to it (false)."),
+		snapshot_id: z
+			.number()
+			.int()
+			.positive()
+			.optional()
+			.describe("Snapshot id from inspect_elements; defaults to the latest snapshot in this session."),
+		...shared,
+	})
+	.strict();
+const axFocusSchema = z
+	.object({
+		action: z.literal("ax_focus"),
+		element_id: z.number().int().positive().describe("Element #N from inspect_elements."),
+		snapshot_id: z
+			.number()
+			.int()
+			.positive()
+			.optional()
+			.describe("Snapshot id from inspect_elements; defaults to the latest snapshot in this session."),
+		...shared,
+	})
+	.strict();
+const openSchema = z
+	.object({
+		action: z.literal("open"),
+		target: z
+			.string()
+			.min(1)
+			.describe("Installed macOS app name, plain folder path/name, or http(s)/mailto URL to open."),
+		...shared,
+	})
+	.strict();
 
 const singleActionSchemas = [
 	screenshotSchema,
@@ -73,6 +149,11 @@ const singleActionSchemas = [
 	typeSchema,
 	keypressSchema,
 	waitSchema,
+	inspectElementsSchema,
+	axPressSchema,
+	axTypeSchema,
+	axFocusSchema,
+	openSchema,
 ] as const;
 
 export const singleComputerSchema = z.discriminatedUnion("action", singleActionSchemas);
@@ -90,6 +171,8 @@ export const computerSchema = z.union([singleComputerSchema, batchSchema]);
 export type SingleComputerParams = z.infer<typeof singleComputerSchema>;
 export type ComputerParams = z.infer<typeof computerSchema>;
 export type ComputerActionName = ComputerParams["action"];
+export type ComputerExecutionMode = "dry_run" | "background" | "drive";
+export type ComputerConfiguredMode = "auto" | ComputerExecutionMode;
 
 export interface ComputerScreenshotDetails {
 	widthPx: number;
@@ -104,11 +187,57 @@ export interface ComputerScreenshotDetails {
 	path?: string;
 }
 
+export interface ComputerAxElement {
+	id: number;
+	role: string;
+	subrole?: string;
+	title?: string;
+	label?: string;
+	placeholder?: string;
+	identifier?: string;
+	valuePreview?: string;
+	enabled: boolean;
+	actionable: boolean;
+	inDialog: boolean;
+	dialogText?: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+export interface ComputerAxSnapshotDetails {
+	snapshotId: number;
+	appName: string;
+	bundleId?: string;
+	pid: number;
+	truncated: boolean;
+	elementCount: number;
+}
+
+export interface ComputerAxActionDetails {
+	snapshotId: number;
+	elementId: number;
+	role: string;
+	label: string;
+	appName: string;
+	pid: number;
+}
+
+export interface ComputerOpenTargetDetails {
+	kind: string;
+	resolved: string;
+	background: boolean;
+	dryRun: boolean;
+}
+
 export interface ComputerToolDetails {
 	action: ComputerActionName;
 	status: "success" | "disabled" | "error";
 	code?: string;
 	message?: string;
+	mode?: ComputerConfiguredMode;
+	dryRun?: boolean;
 	x?: number;
 	y?: number;
 	toX?: number;
@@ -118,10 +247,52 @@ export interface ComputerToolDetails {
 	button?: string;
 	keys?: string[];
 	ms?: number;
+	app?: string;
+	elementId?: number;
+	snapshotId?: number;
+	target?: string;
+	safetyVerdict?: "allow" | "confirm" | "deny";
+	safetyRule?: string;
 	screenshot?: ComputerScreenshotDetails;
+	axSnapshot?: ComputerAxSnapshotDetails;
+	axAction?: ComputerAxActionDetails;
+	openResult?: ComputerOpenTargetDetails;
 	supervisor?: string;
 	steps?: ComputerToolDetails[];
 	meta?: OutputMeta;
+}
+
+interface NativeAxSnapshot {
+	snapshotId: number;
+	appName: string;
+	bundleId?: string;
+	pid: number;
+	truncated: boolean;
+	elements: ComputerAxElement[];
+}
+
+interface NativeAxActionResult {
+	snapshotId: number;
+	elementId: number;
+	role: string;
+	label: string;
+	appName: string;
+	pid: number;
+}
+
+interface NativeOpenTargetResult {
+	kind: string;
+	resolved: string;
+	background: boolean;
+	dryRun: boolean;
+}
+
+export interface ComputerSupervisorStatus {
+	suspended: boolean;
+	hotkeyLive: boolean;
+	heartbeatFresh: boolean;
+	userTakeover: boolean;
+	stopReason: string;
 }
 
 type NativeController = {
@@ -135,6 +306,24 @@ type NativeController = {
 	type?: (expectedEpoch: number | undefined, text: string) => void;
 	keypress?: (expectedEpoch: number | undefined, keys: string[]) => void;
 	wait?: (expectedEpoch: number | undefined, ms: number) => void;
+	inspectElements?: (app?: string, limit?: number) => Promise<NativeAxSnapshot> | NativeAxSnapshot;
+	axPress?: (snapshotId: number, elementId: number) => Promise<NativeAxActionResult> | NativeAxActionResult;
+	axFocus?: (snapshotId: number, elementId: number) => Promise<NativeAxActionResult> | NativeAxActionResult;
+	axType?: (
+		snapshotId: number,
+		elementId: number,
+		text: string,
+		replace?: boolean,
+	) => Promise<NativeAxActionResult> | NativeAxActionResult;
+	openTarget?: (
+		target: string,
+		background?: boolean,
+		dryRun?: boolean,
+	) => Promise<NativeOpenTargetResult> | NativeOpenTargetResult;
+	supervisorStatus?: () => ComputerSupervisorStatus;
+	clearUserTakeover?: () => void;
+	resetSupervisor?: () => ComputerSupervisorStatus;
+	setPointerTolerance?: (tolerance: string) => void;
 };
 
 type NativeScreenshot = {
@@ -160,6 +349,17 @@ const NATIVE_ERROR_CODES = new Set([
 	"COMPUTER_DISPLAY_STALE",
 	"COMPUTER_COORD_INVALID",
 	"COMPUTER_CANCELLED",
+	"COMPUTER_USER_TAKEOVER",
+	"COMPUTER_SAFETY_DENIED",
+	"COMPUTER_CONFIRMATION_REQUIRED",
+	"COMPUTER_CONFIRMATION_DENIED",
+	"COMPUTER_SECURE_FIELD_BLOCKED",
+	"COMPUTER_ELEMENT_STALE",
+	"COMPUTER_ELEMENT_DISABLED",
+	"COMPUTER_APP_NOT_FOUND",
+	"COMPUTER_OPEN_NOT_FOUND",
+	"COMPUTER_AX_FAILED",
+	"COMPUTER_MODE_RESTRICTED",
 ]);
 
 function createNativeComputerController(): NativeController {
@@ -179,10 +379,14 @@ function createNativeComputerController(): NativeController {
 }
 
 let controllerFactory: ComputerControllerFactory = createNativeComputerController;
+let computerControllerActivated = false;
 let platformOverrideForTests: NodeJS.Platform | undefined;
 let archOverrideForTests: NodeJS.Architecture | undefined;
 const screenshotFallbackDirs = new WeakMap<ToolSession, Promise<string>>();
 const latestScreenshotContexts = new WeakMap<ToolSession, ScreenshotContext>();
+const latestAxSnapshots = new WeakMap<ToolSession, Map<number, NativeAxSnapshot>>();
+const latestAxSnapshotIds = new WeakMap<ToolSession, number>();
+const MAX_SESSION_AX_SNAPSHOTS = 4;
 
 const COMPUTER_INLINE_SCREENSHOT_MAX_WIDTH = 1568;
 const COMPUTER_INLINE_SCREENSHOT_MAX_HEIGHT = 1568;
@@ -191,6 +395,46 @@ const COMPUTER_INLINE_SCREENSHOT_JPEG_QUALITY = 70;
 
 export function setComputerControllerFactoryForTests(factory: ComputerControllerFactory | undefined): void {
 	controllerFactory = factory ?? createNativeComputerController;
+	computerControllerActivated = false;
+}
+
+/**
+ * Clear transient Drive-mode user takeover when a genuine new user-authorized
+ * turn begins. Never clears kill-switch suspension (`suspended`), and stays a
+ * no-op when `computer` has not been used in this process so idle/disabled
+ * sessions never touch the native addon.
+ */
+export function clearComputerUserTakeoverForNewUserTurn(): void {
+	if (!computerControllerActivated) return;
+	try {
+		controllerFactory().clearUserTakeover?.();
+	} catch {
+		// Best-effort turn-boundary reset; never interrupt user prompt delivery.
+	}
+}
+
+/**
+ * Read-only native supervisor snapshot for local user commands (`/computer status`).
+ */
+export function getComputerSupervisorStatusForUser(): ComputerSupervisorStatus | undefined {
+	if (!isComputerSupportedPlatform()) return undefined;
+	const controller = controllerFactory();
+	return controller.supervisorStatus?.();
+}
+
+/**
+ * User-only reset of process-global computer kill-switch suspension and
+ * transient takeover state (`/computer resume`). Never exposed to model tools.
+ */
+export function resetComputerSupervisorForUser(): ComputerSupervisorStatus {
+	if (!isComputerSupportedPlatform()) {
+		throw new Error("Computer control is only supported on Apple Silicon macOS.");
+	}
+	const controller = controllerFactory();
+	if (typeof controller.resetSupervisor !== "function") {
+		throw new Error("ComputerController.resetSupervisor is unavailable. Rebuild or update the SKC native addon.");
+	}
+	return controller.resetSupervisor();
 }
 
 export function setComputerPlatformForTests(platform: NodeJS.Platform | undefined): void {
@@ -244,7 +488,7 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 	readonly label = "Computer";
 	readonly loadMode = "discoverable";
 	readonly summary =
-		"Control the macOS desktop (Apple Silicon) with screenshot, pointer, keyboard, scroll, and wait actions; available by default on supported hosts and supervisor-gated";
+		"Control the macOS desktop (Apple Silicon) via background Accessibility elements (inspect_elements, ax_press, ax_type, ax_focus), safe open, dry-run preview, or Drive screenshot/pointer/keyboard actions with safety gate and kill-switch";
 	readonly parameters = computerSchema;
 	readonly strict = true;
 	#description?: string;
@@ -265,9 +509,10 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 		params: ComputerParams,
 		signal?: AbortSignal,
 		_onUpdate?: AgentToolUpdateCallback<ComputerToolDetails>,
-		_ctx?: AgentToolContext,
+		ctx?: AgentToolContext,
 	): Promise<AgentToolResult<ComputerToolDetails>> {
-		const details = detailsFromParams(params);
+		const effectiveMode = resolveEffectiveMode(this.session, params.mode);
+		const details = detailsFromParams(params, effectiveMode);
 		const hotkey = this.session.settings.get("computer.killSwitchHotkey") as string | undefined;
 		if (!isComputerCallable(this.session)) {
 			details.status = "disabled";
@@ -284,18 +529,37 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 			const timeoutMs = timeoutSeconds > 0 ? timeoutSeconds * 1000 : undefined;
 			const controller = controllerFactory();
 			const deadline = createComputerDeadline(timeoutMs);
+
+			if (effectiveMode !== "dry_run") {
+				computerControllerActivated = true;
+				const tolerance = getConfiguredPointerTolerance(this.session);
+				if (tolerance) {
+					controller.setPointerTolerance?.(tolerance);
+				}
+			}
+
 			if (params.action === "batch") {
-				if (controller.checkInputPermissions && params.actions.some(action => action.action !== "screenshot")) {
-					await runComputerOperation(() => controller.checkInputPermissions?.(), deadline, signal);
+				if (
+					effectiveMode !== "dry_run" &&
+					controller.checkInputPermissions &&
+					params.actions.some(action => isDriveInputAction(action.action))
+				) {
+					// If every Drive action is disallowed by background mode, let mode enforcement report COMPUTER_MODE_RESTRICTED instead of permissions.
+					if (effectiveMode !== "background") {
+						await runComputerOperation(() => controller.checkInputPermissions?.(), deadline, signal);
+					}
 				}
 				const batchResult = await dispatchBatchComputerActions(
+					this.session,
 					controller,
 					params.actions,
+					effectiveMode,
 					timeoutMs,
 					hotkey,
 					latestScreenshotContexts.get(this.session),
 					shouldCapturePostActionScreenshot(params, this.session),
 					Boolean(this.session.settings.get("computer.autoScreenshot")),
+					ctx,
 					signal,
 					deadline,
 				);
@@ -317,10 +581,10 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 						isError: true,
 					};
 				}
-				details.message = describeComputerSuccess(details);
+				details.message = describeComputerSuccess(details, batchResult.textAppend);
 				if (batchResult.screenshotSource !== undefined) {
 					await persistScreenshotFallback(batchResult.screenshotSource, details.screenshot, this.session);
-					details.message = describeComputerSuccess(details);
+					details.message = describeComputerSuccess(details, batchResult.textAppend);
 				}
 				const image = await inlineImageContentFromNativeResult(batchResult.screenshotSource, details, this.session);
 				await writeComputerAuditLog(this.session, details);
@@ -330,28 +594,33 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 							.done()
 					: toolResult(details).text(details.message).done();
 			}
-			let result = await dispatchComputerAction(
+			const dispatched = await executeSingleComputerAction(
+				this.session,
 				controller,
 				params,
+				effectiveMode,
 				deadline,
 				latestScreenshotContexts.get(this.session),
+				ctx,
 				signal,
 			);
-			if (shouldCapturePostActionScreenshot(params, this.session)) {
-				result = await captureScreenshot(controller, deadline, signal);
+			applySingleResultToDetails(details, dispatched);
+			let screenshotSource: unknown = dispatched.screenshotSource;
+			if (shouldCapturePostActionScreenshot(params, this.session) && effectiveMode !== "dry_run") {
+				screenshotSource = await captureScreenshot(controller, deadline, signal);
 			}
-			const screenshot = normalizeScreenshot(result);
+			const screenshot = normalizeScreenshot(screenshotSource);
 			if (screenshot) {
 				details.screenshot = screenshot;
 				rememberLatestScreenshot(this.session, screenshot);
 			}
 			details.status = "success";
-			details.message = describeComputerSuccess(details);
+			details.message = describeComputerSuccess(details, dispatched.textOutput);
 			if (screenshot) {
-				await persistScreenshotFallback(result, details.screenshot, this.session);
-				details.message = describeComputerSuccess(details);
+				await persistScreenshotFallback(screenshotSource, details.screenshot, this.session);
+				details.message = describeComputerSuccess(details, dispatched.textOutput);
 			}
-			const image = await inlineImageContentFromNativeResult(result, details, this.session);
+			const image = await inlineImageContentFromNativeResult(screenshotSource, details, this.session);
 			await writeComputerAuditLog(this.session, details);
 			return image
 				? toolResult(details)
@@ -519,6 +788,435 @@ async function runComputerOperation<T>(
 	}
 }
 
+function isDriveInputAction(action: SingleComputerParams["action"]): boolean {
+	return (
+		action === "click" ||
+		action === "double_click" ||
+		action === "move" ||
+		action === "drag" ||
+		action === "scroll" ||
+		action === "type" ||
+		action === "keypress" ||
+		action === "wait"
+	);
+}
+
+function isDriveOnlyAction(action: SingleComputerParams["action"]): boolean {
+	return (
+		action === "click" ||
+		action === "double_click" ||
+		action === "move" ||
+		action === "drag" ||
+		action === "scroll" ||
+		action === "type" ||
+		action === "keypress"
+	);
+}
+
+function modeRestrictionRank(mode: ComputerConfiguredMode): number {
+	switch (mode) {
+		case "dry_run":
+			return 0;
+		case "background":
+			return 1;
+		case "auto":
+			return 2;
+		case "drive":
+			return 3;
+	}
+}
+
+export function resolveEffectiveMode(
+	session: Pick<ToolSession, "settings">,
+	callMode?: ComputerExecutionMode,
+	parentMode?: ComputerConfiguredMode,
+): ComputerConfiguredMode {
+	const raw = session.settings.get("computer.mode");
+	const configured: ComputerConfiguredMode =
+		raw === "dry_run" || raw === "background" || raw === "drive" || raw === "auto" ? raw : "auto";
+	let ceiling: ComputerConfiguredMode = configured;
+	if (parentMode && modeRestrictionRank(parentMode) < modeRestrictionRank(ceiling)) {
+		ceiling = parentMode;
+	}
+	if (!callMode) return ceiling;
+	// Never allow a per-call mode to escalate past a stricter user setting or batch mode.
+	if (ceiling === "dry_run") return "dry_run";
+	if (ceiling === "background") return callMode === "dry_run" ? "dry_run" : "background";
+	return callMode;
+}
+
+function isSafetyConfirmationsEnabled(session: Pick<ToolSession, "settings">): boolean {
+	if (!session.settings.has("computer.safetyConfirmations")) return true;
+	return Boolean(session.settings.get("computer.safetyConfirmations"));
+}
+
+function getConfiguredPointerTolerance(session: Pick<ToolSession, "settings">): string | undefined {
+	const raw = session.settings.get("computer.pointerTolerance");
+	if (raw === "standard" || raw === "sensitive" || raw === "assistive" || raw === "off") return raw;
+	return undefined;
+}
+
+function rememberAxSnapshot(session: ToolSession, snapshot: NativeAxSnapshot): void {
+	let map = latestAxSnapshots.get(session);
+	if (!map) {
+		map = new Map<number, NativeAxSnapshot>();
+		latestAxSnapshots.set(session, map);
+	}
+	map.set(snapshot.snapshotId, snapshot);
+	while (map.size > MAX_SESSION_AX_SNAPSHOTS) {
+		const oldest = map.keys().next().value;
+		if (oldest === undefined) break;
+		map.delete(oldest);
+	}
+	latestAxSnapshotIds.set(session, snapshot.snapshotId);
+}
+
+function resolveSnapshotIdForAxAction(session: ToolSession, requested?: number): number {
+	if (requested !== undefined) return requested;
+	const latest = latestAxSnapshotIds.get(session);
+	if (latest === undefined) {
+		throw new ToolError(
+			"COMPUTER_ELEMENT_STALE: No Accessibility snapshot exists yet in this session. Call inspect_elements first.",
+			{ code: "COMPUTER_ELEMENT_STALE" },
+		);
+	}
+	return latest;
+}
+
+function lookupCachedAxElement(
+	session: ToolSession,
+	snapshotId: number,
+	elementId: number,
+): SafetyAxElementContext | undefined {
+	const snap = latestAxSnapshots.get(session)?.get(snapshotId);
+	const found = snap?.elements.find(el => el.id === elementId);
+	if (!found) return undefined;
+	return {
+		id: found.id,
+		role: found.role,
+		subrole: found.subrole,
+		title: found.title,
+		label: found.label,
+		placeholder: found.placeholder,
+		identifier: found.identifier,
+		inDialog: found.inDialog,
+		dialogText: found.dialogText,
+	};
+}
+
+function formatAxSnapshotTable(snapshot: NativeAxSnapshot): string {
+	const bundlePart = snapshot.bundleId ? `${snapshot.bundleId}, ` : "";
+	const truncPart = snapshot.truncated ? " (truncated)" : "";
+	const header = `AX snapshot #${snapshot.snapshotId} — ${snapshot.appName} (${bundlePart}pid ${snapshot.pid}), ${snapshot.elements.length} element${snapshot.elements.length === 1 ? "" : "s"}${truncPart}:`;
+	if (snapshot.elements.length === 0) {
+		return `${header}\n(no inspectable elements found; password fields are excluded)`;
+	}
+	const lines = snapshot.elements.map(el => {
+		const names = [el.title, el.label, el.placeholder].filter((v): v is string => Boolean(v?.trim()));
+		const primary = names[0] ? ` "${names[0]}"` : "";
+		const valPart = el.valuePreview && el.valuePreview !== names[0] ? ` value="${el.valuePreview}"` : "";
+		const statePart = el.enabled ? "" : " [disabled]";
+		const dialogPart = el.inDialog ? ` [dialog${el.dialogText ? `: "${el.dialogText.slice(0, 80)}"` : ""}]` : "";
+		const rect = `@(${Math.round(el.x)},${Math.round(el.y)} ${Math.round(el.width)}x${Math.round(el.height)})`;
+		return `#${el.id} [${el.role}]${primary}${valPart}${statePart}${dialogPart} ${rect}`;
+	});
+	return `${header}\n${lines.join("\n")}`;
+}
+
+interface SingleDispatchResult {
+	screenshotSource?: unknown;
+	axSnapshot?: ComputerAxSnapshotDetails;
+	axAction?: ComputerAxActionDetails;
+	openResult?: ComputerOpenTargetDetails;
+	safetyVerdict?: SafetyVerdict;
+	textOutput?: string;
+	dryRun?: boolean;
+	snapshotId?: number;
+}
+
+function applySingleResultToDetails(details: ComputerToolDetails, dispatched: SingleDispatchResult): void {
+	if (dispatched.axSnapshot) {
+		details.axSnapshot = dispatched.axSnapshot;
+		details.snapshotId = dispatched.axSnapshot.snapshotId;
+		details.app = dispatched.axSnapshot.appName;
+	}
+	if (dispatched.axAction) {
+		details.axAction = dispatched.axAction;
+		details.snapshotId = dispatched.axAction.snapshotId;
+		details.elementId = dispatched.axAction.elementId;
+		details.app = dispatched.axAction.appName;
+	}
+	if (dispatched.openResult) {
+		details.openResult = dispatched.openResult;
+	}
+	if (dispatched.snapshotId !== undefined && details.snapshotId === undefined) {
+		details.snapshotId = dispatched.snapshotId;
+	}
+	if (dispatched.safetyVerdict) {
+		details.safetyVerdict = dispatched.safetyVerdict.action;
+		if (dispatched.safetyVerdict.rule) details.safetyRule = dispatched.safetyVerdict.rule;
+	}
+	if (dispatched.dryRun) {
+		details.dryRun = true;
+	}
+}
+
+function describeActionForPrompt(params: SingleComputerParams, axElement?: SafetyAxElementContext): string {
+	switch (params.action) {
+		case "keypress":
+			return `keypress [${params.keys.join("+")}]`;
+		case "type":
+			return `type (${params.text.length} chars)`;
+		case "ax_press":
+			return `ax_press #${params.element_id}${axElement?.title ? ` (${axElement.role} "${axElement.title}")` : ""}`;
+		case "ax_type":
+			return `ax_type #${params.element_id} (${params.text.length} chars)`;
+		case "ax_focus":
+			return `ax_focus #${params.element_id}`;
+		case "open":
+			return `open "${params.target}"`;
+		case "click":
+		case "double_click":
+		case "move":
+			return `${params.action} @ (${params.x}, ${params.y})`;
+		case "drag":
+			return `drag (${params.x}, ${params.y}) -> (${params.to_x}, ${params.to_y})`;
+		case "scroll":
+			return `scroll @ (${params.x}, ${params.y}) delta (${params.scroll_x}, ${params.scroll_y})`;
+		case "wait":
+			return `wait ${params.ms}ms`;
+		case "screenshot":
+			return "screenshot";
+		case "inspect_elements":
+			return `inspect_elements${params.app ? ` (${params.app})` : ""}`;
+	}
+}
+
+async function enforceSafetyGateForLive(
+	params: SingleComputerParams,
+	verdict: SafetyVerdict,
+	axElement: SafetyAxElementContext | undefined,
+	ctx: AgentToolContext | undefined,
+): Promise<void> {
+	if (verdict.action === "allow") return;
+	if (verdict.action === "deny") {
+		const code = verdict.rule === "secure_field" ? "COMPUTER_SECURE_FIELD_BLOCKED" : "COMPUTER_SAFETY_DENIED";
+		throw new ToolError(`${code}: ${verdict.reason ?? "Action blocked by safety gate."}`, { code });
+	}
+	// verdict.action === "confirm"
+	const summary = describeActionForPrompt(params, axElement);
+	const reason = verdict.reason ?? "high-risk action";
+	if (ctx?.hasUI && ctx.ui?.confirm) {
+		const accepted = await ctx.ui.confirm("Confirm computer action", `Allow ${summary}?\nReason: ${reason}`);
+		if (!accepted) {
+			throw new ToolError(`COMPUTER_CONFIRMATION_DENIED: User declined ${summary} (${reason}).`, {
+				code: "COMPUTER_CONFIRMATION_DENIED",
+			});
+		}
+		return;
+	}
+	throw new ToolError(
+		`COMPUTER_CONFIRMATION_REQUIRED: ${summary} requires user confirmation (${reason}), and no interactive confirmation prompt is available.`,
+		{ code: "COMPUTER_CONFIRMATION_REQUIRED" },
+	);
+}
+
+async function executeSingleComputerAction(
+	session: ToolSession,
+	controller: NativeController,
+	params: SingleComputerParams,
+	effectiveMode: ComputerConfiguredMode,
+	deadline: ComputerDeadline | undefined,
+	context: ScreenshotContext | undefined,
+	ctx: AgentToolContext | undefined,
+	signal?: AbortSignal,
+): Promise<SingleDispatchResult> {
+	// Read-only actions always run (including in background and dry_run).
+	if (params.action === "screenshot") {
+		const screenshotSource = await dispatchComputerAction(controller, params, deadline, context, signal);
+		return { screenshotSource };
+	}
+	if (params.action === "inspect_elements") {
+		const snapshot = await runComputerOperation(
+			() => {
+				if (!controller.inspectElements) missingNativeMethod("inspect_elements", "inspectElements");
+				return controller.inspectElements(params.app, params.limit);
+			},
+			deadline,
+			signal,
+		);
+		rememberAxSnapshot(session, snapshot);
+		return {
+			axSnapshot: {
+				snapshotId: snapshot.snapshotId,
+				appName: snapshot.appName,
+				bundleId: snapshot.bundleId,
+				pid: snapshot.pid,
+				truncated: snapshot.truncated,
+				elementCount: snapshot.elements.length,
+			},
+			snapshotId: snapshot.snapshotId,
+			textOutput: formatAxSnapshotTable(snapshot),
+		};
+	}
+
+	// Enforce strict background mode before safety/dispatch.
+	if (effectiveMode === "background" && isDriveOnlyAction(params.action)) {
+		throw new ToolError(
+			`COMPUTER_MODE_RESTRICTED: Action '${params.action}' requires moving the real mouse/keyboard and is blocked in background mode. Use inspect_elements + ax_press/ax_type/ax_focus, or switch to drive mode.`,
+			{ code: "COMPUTER_MODE_RESTRICTED" },
+		);
+	}
+
+	// Coordinate validation applies in both live and dry-run modes.
+	validateActionCoordinatesIfNeeded(params, context);
+
+	// Resolve AX snapshot/element context for safety gate before execution.
+	let axSnapshotId: number | undefined;
+	let axElement: SafetyAxElementContext | undefined;
+	if (params.action === "ax_press" || params.action === "ax_type" || params.action === "ax_focus") {
+		axSnapshotId = resolveSnapshotIdForAxAction(session, params.snapshot_id);
+		axElement = lookupCachedAxElement(session, axSnapshotId, params.element_id);
+	}
+
+	const safetyVerdict = evaluateComputerSafetyGate(
+		{
+			action: params.action,
+			text: "text" in params ? params.text : undefined,
+			keys: "keys" in params ? params.keys : undefined,
+			target: "target" in params ? params.target : undefined,
+			axElement,
+		},
+		{ confirmations: isSafetyConfirmationsEnabled(session) },
+	);
+
+	// Dry-run mode: validate and report without posting OS input or launching apps.
+	if (effectiveMode === "dry_run") {
+		if (params.action === "open" && controller.openTarget) {
+			const resolved = await runComputerOperation(
+				() => controller.openTarget!(params.target, true, true),
+				deadline,
+				signal,
+			);
+			const verdictNote = formatDryRunVerdict(safetyVerdict);
+			return {
+				openResult: resolved,
+				safetyVerdict,
+				dryRun: true,
+				textOutput: `Dry-run (no input posted): would open ${resolved.kind} '${resolved.resolved}' [safety: ${verdictNote}].`,
+			};
+		}
+		const summary = describeActionForPrompt(params, axElement);
+		const verdictNote = formatDryRunVerdict(safetyVerdict);
+		return {
+			safetyVerdict,
+			dryRun: true,
+			snapshotId: axSnapshotId,
+			textOutput: `Dry-run (no input posted): would run ${summary} [safety: ${verdictNote}].`,
+		};
+	}
+
+	// Live execution: enforce safety gate (hard deny / interactive confirm).
+	await enforceSafetyGateForLive(params, safetyVerdict, axElement, ctx);
+
+	switch (params.action) {
+		case "ax_press": {
+			const sid = axSnapshotId!;
+			const res = await runComputerOperation(
+				() => {
+					if (!controller.axPress) missingNativeMethod("ax_press", "axPress");
+					return controller.axPress(sid, params.element_id);
+				},
+				deadline,
+				signal,
+			);
+			return {
+				axAction: res,
+				safetyVerdict,
+				snapshotId: res.snapshotId,
+				textOutput: `Computer ax_press completed in background on ${res.appName} #${res.elementId} (${res.label}; cursor untouched).`,
+			};
+		}
+		case "ax_focus": {
+			const sid = axSnapshotId!;
+			const res = await runComputerOperation(
+				() => {
+					if (!controller.axFocus) missingNativeMethod("ax_focus", "axFocus");
+					return controller.axFocus(sid, params.element_id);
+				},
+				deadline,
+				signal,
+			);
+			return {
+				axAction: res,
+				safetyVerdict,
+				snapshotId: res.snapshotId,
+				textOutput: `Computer ax_focus completed in background on ${res.appName} #${res.elementId} (${res.label}; cursor untouched).`,
+			};
+		}
+		case "ax_type": {
+			const sid = axSnapshotId!;
+			const res = await runComputerOperation(
+				() => {
+					if (!controller.axType) missingNativeMethod("ax_type", "axType");
+					return controller.axType(sid, params.element_id, params.text, params.replace ?? true);
+				},
+				deadline,
+				signal,
+			);
+			return {
+				axAction: res,
+				safetyVerdict,
+				snapshotId: res.snapshotId,
+				textOutput: `Computer ax_type completed in background on ${res.appName} #${res.elementId} (${res.label}; cursor untouched).`,
+			};
+		}
+		case "open": {
+			const background = effectiveMode !== "drive";
+			const res = await runComputerOperation(
+				() => {
+					if (!controller.openTarget) missingNativeMethod("open", "openTarget");
+					return controller.openTarget(params.target, background, false);
+				},
+				deadline,
+				signal,
+			);
+			return {
+				openResult: res,
+				safetyVerdict,
+				textOutput: `Computer open completed (${res.kind}: ${res.resolved}; ${res.background ? "background" : "foreground"}).`,
+			};
+		}
+		default: {
+			const screenshotSource = await dispatchComputerAction(controller, params, deadline, context, signal);
+			return { screenshotSource, safetyVerdict };
+		}
+	}
+}
+
+function formatDryRunVerdict(verdict: SafetyVerdict): string {
+	if (verdict.action === "allow") return "allow";
+	if (verdict.action === "confirm") return `would ask confirmation (${verdict.reason ?? verdict.rule ?? "risky"})`;
+	return `would deny (${verdict.reason ?? verdict.rule ?? "blocked"})`;
+}
+
+function validateActionCoordinatesIfNeeded(params: SingleComputerParams, context?: ScreenshotContext): void {
+	switch (params.action) {
+		case "click":
+		case "double_click":
+		case "move":
+		case "scroll":
+			validatePointerCoordinates(params.action, params.x, params.y, context);
+			break;
+		case "drag":
+			validatePointerCoordinates("drag start", params.x, params.y, context);
+			validatePointerCoordinates("drag end", params.to_x, params.to_y, context);
+			break;
+		default:
+			break;
+	}
+}
+
 function dispatchComputerAction(
 	controller: NativeController,
 	params: SingleComputerParams,
@@ -570,6 +1268,8 @@ function dispatchComputerAction(
 				case "wait":
 					if (!controller.wait) missingNativeMethod("wait", "wait");
 					return controller.wait(undefined, capWaitMs(params.ms, remainingComputerTimeoutMs(deadline)));
+				default:
+					missingNativeMethod(params.action, params.action);
 			}
 		},
 		deadline,
@@ -581,33 +1281,54 @@ interface BatchDispatchResult {
 	steps: ComputerToolDetails[];
 	screenshot?: ComputerScreenshotDetails;
 	screenshotSource?: unknown;
+	textAppend?: string;
 	failedStep?: { code: string; message: string };
 }
 
 async function dispatchBatchComputerActions(
+	session: ToolSession,
 	controller: NativeController,
 	actions: readonly SingleComputerParams[],
+	batchMode: ComputerConfiguredMode,
 	timeoutMs: number | undefined,
 	hotkey?: string,
 	initialContext?: ScreenshotContext,
 	includeBatchScreenshot = false,
 	autoScreenshot = false,
+	ctx?: AgentToolContext,
 	signal?: AbortSignal,
 	deadline?: ComputerDeadline,
 ): Promise<BatchDispatchResult> {
 	const steps: ComputerToolDetails[] = [];
+	const stepNotes: string[] = [];
 	let lastScreenshot: ComputerScreenshotDetails | undefined;
 	let lastScreenshotSource: unknown;
 	let context = initialContext;
 	for (const single of actions) {
-		const stepDetails = detailsFromParams(single);
+		const stepMode = resolveEffectiveMode(session, single.mode, batchMode);
+		const stepDetails = detailsFromParams(single, stepMode);
 		try {
 			throwIfAborted(signal);
 			assertComputerDeadline(deadline);
 			const stepTimeoutMs = stepTimeoutFromParams(single, timeoutMs);
 			const stepDeadline = createComputerDeadline(stepTimeoutMs, deadline);
-			let result = await dispatchComputerAction(controller, single, stepDeadline, context, signal);
-			if (single.action !== "screenshot" && (single.include_screenshot === true || autoScreenshot)) {
+			const dispatched = await executeSingleComputerAction(
+				session,
+				controller,
+				single,
+				stepMode,
+				stepDeadline,
+				context,
+				ctx,
+				signal,
+			);
+			applySingleResultToDetails(stepDetails, dispatched);
+			let result: unknown = dispatched.screenshotSource;
+			if (
+				single.action !== "screenshot" &&
+				stepMode !== "dry_run" &&
+				(single.include_screenshot === true || autoScreenshot)
+			) {
 				result = await captureScreenshot(controller, stepDeadline, signal);
 			}
 
@@ -619,7 +1340,10 @@ async function dispatchBatchComputerActions(
 				context = screenshot;
 			}
 			stepDetails.status = "success";
-			stepDetails.message = describeComputerSuccess(stepDetails);
+			stepDetails.message = describeComputerSuccess(stepDetails, dispatched.textOutput);
+			if (dispatched.textOutput && (single.action === "inspect_elements" || dispatched.dryRun)) {
+				stepNotes.push(dispatched.textOutput);
+			}
 		} catch (error) {
 			if (error instanceof ToolAbortError) throw error;
 			const mapped = mapComputerError(error, hotkey);
@@ -636,11 +1360,16 @@ async function dispatchBatchComputerActions(
 		}
 		steps.push(stepDetails);
 	}
-	if (includeBatchScreenshot) {
+	if (includeBatchScreenshot && batchMode !== "dry_run") {
 		lastScreenshotSource = await captureScreenshot(controller, deadline, signal);
 		lastScreenshot = normalizeScreenshot(lastScreenshotSource) ?? lastScreenshot;
 	}
-	return { steps, screenshot: lastScreenshot, screenshotSource: lastScreenshotSource };
+	return {
+		steps,
+		screenshot: lastScreenshot,
+		screenshotSource: lastScreenshotSource,
+		textAppend: stepNotes.length > 0 ? stepNotes.join("\n") : undefined,
+	};
 }
 
 function stepTimeoutFromParams(params: SingleComputerParams, batchTimeoutMs: number | undefined): number | undefined {
@@ -649,8 +1378,10 @@ function stepTimeoutFromParams(params: SingleComputerParams, batchTimeoutMs: num
 	return timeoutSeconds > 0 ? timeoutSeconds * 1000 : undefined;
 }
 
-function detailsFromParams(params: ComputerParams): ComputerToolDetails {
+function detailsFromParams(params: ComputerParams, mode?: ComputerConfiguredMode): ComputerToolDetails {
 	const details: ComputerToolDetails = { action: params.action, status: "success" };
+	if (mode) details.mode = mode;
+	if (mode === "dry_run") details.dryRun = true;
 	if ("x" in params) details.x = params.x;
 	if ("y" in params) details.y = params.y;
 	if ("to_x" in params) details.toX = params.to_x;
@@ -660,6 +1391,10 @@ function detailsFromParams(params: ComputerParams): ComputerToolDetails {
 	if ("button" in params) details.button = params.button;
 	if ("keys" in params) details.keys = params.keys;
 	if ("ms" in params) details.ms = params.ms;
+	if ("app" in params && params.app) details.app = params.app;
+	if ("element_id" in params) details.elementId = params.element_id;
+	if ("snapshot_id" in params && params.snapshot_id !== undefined) details.snapshotId = params.snapshot_id;
+	if ("target" in params) details.target = params.target;
 	return details;
 }
 
@@ -834,9 +1569,23 @@ function mapComputerError(error: unknown, hotkey?: string): { code: string; mess
 		COMPUTER_COORD_INVALID: "Capture a fresh screenshot and use coordinates within its frame.",
 		COMPUTER_DISPLAY_STALE:
 			"Capture a fresh screenshot before acting; the display changed since the last screenshot.",
-		COMPUTER_SUPERVISOR_NOT_LIVE: `Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey})` : ""}.`,
-		COMPUTER_SUSPENDED: `Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey})` : ""}.`,
-		COMPUTER_CANCELLED: `Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey})` : ""}.`,
+		COMPUTER_SUPERVISOR_NOT_LIVE: `Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey} or Esc twice)` : ""}.`,
+		COMPUTER_SUSPENDED: `Stop and wait for the user (run /computer resume to re-enable computer control${hotkey ? `; kill-switch: ${hotkey} or Esc twice` : ""}).`,
+		COMPUTER_CANCELLED: `Stop and wait for the user${hotkey ? ` (kill-switch hotkey: ${hotkey} or Esc twice)` : ""}.`,
+		COMPUTER_USER_TAKEOVER:
+			"The user moved the mouse or pressed a key during Drive mode. Stop immediately and wait for the user's next message (or /computer resume).",
+		COMPUTER_SAFETY_DENIED: "Blocked by the computer safety gate. Do not attempt to bypass or obfuscate this action.",
+		COMPUTER_CONFIRMATION_REQUIRED: "Ask the user for explicit approval before attempting this action.",
+		COMPUTER_CONFIRMATION_DENIED: "The user declined this action. Do not retry.",
+		COMPUTER_SECURE_FIELD_BLOCKED:
+			"Password and secure text fields are strictly blocked. Ask the user to enter credentials themselves.",
+		COMPUTER_ELEMENT_STALE: "Call inspect_elements again to refresh the Accessibility element table before acting.",
+		COMPUTER_ELEMENT_DISABLED: "The target Accessibility element is currently disabled.",
+		COMPUTER_APP_NOT_FOUND: "Verify the app is running or launch it first with action 'open'.",
+		COMPUTER_OPEN_NOT_FOUND: "Verify the app name, plain folder path, or http(s)/mailto URL.",
+		COMPUTER_AX_FAILED:
+			"Accessibility could not perform this action on that control; consider Drive mode click/type fallback if permitted.",
+		COMPUTER_MODE_RESTRICTED: "Use background Accessibility actions or ask the user to allow Drive mode.",
 		COMPUTER_PERMISSION_REQUIRED: "Ask the user to grant the permissions listed above before retrying.",
 		COMPUTER_DISABLED:
 			"The computer tool is disabled or unsupported. Do not retry without enabling it on Apple Silicon macOS.",
@@ -850,6 +1599,8 @@ interface ComputerAuditRecord {
 	timestamp: string;
 	action: ComputerActionName;
 	status: "success" | "error" | "disabled";
+	mode?: ComputerConfiguredMode;
+	dryRun?: boolean;
 	code?: string;
 	x?: number;
 	y?: number;
@@ -860,6 +1611,12 @@ interface ComputerAuditRecord {
 	button?: string;
 	keys?: string[];
 	ms?: number;
+	app?: string;
+	elementId?: number;
+	snapshotId?: number;
+	target?: string;
+	safetyVerdict?: "allow" | "confirm" | "deny";
+	safetyRule?: string;
 	screenshotWidthPx?: number;
 	screenshotHeightPx?: number;
 	message?: string;
@@ -871,6 +1628,8 @@ function auditRecordFromDetails(details: ComputerToolDetails): ComputerAuditReco
 		action: details.action,
 		status: details.status,
 	};
+	if (details.mode) record.mode = details.mode;
+	if (details.dryRun) record.dryRun = true;
 	if (details.code) record.code = details.code;
 	if (details.x !== undefined) record.x = details.x;
 	if (details.y !== undefined) record.y = details.y;
@@ -881,6 +1640,12 @@ function auditRecordFromDetails(details: ComputerToolDetails): ComputerAuditReco
 	if (details.button) record.button = details.button;
 	if (details.keys) record.keys = details.keys;
 	if (details.ms !== undefined) record.ms = details.ms;
+	if (details.app) record.app = details.app;
+	if (details.elementId !== undefined) record.elementId = details.elementId;
+	if (details.snapshotId !== undefined) record.snapshotId = details.snapshotId;
+	if (details.target) record.target = details.target;
+	if (details.safetyVerdict) record.safetyVerdict = details.safetyVerdict;
+	if (details.safetyRule) record.safetyRule = details.safetyRule;
 	if (details.screenshot) {
 		record.screenshotWidthPx = details.screenshot.widthPx;
 		record.screenshotHeightPx = details.screenshot.heightPx;
@@ -907,15 +1672,22 @@ async function writeComputerAuditLog(session: ToolSession, details: ComputerTool
 	}
 }
 
-function describeComputerSuccess(details: ComputerToolDetails): string {
+function describeComputerSuccess(details: ComputerToolDetails, extraText?: string): string {
 	if (details.action === "batch" && details.steps) {
 		const successCount = details.steps.filter(s => s.status === "success").length;
-		const summary = `${successCount}/${details.steps.length} batch steps completed`;
+		const dryTag = details.dryRun ? " [dry-run]" : "";
+		const summary = `${successCount}/${details.steps.length} batch steps completed${dryTag}`;
+		const base = details.screenshot
+			? `Computer batch completed (${summary}; final screenshot ${details.screenshot.widthPx}x${details.screenshot.heightPx}${details.screenshot.path ? `; saved ${details.screenshot.path}` : ""}).`
+			: `Computer batch completed (${summary}).`;
+		return extraText ? `${base}\n${extraText}` : base;
+	}
+	if (extraText) {
 		if (details.screenshot) {
 			const location = details.screenshot.path ? `; saved ${details.screenshot.path}` : "";
-			return `Computer batch completed (${summary}; final screenshot ${details.screenshot.widthPx}x${details.screenshot.heightPx}${location}).`;
+			return `${extraText}\nScreenshot ${details.screenshot.widthPx}x${details.screenshot.heightPx}${location}.`;
 		}
-		return `Computer batch completed (${summary}).`;
+		return extraText;
 	}
 	if (details.screenshot) {
 		const location = details.screenshot.path ? `; saved ${details.screenshot.path}` : "";

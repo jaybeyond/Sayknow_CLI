@@ -2399,8 +2399,35 @@
 				},
 				"killSwitchHotkey": {
 					"type": "string",
-					"description": "Native stop/suspend hotkey shown to users for computer-use sessions.",
+					"description": "Native stop/suspend hotkey shown to users for computer-use sessions (Esc twice within 1s also stops).",
 					"default": "Control+Option+Command+Escape"
+				},
+				"mode": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"background",
+						"drive",
+						"dry_run"
+					],
+					"description": "Execution mode ceiling for macOS computer control: auto (AX background + Drive fallback), background (AX/open only, cursor untouched), drive (real mouse/keyboard), or dry_run (preview only).",
+					"default": "auto"
+				},
+				"safetyConfirmations": {
+					"type": "boolean",
+					"description": "Require confirmation before irreversible computer actions (send, delete, pay, credentials, line-break typing). Hard-deny rules and quit/close shortcuts remain active.",
+					"default": true
+				},
+				"pointerTolerance": {
+					"type": "string",
+					"enum": [
+						"standard",
+						"sensitive",
+						"assistive",
+						"off"
+					],
+					"description": "How much human pointer movement interrupts Drive mode (standard, sensitive, assistive for drifting pointers, or off).",
+					"default": "standard"
 				},
 				"auditLog": {
 					"type": "object",

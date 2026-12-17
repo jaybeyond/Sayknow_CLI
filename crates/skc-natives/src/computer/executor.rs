@@ -73,6 +73,8 @@ pub enum ExecError {
 	Coord(CoordError),
 	/// The action was cancelled (AbortSignal/timeout/supervisor stop).
 	Cancelled,
+	/// Human mouse or keyboard input took over during a Drive-mode action.
+	UserTakeover,
 	/// A key name was not recognized.
 	UnknownKey(String),
 }
@@ -88,6 +90,7 @@ impl ExecError {
 			Self::DisplayStale => "COMPUTER_DISPLAY_STALE",
 			Self::Coord(_) => "COMPUTER_COORD_INVALID",
 			Self::Cancelled => "COMPUTER_CANCELLED",
+			Self::UserTakeover => "COMPUTER_USER_TAKEOVER",
 			Self::UnknownKey(_) => "COMPUTER_UNKNOWN_KEY",
 		}
 	}
@@ -148,17 +151,23 @@ impl DisplayContext for MacDisplayContext {
 	}
 }
 
-/// Fail-closed gate run before any side-effecting input.
-fn gate<P: PermissionGate, D: DisplayContext>(
-	action: &InputAction,
+/// Fail-closed supervisor + Accessibility gate shared by Drive input,
+/// Background AX actions, and live `open` targets.
+///
+/// # Errors
+/// Returns [`ExecError::Suspended`], [`ExecError::UserTakeover`],
+/// [`ExecError::SupervisorNotLive`], or [`ExecError::PermissionRequired`].
+pub fn gate_supervisor_action<P: PermissionGate>(
 	supervisor: &Supervisor,
 	perms: &P,
-	display_ctx: &D,
-	expected_epoch: Option<u64>,
+	check_user_takeover: bool,
 ) -> Result<(), ExecError> {
 	let status = supervisor.status();
 	if status.suspended {
 		return Err(ExecError::Suspended);
+	}
+	if check_user_takeover && status.user_takeover {
+		return Err(ExecError::UserTakeover);
 	}
 	if !status.hotkey_live || !status.heartbeat_fresh {
 		return Err(ExecError::SupervisorNotLive);
@@ -166,6 +175,18 @@ fn gate<P: PermissionGate, D: DisplayContext>(
 	if !perms.accessibility_granted() {
 		return Err(ExecError::PermissionRequired);
 	}
+	Ok(())
+}
+
+/// Fail-closed gate run before any side-effecting Drive input.
+fn gate<P: PermissionGate, D: DisplayContext>(
+	action: &InputAction,
+	supervisor: &Supervisor,
+	perms: &P,
+	display_ctx: &D,
+	expected_epoch: Option<u64>,
+) -> Result<(), ExecError> {
+	gate_supervisor_action(supervisor, perms, true)?;
 	if action.is_coordinate()
 		&& let Some(expected) = expected_epoch
 		&& display_ctx.current_epoch() != expected
@@ -178,13 +199,13 @@ fn gate<P: PermissionGate, D: DisplayContext>(
 /// Execute a side-effecting input action through the fail-closed gate.
 ///
 /// `cancelled` is polled before and (for multi-step actions) reflected via the
-/// controller; on any error or observed suspension, `release_all` runs so no
-/// mouse button or modifier is left held.
+/// controller; on any error, observed suspension, or human takeover,
+/// `release_all` runs so no mouse button or modifier is left held.
 ///
 /// # Errors
-/// Returns [`ExecError`] when the gate rejects (suspended / not-live /
-/// permission / stale display), the action is cancelled, or the controller
-/// reports a coordinate/key error.
+/// Returns [`ExecError`] when the gate rejects (suspended / user-takeover /
+/// not-live / permission / stale display), the action is cancelled, or the
+/// controller reports a coordinate/key error.
 pub fn execute_input<S, P, D>(
 	action: &InputAction,
 	supervisor: &Supervisor,
@@ -205,11 +226,21 @@ where
 		return Err(ExecError::Cancelled);
 	}
 
+	let _drive_guard = supervisor.begin_drive_action();
 	let result = dispatch(action, display, controller, cancelled);
 
-	// release_all on any failure, or if the kill-switch latched mid-action.
-	if result.is_err() || supervisor.is_suspended() {
+	// release_all on any failure, or if the kill-switch or human takeover latched
+	// mid-action.
+	if result.is_err() || supervisor.is_suspended() || supervisor.is_user_takeover() {
 		controller.release_all();
+	}
+	if result.is_ok() {
+		if supervisor.is_suspended() {
+			return Err(ExecError::Suspended);
+		}
+		if supervisor.is_user_takeover() {
+			return Err(ExecError::UserTakeover);
+		}
 	}
 	result
 }
@@ -458,5 +489,22 @@ mod tests {
 		assert_eq!(ExecError::SupervisorNotLive.code(), "COMPUTER_SUPERVISOR_NOT_LIVE");
 		assert_eq!(ExecError::PermissionRequired.code(), "COMPUTER_PERMISSION_REQUIRED");
 		assert_eq!(ExecError::DisplayStale.code(), "COMPUTER_DISPLAY_STALE");
+		assert_eq!(ExecError::UserTakeover.code(), "COMPUTER_USER_TAKEOVER");
+	}
+
+	#[test]
+	fn user_takeover_blocks_drive_input_but_not_background_gate() {
+		let sup = live_supervisor();
+		sup.trigger_user_takeover();
+		let (res, ops) = run(&InputAction::Type { text: "blocked".to_string() }, &sup, true, None, 0);
+		assert_eq!(res, Err(ExecError::UserTakeover));
+		assert!(ops.is_empty());
+
+		// Background AX gate ignores transient user takeover while still honoring
+		// suspension.
+		let perms = FakePerms { granted: true };
+		assert_eq!(super::gate_supervisor_action(&sup, &perms, false), Ok(()));
+		sup.trigger_double_escape();
+		assert_eq!(super::gate_supervisor_action(&sup, &perms, false), Err(ExecError::Suspended));
 	}
 }
