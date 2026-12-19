@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { YAML } from "bun";
+import { CODE_MODE_TOOL_NAMES } from "../code-mode-mcp";
 import {
 	COORDINATOR_MCP_PROTOCOL_VERSION,
 	COORDINATOR_MCP_SERVER_NAME,
@@ -412,7 +413,35 @@ async function runSmoke(spec: CoordinatorSetupSpec): Promise<HermesSetupResult["
 	const listedResult = isRecord(listed.result) ? listed.result : {};
 	const tools = Array.isArray(listedResult.tools) ? listedResult.tools : [];
 	const advertised = new Set(tools.map(tool => (isRecord(tool) ? String(tool.name) : "")));
-	const missingTools = requiredTools.filter(tool => !advertised.has(tool));
+	const missingCodeModeTools = CODE_MODE_TOOL_NAMES.filter(tool => !advertised.has(tool));
+
+	const discovered = new Set<string>();
+	if (missingCodeModeTools.length === 0) {
+		const searched = await server.handleJsonRpc({
+			jsonrpc: "2.0",
+			id: 2,
+			method: "tools/call",
+			params: { name: "search", arguments: {} },
+		});
+		const searchedResult = isRecord(searched.result) ? searched.result : {};
+		const content = Array.isArray(searchedResult.content) ? searchedResult.content : [];
+		const textBlock = content.find(
+			block => isRecord(block) && block.type === "text" && typeof block.text === "string",
+		);
+		if (textBlock && isRecord(textBlock) && typeof textBlock.text === "string" && !searchedResult.isError) {
+			try {
+				const parsed = JSON.parse(textBlock.text) as unknown;
+				const catalogTools = isRecord(parsed) && Array.isArray(parsed.tools) ? parsed.tools : [];
+				for (const tool of catalogTools) {
+					if (isRecord(tool) && typeof tool.name === "string") discovered.add(tool.name);
+				}
+			} catch {
+				// Invalid JSON payload leaves discovered empty so missingTools fails closed.
+			}
+		}
+	}
+
+	const missingTools = [...missingCodeModeTools, ...requiredTools.filter(tool => !discovered.has(tool))];
 	return {
 		ok: missingTools.length === 0,
 		protocolVersion: spec.protocolVersion,

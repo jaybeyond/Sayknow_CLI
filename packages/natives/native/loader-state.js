@@ -248,7 +248,12 @@ export function cachedEmbeddedExtractionIsFresh({ targetPath, embeddedPath, size
 
 function runCommand(command, args) {
 	try {
-		const result = childProcess.spawnSync(command, args, { encoding: "utf-8" });
+		const result = childProcess.spawnSync(command, args, {
+			encoding: "utf-8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 3000,
+			windowsHide: true,
+		});
 		if (result.error) return null;
 		if (result.status !== 0) return null;
 		return (result.stdout || "").trim();
@@ -288,13 +293,11 @@ function detectAvx2Support() {
 	}
 
 	if (process.platform === "win32") {
-		const output = runCommand("powershell.exe", [
-			"-NoProfile",
-			"-NonInteractive",
-			"-Command",
-			"[System.Runtime.Intrinsics.X86.Avx2]::IsSupported",
-		]);
-		return output && output.toLowerCase() === "true";
+		// Windows x64 publishes only the baseline addon, and Windows PowerShell 5.1
+		// (.NET Framework 4.8) lacks System.Runtime.Intrinsics.X86.Avx2 while adding
+		// multi-second startup latency and sporadic hangs on CI runners. Callers with
+		// a locally built modern addon can opt in via SKC_NATIVE_VARIANT=modern.
+		return false;
 	}
 
 	return false;
