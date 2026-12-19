@@ -92,7 +92,7 @@ describe("AgentSession refreshMCPTools rebuild skipping", () => {
 		const session = new AgentSession({
 			agent,
 			sessionManager: SessionManager.inMemory(),
-			settings: Settings.isolated({ "compaction.enabled": false }),
+			settings: Settings.isolated({ "compaction.enabled": false, "mcp.codeMode": false }),
 			modelRegistry: {} as never,
 			toolRegistry,
 			rebuildSystemPrompt: async (toolNames, _tools) => ({

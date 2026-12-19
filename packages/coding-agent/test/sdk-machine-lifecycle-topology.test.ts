@@ -63,8 +63,9 @@ async function mcpGlobal(
 		stdout: "pipe",
 		stderr: "pipe",
 	});
+	const code = `const r = await skc.tools.skc_session_global(${JSON.stringify({ operation, input, idempotencyKey })}); return r.text;`;
 	child.stdin.write(
-		`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "skc_session_global", arguments: { operation, input, idempotencyKey } } })}\n`,
+		`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "execute", arguments: { code } } })}\n`,
 	);
 	await child.stdin.end();
 	const [exitCode, stdout, stderr] = await Promise.all([

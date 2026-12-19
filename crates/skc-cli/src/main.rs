@@ -1,27 +1,42 @@
-//! Thin native Rust CLI frontend (`skc-fast`) for the shared SKC multi-session daemon.
+//! Thin native Rust CLI frontend (`skc-fast`) for the shared SKC multi-session
+//! daemon.
 //!
-//! Achieves sub-20ms time-to-first-input and ~3–5 MB client RSS by handling local fast-paths
-//! (`--version`, `--help`, daemon `ping`/`stats`/`sessions`/`stop`) and interactive/prompt
-//! streaming directly over the shared daemon's Unix Domain Socket, while falling back cleanly
+//! Achieves sub-20ms time-to-first-input and ~3–5 MB client RSS by handling
+//! local fast-paths (`--version`, `--help`, daemon
+//! `ping`/`stats`/`sessions`/`stop`) and interactive/prompt streaming directly
+//! over the shared daemon's Unix Domain Socket, while falling back cleanly
 //! to the full Bun `skc` CLI for standalone or administrative subcommands.
 
-use std::env;
+#[cfg(unix)]
 use std::io::{self, BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+#[cfg(unix)]
+use std::path::Path;
+#[cfg(unix)]
+use std::process::Stdio;
+#[cfg(unix)]
 use std::thread;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
+use std::{
+	env,
+	path::PathBuf,
+	process::{Command, ExitCode},
+};
 
+#[cfg(unix)]
 use serde_json::{Value, json};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(unix)]
 const SOCKET_ENV: &str = "SKC_SESSION_DAEMON_SOCKET";
+#[cfg(unix)]
 const AGENT_DIR_ENV: &str = "SKC_AGENT_DIR";
 const FALLBACK_BIN_ENV: &str = "SKC_BUN_BIN";
+#[cfg(unix)]
 const DAEMON_START_TIMEOUT: Duration = Duration::from_secs(12);
 
 const HELP_TEXT: &str = "\
@@ -50,21 +65,23 @@ Options:
 ";
 
 #[derive(Debug, Default)]
+#[cfg_attr(not(unix), allow(dead_code))]
 struct CliOptions {
-	socket: Option<PathBuf>,
-	model: Option<String>,
+	socket:     Option<PathBuf>,
+	model:      Option<String>,
 	session_id: Option<String>,
-	prompt: Option<String>,
+	prompt:     Option<String>,
 	no_session: bool,
-	no_tools: bool,
-	no_skills: bool,
-	no_lsp: bool,
-	json: bool,
+	no_tools:   bool,
+	no_skills:  bool,
+	no_lsp:     bool,
+	json:       bool,
 	standalone: bool,
-	command: Option<String>,
-	rest: Vec<String>,
+	command:    Option<String>,
+	rest:       Vec<String>,
 }
 
+#[cfg(unix)]
 fn default_socket_path() -> PathBuf {
 	if let Ok(explicit) = env::var(SOCKET_ENV) {
 		let trimmed = explicit.trim();
@@ -75,7 +92,9 @@ fn default_socket_path() -> PathBuf {
 	if let Ok(agent_dir) = env::var(AGENT_DIR_ENV) {
 		let trimmed = agent_dir.trim();
 		if !trimmed.is_empty() {
-			return PathBuf::from(trimmed).join("run").join("session-daemon.sock");
+			return PathBuf::from(trimmed)
+				.join("run")
+				.join("session-daemon.sock");
 		}
 	}
 	let home = env::var("HOME").unwrap_or_else(|_| ".".to_owned());
@@ -94,23 +113,23 @@ fn parse_args(args: &[String]) -> CliOptions {
 		match arg.as_str() {
 			"--standalone" => {
 				opts.standalone = true;
-			}
+			},
 			"--socket" if i + 1 < args.len() => {
 				opts.socket = Some(PathBuf::from(&args[i + 1]));
 				i += 1;
-			}
+			},
 			"--model" if i + 1 < args.len() => {
 				opts.model = Some(args[i + 1].clone());
 				i += 1;
-			}
+			},
 			"--session" if i + 1 < args.len() => {
 				opts.session_id = Some(args[i + 1].clone());
 				i += 1;
-			}
+			},
 			"-p" | "--print" if i + 1 < args.len() => {
 				opts.prompt = Some(args[i + 1].clone());
 				i += 1;
-			}
+			},
 			"--no-session" => opts.no_session = true,
 			"--no-tools" => opts.no_tools = true,
 			"--no-skills" => opts.no_skills = true,
@@ -118,7 +137,7 @@ fn parse_args(args: &[String]) -> CliOptions {
 			"-j" | "--json" => opts.json = true,
 			_ if opts.command.is_none() && !arg.starts_with('-') => {
 				opts.command = Some(arg.clone());
-			}
+			},
 			_ => opts.rest.push(arg.clone()),
 		}
 		i += 1;
@@ -133,8 +152,7 @@ fn is_passthru_subcommand(cmd: &str) -> bool {
 			| "config"
 			| "coordinator"
 			| "daemon"
-			| "gc"
-			| "harness"
+			| "gc" | "harness"
 			| "lab"
 			| "local-provider"
 			| "mcp"
@@ -168,17 +186,15 @@ fn resolve_bun_fallback_cmd() -> (String, Vec<String>) {
 			return (trimmed.to_owned(), Vec::new());
 		}
 	}
-	// If running from inside the Sayknow_CLI source repo, prefer local src/cli.ts via bun.
+	// If running from inside the Sayknow_CLI source repo, prefer local src/cli.ts
+	// via bun.
 	if let Ok(cwd) = env::current_dir() {
 		let local_entry = cwd.join("packages/coding-agent/src/cli.ts");
 		if local_entry.is_file() {
-			return (
-				"bun".to_owned(),
-				vec![
-					"--cwd=packages/coding-agent".to_owned(),
-					"src/cli.ts".to_owned(),
-				],
-			);
+			return ("bun".to_owned(), vec![
+				"--cwd=packages/coding-agent".to_owned(),
+				"src/cli.ts".to_owned(),
+			]);
 		}
 	}
 	("skc".to_owned(), Vec::new())
@@ -204,7 +220,7 @@ fn exec_fallback(raw_args: &[String]) -> ExitCode {
 			Err(err) => {
 				eprintln!("skc-fast: failed to launch {program}: {err}");
 				ExitCode::from(127)
-			}
+			},
 		}
 	}
 }
@@ -263,10 +279,7 @@ fn ensure_daemon_running(socket_path: &Path) -> io::Result<()> {
 	}
 	Err(io::Error::new(
 		io::ErrorKind::TimedOut,
-		format!(
-			"Timed out waiting for SKC session daemon at {}",
-			socket_path.display()
-		),
+		format!("Timed out waiting for SKC session daemon at {}", socket_path.display()),
 	))
 }
 
@@ -340,22 +353,18 @@ fn stream_prompt(socket_path: &Path, session_id: &str, text: &str) -> io::Result
 					stdout.flush()?;
 					printed_any = true;
 				}
-			}
+			},
 			Some("tool_start") => {
 				if let Some(tool) = ev.get("toolName").and_then(Value::as_str) {
 					writeln!(stderr, "[tool:start] {tool}")?;
 				}
-			}
+			},
 			Some("tool_end") => {
 				if let Some(tool) = ev.get("toolName").and_then(Value::as_str) {
 					let failed = ev.get("isError").and_then(Value::as_bool).unwrap_or(false);
-					writeln!(
-						stderr,
-						"[tool:{}] {tool}",
-						if failed { "error" } else { "done" }
-					)?;
+					writeln!(stderr, "[tool:{}] {tool}", if failed { "error" } else { "done" })?;
 				}
-			}
+			},
 			Some("turn_done") => {
 				if printed_any {
 					writeln!(stdout)?;
@@ -366,7 +375,7 @@ fn stream_prompt(socket_path: &Path, session_id: &str, text: &str) -> io::Result
 					writeln!(stderr, "Error: {err}")?;
 				}
 				return Ok(ok);
-			}
+			},
 			Some("error") => {
 				let msg = ev
 					.get("message")
@@ -374,8 +383,8 @@ fn stream_prompt(socket_path: &Path, session_id: &str, text: &str) -> io::Result
 					.unwrap_or("Unknown daemon error");
 				writeln!(stderr, "Error: {msg}")?;
 				return Ok(false);
-			}
-			_ => {}
+			},
+			_ => {},
 		}
 	}
 	Ok(false)
@@ -499,27 +508,36 @@ fn main() -> ExitCode {
 								println!(
 									"running pid={} sessions={} clients={} rss={}MB heap={}MB",
 									resp.get("pid").and_then(Value::as_u64).unwrap_or(0),
-									resp.get("sessionCount").and_then(Value::as_u64).unwrap_or(0),
+									resp
+										.get("sessionCount")
+										.and_then(Value::as_u64)
+										.unwrap_or(0),
 									resp.get("clientCount").and_then(Value::as_u64).unwrap_or(0),
 									resp.get("rssMb").and_then(Value::as_f64).unwrap_or(0.0),
-									resp.get("heapUsedMb").and_then(Value::as_f64).unwrap_or(0.0),
+									resp
+										.get("heapUsedMb")
+										.and_then(Value::as_f64)
+										.unwrap_or(0.0),
 								);
 							} else {
 								println!("{resp}");
 							}
 							return ExitCode::SUCCESS;
-						}
+						},
 						Err(err) => {
 							if opts.json {
 								println!("{}", json!({ "running": false, "error": err.to_string() }));
 							} else {
-								eprintln!("skc-fast: daemon not reachable at {}: {err}", socket_path.display());
+								eprintln!(
+									"skc-fast: daemon not reachable at {}: {err}",
+									socket_path.display()
+								);
 							}
 							return ExitCode::from(1);
-						}
+						},
 					}
-				}
-				_ => {}
+				},
+				_ => {},
 			}
 		}
 
@@ -535,7 +553,7 @@ fn main() -> ExitCode {
 					Err(err) => {
 						eprintln!("skc-fast: {err}");
 						return ExitCode::from(1);
-					}
+					},
 				},
 			};
 			let ok = match stream_prompt(&socket_path, &sid, prompt_text) {
@@ -543,7 +561,7 @@ fn main() -> ExitCode {
 				Err(err) => {
 					eprintln!("skc-fast: {err}");
 					false
-				}
+				},
 			};
 			if opts.session_id.is_none() && opts.no_session {
 				let _ = send_single_request(
@@ -551,7 +569,11 @@ fn main() -> ExitCode {
 					&json!({ "id": 2, "op": "close_session", "sessionId": sid }),
 				);
 			}
-			return if ok { ExitCode::SUCCESS } else { ExitCode::from(1) };
+			return if ok {
+				ExitCode::SUCCESS
+			} else {
+				ExitCode::from(1)
+			};
 		}
 
 		match run_interactive_repl(&socket_path, &opts) {
@@ -559,7 +581,7 @@ fn main() -> ExitCode {
 			Err(err) => {
 				eprintln!("skc-fast: {err}");
 				ExitCode::from(1)
-			}
+			},
 		}
 	}
 }

@@ -8,7 +8,7 @@ import { Args, type CliConfig, Command, type CommandEntry, Flags, run } from "@s
 import { APP_NAME, formatBunRuntimeError, MIN_BUN_VERSION, VERSION } from "@sayknow-cli/utils/dirs";
 import { isMacOSMallocStackLoggingEnvName } from "@sayknow-cli/utils/spawn-env";
 
-const THINKING_EFFORT_OPTIONS = ["minimal", "low", "medium", "high", "xhigh"] as const;
+const THINKING_EFFORT_OPTIONS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const MANAGED_OWNER_SUPERVISOR_ARG = "--internal-managed-owner-supervisor";
 const MANAGED_OWNER_CHILD_TOKEN_ENV = "SKC_MANAGED_OWNER_CHILD_TOKEN";
 const TMUX_OWNER_ISOLATION_ARG = "--internal-tmux-owner-isolation";

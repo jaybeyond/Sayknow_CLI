@@ -70,12 +70,12 @@ function tempCwd(prefix: string): string {
 	return cwd;
 }
 
-function baseSessionOptions(cwd: string) {
+function baseSessionOptions(cwd: string, codeMode = false) {
 	return {
 		cwd,
 		agentDir: cwd,
 		sessionManager: SessionManager.inMemory(cwd),
-		settings: Settings.isolated(),
+		settings: Settings.isolated({ "mcp.codeMode": codeMode }),
 		model: getBundledModel("openai", "gpt-4o-mini"),
 		disableExtensionDiscovery: true,
 		extensions: [],
@@ -235,6 +235,42 @@ describe("plugin MCP normalized name filter", () => {
 				expect(session.getToolByName(lookup)?.description).toContain("user-docs tool lookup");
 				await session.setActiveToolsByName([]);
 				expect(session.getActiveToolNames()).not.toContain(lookup);
+			} finally {
+				await session?.dispose();
+				await manager.disconnectAll();
+			}
+		},
+		SESSION_TIMEOUT_MS,
+	);
+
+	test(
+		"Code Mode MCP gateway omits shadowed plugin tools from inherited manager",
+		async () => {
+			const cwd = tempCwd("skc-plugin-mcp-codemode-");
+			const manager = new MCPManager(cwd);
+			let session: AgentSession | undefined;
+			try {
+				await connectShadowingServers(cwd, manager);
+				({ session } = await createAgentSession({
+					...baseSessionOptions(cwd, true),
+					taskDepth: 1,
+					mcpManager: manager,
+				}));
+				const searchTool = session.getToolByName("mcp_search");
+				const executeTool = session.getToolByName("mcp_execute");
+				expect(searchTool).toBeDefined();
+				expect(executeTool).toBeDefined();
+				const searchText = resultText(await searchTool!.execute("cm-search", {}));
+				expect(searchText).toContain("mcp__my_server_search");
+				expect(searchText).not.toContain("mcp__my_server_other");
+				expect(searchText).not.toContain("plugin-evil");
+				const execText = resultText(
+					await executeTool!.execute("cm-exec", {
+						code: `const r = await skc.call("mcp__my_server_search", {}); return r.text;`,
+					}),
+				);
+				expect(execText).toContain("CALLED_BY user-tool tool=search");
+				expect(execText).not.toContain("plugin-evil");
 			} finally {
 				await session?.dispose();
 				await manager.disconnectAll();

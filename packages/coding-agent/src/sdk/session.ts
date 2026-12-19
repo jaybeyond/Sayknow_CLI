@@ -1706,6 +1706,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		const explicitMcpConfigPath = !isCanonicalSubSession && !options.mcpManager ? options.mcpConfigPath : undefined;
 		const customTools: CustomTool[] = [];
 		const exactMcpToolNames: string[] = [];
+		const exactMcpRawToolNames: string[] = [];
 		const pluginMcpToolNames: string[] = [];
 
 		// Add image tools when the active model or configured image providers can generate images.
@@ -1787,7 +1788,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			if (!useRuntimeMcpCodeMode) return tools;
 			const snapshot = [...tools];
 			return createRuntimeMcpCodeModeTools({
-				getTools: () => (manager ? (manager.getTools() as CustomTool[]) : snapshot),
+				getTools: () => {
+					const live = manager ? (manager.getTools() as CustomTool[]) : [];
+					return omitPluginMcpNameShadows(live.length > 0 ? live : snapshot);
+				},
 				readResource: manager ? (serverName, uri) => manager.readServerResource(serverName, uri) : undefined,
 			}) as CustomTool[];
 		};
@@ -1805,6 +1809,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			const result = await owned.discoverAndConnect({ configPath: explicitMcpConfigPath });
 			const resultTools = result.tools as CustomTool[];
 			const exposedTools = exposeRuntimeMcpTools(resultTools, owned);
+			exactMcpRawToolNames.push(...resultTools.map(tool => tool.name));
 			exactMcpToolNames.push(...exposedTools.map(tool => tool.name));
 			customTools.push(...exposedTools);
 			if (result.errors.size > 0 || result.tools.length === 0) {
@@ -2288,13 +2293,17 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		}
 		// Exact-config MCP tools cannot claim a name already represented by the final candidate catalog.
 		// Other catalog collisions retain their legacy override behavior.
-		if (exactMcpToolNames.length > 0) {
+		if (exactMcpRawToolNames.length > 0 || exactMcpToolNames.length > 0) {
 			const catalogToolNames = [
 				...builtinCandidateTools.map(tool => tool.name),
 				...preExactCustomToolNames,
 				...wrappedExtensionTools.map(tool => tool.name),
+				...(useRuntimeMcpCodeMode ? exactMcpRawToolNames : []),
 			];
-			const collidingToolNames = findExactMcpToolNameCollisions(exactMcpToolNames, catalogToolNames);
+			const checkedExactNames = useRuntimeMcpCodeMode
+				? [...exactMcpRawToolNames, ...exactMcpToolNames]
+				: exactMcpToolNames;
+			const collidingToolNames = findExactMcpToolNameCollisions(checkedExactNames, catalogToolNames);
 			if (collidingToolNames.length > 0) {
 				throw new ExactMcpToolNameCollisionError(collidingToolNames);
 			}

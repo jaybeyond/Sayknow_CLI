@@ -172,8 +172,17 @@ describe("createAgentSession MCP discovery prompt gating", () => {
 			expect(discoverAndConnect).toHaveBeenCalledWith({ configPath });
 			expect(mcpManager).toBeUndefined();
 			expect(MCPManager.instance()).toBeUndefined();
-			expect(session.getAllToolNames()).toContain("mcp__exact_lookup");
-			expect(session.getActiveToolNames()).toContain("mcp__exact_lookup");
+			expect(session.getAllToolNames()).toContain("mcp_search");
+			expect(session.getAllToolNames()).toContain("mcp_execute");
+			expect(session.getActiveToolNames()).toContain("mcp_search");
+			expect(session.getActiveToolNames()).toContain("mcp_execute");
+			const searchResult = await session.getToolByName("mcp_search")!.execute("exact-search", {
+				query: "mcp__exact_lookup",
+			});
+			const searchText = (searchResult.content ?? [])
+				.map(part => (part.type === "text" ? (part.text ?? "") : ""))
+				.join("\n");
+			expect(searchText).toContain("mcp__exact_lookup");
 
 			expect(getServerInstructions).not.toHaveBeenCalled();
 			expect(session.systemPrompt.join("\n")).not.toContain(instructionMarker);
@@ -354,7 +363,8 @@ describe("createAgentSession MCP discovery prompt gating", () => {
 			});
 			try {
 				expect(mcpManager).toBeUndefined();
-				expect(session.getAllToolNames()).toContain("mcp__caller_lookup");
+				expect(session.getAllToolNames()).toContain("mcp_search");
+				expect(session.getAllToolNames()).toContain("mcp_execute");
 			} finally {
 				await session.dispose();
 			}
@@ -382,7 +392,8 @@ describe("createAgentSession MCP discovery prompt gating", () => {
 			});
 			try {
 				expect(mcpManager).toBe(callerMcpManager);
-				expect(session.getAllToolNames()).toContain("mcp__caller_lookup");
+				expect(session.getAllToolNames()).toContain("mcp_search");
+				expect(session.getAllToolNames()).toContain("mcp_execute");
 			} finally {
 				await session.dispose();
 			}
@@ -421,7 +432,8 @@ describe("createAgentSession MCP discovery prompt gating", () => {
 			mcpConfigPath: path.join(tempDir, "explicit-mcp.json"),
 		});
 		try {
-			expect(session.getAllToolNames()).toContain("mcp__exact_lookup");
+			expect(session.getAllToolNames()).toContain("mcp_search");
+			expect(session.getAllToolNames()).toContain("mcp_execute");
 			expect(warning).toHaveBeenCalledTimes(1);
 			expect(warning).toHaveBeenCalledWith("MCP tools could not be loaded.");
 			const warningText = warning.mock.calls.flat().join("\n");
