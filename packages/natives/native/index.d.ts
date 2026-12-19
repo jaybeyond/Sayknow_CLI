@@ -502,7 +502,7 @@ export declare function __skcNativesPublishOutcomeV1(): void
  * `packages/natives/native/index.js` (which derives the name from
  * `package.json#version`).
  */
-export declare function __skcNativesV0_9_8(): void
+export declare function __skcNativesV0_9_9(): void
 
 /**
  * Apply conservative pre-execution rewrites to a bash command.

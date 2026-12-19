@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.9] - 2026-12-19
+
 ### Added
 
 - Shared QuickJS WASM Code Mode MCP core (`src/code-mode-mcp`) with fixed 2-tool surface (`search` + `execute`), `capabilities.tools.listChanged = false`, deeply frozen catalog, recursive prototype-pollution scrubbing, per-execute tool call cap, multimodal image pass-through, and anti-swallow instruction preservation.

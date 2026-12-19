@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.9] - 2026-12-19
+
 ### Added
 
 - Added `supportsThinkingOff(model)` and optional `ThinkingConfig.supportsOff` so UIs and runtime selectors know which always-on reasoning models (OpenAI o-series, Gemini 2.5+/3.x Pro, DeepSeek R1/reasoner, or explicit `supportsOff: false`) cannot disable reasoning.
-
-## [0.9.8] - 2026-12-17
 
 ## [0.9.4] - 2026-12-15
 

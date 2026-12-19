@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.9] - 2026-12-19
+
 ### Fixed
 
 - Compaction, turn-prefix, handoff, and branch summarization prompts now instruct the model to write summary prose in the user's most frequently used language (and accept an explicit `summaryLanguage` directive) while replacing superseded/retired terminology and putting current active goals ahead of old completed milestones.
-
-## [0.9.8] - 2026-12-17
 
 ## [0.9.4] - 2026-12-15
 
