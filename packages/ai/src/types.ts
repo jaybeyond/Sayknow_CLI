@@ -112,6 +112,8 @@ export interface ThinkingConfig {
 	defaultLevel?: Effort;
 	/** Provider-specific transport used to encode the selected effort. */
 	mode: ThinkingControlMode;
+	/** Whether thinking can be disabled (`off`). When omitted, derived from model capabilities. */
+	supportsOff?: boolean;
 }
 
 export type KnownProvider =

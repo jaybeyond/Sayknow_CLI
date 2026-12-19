@@ -7,6 +7,7 @@ import { prompt } from "@sayknow-cli/utils";
 import type { AgentMessage } from "../types";
 import fileOperationsTemplate from "./prompts/file-operations.md" with { type: "text" };
 import summarizationSystemPrompt from "./prompts/summarization-system.md" with { type: "text" };
+import summaryLanguageDirectiveTemplate from "./prompts/summary-language-directive.md" with { type: "text" };
 
 // ============================================================================
 // File Operation Tracking
@@ -197,3 +198,10 @@ export function serializeConversation(messages: Message[]): string {
 // ============================================================================
 
 export const SUMMARIZATION_SYSTEM_PROMPT = prompt.render(summarizationSystemPrompt);
+
+/** Format the explicit target-language directive appended to summary prompts when known. */
+export function formatSummaryLanguageDirective(summaryLanguage: string | undefined): string {
+	const trimmed = summaryLanguage?.trim();
+	if (!trimmed) return "";
+	return prompt.render(summaryLanguageDirectiveTemplate, { summaryLanguage: trimmed }).trim();
+}

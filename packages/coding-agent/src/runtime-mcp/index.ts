@@ -7,6 +7,8 @@
 
 // Client
 export * from "./client";
+// Code Mode Gateway (QuickJS sandboxed 2-tool surface for external MCPs)
+export * from "./code-mode-gateway";
 // Config
 export * from "./config";
 export * from "./config-writer";

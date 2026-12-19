@@ -135,6 +135,21 @@ describe("Q10 model projection", () => {
 		}
 	});
 
+	it("omits off from validLevels when a reasoning model does not support disabling thinking", () => {
+		const alwaysOn = model({
+			provider: "google",
+			id: "gemini-3-pro-preview",
+			thinking: {
+				mode: "google-level",
+				minLevel: Effort.Low,
+				maxLevel: Effort.High,
+				levels: [Effort.Low, Effort.High],
+			},
+		});
+		const row = projectQ10Models({ models: [alwaysOn] })[0];
+		expect(row?.thinking.validLevels).toEqual([Effort.Low, Effort.High]);
+	});
+
 	it.each([
 		["empty_supported_levels", []],
 		["supported_membership_mismatch", [Effort.Low, Effort.Medium]],

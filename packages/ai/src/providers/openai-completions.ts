@@ -1,5 +1,6 @@
 import { $credentialEnv, $env, extractHttpStatusFromError, logger } from "@sayknow-cli/utils";
-import OpenAI, { type ClientOptions as OpenAIClientOptions } from "openai";
+import type OpenAI from "openai";
+import type { ClientOptions as OpenAIClientOptions } from "openai";
 import type {
 	ChatCompletionAssistantMessageParam,
 	ChatCompletionChunk,
@@ -631,9 +632,10 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				model.provider === "alibaba-token-plan"
 					? ALIBABA_TOKEN_PLAN_FIRST_EVENT_TIMEOUT_MS
 					: getProviderFirstEventTimeoutFallbackMs(model.provider);
-			const firstEventWatchdog = createWatchdog(
-				options?.streamFirstEventTimeoutMs ?? getStreamFirstEventTimeoutMs(idleTimeoutMs, firstEventFallbackMs),
-				() => abortTracker.abortLocally(firstEventTimeoutAbortError),
+			const firstEventTimeoutMs =
+				options?.streamFirstEventTimeoutMs ?? getStreamFirstEventTimeoutMs(idleTimeoutMs, firstEventFallbackMs);
+			const firstEventWatchdog = createWatchdog(firstEventTimeoutMs, () =>
+				abortTracker.abortLocally(firstEventTimeoutAbortError),
 			);
 			if (premiumRequestsTotal !== undefined) {
 				output.usage.premiumRequests = premiumRequestsTotal;
@@ -1071,6 +1073,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 			for await (const chunk of iterateWithIdleTimeout(openaiStream, {
 				watchdog: firstEventWatchdog,
 				idleTimeoutMs,
+				firstItemTimeoutMs: firstEventTimeoutMs,
 				errorMessage: "OpenAI completions stream stalled while waiting for the next event",
 				onIdle: () => requestAbortController.abort(),
 				abortSignal: options?.signal,
@@ -1233,6 +1236,8 @@ const OPENAI_SDK_LOGGER: NonNullable<OpenAIClientOptions["logger"]> = {
 	debug: () => {},
 };
 
+let cachedOpenAICtor: typeof OpenAI | undefined;
+
 async function createClient(
 	model: Model<"openai-completions">,
 	context: Context,
@@ -1379,8 +1384,12 @@ async function createClient(
 			: streamFirstEventTimeoutOverride !== undefined
 				? Math.max(envSdkTimeoutMs ?? 0, streamFirstEventTimeoutOverride)
 				: envSdkTimeoutMs;
+	if (!cachedOpenAICtor) {
+		const { default: OpenAICtor } = await import("openai");
+		cachedOpenAICtor = OpenAICtor;
+	}
 	return {
-		client: new OpenAI({
+		client: new cachedOpenAICtor({
 			apiKey,
 			baseURL: baseUrl,
 			dangerouslyAllowBrowser: true,

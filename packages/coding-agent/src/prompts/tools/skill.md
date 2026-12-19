@@ -6,11 +6,13 @@ Invoke another available skill in the current turn.
 </conditions>
 
 <instruction>
-- `name` is the skill name as it appears in `/skill:<name>` (e.g. `blueprint`, `voyage`, `octo`, `sonar`, a bundled UI skill such as `emil-design-eng` or `gemini-frontend-design`, `security-review`, or a bundled craft/research skill such as `wish`, `text-debt`, `gardener`, `seven-layers`, or `deep-research`)
+- `name` is the skill name as it appears in `/skill:<name>` (e.g. `blueprint`, `voyage`, `octo`, `sonar`, a bundled UI skill such as `stageshow`, `emil-design-eng`, `stylegallery`, or `gemini-frontend-design`, `security-review`, or a bundled craft/research skill such as `wish`, `text-debt`, `gardener`, `seven-layers`, or `deep-research`)
+- `names` lets you batch-load multiple non-workflow skills (such as bundled UI skills `["stageshow", "stylegallery", "emil-design-eng"]`) in a single tool call to avoid extra round trips. Canonical workflow skills (`sonar`, `blueprint`, `voyage`, `octo`) must still be invoked individually via `name`.
+- `section` fetches only specific appendix/section content (e.g. `"craft.md"`, `"craft,framing"`, `"outline"`, or `"full"`). Bundled UI skills with large appendices default to hybrid mode (mandatory core rules + compact appendix index); pull only the 1–2 appendices you need via `section` or `read("skill://<name>/<appendix>")` (or search across all UI skills via `read("skill://ui-skills/search?q=<keywords>")`).
 - `args` is the free-form argument string the skill would receive after `/skill:<name>` on the command line
 - The tool loads the callee's SKILL.md into the current turn and handles native workflow caller→callee state handoff when the caller is one of the built-in SKC workflows.
 - The chain is refused while a native workflow caller is still active. If your current skill is one of `sonar`, `blueprint`, `voyage`, or `octo` and has not yet reached a terminal phase, prepare it first with `skc state <skill> write --input '{"current_phase":"handoff"}' --json`; no other handoff command is needed. Bundled UI skills and runtime project/user skills do not use `skc state <skill>`.
-- Call once per chain step. To chain `A → B → C`, A calls `skill(B)`; B's next agent turn calls `skill(C)`.
+- Call once per canonical workflow chain step. To chain `A → B → C`, A calls `skill(B)`; B's next agent turn calls `skill(C)`.
 </instruction>
 
 <critical>

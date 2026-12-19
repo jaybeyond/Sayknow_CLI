@@ -69,3 +69,81 @@ export function buildResponseLanguageReminder(language: DetectedLanguage): strin
 		"</system-reminder>",
 	].join("\n");
 }
+
+const NON_ENGLISH_UI_LANGUAGES: Readonly<Record<string, DetectedLanguage>> = {
+	ko: { code: "ko", name: "Korean" },
+	ja: { code: "ja", name: "Japanese" },
+	zh: { code: "zh", name: "Chinese" },
+	es: { code: "es", name: "Spanish" },
+	fr: { code: "fr", name: "French" },
+	de: { code: "de", name: "German" },
+};
+
+export interface SummaryLanguageMessageLike {
+	role?: string;
+	attribution?: string;
+	content?: unknown;
+}
+
+function extractUserMessageText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const block of content) {
+		if (
+			typeof block === "object" &&
+			block !== null &&
+			"type" in block &&
+			block.type === "text" &&
+			"text" in block &&
+			typeof block.text === "string"
+		) {
+			parts.push(block.text);
+		}
+	}
+	return parts.join("\n");
+}
+
+/**
+ * Determine the user's primary (most frequently used) language for compaction,
+ * handoff, and branch summaries.
+ *
+ * Scans genuine user messages across the conversation and picks the most frequent
+ * detected non-Latin language (breaking ties by most recent message), so a stray
+ * English paste or short command does not flip a Korean/Japanese/Chinese session
+ * back to English. Falls back to the active response language and then any
+ * non-English UI locale (which also covers Latin-script locales like es/fr/de).
+ */
+export function detectFrequentUserLanguage(
+	messages: readonly SummaryLanguageMessageLike[],
+	fallback?: { activeLanguage?: DetectedLanguage; uiLanguage?: string },
+): DetectedLanguage | undefined {
+	const counts = new Map<string, { language: DetectedLanguage; count: number; lastIndex: number }>();
+
+	for (let i = 0; i < messages.length; i++) {
+		const msg = messages[i];
+		if (msg?.role !== "user" || msg.attribution === "agent") continue;
+		const text = extractUserMessageText(msg.content);
+		if (!text) continue;
+		const detected = detectResponseLanguage(text);
+		if (!detected) continue;
+		const existing = counts.get(detected.code);
+		if (existing) {
+			existing.count += 1;
+			existing.lastIndex = i;
+		} else {
+			counts.set(detected.code, { language: detected, count: 1, lastIndex: i });
+		}
+	}
+
+	let best: { language: DetectedLanguage; count: number; lastIndex: number } | undefined;
+	for (const entry of counts.values()) {
+		if (!best || entry.count > best.count || (entry.count === best.count && entry.lastIndex > best.lastIndex)) {
+			best = entry;
+		}
+	}
+	if (best) return best.language;
+	if (fallback?.activeLanguage) return fallback.activeLanguage;
+	const uiCode = fallback?.uiLanguage?.toLowerCase();
+	return uiCode ? NON_ENGLISH_UI_LANGUAGES[uiCode] : undefined;
+}

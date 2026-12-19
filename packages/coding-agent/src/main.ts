@@ -28,8 +28,6 @@ import type { Args } from "./cli/args";
 import { processFileArguments } from "./cli/file-processor";
 import { buildInitialMessage } from "./cli/initial-message";
 import { resolveLaunchDisposition } from "./cli/launch-disposition";
-import { runListModelsCommand } from "./cli/list-models";
-import { selectSession } from "./cli/session-picker";
 import { getConfigDirs } from "./config";
 import { activateModelProfile, ModelProfileCredentialError } from "./config/model-profile-activation";
 import { ModelRegistry, ModelsConfigFile } from "./config/model-registry";
@@ -39,7 +37,6 @@ import { getDefault, type SettingPath, Settings, settings } from "./config/setti
 import { maybeAutostartTelegramRemote } from "./config/telegram-autostart";
 import { BUNDLED_GROK_BUILD_EXTENSION_ID, getBundledGrokBuildExtensionFactory } from "./defaults/skc-grok-cli";
 import { initializeWithSettings } from "./discovery";
-import { exportFromFile } from "./export/html";
 import type { ExtensionUIContext } from "./extensibility/extensions/types";
 import type { AcpStartupOptions } from "./modes/acp/startup-options";
 import type { SessionSelectionResult } from "./modes/components/session-selector";
@@ -1212,7 +1209,7 @@ export async function runRootCommand(
 		}
 		const selection = deps.selectResumeSession
 			? await deps.selectResumeSession(sessions)
-			: await selectSession(sessions, parsedArgs.sessionDir);
+			: await (await import("./cli/session-picker")).selectSession(sessions, parsedArgs.sessionDir);
 		if (selection.kind === "cancelled") {
 			return;
 		}
@@ -1269,6 +1266,7 @@ export async function runRootCommand(
 	if (parsedArgs.listModels !== undefined) {
 		await modelRegistry.refresh("online");
 		const searchPattern = typeof parsedArgs.listModels === "string" ? parsedArgs.listModels : undefined;
+		const { runListModelsCommand } = await import("./cli/list-models");
 		await runListModelsCommand({
 			modelRegistry,
 			cwd: getProjectDir(),
@@ -1287,6 +1285,7 @@ export async function runRootCommand(
 		let result: string;
 		try {
 			const outputPath = parsedArgs.messages.length > 0 ? parsedArgs.messages[0] : undefined;
+			const { exportFromFile } = await import("./export/html");
 			result = await exportFromFile(parsedArgs.export, outputPath);
 		} catch (error: unknown) {
 			const message = error instanceof Error ? error.message : "Failed to export session";

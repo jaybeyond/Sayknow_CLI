@@ -105,6 +105,8 @@ const SOURCE_SKILLS: Record<string, readonly string[]> = {
 	"demolab-research": ["deep-research"],
 	// Programmatic HTML/CSS/JS-to-MP4 motion graphics & video engine skill (MIT).
 	givemotion: ["givemotion"],
+	// Layout patterns, spatial recipes, design terminology, and art direction (MIT / CC BY 4.0).
+	changeroa: ["stylegallery"],
 };
 
 const DEFAULT_LAYOUT: SourceLayout = { skillsDir: "skills", license: "LICENSE" };
@@ -214,6 +216,17 @@ const SOURCE_LAYOUTS: Record<string, SourceLayout> = {
 		skillsDir: "skills",
 		license: "LICENSE",
 		companion: relativePath => GIVEMOTION_CORE_REFERENCES.has(relativePath),
+	},
+	// StyleGallery's source is MIT and documentation is CC BY 4.0. SKC ships a compact
+	// entry with CATALOG.md and GUIDE.md inlined as on-demand appendices; individual
+	// pattern/recipe leaves are queried on demand via `npx stylegallery` or pinned raw URLs.
+	changeroa: {
+		skillsDir: ".",
+		license: "LICENSE",
+		extraLicenses: { "LICENSE-DOCS": "LICENSE.changeroa-docs" },
+		entry: "scripts/ui-skill-overlays/stylegallery.entry.md",
+		companionDir: ".",
+		companion: relativePath => relativePath === "CATALOG.md" || relativePath === "GUIDE.md",
 	},
 };
 

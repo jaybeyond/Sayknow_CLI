@@ -111,7 +111,7 @@ describe("default SKC definitions", () => {
 	it("bundles frontend UI skills separately from the four public workflows", () => {
 		const uiSkills = getEmbeddedSkcUiSkills();
 		expect(uiSkills.map(skill => skill.name).sort()).toEqual([...BUNDLED_SKC_UI_SKILL_NAMES].sort());
-		expect(uiSkills).toHaveLength(24);
+		expect(uiSkills).toHaveLength(25);
 		expect(uiSkills.every(skill => skill.source === "bundled:ui")).toBe(true);
 		expect(uiSkills.every(skill => skill.filePath.startsWith("embedded:skc/ui-skills/"))).toBe(true);
 		expect(uiSkills.every(skill => skill.content?.includes("SKC loads this skill automatically"))).toBe(true);
@@ -123,6 +123,10 @@ describe("default SKC definitions", () => {
 		const appDesign = uiSkills.find(skill => skill.name === "appllama-app-design-skill");
 		expect(appDesign?.content).toContain("## Appendix: motion.md");
 		expect(uiSkills.find(skill => skill.name === "animate")?.content).toContain("## Appendix: RECIPES.md");
+		const stylegallery = uiSkills.find(skill => skill.name === "stylegallery");
+		expect(stylegallery?.content).toContain("CC BY 4.0");
+		expect(stylegallery?.content).toContain("## Appendix: CATALOG.md");
+		expect(stylegallery?.content).toContain("## Appendix: GUIDE.md");
 		const workflowNames = getDefaultSkcDefinitions()
 			.filter(definition => definition.kind === "skill")
 			.map(definition => definition.name as string);

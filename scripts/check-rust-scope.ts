@@ -24,6 +24,11 @@ const repoRoot = path.join(import.meta.dir, "..");
 
 const RUST_SCOPE_ALLOWLIST: readonly RustScopeEntry[] = [
 	{
+		dir: "crates/skc-cli",
+		packageName: "skc-cli",
+		rationale: "Thin native Rust CLI frontend and Unix-socket client for sub-20ms startup and ~3-5MB client RSS against the shared SKC session daemon.",
+	},
+	{
 		dir: "crates/skc-natives",
 		packageName: "skc-natives",
 		rationale: "N-API addon boundary for native, CPU-bound, blocking I/O, and OS integration primitives.",

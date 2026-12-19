@@ -105,4 +105,10 @@ export const de: Partial<Record<MsgKey, string>> = {
 	"modelSelector.specialtyCleared": "Detaillierte Aufgaben fur {target} zuruckgesetzt.",
 	"modelSelector.reasoningFor": "Reasoning für {target}: {id}",
 	"modelSelector.temporaryModel": "temporäres Modell",
+	"compaction.label": "[Zusammenfassung]",
+	"compaction.header": "Aus {tokens} Tokens komprimiert",
+	"compaction.collapsed": "Aus {tokens} Tokens komprimiert (ctrl+o zum Aufklappen)",
+	"branchSummary.label": "[Zweig]",
+	"branchSummary.header": "Zweig-Zusammenfassung",
+	"branchSummary.collapsed": "Zweig-Zusammenfassung (ctrl+o zum Aufklappen)",
 };

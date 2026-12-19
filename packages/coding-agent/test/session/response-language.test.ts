@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { buildResponseLanguageReminder, detectResponseLanguage } from "../../src/session/response-language";
+import {
+	buildResponseLanguageReminder,
+	detectFrequentUserLanguage,
+	detectResponseLanguage,
+} from "../../src/session/response-language";
 
 const code = (text: string) => detectResponseLanguage(text)?.code;
 
@@ -38,5 +42,37 @@ describe("buildResponseLanguageReminder", () => {
 		expect(reminder).toContain("Write every user-facing message this turn in Korean");
 		expect(reminder).toContain("the final report after tool work");
 		expect(reminder).toContain("unless they asked for another language");
+	});
+});
+
+describe("detectFrequentUserLanguage", () => {
+	it("picks the user's most frequently used language even after English logs or short commands", () => {
+		const messages = [
+			{ role: "user", content: "작업 요약이 자꾸 영어로 나와" },
+			{ role: "assistant", content: "Checking compaction prompts..." },
+			{ role: "user", content: [{ type: "text", text: "자주 쓰는 언어로 맞춰줘" }] },
+			{ role: "user", content: "Error: ENOENT no such file or directory" },
+			{ role: "user", content: "ok" },
+		];
+		expect(detectFrequentUserLanguage(messages)).toEqual({ code: "ko", name: "Korean" });
+	});
+
+	it("ignores agent-attributed messages and breaks frequency ties by recency", () => {
+		const messages = [
+			{ role: "user", content: "한국어로 작업해줘" },
+			{ role: "user", content: "한국어 자동 프롬프트", attribution: "agent" },
+			{ role: "user", content: "このテストを修正してください" },
+		];
+		expect(detectFrequentUserLanguage(messages)).toEqual({ code: "ja", name: "Japanese" });
+	});
+
+	it("falls back to activeLanguage, then non-English uiLanguage, leaving English UI unset", () => {
+		const englishOnly = [{ role: "user", content: "fix build" }];
+		expect(
+			detectFrequentUserLanguage(englishOnly, { activeLanguage: { code: "ko", name: "Korean" }, uiLanguage: "ja" }),
+		).toEqual({ code: "ko", name: "Korean" });
+		expect(detectFrequentUserLanguage(englishOnly, { uiLanguage: "ko" })).toEqual({ code: "ko", name: "Korean" });
+		expect(detectFrequentUserLanguage(englishOnly, { uiLanguage: "es" })).toEqual({ code: "es", name: "Spanish" });
+		expect(detectFrequentUserLanguage(englishOnly, { uiLanguage: "en" })).toBeUndefined();
 	});
 });

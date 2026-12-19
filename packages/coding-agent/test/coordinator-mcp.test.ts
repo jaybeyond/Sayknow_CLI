@@ -81,12 +81,22 @@ describe("canonical SDK coordinator compatibility handler", () => {
 				},
 			});
 			const listed = await handleCoordinatorMcpRequest({ jsonrpc: "2.0", id: 2, method: "tools/list" }, { env });
-			expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
-				...COORDINATOR_MCP_TOOL_NAMES,
-			]);
-			const promptTool = listed.result.tools.find(
-				(tool: { name: string }) => tool.name === "skc_coordinator_send_prompt",
+			expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["search", "execute"]);
+			const searched = await handleCoordinatorMcpRequest(
+				{
+					jsonrpc: "2.0",
+					id: 3,
+					method: "tools/call",
+					params: { name: "search", arguments: { query: "skc_" } },
+				},
+				{ env },
 			);
+			const catalogTools = JSON.parse(searched.result.content[0].text).tools as Array<{
+				name: string;
+				inputSchema: { required: string[] };
+			}>;
+			expect(catalogTools.map(tool => tool.name)).toEqual([...COORDINATOR_MCP_TOOL_NAMES]);
+			const promptTool = catalogTools.find(tool => tool.name === "skc_coordinator_send_prompt")!;
 			expect(promptTool.inputSchema.required).toEqual(expect.arrayContaining(["idempotency_key", "allow_mutation"]));
 		});
 	});
@@ -94,12 +104,18 @@ describe("canonical SDK coordinator compatibility handler", () => {
 	it("requires the complete public question-answer correlation tuple", async () => {
 		await withTempRoot(async root => {
 			const response = await handleCoordinatorMcpRequest(
-				{ jsonrpc: "2.0", id: 3, method: "tools/list" },
+				{
+					jsonrpc: "2.0",
+					id: 3,
+					method: "tools/call",
+					params: { name: "search", arguments: { query: "skc_coordinator_submit_question_answer" } },
+				},
 				{ env: { SKC_COORDINATOR_MCP_WORKDIR_ROOTS: root } },
 			);
-			const tool = response.result.tools.find(
-				(candidate: { name: string }) => candidate.name === "skc_coordinator_submit_question_answer",
-			);
+			const parsed = JSON.parse(response.result.content[0].text) as {
+				tools: Array<{ name: string; inputSchema: { required: string[] } }>;
+			};
+			const tool = parsed.tools.find(candidate => candidate.name === "skc_coordinator_submit_question_answer")!;
 			expect(tool.inputSchema.required).toEqual(
 				expect.arrayContaining([
 					"session_id",

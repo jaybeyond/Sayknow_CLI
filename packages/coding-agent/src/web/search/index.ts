@@ -12,7 +12,6 @@ import type { CustomTool, CustomToolContext, RenderResultOptions } from "../../e
 import type { Theme } from "../../modes/theme/theme";
 import webSearchSystemPrompt from "../../prompts/system/web-search.md" with { type: "text" };
 import webSearchDescription from "../../prompts/tools/web-search.md" with { type: "text" };
-import { discoverAuthStorage } from "../../sdk";
 import type { ToolSession } from "../../tools";
 import { wrapUntrustedContent } from "../../tools/fetch";
 import { formatAge } from "../../tools/render-utils";
@@ -301,7 +300,7 @@ export async function runSearchQuery(
 		activeModelContext?: ActiveSearchModelContext;
 	} = {},
 ): Promise<{ content: Array<{ type: "text"; text: string }>; details: SearchRenderDetails }> {
-	const authStorage = options.authStorage ?? (await discoverAuthStorage());
+	const authStorage = options.authStorage ?? (await (await import("../../sdk/session")).discoverAuthStorage());
 	return executeSearch("cli-web-search", params, {
 		authStorage,
 		sessionId: options.sessionId,
@@ -356,7 +355,8 @@ export class WebSearchTool implements AgentTool<typeof webSearchSchema, SearchRe
 		_onUpdate?: AgentToolUpdateCallback<SearchRenderDetails>,
 		_context?: AgentToolContext,
 	): Promise<AgentToolResult<SearchRenderDetails>> {
-		const authStorage = this.#session.authStorage ?? (await discoverAuthStorage());
+		const authStorage =
+			this.#session.authStorage ?? (await (await import("../../sdk/session")).discoverAuthStorage());
 		const sessionId = this.#session.getSessionId?.() ?? undefined;
 		const activeModelContext = this.#session.model
 			? this.#session.modelRegistry?.getActiveSearchModelContext(this.#session.model)
@@ -379,7 +379,8 @@ export const webSearchCustomTool: CustomTool<typeof webSearchSchema, SearchRende
 		ctx: CustomToolContext,
 		signal?: AbortSignal,
 	) {
-		const authStorage = ctx.modelRegistry?.authStorage ?? (await discoverAuthStorage());
+		const authStorage =
+			ctx.modelRegistry?.authStorage ?? (await (await import("../../sdk/session")).discoverAuthStorage());
 		const sessionId = ctx.sessionManager.getSessionId();
 		return executeSearch(toolCallId, params, {
 			authStorage,

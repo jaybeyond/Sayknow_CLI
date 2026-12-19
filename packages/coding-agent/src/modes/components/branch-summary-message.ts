@@ -1,4 +1,5 @@
 import { Box, Markdown, Spacer, Text } from "@sayknow-cli/tui";
+import { t } from "../../i18n";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import type { BranchSummaryMessage } from "../../session/messages";
 
@@ -27,19 +28,19 @@ export class BranchSummaryMessageComponent extends Box {
 	#updateDisplay(): void {
 		this.clear();
 
-		const label = theme.fg("customMessageLabel", theme.bold("[branch]"));
+		const label = theme.fg("customMessageLabel", theme.bold(t("branchSummary.label")));
 		this.addChild(new Text(label, 0, 0));
 		this.addChild(new Spacer(1));
 
 		if (this.#expanded) {
-			const header = "**Branch Summary**\n\n";
+			const header = `**${t("branchSummary.header")}**\n\n`;
 			this.addChild(
 				new Markdown(header + this.message.summary, 0, 0, getMarkdownTheme(), {
 					color: (text: string) => theme.fg("customMessageText", text),
 				}),
 			);
 		} else {
-			this.addChild(new Text(theme.fg("customMessageText", "Branch summary (ctrl+o to expand)"), 0, 0));
+			this.addChild(new Text(theme.fg("customMessageText", t("branchSummary.collapsed")), 0, 0));
 		}
 	}
 }

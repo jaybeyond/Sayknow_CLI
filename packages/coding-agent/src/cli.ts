@@ -4,22 +4,14 @@
  * CLI entry point — registers all commands explicitly and delegates to the
  * lightweight CLI runner from pi-utils.
  */
-import "@sayknow-cli/utils/postmortem";
-import { THINKING_EFFORTS } from "@sayknow-cli/ai";
-import { loadNative as loadNativeBindings } from "@sayknow-cli/natives/loader-state";
 import { Args, type CliConfig, Command, type CommandEntry, Flags, run } from "@sayknow-cli/utils/cli";
 import { APP_NAME, formatBunRuntimeError, MIN_BUN_VERSION, VERSION } from "@sayknow-cli/utils/dirs";
 import { isMacOSMallocStackLoggingEnvName } from "@sayknow-cli/utils/spawn-env";
-import { runFixtureReport } from "./cli/fixture-report";
-import Antigravity from "./commands/antigravity";
-import { admitManagedOwnerBeforeCli, completeManagedOwnerRecovery } from "./skc-runtime/managed-owner-admission";
-import {
-	isManagedOwnerSupervisorArgv,
-	MANAGED_OWNER_CHILD_TOKEN_ENV,
-	runManagedOwnerSupervisor,
-} from "./skc-runtime/managed-owner-supervisor";
-import { isTmuxOwnerIsolationCliArgv, runTmuxOwnerIsolationCliFromStdin } from "./skc-runtime/tmux-owner-isolation-cli";
-import { smokeTestTabWorker } from "./tools/browser/tab-worker-smoke";
+
+const THINKING_EFFORT_OPTIONS = ["minimal", "low", "medium", "high", "xhigh"] as const;
+const MANAGED_OWNER_SUPERVISOR_ARG = "--internal-managed-owner-supervisor";
+const MANAGED_OWNER_CHILD_TOKEN_ENV = "SKC_MANAGED_OWNER_CHILD_TOKEN";
+const TMUX_OWNER_ISOLATION_ARG = "--internal-tmux-owner-isolation";
 
 if (Bun.semver.order(Bun.version, MIN_BUN_VERSION) < 0) {
 	process.stderr.write(
@@ -53,6 +45,7 @@ export const commands: CommandEntry[] = [
 	{ name: "notify", load: () => import("./commands/notify").then(m => m.default) },
 	{ name: "sdk", load: () => import("./commands/sdk").then(m => m.default) },
 	{ name: "daemon", load: () => import("./commands/daemon").then(m => m.default) },
+	{ name: "serve", load: () => import("./commands/serve").then(m => m.default) },
 	{ name: "web-search", aliases: ["q"], load: () => import("./commands/web-search").then(m => m.default) },
 	{ name: "local-provider", load: () => import("./commands/local-provider").then(m => m.default) },
 	{ name: "mcp-serve", load: () => import("./commands/mcp-serve").then(m => m.default) },
@@ -67,7 +60,7 @@ export const commands: CommandEntry[] = [
 	{ name: "lab", load: () => import("./commands/lab").then(m => m.default) },
 	{ name: "night", load: () => import("./commands/night").then(m => m.default) },
 	{ name: "update", load: () => import("./commands/update").then(m => m.default) },
-	{ name: "antigravity", load: async () => Antigravity },
+	{ name: "antigravity", load: () => import("./commands/antigravity").then(m => m.default) },
 	{ name: "read", load: () => import("./commands/read").then(m => m.default) },
 	{ name: "plugin", load: () => import("./commands/plugin").then(m => m.default) },
 	{ name: "completion", load: () => import("./commands/completion").then(m => m.default) },
@@ -86,6 +79,7 @@ async function showHelp(config: CliConfig): Promise<void> {
 }
 
 async function installRuntimeGlobals(): Promise<void> {
+	await import("@sayknow-cli/utils/postmortem");
 	// fetch() deliberately stays on HTTP/1.1. Bun's HTTP/2 client (per-request
 	// `protocol: "http2"`) wedges a pooled connection while uploading large
 	// request bodies (~300KB): every later request on it waits forever for
@@ -203,10 +197,11 @@ function parseWindowsJobMemoryProbeResult(value: unknown): WindowsJobMemoryProbe
 	return result as WindowsJobMemoryProbeResult;
 }
 
-export function runMemoryGuardNativeSmokeFastPath(
+export async function runMemoryGuardNativeSmokeFastPath(
 	options: { loadNative?: MemoryGuardNativeSmokeLoad; writeStdout?: (text: string) => void } = {},
-): void {
-	const probe = (options.loadNative ?? loadNativeBindings)().probeWindowsJobMemory;
+): Promise<void> {
+	const loadNative = options.loadNative ?? (await import("@sayknow-cli/natives/loader-state")).loadNative;
+	const probe = loadNative().probeWindowsJobMemory;
 	if (typeof probe !== "function") {
 		throw new Error("memory-guard-native-smoke: probeWindowsJobMemory export missing from native addon");
 	}
@@ -288,8 +283,8 @@ export class RootHelpCommand extends Command {
 		tmux: Flags.boolean({ description: "Launch interactive startup inside tmux" }),
 		tools: Flags.string({ description: "Comma-separated list of tools to enable (default: all)" }),
 		thinking: Flags.string({
-			description: `Set thinking level: ${THINKING_EFFORTS.join(", ")}`,
-			options: [...THINKING_EFFORTS],
+			description: `Set thinking level: ${THINKING_EFFORT_OPTIONS.join(", ")}`,
+			options: [...THINKING_EFFORT_OPTIONS],
 		}),
 		hook: Flags.string({ description: "Load a hook/extension file (can be used multiple times)", multiple: true }),
 		extension: Flags.string({
@@ -358,6 +353,7 @@ async function runSmokeTest(): Promise<void> {
 	if (typeof h02ScoreSequenceFuzzy !== "function" || typeof h01FindBestFuzzyMatch !== "function") {
 		throw new Error("smoke-test: native fuzzy exports missing from embedded addon");
 	}
+	const { smokeTestTabWorker } = await import("./tools/browser/tab-worker-smoke");
 	await smokeTestTabWorker();
 	process.stdout.write("smoke-test: ok\n");
 }
@@ -409,18 +405,23 @@ export async function runCli(argv: string[]): Promise<void> {
 		// Re-exec could not be spawned; fall through and run in this process.
 	}
 	if (isMemoryGuardNativeSmokeFastPath(argv)) {
-		runMemoryGuardNativeSmokeFastPath();
+		await runMemoryGuardNativeSmokeFastPath();
 		return;
 	}
-	if (isTmuxOwnerIsolationCliArgv(argv)) {
+	if (argv.length === 1 && argv[0] === TMUX_OWNER_ISOLATION_ARG) {
+		const { runTmuxOwnerIsolationCliFromStdin } = await import("./skc-runtime/tmux-owner-isolation-cli");
 		await runTmuxOwnerIsolationCliFromStdin();
 		return;
 	}
-	if (isManagedOwnerSupervisorArgv(argv)) {
+	if (argv.length === 1 && argv[0] === MANAGED_OWNER_SUPERVISOR_ARG) {
+		const { runManagedOwnerSupervisor } = await import("./skc-runtime/managed-owner-supervisor");
 		await runManagedOwnerSupervisor();
 		return;
 	}
 	if (process.env[MANAGED_OWNER_CHILD_TOKEN_ENV] !== undefined) {
+		const { admitManagedOwnerBeforeCli, completeManagedOwnerRecovery } = await import(
+			"./skc-runtime/managed-owner-admission"
+		);
 		const admission = await admitManagedOwnerBeforeCli();
 		if (admission.kind === "blocked") return;
 		if (admission.kind === "recovery") {
@@ -448,6 +449,7 @@ export async function runCli(argv: string[]): Promise<void> {
 			process.exitCode = 1;
 			return;
 		}
+		const { runFixtureReport } = await import("./cli/fixture-report");
 		process.exitCode = await runFixtureReport(id);
 		return;
 	}

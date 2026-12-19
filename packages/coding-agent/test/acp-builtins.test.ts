@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { type AgentMessage, ThinkingLevel } from "@sayknow-cli/agent-core";
 import { type CompactionSettings, resolveThresholdTokens } from "@sayknow-cli/agent-core/compaction";
-import type { Usage } from "@sayknow-cli/ai";
+import { Effort, type ThinkingConfig, type Usage } from "@sayknow-cli/ai";
 import { Settings } from "../src/config/settings";
 import { getThemeByName, setThemeInstance, theme } from "../src/modes/theme/theme";
 import type { AgentSession } from "../src/session/agent-session";
@@ -9,6 +9,19 @@ import type { SessionManager } from "../src/session/session-manager";
 import { ACP_BUILTIN_SLASH_COMMANDS, executeAcpBuiltinSlashCommand } from "../src/slash-commands/acp-builtins";
 import { executeBuiltinSlashCommand } from "../src/slash-commands/builtin-registry";
 import * as sshConfig from "../src/ssh/config-writer";
+
+type FakeModel = {
+	provider: string;
+	id: string;
+	contextWindow?: number;
+	reasoning?: boolean;
+	thinking?: ThinkingConfig;
+};
+
+const REASONING_LOW_TO_HIGH: Pick<FakeModel, "reasoning" | "thinking"> = {
+	reasoning: true,
+	thinking: { mode: "effort", minLevel: Effort.Low, maxLevel: Effort.High },
+};
 
 interface FakeAcpBuiltinSession {
 	fastMode: boolean;
@@ -80,7 +93,7 @@ interface FakeAcpBuiltinSession {
 	compact(args?: string): Promise<void>;
 	getContextUsage(): { tokens?: number; contextWindow: number } | undefined;
 	getAutoCompactionThresholdTokens(contextTokens?: number): number;
-	getAvailableModels(): Array<{ provider: string; id: string; contextWindow?: number }>;
+	getAvailableModels(): FakeModel[];
 	getAvailableThinkingLevels(): ThinkingLevel[];
 	setModel(model: unknown): Promise<void>;
 	setThinkingLevel(thinkingLevel: ThinkingLevel | undefined, persist?: boolean): void;
@@ -182,7 +195,7 @@ function createRuntime() {
 				contextTokens,
 			);
 		},
-		getAvailableModels: () => [] as Array<{ provider: string; id: string; contextWindow?: number }>,
+		getAvailableModels: () => [] as FakeModel[],
 		getAvailableThinkingLevels: () => [ThinkingLevel.Low, ThinkingLevel.Medium, ThinkingLevel.High],
 		async setModel(_model: unknown) {},
 		setThinkingLevel(thinkingLevel: ThinkingLevel | undefined, persist?: boolean) {
@@ -586,7 +599,9 @@ describe("ACP builtin slash commands", () => {
 
 	it("model: preserves existing role-agent thinking when text assignment omits one", async () => {
 		const { output, runtime, session } = createRuntime();
-		session.getAvailableModels = () => [{ provider: "anthropic", id: "claude-3-5-sonnet", contextWindow: 200_000 }];
+		session.getAvailableModels = () => [
+			{ provider: "anthropic", id: "claude-3-5-sonnet", contextWindow: 200_000, ...REASONING_LOW_TO_HIGH },
+		];
 		runtime.settings.set("task.agentModelOverrides", {
 			executor: "anthropic/old-model:high",
 		});
@@ -598,6 +613,45 @@ describe("ACP builtin slash commands", () => {
 			executor: "anthropic/claude-3-5-sonnet:high",
 		});
 		expect(output[0]).toContain("executor agent model set to anthropic/claude-3-5-sonnet:high");
+	});
+
+	it("model: clamps preserved role-agent thinking to the new model's range", async () => {
+		const { output, runtime, session } = createRuntime();
+		session.getAvailableModels = () => [
+			{ provider: "anthropic", id: "claude-3-5-sonnet", contextWindow: 200_000, ...REASONING_LOW_TO_HIGH },
+		];
+		runtime.settings.set("task.agentModelOverrides", {
+			executor: "anthropic/old-model:xhigh",
+		});
+
+		const result = await executeAcpBuiltinSlashCommand("/model executor claude-3-5-sonnet", runtime);
+
+		expect(result).toEqual({ consumed: true });
+		expect(runtime.settings.get("task.agentModelOverrides")).toEqual({
+			executor: "anthropic/claude-3-5-sonnet:high",
+		});
+		expect(output[0]).toContain("executor agent model set to anthropic/claude-3-5-sonnet:high");
+	});
+
+	it("model: drops preserved thinking when the new model has no reasoning", async () => {
+		const { runtime, session } = createRuntime();
+		session.getAvailableModels = () => [{ provider: "anthropic", id: "claude-3-5-sonnet", contextWindow: 200_000 }];
+		runtime.settings.set("task.agentModelOverrides", {
+			executor: "anthropic/old-model:high",
+		});
+		runtime.settings.setModelRole("default", "anthropic/old-default:high");
+		const setModelSpy = spyOn(session, "setModel").mockResolvedValue(undefined);
+
+		const result = await executeAcpBuiltinSlashCommand("/model all-targets claude-3-5-sonnet", runtime);
+
+		expect(result).toEqual({ consumed: true });
+		expect(runtime.settings.get("task.agentModelOverrides").executor).toBe("anthropic/claude-3-5-sonnet");
+		expect(runtime.settings.getModelRole("default")).toBe("anthropic/claude-3-5-sonnet");
+		expect(setModelSpy).toHaveBeenCalledWith(expect.anything(), "default", {
+			cause: "user-selection",
+			selector: "anthropic/claude-3-5-sonnet",
+			thinkingLevel: undefined,
+		});
 	});
 
 	it("model: lets explicit role-agent thinking override preserved thinking", async () => {

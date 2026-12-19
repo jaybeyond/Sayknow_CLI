@@ -1,21 +1,21 @@
 <p align="center">
-  <img src="assets/hero.png" alt="Sayknow-CLI autonomous coding-agent hero illustration" width="100%" />
+  <img src="assets/hero.png" alt="Sayknow-CLI hero banner with the sculptural coral-amber octopus mascot" width="100%" />
 </p>
 
 <h1 align="center">Sayknow-CLI</h1>
 
 <p align="center">
   <strong>Coding should feel like thinking.</strong><br />
-  A focused coding-agent runner for interviews, reviewed plans, tmux-native execution, and durable verification.
+  A fast, multi-session coding-agent harness with structured workflows, QuickJS Code Mode, bundled design &amp; security skills, and durable verification.
 </p>
 
 <p align="center">
-  <a href="https://github.com/jaybeyond/Sayknow_CLI/releases"><img alt="Release" src="https://img.shields.io/github/v/tag/jaybeyond/Sayknow_CLI?sort=semver&label=release&style=flat-square&color=2f9bff"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/jaybeyond/Sayknow_CLI?style=flat-square&color=green"></a>
-  <a href="https://github.com/jaybeyond/Sayknow_CLI/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/jaybeyond/Sayknow_CLI?style=flat-square&color=f5c518"></a>
+  <a href="https://github.com/jaybeyond/Sayknow_CLI/releases"><img alt="Release" src="https://img.shields.io/github/v/tag/jaybeyond/Sayknow_CLI?sort=semver&label=release&style=flat-square&color=f59e0b"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/jaybeyond/Sayknow_CLI?style=flat-square&color=22c55e"></a>
+  <a href="https://github.com/jaybeyond/Sayknow_CLI/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/jaybeyond/Sayknow_CLI?style=flat-square&color=eab308"></a>
   <a href="https://github.com/jaybeyond/Sayknow_CLI/issues"><img alt="Issues" src="https://img.shields.io/github/issues/jaybeyond/Sayknow_CLI?style=flat-square"></a>
-  <a href="https://bun.sh"><img alt="Built with Bun" src="https://img.shields.io/badge/built%20with-Bun-fbf0df?style=flat-square&logo=bun&logoColor=black"></a>
-  <a href="#languages"><img alt="i18n" src="https://img.shields.io/badge/i18n-7%20languages-2f9bff?style=flat-square"></a>
+  <a href="https://bun.sh"><img alt="Built with Bun" src="https://img.shields.io/badge/runtime-Bun%20%2B%20Rust-0f172a?style=flat-square&logo=bun&logoColor=fbf0df"></a>
+  <a href="#languages"><img alt="i18n" src="https://img.shields.io/badge/i18n-7%20languages-38bdf8?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -28,31 +28,43 @@
   <a href="docs/readme/README.de.md">Deutsch</a>
 </p>
 
-<p align="center">
-  <img src="assets/character.png" alt="Sayknow-CLI character mascot" width="320" />
-</p>
-
-> Sayknow-CLI is an experimental, beta-stage project. Expect rough edges and verify outputs before relying on it for important work.
-
-## Languages
-
-The interface is localized into **7 languages** — English, 한국어 (Korean),
-中文 (简体 / Simplified Chinese), 日本語 (Japanese), Español (Spanish),
-Français (French), and Deutsch (German). It auto-detects your system locale on
-first run; switch any time in **Settings → Appearance → Language**, or launch
-with e.g. `LANG=ja_JP.UTF-8 skc`. Untranslated strings fall back to English, and
-brand/technical names (Claude, OpenAI, protocol labels, …) stay verbatim across all locales.
+> Sayknow-CLI is an active, rapidly evolving beta project. Verify outputs and test receipts before relying on them for critical changes.
 
 ## What is Sayknow-CLI?
 
-Sayknow-CLI (`skc`) is an external coding-agent harness. It runs from the repository or worktree you choose, then gives the agent a small, explicit workflow surface:
+Sayknow-CLI (`skc`) is an external coding-agent harness that runs directly in the repository or git worktree you choose. Instead of sprawling hidden prompts or patching other tools, SKC gives the agent a compact, auditable workflow surface:
 
 ```text
 sonar -> blueprint -> voyage
                      └─ optional octo execution when parallel tmux workers help
 ```
 
-It is intentionally not a hidden plugin for Codex CLI, Claude Code, OpenCode, or Claw Code. Start `skc` beside those tools when you want structured planning, persistent evidence, tmux-backed workers, or an isolated worktree.
+Run `skc` standalone, attach multiple terminals to a shared resident daemon (`skc serve`), or run it beside Codex CLI, Claude Code, OpenCode, or Google Antigravity whenever you want consensus planning, persistent verification evidence, tmux-backed workers, or isolated worktrees.
+
+## Highlights
+
+### Fast startup, shared multi-session daemon & native Rust frontend
+- **Shared multi-session daemon (`skc serve`)**: host multiple concurrent `AgentSession` instances inside one resident process over a local Unix Domain Socket (`~/.skc/agent/run/session-daemon.sock`), sharing tools and configuration across terminals.
+- **Native Rust fast client (`skc-fast`, ~685 KB)**: built in `crates/skc-cli` for sub-10 ms fast paths (`--version`, `--help`, `ping`, `stats`, `sessions`, `stop`), ~4.4 ms interactive time-to-first-input, ~2 MB client RSS, automatic daemon bootstrap, and instant `--standalone` delegation to the full Bun CLI.
+- **Lazy-loaded CLI runtime**: heavy provider SDKs (`@anthropic-ai/sdk`, `openai`), search modules, and Mermaid renderers load only when invoked, cutting `--version`/`--help` latency by ~6–7× and CLI entry RSS by 4×.
+
+### QuickJS WASM Code Mode & sandboxed `eval`
+- **Fixed 2-tool Code Mode surface (`search` + `execute`)**: all internal tool bridges (`sdk`, `coordinator`/`hermes`, `antigravity`) and default external tool-server bridging (`mcp.codeMode: true` → `mcp_search` + `mcp_execute`) run on a shared QuickJS WASM core (`src/code-mode-mcp`) with `capabilities.tools.listChanged = false` and fail-closed rejection of direct legacy tool calls.
+- **Hard-capped WASM isolation**: 128 MiB guest heap, 256 KiB stack cap, interrupt-driven deadlines, per-execute tool-call cap, frozen tool catalog, recursive prototype-pollution scrubbing, image pass-through, and `<loaded-instructions>` preservation.
+- **Sandboxed `eval` cells**: JavaScript evaluation runs inside a dedicated QuickJS WASM worker thread (256 MiB heap, interrupt deadlines, no direct host globals like `Bun`, `process`, `fs`, or `fetch`).
+
+### Universal reasoning controls & 9-specialty routing
+- **`/model` & `/effort` across every reasoning provider**: configure reasoning levels for Anthropic, OpenAI, Google, xAI, DeepSeek, and custom providers — both for top-level roles and across 9 task specialties (`backendArchitecture`, `frontendDesign`, `research`, `implementation`, `frontendImplementation`, `debugging`, `testing`, `review`, `security`).
+- **Control-mode awareness & always-on protection**: menus display `provider/id` and exact control modes (`[adaptive effort]`, `[thinkingLevel]`, `[token budget]`, `[budget + effort]`, `[reasoning effort]`, `[on/off toggle]`), open on the live active level, default `defaultThinkingLevel` to `medium`, and clamp or hide `off` for always-on reasoning models (`o1`/`o3`/`o4-mini`, Gemini 2.5+/3.x Pro, DeepSeek R1/reasoner) via `supportsThinkingOff()`.
+
+### 25 bundled UI design skills, security review & engineering craft
+- **Hybrid progressive disclosure for 25 bundled UI skills**: includes `stageshow`, `stylegallery`, `emil-design-eng`, `impeccable`, `motionsites-web-builder`, `givemotion`, `gemini-frontend-design`, `unslop`, `antislop` (and depth packs), `animate`, `apple-design`, `mobile-native`, `appllama-app-design-skill`, and more. Core rules load first with a compact `## Appendix:` index — cutting initial payload by **73–81%** — while `skill({ names: [...] })` loads multiple skills in a single turn and `skill({ name, section })`, `skill://<name>/<appendix>`, and `skill://ui-skills/search?q=...` resolve references on demand.
+- **Bundled `security-review` & 5 craft skills**: source-review security methodology (`security-review`) plus `wish`, `text-debt`, `gardener`, `seven-layers`, and `deep-research` compiled directly into SKC with zero manual installation.
+
+### Native Antigravity ACP, background macOS computer control & overnight `/night`
+- **Integrated Google Antigravity ACP**: runs natively inside the SKC TUI with collapsible tool activity groups (`ctrl+o`), QuickJS Code Mode bridging, live context fullness tracking, and idle watchdog fallback.
+- **Freefall-inspired macOS `computer` tool**: background Accessibility control (`inspect_elements`, `ax_press`, `ax_type`, `ax_focus`) and safe `open` action without moving the cursor or stealing focus, password field blocking (`AXSecureTextField`), deterministic safety confirmations (`computer.mode`, `computer.safetyConfirmations`), Drive-mode human takeover detection, and local `/computer [status|resume]` control.
+- **Resilient long sessions & `/night` automation**: automatic provider fallback (`/fallback`), bounded interrupted-step auto-continuation (`retry.autoContinueInterrupted`), overnight `/night` runs (`skc night`) with optional morning Telegram briefings, and conversation-language-aware compaction/handoff/branch summaries localized across 7 languages.
 
 ## Install
 
@@ -67,10 +79,7 @@ bun install -g sayknow-cli       # or: npm install -g sayknow-cli
 skc --version
 ```
 
-The package bundles prebuilt native addons for macOS (Intel + Apple Silicon),
-Linux (x64/arm64), and Windows (x64), so there is **no Rust toolchain or build
-step**. Bun is the one prerequisite: the `skc` launcher runs on Bun and will not
-start without it.
+The package bundles prebuilt native addons for macOS (Intel + Apple Silicon), Linux (x64/arm64), and Windows (x64), so there is **no Rust toolchain or build step**. Bun is the one prerequisite: the `skc` launcher runs on Bun and will not start without it.
 
 ### Upgrading
 
@@ -78,11 +87,9 @@ start without it.
 npm install -g sayknow-cli@latest    # or run `skc update` in your terminal
 ```
 
-On startup `skc` shows an **Update Available** notice when a newer release exists.
-Run `skc update` from your **terminal** (not inside an skc session) to fetch it.
+On startup `skc` shows an **Update Available** notice when a newer release exists. Run `skc update` from your **terminal** (not inside an skc session) to fetch it.
 
-> **Coming from an older source install?** If you installed earlier by cloning the
-> repo, switch to the npm build once and updates become one-line from then on:
+> **Coming from an older source install?** If you installed earlier by cloning the repo, switch to the npm build once and updates become one-line from then on:
 > ```sh
 > rm -f ~/.local/bin/skc           # remove the old source-linked command
 > npm install -g sayknow-cli
@@ -90,8 +97,7 @@ Run `skc update` from your **terminal** (not inside an skc session) to fetch it.
 
 ## Install from source (development)
 
-For contributing or running unreleased code. Requires [Bun](https://bun.sh) **and**
-a [Rust toolchain](https://rustup.rs) (`cargo`); the native addon is compiled locally.
+For contributing, building `skc-fast`, or running unreleased code. Requires [Bun](https://bun.sh) **and** a [Rust toolchain](https://rustup.rs) (`cargo`).
 
 ```sh
 git clone https://github.com/jaybeyond/Sayknow_CLI.git
@@ -100,11 +106,12 @@ bun install
 bun run build:native              # compiles @sayknow-cli/natives (~1 min)
 bun run install:dev               # links skc into ~/.local/bin + default skills
 skc --version
+
+# Optional: build the 685 KB native Rust fast client (skc-fast)
+cargo build --release -p skc-cli
 ```
 
-Update a source checkout with `git pull && bun run build:native`. If `skc` is
-"command not found", ensure `~/.local/bin` is on your `PATH`
-(`echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && exec $SHELL`).
+Update a source checkout with `git pull && bun run build:native`. If `skc` is "command not found", ensure `~/.local/bin` is on your `PATH` (`echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && exec $SHELL`).
 
 ### Windows (native install)
 
@@ -125,25 +132,21 @@ skc --version
 skc --smoke-test
 ```
 
-`dev:link` places the `skc` launcher on your `PATH`. That directory must be on
-`PATH` for `skc` to resolve as a command — restart PowerShell (or sign out/in)
-if `skc` is "not recognized" after install.
+`dev:link` places the `skc` launcher on your `PATH`. Restart PowerShell (or sign out/in) if `skc` is "not recognized" after install.
 
 Troubleshooting:
-
-- **`skc` reports an old Bun runtime.** Re-run the Bun installer above, restart
-  the terminal, and confirm `bun --version` matches what `skc --version`
-  expects. If an older Bun still wins, make sure `%USERPROFILE%\.bun\bin` is
-  first on `PATH` and remove any stale Bun installs shadowing it.
-- **`skc.exe` exists but `skc` is "not recognized".** The launcher is installed
-  but not on `PATH`. Confirm `%USERPROFILE%\.bun\bin` is listed in
-  `echo $env:Path`, then restart the terminal.
+- **`skc` reports an old Bun runtime.** Re-run the Bun installer above, restart the terminal, and ensure `%USERPROFILE%\.bun\bin` is first on `PATH`.
+- **`skc.exe` exists but `skc` is "not recognized".** Confirm `%USERPROFILE%\.bun\bin` is listed in `echo $env:Path`, then restart the terminal.
 
 ## Quick start
 
 ```sh
 # Run directly in the current checkout
 skc
+
+# Start the shared multi-session daemon and attach fast clients
+skc serve
+skc-fast -p "summarize failing tests"
 
 # Use a tmux-backed leader session
 skc --tmux
@@ -156,7 +159,7 @@ skc --tmux --worktree my-task-branch
 cd ../my-task-worktree && skc --tmux
 ```
 
-Inside a SKC session, use the public workflow surface:
+Inside a SKC session, use the four public workflows:
 
 ```text
 /skill:sonar clarify ambiguous requirements
@@ -165,57 +168,42 @@ skc voyage create-goals --brief-file <approved-plan>
 skc voyage complete-goals
 ```
 
-Add `skc octo ...` only when coordinated tmux workers materially help. The previous command names remain accepted for existing scripts and sessions.
-
-## Core capabilities
-
-- **Interview before guessing**: `sonar` turns vague requests into concrete requirements.
-- **Plan before mutation**: `blueprint` reviews the approach before code changes.
-- **Execute with evidence**: `voyage` tracks goals, revisions, checks, and completion evidence.
-- **Parallelize when useful**: `octo` coordinates tmux-backed workers for larger tasks.
-- **Stay external and reviewable**: run from a chosen repo or worktree without patching another agent runtime.
-- **Keep going when a provider fails**: when the default model is blocked (no credentials, quota, auth or server errors) the session continues on a model from another provider; `/fallback` shows and edits that chain. A step interrupted by a restart or a transient failure resumes once on its own, on the same model. Quota answers such as Z.AI `1113` move on after one request instead of burning the retry budget.
-- **Long sessions stay inside the context window**: after compaction, Codex starts from a fresh provider-visible baseline instead of growing toward `context_length_exceeded`, and compaction summaries are worded so providers do not refuse them.
-- **Find code by meaning**: the `locate` tool finds where behaviour lives from a plain description when you have no name to grep for.
-- **Route work to the right model**: `/model` assigns models per role and per detailed use; subagent tasks declare a `specialty` to land on the model you chose for that kind of work.
-- **Ship from the session**: `github` and `gitlab` tools open and inspect pull/merge requests and CI without leaving SKC.
-- **Prove the tests ran on this code**: the `verification-receipts` plugin stores a receipt for each test run and tells you when the code has changed since.
-- **Come back to any session**: `alt+r` resume picker, `ctrl+q` to continue the latest, `/star`, `/fork`, `/rename`, and `/import-session` for Codex and Claude Code transcripts.
+Add `skc octo ...` only when coordinated tmux workers materially help.
 
 ## Workflow surface
 
-Sayknow-CLI ships four default workflow skills:
+Sayknow-CLI intentionally exposes exactly four default workflow skills:
 
-| Skill       | What it does                                                          |
-| ----------- | --------------------------------------------------------------------- |
-| `sonar`     | Clarifies ambiguous requirements before planning or code changes.     |
-| `blueprint` | Builds and critiques an implementation plan before mutation.          |
-| `voyage`    | Tracks goals through execution, revision, verification, and evidence. |
-| `octo`      | Coordinates tmux-backed workers when parallel execution is worth it.  |
+| Skill | What it does |
+| --- | --- |
+| `sonar` | Socratic requirements interview; writes approved specs under `.skc/specs/`. |
+| `blueprint` | Consensus planning and approval gate; writes plans under `.skc/plans/`. |
+| `voyage` | Durable multi-goal execution ledger tracking revisions, checks, and evidence. |
+| `octo` | Tmux-backed parallel worker coordination when parallel execution pays off. |
 
 And four bundled role agents:
 
-| Agent       | What it does                                       |
-| ----------- | -------------------------------------------------- |
-| `executor`  | Bounded implementation, fixes, and refactors.      |
+| Agent | What it does |
+| --- | --- |
+| `executor` | Bounded implementation, fixes, and refactors. |
 | `architect` | Read-only architecture and code-review assessment. |
-| `planner`   | Read-only sequencing and acceptance criteria.      |
-| `critic`    | Read-only plan critique and actionability review.  |
+| `planner` | Read-only sequencing and acceptance criteria. |
+| `critic` | Read-only plan critique and actionability review. |
 
-No sprawling default skill zoo: SKC improves by making this small method better.
+Bundled UI design skills (`stageshow`, `stylegallery`, `impeccable`, `emil-design-eng`, …), `security-review`, and engineering craft skills (`wish`, `text-debt`, `gardener`, `seven-layers`, `deep-research`) load on demand without expanding the core 4-workflow surface.
 
 ## Built-in tools
 
-The agent works through these tools. Tools marked *opt-in* stay off until you enable them in **Settings → Tools** (or the listed key in `~/.skc/config.yml`).
+Tools marked *opt-in* stay off until you enable them in **Settings → Tools** (or `~/.skc/config.yml`).
 
 | Area | Tools |
-| ---- | ----- |
-| Files and code | `read`, `write`, `edit`, `find`, `search`, `locate` (find code by description), `ast_grep` / `ast_edit` (syntax-aware search and rewrite), `lsp` |
-| Shell and runtime | `bash`, `eval` (JS/Python cells), `ssh`, `debug`, `bisect`, `calc` |
-| Delegation and tracking | `task` (subagents), `subagent`, `job`, `monitor`, `cron`, `irc` (talk to running agents), `todo_write`, `goal`, `checkpoint` / `rewind` |
-| Git hosting | `github` (*opt-in*, `github.enabled`): pull requests, pushes, CI runs through `gh` · `gitlab` (*opt-in*, `gitlab.enabled`, needs [`glab`](https://gitlab.com/gitlab-org/cli)): `mr_create` (returns the open MR instead of a duplicate), `mr_view`, `mr_list`, `ci_status` for gitlab.com and self-hosted instances |
-| Web and devices | `web_search`, `browser`, `computer`, `render_mermaid` |
-| Discovery | `search_tool_bm25` (activates hidden and external tools on demand), `skill`, `skill_discovery`, `ask` |
+| --- | --- |
+| Files and code | `read`, `write`, `edit`, `find`, `search`, `locate` (find code by meaning), `ast_grep` / `ast_edit` (syntax-aware search and rewrite), `lsp` |
+| Shell and runtime | `bash`, `eval` (QuickJS WASM JS / Python cells), `ssh`, `debug`, `bisect`, `calc` |
+| Delegation and tracking | `task` (9-specialty subagents), `subagent`, `job`, `monitor`, `cron`, `irc` (talk to running agents), `todo_write`, `goal`, `checkpoint` / `rewind` |
+| Git hosting | `github` (*opt-in*, `github.enabled`): pull requests, pushes, CI runs via `gh` · `gitlab` (*opt-in*, `gitlab.enabled`, needs [`glab`](https://gitlab.com/gitlab-org/cli)): `mr_create`, `mr_view`, `mr_list`, `ci_status` for gitlab.com and self-hosted instances |
+| Web and devices | `web_search`, `browser`, `computer` (macOS background Accessibility + Drive safety gate), `render_mermaid`, `generate_image` |
+| Discovery and bridges | `mcp_search` / `mcp_execute` (QuickJS Code Mode gateway), `search_tool_bm25`, `skill` (batch & section-level progressive disclosure), `skill_discovery`, `ask` |
 
 Pick the tool set for one run with `--tools read,bash,...`; plugin, custom, and external tool names are accepted there too.
 
@@ -229,7 +217,7 @@ SKC loads plugin bundles (tools, hooks, skills, external tool servers) that are 
 - `verification_status` recomputes that fingerprint without rerunning tests and reports `fresh` or `stale` once the code has changed.
 - `verification_loop` and its hooks remind you when a background `task` finished without a fresh receipt.
 
-It is advisory, POSIX-only, and needs Node 24.11.1+ for `node --test`. It is not part of the npm package; install it from a checkout:
+It is advisory, POSIX-only, and needs Node 24.11.1+ for `node --test`. Install it from a checkout:
 
 ```sh
 git clone https://github.com/jaybeyond/Sayknow_CLI.git
@@ -238,60 +226,77 @@ skc plugin install ./Sayknow_CLI/packages/coding-agent/bundles/verification-rece
 
 ## Reverse engineering with REA
 
-Give SKC a link or an app and ask it to build one like it ("make this", "참고해서 만들어줘", "똑같이 만들어줘"). The built-in `reverse_engineer` tool then inspects the shipped product with [REA (Reverse Engineer Anything)](https://github.com/morluto/rea) and reports evidence and limitations, which the agent uses to write the code. Supported targets are websites, Electron/JavaScript apps, native binaries, .NET assemblies and APKs. For a website, the agent captures the page in a headless Chromium (`op: "browsers"` finds one), exports its scripts, and analyzes the module graph.
+Give SKC a link or an app and ask it to build one like it ("make this", "참고해서 만들어줘", "똑같이 만들어줘"). The built-in `reverse_engineer` tool inspects the shipped product with [REA (Reverse Engineer Anything)](https://github.com/morluto/rea) and reports evidence and limitations before writing code. Supported targets include websites, Electron/JavaScript apps, native binaries, .NET assemblies, and APKs.
 
-The tool stays hidden until such a request arrives, and it is not used for ordinary coding or for source repositories. It runs the pinned `rea-agents` release through `npx` or `bunx` on first use, so it needs Node.js or Bun. REA is not bundled because its install tree is about 230 MB. Commands that change the host or a device, open unrestricted debugger consoles, or drive the user's running apps are not exposed. Native binary analysis also needs Hopper, Ghidra or IDA. Turn the tool off with `skc config set reverseEngineer.enabled false`.
+The tool stays hidden until such a request arrives and runs the pinned `rea-agents` release via `npx` or `bunx` on first use. Native binary analysis requires Hopper, Ghidra, or IDA. Disable it anytime with `skc config set reverseEngineer.enabled false`.
 
 ## Works beside your existing agent or bot
 
 | Tool or bot | Recommended SKC command | Boundary |
-| ----------- | ----------------------- | -------- |
+| --- | --- | --- |
 | Codex CLI | `skc --tmux --worktree <name>` or `skc` | `--worktree` names a SKC-managed sibling worktree; for an existing path, `cd` there first. |
 | Claude Code | `skc --tmux` or `skc --tmux --worktree <name>` | SKC does not become a Claude Code extension. |
 | OpenCode | `skc` or `skc --tmux` | External-runner workflow only today. |
 | Claw Code | `skc --tmux --worktree <name>` | SKC does not install into or replace Claw Code. |
-| External controller / bot | The Sayknow-CLI SDK ([`docs/sdk.md`](docs/sdk.md)); `skc --mode rpc` was removed | Compatible bots drive SKC through the documented SDK/coordinator contract, not scrollback scraping. |
+| Google Antigravity | Native Antigravity ACP inside `skc` | Runs inside SKC TUI with collapsible tool groups and QuickJS Code Mode bridge. |
+| External controller / bot | The Sayknow-CLI SDK ([`docs/sdk.md`](docs/sdk.md)) & QuickJS Code Mode (`skc mcp-serve sdk`) | Compatible bots drive SKC through the documented SDK/coordinator contract, not scrollback scraping. |
 
-For generic third-party bot setup and provider-independent smokes, see [`docs/bot-integration.md`](docs/bot-integration.md). For evaluating Aside as an opt-in search/context retrieval sidecar, see [`docs/aside-integration.md`](docs/aside-integration.md). For readiness classification across external-control surfaces, see [`docs/external-control-readiness.md`](docs/external-control-readiness.md). For lower-level protocol details, see [`docs/rpc.md`](docs/rpc.md) and [`docs/bridge.md`](docs/bridge.md). For the remote operator surfaces roadmap, see [`docs/sayknow-remote.md`](docs/sayknow-remote.md) (web steering wheel), [`docs/telegram-remote.md`](docs/telegram-remote.md) (Telegram lifecycle button), and [`docs/messenger-initiated-sessions.md`](docs/messenger-initiated-sessions.md) (future: start sessions from a messenger).
+For generic third-party bot setup and provider-independent smokes, see [`docs/bot-integration.md`](docs/bot-integration.md). For evaluating Aside as an opt-in search/context retrieval sidecar, see [`docs/aside-integration.md`](docs/aside-integration.md). For readiness classification across external-control surfaces, see [`docs/external-control-readiness.md`](docs/external-control-readiness.md). For lower-level protocol details, see [`docs/rpc.md`](docs/rpc.md), [`docs/bridge.md`](docs/bridge.md), and [`docs/antigravity-code-mode-mcp.md`](docs/antigravity-code-mode-mcp.md). For remote operator surfaces, see [`docs/sayknow-remote.md`](docs/sayknow-remote.md), [`docs/telegram-remote.md`](docs/telegram-remote.md), and [`docs/messenger-initiated-sessions.md`](docs/messenger-initiated-sessions.md).
+
+## Languages
+
+The interface is localized into **7 languages** — English, 한국어 (Korean), 中文 (简体 / Simplified Chinese), 日本語 (Japanese), Español (Spanish), Français (French), and Deutsch (German). It auto-detects your system locale on first run; switch any time in **Settings → Appearance → Language**, or launch with `LANG=ja_JP.UTF-8 skc`.
+
+Compaction, auto-compaction, handoff, and branch summaries automatically detect the user's most frequently used conversation language (falling back to the active UI locale) and render localized `[compaction]` / `[branch]` chrome across all 7 languages.
 
 ## Configuration
 
-Provider retry, resume, and fallback behaviour lives in `~/.skc/config.yml` (values below are the defaults):
+Retry, fallback, Code Mode bridging, computer-use safety, and thinking defaults live in `~/.skc/config.yml`:
 
 ```yaml
+defaultThinkingLevel: medium
+mcp:
+  codeMode: true            # bridge external tool servers through QuickJS mcp_search + mcp_execute
 retry:
   requestMaxRetries: 4
   streamMaxRetries: 100
   maxRetries: 3
   maxDelayMs: 300000
   autoResume: true          # resume an interrupted step once, on the same model
+  autoContinueInterrupted: true
+  autoContinueMaxAttempts: 3
   maxSilentTimeouts: 3      # stop after this many timeouts with no output
 fallback:
   auto: true                # continue on another logged-in provider when the default model is blocked
   maxAttempts: 3            # tries per model in the chain before moving on
+computer:
+  mode: auto                # auto | background | drive | dry_run
+  safetyConfirmations: true
 ```
 
-`requestMaxRetries` applies before a stream is established. `streamMaxRetries` applies only to replay-safe transient stream failures. Invalid auth, unsupported models/providers, malformed requests, context overflow, user aborts, and permanent quota failures fail fast on the current model; with `fallback.auto` a blocked default model then hands over to the next model in the chain (`/fallback` shows and edits it).
+`requestMaxRetries` applies before a stream is established; `streamMaxRetries` applies only to replay-safe transient stream failures. Invalid auth, unsupported models/providers, malformed requests, context overflow, user aborts, and permanent quota failures fail fast on the current model; with `fallback.auto` a blocked default model hands over to the next model in `/fallback`.
 
-## TUI identity
+## TUI identity & brand
 
-The default TUI identity is the SKC **ink-octopus** theme — octopus ink: warm graphite, paper text, one amber accent — for dark terminals, with **blue-octopus-light** for light terminals. A warm **red-octopus** variant is also bundled for those who prefer a darker, high-contrast palette. Three additional migration themes — `claude-code`, `codex`, and `opencode` — mirror the look of those tools for easy eye-migration and are selectable from Settings or `/theme`. Explicit user theme settings still win.
+<p align="center">
+  <img src="assets/character.png" alt="Sayknow-CLI sculptural coral-amber octopus mascot" width="160" />
+</p>
+
+The default TUI identity is the SKC **ink-octopus** theme — octopus ink: warm graphite, paper text, one amber accent — for dark terminals, with **blue-octopus-light** for light terminals. A warm **red-octopus** variant is also bundled for those who prefer a darker, high-contrast palette, along with `glow-octopus`, `violet-octopus`, and three migration themes (`claude-code`, `codex`, `opencode`) selectable from Settings or `/theme`. Explicit user theme settings still win. Brand artwork specs live in [`docs/brand-assets.md`](docs/brand-assets.md).
 
 ### Bundled theme grid
 
-Pick from Settings (`Appearance -> Dark theme` / `Light theme`) or `/theme`.
-
 | Theme | Visual feel | Best fit |
 | --- | --- | --- |
-| `blue-octopus` | Blue octopus palette with tentacle-blue accents. | Dark alternate. |
-| `blue-octopus-light` | The blue octopus palette in dark ink for light backgrounds. | Default for light terminals. |
-| `red-octopus` | Warm red octopus variant with strong status contrast. | High-contrast dark alternative. |
 | `ink-octopus` | Octopus ink — warm graphite background, paper text, one amber accent. | Default for dark terminals. |
-| `glow-octopus` | Deep-sea bioluminescence — teal-black with glowing green and a violet secondary. | Dark terminals that want a vivid accent. |
-| `violet-octopus` | Plum-dark with lavender accents and an apricot secondary. | Soft, colorful dark alternative. |
-| `claude-code` | Claude Code-inspired dark palette with terracotta and pink highlights. | Claude Code muscle memory without leaving SKC. |
-| `codex` | Crisp dark blue-gray palette with sharper coding-session contrast. | A Codex-like dark workspace. |
-| `opencode` | OpenCode-inspired dark palette with punchier terminal accents. | OpenCode muscle memory in the bundled picker. |
+| `blue-octopus-light` | Blue octopus palette in dark ink for light backgrounds. | Default for light terminals. |
+| `blue-octopus` | Blue octopus palette with tentacle-blue accents. | Dark alternate. |
+| `red-octopus` | Warm red octopus variant with strong status contrast. | High-contrast dark alternative. |
+| `glow-octopus` | Deep-sea bioluminescence — teal-black with glowing green and violet. | Dark terminals wanting vivid accents. |
+| `violet-octopus` | Plum-dark with lavender accents and apricot secondary. | Soft, colorful dark alternative. |
+| `claude-code` | Claude Code-inspired dark palette with terracotta and pink highlights. | Claude Code muscle memory in SKC. |
+| `codex` | Crisp dark blue-gray palette with sharp coding-session contrast. | Codex-like dark workspace. |
+| `opencode` | OpenCode-inspired dark palette with punchier terminal accents. | OpenCode muscle memory in SKC. |
 
 ## Development
 
@@ -314,17 +319,11 @@ bun install
 bun run dev:link
 ```
 
-`dev:link` symlinks `skc` → `packages/coding-agent/src/cli.ts` into `~/.local/bin` (override with `SKC_DEV_LINK_DIR`), replaces that managed target, warns and fails if another `skc` still shadows it earlier on `PATH`, and runs `--smoke-test` to confirm `@sayknow-cli/natives` loads. Use `bun run install:dev` for the full bootstrap (install + link + `setup defaults`).
+`dev:link` symlinks `skc` → `packages/coding-agent/src/cli.ts` into `~/.local/bin` (override with `SKC_DEV_LINK_DIR`), replaces that managed target, warns and fails if another `skc` shadows it earlier on `PATH`, and runs `--smoke-test` to confirm `@sayknow-cli/natives` loads. Use `bun run install:dev` for the full bootstrap, and check for drift anytime with `bun run dev:doctor`.
 
-Check at any time whether your `skc` has drifted (wrong source, or a compiled binary that can't load skills):
+> Do **not** use the compiled binary for day-to-day development. `bun --cwd=packages/coding-agent run build` produces a standalone `dist/skc`, but a `bun build --compile` binary cannot dynamically load `@sayknow-cli/natives`. Running from source via `dev:link` avoids this; build the binary only when validating a release.
 
-```sh
-bun run dev:doctor
-```
-
-> Do **not** use the compiled binary for day-to-day development. `bun --cwd=packages/coding-agent run build` produces a standalone `dist/skc`, but a `bun build --compile` binary cannot dynamically load `@sayknow-cli/natives`, so skills fail with `Cannot find module '@sayknow-cli/natives' from '/$bunfs/root/skc'`. Running from source via `dev:link` avoids this. Build the binary only when validating a release.
-
-Run the CLI from source directly without linking:
+Run the CLI directly from source without linking:
 
 ```sh
 bun packages/coding-agent/src/cli.ts --help
@@ -354,7 +353,7 @@ Contributions, bug reports, and release validation are welcome through GitHub Is
 
 ## Inspirations and lineage
 
-Sayknow-CLI's default TUI identity is the octopus family: ink-octopus as the dark default, blue-octopus-light as the light default, and warm red-octopus, glow-octopus, and violet-octopus alternates. It also bundles `claude-code`, `codex`, and `opencode` migration themes whose palettes are inspired by those tools so users moving from them get a familiar look. It builds on lessons from a small family of agent harnesses while keeping the public SKC surface intentionally focused. Historical attribution is kept in [`NOTICE.md`](NOTICE.md).
+Sayknow-CLI's default TUI identity is the octopus family: `ink-octopus` as the dark default, `blue-octopus-light` as the light default, and `red-octopus`, `glow-octopus`, and `violet-octopus` alternates, alongside `claude-code`, `codex`, and `opencode` migration themes. It builds on lessons from a small family of agent harnesses while keeping the public SKC surface intentionally focused. Historical attribution is kept in [`NOTICE.md`](NOTICE.md).
 
 ## License
 

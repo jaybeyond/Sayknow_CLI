@@ -25,6 +25,7 @@ import {
 	createFileOps,
 	extractFileOpsFromMessage,
 	type FileOperations,
+	formatSummaryLanguageDirective,
 	SUMMARIZATION_SYSTEM_PROMPT,
 	serializeConversation,
 	upsertFileOperations,
@@ -93,6 +94,8 @@ export interface GenerateBranchSummaryOptions {
 	sessionId?: string;
 	/** Shared provider state map so the branch summary call reuses session-scoped transport/session caches. */
 	providerSessionState?: Map<string, ProviderSessionState>;
+	/** Preferred language name for branch summary prose (e.g. "Korean"), inferred from user messages or UI locale. */
+	summaryLanguage?: string;
 	/** Hint that websocket transport should be preferred when supported by the provider implementation. */
 	preferWebsockets?: boolean;
 }
@@ -293,6 +296,7 @@ export async function generateBranchSummary(
 		sessionId,
 		providerSessionState,
 		preferWebsockets,
+		summaryLanguage,
 	} = options;
 
 	// Token budget = context window minus reserved space for prompt + response
@@ -311,7 +315,9 @@ export async function generateBranchSummary(
 	const conversationText = serializeConversation(llmMessages);
 
 	// Build prompt
-	const instructions = customInstructions || BRANCH_SUMMARY_PROMPT;
+	const baseInstructions = customInstructions || BRANCH_SUMMARY_PROMPT;
+	const languageDirective = formatSummaryLanguageDirective(summaryLanguage);
+	const instructions = languageDirective ? `${baseInstructions}\n\n${languageDirective}` : baseInstructions;
 	const promptText = `<conversation>\n${conversationText}\n</conversation>\n\n${instructions}`;
 
 	const summarizationMessages = [

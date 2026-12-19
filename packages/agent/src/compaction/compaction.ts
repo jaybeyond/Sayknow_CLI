@@ -40,6 +40,7 @@ import {
 	createFileOps,
 	extractFileOpsFromMessage,
 	type FileOperations,
+	formatSummaryLanguageDirective,
 	redactProviderRefusalExplanations,
 	SUMMARIZATION_SYSTEM_PROMPT,
 	serializeConversation,
@@ -942,6 +943,8 @@ export interface SummaryOptions {
 	providerSessionState?: Map<string, ProviderSessionState>;
 	/** Hint that websocket transport should be preferred when supported by the provider implementation. */
 	preferWebsockets?: boolean;
+	/** Preferred language name for summary prose (e.g. "Korean"), inferred from user messages or UI locale. */
+	summaryLanguage?: string;
 	/** Session-owned health sink for remote-compaction fallback transition logging. */
 	remoteCompactionFallbackHealth?: RemoteCompactionFallbackHealthHooks;
 }
@@ -1050,6 +1053,10 @@ export async function generateSummary(
 	if (options?.promptOverride) {
 		basePrompt = options.promptOverride;
 	}
+	const languageDirective = formatSummaryLanguageDirective(options?.summaryLanguage);
+	if (languageDirective) {
+		basePrompt = `${basePrompt}\n\n${languageDirective}`;
+	}
 	if (customInstructions) {
 		basePrompt = `${basePrompt}\n\nAdditional focus: ${customInstructions}`;
 	}
@@ -1152,15 +1159,23 @@ export interface HandoffOptions {
 	sessionId?: string;
 	/** Shared provider state map so the handoff call reuses session-scoped transport/session caches. */
 	providerSessionState?: Map<string, ProviderSessionState>;
+	/** Preferred language name for handoff prose (e.g. "Korean"), inferred from user messages or UI locale. */
+	summaryLanguage?: string;
 	/** Hint that websocket transport should be preferred when supported by the provider implementation. */
 	preferWebsockets?: boolean;
 }
 
-export function renderHandoffPrompt(customInstructions?: string, promptExtension?: string): string {
-	if (!customInstructions && !promptExtension) return HANDOFF_DOCUMENT_PROMPT;
+export function renderHandoffPrompt(
+	customInstructions?: string,
+	promptExtension?: string,
+	summaryLanguage?: string,
+): string {
+	const trimmedLanguage = summaryLanguage?.trim() || undefined;
+	if (!customInstructions && !promptExtension && !trimmedLanguage) return HANDOFF_DOCUMENT_PROMPT;
 	return prompt.render(handoffDocumentPrompt, {
 		additionalFocus: customInstructions,
 		promptExtension,
+		summaryLanguage: trimmedLanguage,
 	});
 }
 
@@ -1176,7 +1191,12 @@ export async function generateHandoff(
 		...llmMessages,
 		{
 			role: "user",
-			content: [{ type: "text", text: renderHandoffPrompt(options.customInstructions, options.promptExtension) }],
+			content: [
+				{
+					type: "text",
+					text: renderHandoffPrompt(options.customInstructions, options.promptExtension, options.summaryLanguage),
+				},
+			],
 			attribution: "agent",
 			timestamp: Date.now(),
 		},
@@ -1499,6 +1519,7 @@ export async function compact(
 		sessionId: options?.sessionId,
 		providerSessionState: options?.providerSessionState,
 		preferWebsockets: options?.preferWebsockets,
+		summaryLanguage: options?.summaryLanguage,
 		remoteCompactionFallbackHealth: options?.remoteCompactionFallbackHealth,
 	};
 
@@ -1651,7 +1672,11 @@ async function generateTurnPrefixSummary(
 
 	const llmMessages = (options?.convertToLlm ?? convertToLlm)(messages);
 	const conversationText = boundConversationTextForSummary(serializeConversation(llmMessages), model, maxTokens);
-	const promptText = `<conversation>\n${conversationText}\n</conversation>\n\n${TURN_PREFIX_SUMMARIZATION_PROMPT}`;
+	const languageDirective = formatSummaryLanguageDirective(options?.summaryLanguage);
+	const turnPrefixPrompt = languageDirective
+		? `${TURN_PREFIX_SUMMARIZATION_PROMPT}\n\n${languageDirective}`
+		: TURN_PREFIX_SUMMARIZATION_PROMPT;
+	const promptText = `<conversation>\n${conversationText}\n</conversation>\n\n${turnPrefixPrompt}`;
 	const summarizationMessages = [
 		{
 			role: "user" as const,

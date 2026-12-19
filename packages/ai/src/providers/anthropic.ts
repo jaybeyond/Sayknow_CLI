@@ -4,7 +4,8 @@ import * as os from "node:os";
 import { scheduler } from "node:timers/promises";
 import * as tls from "node:tls";
 import { gzipSync } from "node:zlib";
-import Anthropic, { type ClientOptions as AnthropicSdkClientOptions } from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
+import type { ClientOptions as AnthropicSdkClientOptions } from "@anthropic-ai/sdk";
 import type {
 	ContentBlockParam,
 	MessageCreateParamsStreaming,
@@ -1647,7 +1648,7 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 					extraBetas.push(fastModeBeta);
 				}
 
-				const created = createClient(model, {
+				const created = await createClient(model, {
 					model,
 					apiKey,
 					extraBetas,
@@ -2468,12 +2469,18 @@ export function buildAnthropicClientOptions(args: AnthropicClientOptionsArgs): A
 	};
 }
 
-function createClient(
+let cachedAnthropicCtor: typeof Anthropic | undefined;
+
+async function createClient(
 	model: Model<"anthropic-messages">,
 	args: AnthropicClientOptionsArgs,
-): { client: Anthropic; isOAuthToken: boolean } {
+): Promise<{ client: Anthropic; isOAuthToken: boolean }> {
 	const { isOAuthToken: oauthToken, ...clientOptions } = buildAnthropicClientOptions({ ...args, model });
-	const client = new Anthropic(clientOptions);
+	if (!cachedAnthropicCtor) {
+		const { default: AnthropicCtor } = await import("@anthropic-ai/sdk");
+		cachedAnthropicCtor = AnthropicCtor;
+	}
+	const client = new cachedAnthropicCtor(clientOptions);
 	return { client, isOAuthToken: oauthToken };
 }
 

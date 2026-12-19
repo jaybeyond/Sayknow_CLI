@@ -109,4 +109,10 @@ export const zh: Partial<Record<MsgKey, string>> = {
 	"modelSelector.specialtyCleared": "已清除 {target} 的细分用途设置。",
 	"modelSelector.reasoningFor": "{target} 的推理级别：{id}",
 	"modelSelector.temporaryModel": "临时模型",
+	"compaction.label": "[工作摘要]",
+	"compaction.header": "已从 {tokens} 个令牌压缩摘要",
+	"compaction.collapsed": "已从 {tokens} 个令牌压缩摘要 (ctrl+o 展开)",
+	"branchSummary.label": "[分支摘要]",
+	"branchSummary.header": "分支摘要",
+	"branchSummary.collapsed": "分支摘要 (ctrl+o 展开)",
 };

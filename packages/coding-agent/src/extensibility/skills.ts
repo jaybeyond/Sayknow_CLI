@@ -4,6 +4,7 @@ import { getProjectDir } from "@sayknow-cli/utils";
 import { skillCapability } from "../capability/skill";
 import type { SourceMeta } from "../capability/types";
 import type { SkillsSettings } from "../config/settings";
+import { resolveHybridSkillBody } from "../defaults/ui-skill-hybrid";
 import { type Skill as CapabilitySkill, loadCapability } from "../discovery";
 import { compareSkillOrder, scanSkillsFromDir } from "../discovery/helpers";
 import type { SkillPromptDetails } from "../session/messages";
@@ -277,6 +278,10 @@ export interface BuildSkillPromptMessageContext {
 	currentPhase?: string;
 	cwd?: string;
 	sessionId?: string;
+	/** Optional section/appendix filter (`"outline"`, `"full"`, or comma-separated section names). */
+	section?: string;
+	/** Force full content (including all appendices) even for bundled hybrid UI skills. */
+	full?: boolean;
 }
 
 export function getSkillSlashCommandName(skill: Pick<Skill, "name">): string {
@@ -395,13 +400,24 @@ export function resolveSkillSlashCommands(
 }
 
 export async function buildSkillPromptMessage(
-	skill: Pick<Skill, "name" | "filePath" | "content">,
+	skill: Pick<Skill, "name" | "filePath" | "content"> & { source?: string },
 	args: string,
 	context?: BuildSkillPromptMessageContext,
 ): Promise<BuiltSkillPromptMessage> {
 	const content = typeof skill.content === "string" ? skill.content : await Bun.file(skill.filePath).text();
-	const body = content.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+	const resolved = resolveHybridSkillBody({ name: skill.name, source: skill.source ?? "" }, content, {
+		section: context?.section,
+		full: context?.full,
+	});
+	const body = resolved.body;
 	const metaLines = [`Skill: ${skill.filePath}`];
+	if (resolved.mode === "hybrid-core") {
+		metaLines.push("Mode: hybrid-core (appendices on demand via skill://<name>/<appendix>)");
+	} else if (resolved.mode === "section" && resolved.matchedSections?.length) {
+		metaLines.push(`Sections: ${resolved.matchedSections.join(", ")}`);
+	} else if (resolved.mode === "outline") {
+		metaLines.push("Mode: outline");
+	}
 	const trimmedArgs = args.trim();
 	if (trimmedArgs) {
 		metaLines.push(`User: ${trimmedArgs}`);

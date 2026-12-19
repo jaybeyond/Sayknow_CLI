@@ -1,8 +1,21 @@
 import { type ResolvedThinkingLevel, ThinkingLevel } from "@sayknow-cli/agent-core/thinking";
-import { clampThinkingLevelForModel, type Effort, THINKING_EFFORTS } from "@sayknow-cli/ai/model-thinking";
+import {
+	clampThinkingLevelForModel,
+	type Effort,
+	getSupportedEfforts,
+	supportsThinkingOff,
+	THINKING_EFFORTS,
+} from "@sayknow-cli/ai/model-thinking";
 import type { Model } from "@sayknow-cli/ai/types";
 
-export { getThinkingLevelMetadata, type ThinkingLevelMetadata } from "./thinking-metadata";
+export {
+	getThinkingLevelMetadata,
+	getThinkingModeMetadata,
+	type ThinkingLevelMetadata,
+	type ThinkingMetadataModel,
+	type ThinkingModeMetadata,
+	type ThinkingModeValue,
+} from "./thinking-metadata";
 
 const THINKING_LEVELS = new Set<string>([ThinkingLevel.Inherit, ThinkingLevel.Off, ...THINKING_EFFORTS]);
 const EFFORT_LEVELS = new Set<string>(THINKING_EFFORTS);
@@ -31,8 +44,41 @@ export function toReasoningEffort(level: ThinkingLevel | undefined): Effort | un
 	return level;
 }
 
+function fallbackEffortWhenOffUnsupported(model: Model | undefined): Effort | undefined {
+	if (!model?.reasoning || supportsThinkingOff(model) || !model.thinking) {
+		return undefined;
+	}
+	return model.thinking.defaultLevel ?? getSupportedEfforts(model)[0];
+}
+
 /**
- * Resolves a selector against the current model while preserving explicit "off".
+ * Returns the selectable thinking levels for `model`, including `off` only when
+ * the model supports disabling reasoning.
+ */
+export function getSelectableThinkingLevels(model: Model | undefined): ThinkingLevel[] {
+	if (!model?.reasoning) {
+		return [ThinkingLevel.Off];
+	}
+	let efforts: readonly Effort[];
+	try {
+		efforts = getSupportedEfforts(model);
+	} catch {
+		return [ThinkingLevel.Off];
+	}
+	const levels: ThinkingLevel[] = supportsThinkingOff(model) ? [ThinkingLevel.Off] : [];
+	for (const effort of efforts) {
+		const level = parseThinkingLevel(effort);
+		if (level && !levels.includes(level)) {
+			levels.push(level);
+		}
+	}
+	return levels.length > 0 ? levels : [ThinkingLevel.Off];
+}
+
+/**
+ * Resolves a selector against the current model while preserving explicit "off"
+ * for models that support disabling reasoning, and clamping "off" to the model's
+ * fallback effort for always-on reasoning models.
  */
 export function resolveThinkingLevelForModel(
 	model: Model | undefined,
@@ -42,7 +88,7 @@ export function resolveThinkingLevelForModel(
 		return undefined;
 	}
 	if (level === ThinkingLevel.Off) {
-		return ThinkingLevel.Off;
+		return fallbackEffortWhenOffUnsupported(model) ?? ThinkingLevel.Off;
 	}
 	return clampThinkingLevelForModel(model, level);
 }
@@ -51,10 +97,26 @@ export function clampExplicitThinkingLevelForModel(
 	model: Model | undefined,
 	level: ThinkingLevel | undefined,
 ): ThinkingLevel | undefined {
-	if (level === undefined || level === ThinkingLevel.Inherit || level === ThinkingLevel.Off) {
+	if (level === undefined || level === ThinkingLevel.Inherit) {
 		return level;
 	}
+	if (level === ThinkingLevel.Off) {
+		return fallbackEffortWhenOffUnsupported(model) ?? ThinkingLevel.Off;
+	}
 	return clampThinkingLevelForModel(model, level);
+}
+
+/**
+ * Fit a level carried over from a target's previous model onto the newly chosen
+ * one. A model without reasoning drops it and an effort the model lacks clamps
+ * to its nearest supported effort, so a persisted selector never names a level
+ * the model cannot honour. Levels the user typed explicitly do not go through here.
+ */
+export function carryThinkingLevelToModel(model: Model, level: ThinkingLevel | undefined): ThinkingLevel | undefined {
+	if (!model.reasoning) return undefined;
+	// ponytail: without thinking metadata the supported efforts are unknown, so keep the level as-is.
+	if (!model.thinking) return level;
+	return clampExplicitThinkingLevelForModel(model, level);
 }
 
 export interface SelectorThinkingSuffix {

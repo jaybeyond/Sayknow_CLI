@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+### Added
+
+- Shared QuickJS WASM Code Mode MCP core (`src/code-mode-mcp`) with fixed 2-tool surface (`search` + `execute`), `capabilities.tools.listChanged = false`, deeply frozen catalog, recursive prototype-pollution scrubbing, per-execute tool call cap, multimodal image pass-through, and anti-swallow instruction preservation.
+- Shared multi-session daemon (`skc serve` + `src/session-daemon`) hosting N concurrent `AgentSession` instances inside one resident process over a local Unix Domain Socket (`~/.skc/agent/run/session-daemon.sock`).
+- Thin native Rust CLI frontend crate (`crates/skc-cli`, binary `skc-fast`, ~685 KB) for sub-10ms fast paths, ~4.4 ms interactive time-to-first-input, ~2 MB client RSS, and direct Unix-socket streaming to `skc serve`.
+- Bundled `stylegallery` UI skill (`changeroa/StyleGallery`, MIT / CC BY 4.0) for layout patterns, spatial recipes, responsive shells, design terminology, and art direction, plus hybrid progressive disclosure (`src/defaults/ui-skill-hybrid.ts`): bundled UI skills now load mandatory core rules with a compact appendix index, support single-turn batch loading via `skill({ names: [...] })`, and resolve individual appendices and cross-skill search on demand via `skill({ name, section })`, `skill://<name>/<appendix>`, and `skill://ui-skills/search?q=<query>`.
+
+### Changed
+
+- Migrated all internal MCP servers (`sdk`, `coordinator`/`hermes`, `antigravity`) and default external MCP tool bridging (`mcp.codeMode: true`, exposing `mcp_search` + `mcp_execute`) to QuickJS-backed Code Mode MCP.
+- Lazy-loaded heavy startup imports across `packages/coding-agent/src/cli.ts`, `main.ts`, `web/search`, `packages/utils/src/mermaid-ascii.ts` (`beautiful-mermaid`), and `packages/ai/src/providers/*` (`@anthropic-ai/sdk`, `openai`), cutting `--version`/`--help` latency by ~6–7× and CLI entry RSS by 4×.
+- Changed the default `defaultThinkingLevel` setting from `high` to `medium` across providers when no explicit level or model-specific `defaultLevel` is set.
+
+### Fixed
+
+- `/model` now asks for a reasoning level for every reasoning model with selectable efforts, not only `openai` / `openai-codex`. Anthropic, Google, xAI, and other reasoning models assigned to `DEFAULT` or picked as a temporary model previously skipped the menu and either silently reused the previous `DEFAULT` level or cleared reasoning.
+- `/model` specialty assignments (e.g. Executor → Implementation) now go through the same reasoning menu instead of copying the parent role's level, and Esc returns to the specialty row.
+- Models without an effort choice (non-reasoning, or reasoning without thinking metadata) are assigned without a stale `:<level>` suffix, and a single-option "off" menu is no longer shown for them.
+- `AgentSession.setModel()` / `setModelTemporary()` treat `inherit` as "no explicit level" (falling back to the model's `defaultLevel`, then the current level) instead of clearing the session's reasoning level, and no longer record `:inherit` in configured model chains.
+- The `/model` reasoning menu now opens on the level the target already runs at (its pinned role or specialty level, the live session level for an unpinned `DEFAULT` or a temporary pick, else `defaultThinkingLevel` / the model's `defaultLevel`), clamped to the new model. It previously always opened on `off`, so pressing Enter turned reasoning off.
+- `/model [target] <model>` and `AgentSession.setModel()` fit a level carried over from the previous model onto the new one: a non-reasoning model drops it and an unsupported effort clamps to the nearest supported one, instead of persisting e.g. `:xhigh` on a model that tops out at `high`.
+- Temporary `/model` picks keep the chosen level in the `Temporary model:` status message and in the runtime `DEFAULT` fallback entry; both previously dropped the `:<level>` suffix.
+- `/model` and `/effort` reasoning menus now display the model's `provider/id` and thinking control mode (`[adaptive effort]`, `[thinkingLevel]`, `[token budget]`, `[budget + effort]`, `[reasoning effort]`, `[on/off toggle]`), tailor level descriptions to the model and provider instead of hardcoded Opus/token strings, and omit `off` (and clamp carried `:off`) for always-on reasoning models that cannot disable thinking (`o1`/`o3`/`o4-mini`, Gemini 2.5+/3.x Pro, DeepSeek R1/reasoner, or `supportsOff: false`).
+- The `skc mcp-serve sdk` end-to-end test bounds every wait and SIGKILLs a hung child, so a stuck CI run fails with the child's stdout/stderr instead of a bare 60s timeout, and the test no longer idles 15s on an uncancelled timer.
+- Compaction, auto-compaction, handoff, and branch summaries now detect the user's most frequently used conversation language (falling back to the active UI locale) and pass it to the summarizer, and `[compaction]` / `[branch]` summary chrome now localizes via i18n instead of hardcoded English labels.
+
 ## [0.9.8] - 2026-12-17
 
 ### Added

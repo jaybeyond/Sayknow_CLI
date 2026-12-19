@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as path from "node:path";
-import { Agent } from "@sayknow-cli/agent-core";
+import { Agent, ThinkingLevel } from "@sayknow-cli/agent-core";
 import { Effort, getBundledModel } from "@sayknow-cli/ai";
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
@@ -53,6 +53,7 @@ describe("AgentSession role model thinking behavior", () => {
 		const authStorage = await AuthStorage.create(path.join(tempDir.path(), "testauth.db"));
 		authStorages.push(authStorage);
 		authStorage.setRuntimeApiKey("anthropic", "test-key");
+		authStorage.setRuntimeApiKey("openai", "test-key");
 		const modelRegistry = new ModelRegistry(authStorage, path.join(tempDir.path(), "models.yml"));
 
 		sessionSettings = Settings.isolated();
@@ -174,6 +175,29 @@ describe("AgentSession role model thinking behavior", () => {
 		expect(sessionSettings.getModelRole("default")).toBe(`${slowModel.provider}/${slowModel.id}:off`);
 	});
 
+	it("fits a carried role level onto the new model instead of persisting one it cannot run", async () => {
+		const defaultModel = getAnthropicModelOrThrow("claude-sonnet-4-5");
+		// Adaptive thinking tops out at high.
+		const cappedModel = getAnthropicModelOrThrow("claude-sonnet-4-6");
+		const nonReasoningModel = getBundledModel("openai", "gpt-4o-mini");
+		if (!nonReasoningModel || nonReasoningModel.reasoning)
+			throw new Error("Expected non-reasoning openai/gpt-4o-mini");
+
+		await createSession({
+			initialModelId: defaultModel.id,
+			initialThinkingLevel: Effort.High,
+			modelRoles: {
+				default: "anthropic/nonexistent-model:xhigh",
+			},
+		});
+
+		await session.setModel(cappedModel);
+		expect(sessionSettings.getModelRole("default")).toBe(`${cappedModel.provider}/${cappedModel.id}:high`);
+
+		await session.setModel(nonReasoningModel);
+		expect(sessionSettings.getModelRole("default")).toBe(`${nonReasoningModel.provider}/${nonReasoningModel.id}`);
+	});
+
 	it("applies selected default role thinking to agent invocation state", async () => {
 		const initialModel = getAnthropicModelOrThrow("claude-sonnet-4-5");
 		const selectedModel = getAnthropicModelOrThrow("claude-sonnet-4-6");
@@ -194,6 +218,35 @@ describe("AgentSession role model thinking behavior", () => {
 		expect(session.thinkingLevel).toBe(Effort.High);
 		expect(sessionSettings.getModelRole("default")).toBe(`${selectedModel.provider}/${selectedModel.id}:high`);
 		expect(session.agent.state.thinkingLevel).toBe(Effort.High);
+	});
+
+	it("treats an inherit selection as no choice instead of clearing reasoning", async () => {
+		const initialModel = getAnthropicModelOrThrow("claude-sonnet-4-5");
+		const selectedModel = getAnthropicModelOrThrow("claude-sonnet-4-6");
+
+		await createSession({
+			initialModelId: initialModel.id,
+			initialThinkingLevel: Effort.Low,
+			modelRoles: {
+				default: `${initialModel.provider}/${initialModel.id}:low`,
+			},
+		});
+		session.setThinkingLevel(Effort.Low);
+		expect(session.thinkingLevel).toBe(Effort.Low);
+
+		await session.setModel(selectedModel, "default", {
+			selector: `${selectedModel.provider}/${selectedModel.id}`,
+			thinkingLevel: ThinkingLevel.Inherit,
+		});
+
+		const expected = selectedModel.thinking?.defaultLevel ?? Effort.Low;
+		expect(session.thinkingLevel).toBe(expected);
+		expect(session.agent.state.thinkingLevel).toBe(expected);
+		// No suffix is persisted, and the previous model's ":low" is not copied over.
+		expect(sessionSettings.getModelRole("default")).toBe(`${selectedModel.provider}/${selectedModel.id}`);
+
+		await session.setModelTemporary(initialModel, ThinkingLevel.Inherit);
+		expect(session.thinkingLevel).toBe(initialModel.thinking?.defaultLevel ?? expected);
 	});
 
 	it("resolves subagent model assignments from task.agentModelOverrides", async () => {
@@ -276,5 +329,40 @@ describe("AgentSession role model thinking behavior", () => {
 		expect(session.thinkingLevel).toBe("off");
 		expect(session.cycleThinkingLevel()).toBe(Effort.Minimal);
 		expect(session.thinkingLevel).toBe(Effort.Minimal);
+	});
+
+	it("skips off when cycling and clamps off on always-on reasoning models", async () => {
+		const model = getBundledModel("google", "gemini-3-pro-preview");
+		if (!model) throw new Error("Expected bundled google/gemini-3-pro-preview");
+
+		const agent = new Agent({
+			initialState: {
+				model,
+				systemPrompt: ["Test"],
+				tools: [],
+				messages: [],
+				thinkingLevel: Effort.High,
+			},
+		});
+		const authStorage = await AuthStorage.create(path.join(tempDir.path(), "testauth-cycle-always-on.db"));
+		authStorages.push(authStorage);
+		authStorage.setRuntimeApiKey("google", "test-key");
+		const modelRegistry = new ModelRegistry(authStorage, path.join(tempDir.path(), "models-cycle-always-on.yml"));
+
+		sessionSettings = Settings.isolated();
+		session = new AgentSession({
+			agent,
+			sessionManager: SessionManager.inMemory(),
+			settings: sessionSettings,
+			modelRegistry,
+		});
+
+		expect(session.cycleThinkingLevel()).toBe(Effort.Low);
+		expect(session.thinkingLevel).toBe(Effort.Low);
+		expect(session.cycleThinkingLevel()).toBe(Effort.High);
+		expect(session.thinkingLevel).toBe(Effort.High);
+
+		session.setThinkingLevel("off");
+		expect(session.thinkingLevel).toBe(Effort.Low);
 	});
 });

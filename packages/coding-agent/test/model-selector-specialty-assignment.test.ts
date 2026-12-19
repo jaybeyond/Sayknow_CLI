@@ -57,7 +57,13 @@ interface Capture {
 	thinkingLevel?: ThinkingLevel;
 }
 
-function createSelector(settings: Settings, onSelect: (selection: Capture) => void = () => {}) {
+function createSelector(
+	settings: Settings,
+	onSelect: (selection: Capture) => void = () => {},
+	explicitThinkingLevel = true,
+	// `null` builds a scoped item that carries no level, like a real non-explicit scope.
+	scopedThinkingLevel: ThinkingLevel | null = ThinkingLevel.Off,
+) {
 	const model = testModel();
 	const modelRegistry = {
 		getAll: () => [model],
@@ -72,7 +78,7 @@ function createSelector(settings: Settings, onSelect: (selection: Capture) => vo
 		model,
 		settings,
 		modelRegistry,
-		[{ model, thinkingLevel: ThinkingLevel.Off, explicitThinkingLevel: true }],
+		[{ model, thinkingLevel: scopedThinkingLevel ?? undefined, explicitThinkingLevel }],
 		selection => onSelect(selection as unknown as Capture),
 		() => {},
 		{},
@@ -236,6 +242,58 @@ describe("selection", () => {
 		expect(captured[0]?.selector).toContain("openai/assignment-test");
 	});
 
+	test("a specialty without an explicit effort asks for one before saving", async () => {
+		installTestTheme();
+		const captured: Capture[] = [];
+		const selector = createSelector(Settings.isolated(), selection => captured.push(selection), false);
+		await Bun.sleep(0);
+		installTestTheme();
+
+		openRole(selector, 1);
+		selector.handleInput(DOWN);
+		selector.handleInput(ENTER);
+
+		// Nothing is written until the effort is chosen.
+		expect(captured).toHaveLength(0);
+		expect(normalize(selector.render(220).join("\n"))).toContain("Reasoning for Executor - Implementation");
+
+		// Levels are [off, low, medium, high]; pick high.
+		selector.handleInput(DOWN);
+		selector.handleInput(DOWN);
+		selector.handleInput(DOWN);
+		selector.handleInput(ENTER);
+
+		expect(captured).toHaveLength(1);
+		expect(captured[0]?.kind).toBe("specialtyAssignment");
+		expect(captured[0]?.specialty).toBe("implementation");
+		expect(captured[0]?.thinkingLevel).toBe(ThinkingLevel.High);
+		expect(captured[0]?.selector).toBe("openai/assignment-test:high");
+	});
+
+	test("a specialty's reasoning menu opens on the level that specialty already runs at", async () => {
+		installTestTheme();
+		const captured: Capture[] = [];
+		const settings = Settings.isolated({
+			"task.modelRouting.specialtyModels": { implementation: "openai/assignment-test:low" },
+		});
+		const selector = createSelector(settings, selection => captured.push(selection), false, null);
+		await Bun.sleep(0);
+		installTestTheme();
+
+		openRole(selector, 1);
+		selector.handleInput(DOWN);
+		selector.handleInput(ENTER);
+		expect(captured).toHaveLength(0);
+
+		// Enter on the preselected row keeps low instead of the model default (medium).
+		selector.handleInput(ENTER);
+
+		expect(captured).toHaveLength(1);
+		expect(captured[0]?.specialty).toBe("implementation");
+		expect(captured[0]?.thinkingLevel).toBe(ThinkingLevel.Low);
+		expect(captured[0]?.selector).toBe("openai/assignment-test:low");
+	});
+
 	test("the reset row emits a reset for that role and nothing else", async () => {
 		installTestTheme();
 		const captured: Capture[] = [];
@@ -306,5 +364,27 @@ describe("navigation", () => {
 		selector.handleInput(ENTER);
 		const detail = normalize(selector.render(220).join("\n"));
 		expect(detail).toContain("Backend architecture");
+	});
+
+	test("cancelling a specialty's reasoning menu returns to that specialty row", async () => {
+		installTestTheme();
+		const captured: Capture[] = [];
+		const selector = createSelector(Settings.isolated(), selection => captured.push(selection), false);
+		await Bun.sleep(0);
+		installTestTheme();
+
+		// executor: General, implementation, frontendImplementation, ...
+		openRole(selector, 1);
+		selector.handleInput(DOWN);
+		selector.handleInput(DOWN);
+		selector.handleInput(ENTER);
+		expect(normalize(selector.render(220).join("\n"))).toContain("Reasoning for Executor - Frontend implementation");
+
+		selector.handleInput(ESCAPE);
+		expect(captured).toHaveLength(0);
+		expect(normalize(selector.render(220).join("\n"))).toContain("General (whole role)");
+		// The cursor is back on the same specialty, so Enter reopens its menu.
+		selector.handleInput(ENTER);
+		expect(normalize(selector.render(220).join("\n"))).toContain("Reasoning for Executor - Frontend implementation");
 	});
 });

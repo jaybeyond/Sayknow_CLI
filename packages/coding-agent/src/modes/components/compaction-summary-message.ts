@@ -1,4 +1,5 @@
 import { Box, Markdown, Spacer, Text } from "@sayknow-cli/tui";
+import { t } from "../../i18n";
 import { getMarkdownTheme, theme } from "../../modes/theme/theme";
 import type { CompactionSummaryMessage } from "../../session/messages";
 
@@ -28,21 +29,19 @@ export class CompactionSummaryMessageComponent extends Box {
 		this.clear();
 
 		const tokenStr = this.message.tokensBefore.toLocaleString();
-		const label = theme.fg("customMessageLabel", theme.bold("[compaction]"));
+		const label = theme.fg("customMessageLabel", theme.bold(t("compaction.label")));
 		this.addChild(new Text(label, 0, 0));
 		this.addChild(new Spacer(1));
 
 		if (this.#expanded) {
-			const header = `**Compacted from ${tokenStr} tokens**\n\n`;
+			const header = `**${t("compaction.header", { tokens: tokenStr })}**\n\n`;
 			this.addChild(
 				new Markdown(header + this.message.summary, 0, 0, getMarkdownTheme(), {
 					color: (text: string) => theme.fg("customMessageText", text),
 				}),
 			);
 		} else {
-			this.addChild(
-				new Text(theme.fg("customMessageText", `Compacted from ${tokenStr} tokens (ctrl+o to expand)`), 0, 0),
-			);
+			this.addChild(new Text(theme.fg("customMessageText", t("compaction.collapsed", { tokens: tokenStr })), 0, 0));
 			if (this.message.shortSummary) {
 				this.addChild(new Text(theme.fg("customMessageText", this.message.shortSummary), 0, 1));
 			}

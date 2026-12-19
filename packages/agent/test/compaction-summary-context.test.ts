@@ -117,6 +117,43 @@ describe("summarization prompts", () => {
 			}
 		}
 	});
+
+	it("instruct summaries to use the user's primary language and replace superseded terminology", () => {
+		expect(compactionSummaryPrompt).toContain("most frequently used");
+		expect(compactionSummaryPrompt).toContain("latest canonical terminology");
+		expect(compactionUpdateSummaryPrompt).toContain(
+			"rewrite/translate retained items into the user's primary language",
+		);
+		expect(compactionUpdateSummaryPrompt).toContain("replace superseded terminology everywhere");
+		expect(compactionUpdateSummaryPrompt).not.toContain("MUST preserve all information from previous summary");
+	});
+
+	it("injects an explicit summaryLanguage directive into generateSummary and compact requests", async () => {
+		const captured: Context[] = [];
+		vi.spyOn(ai, "completeSimple").mockImplementation(async (_model, ctx) => {
+			captured.push(ctx as Context);
+			return assistant("## Goal\n한국어 요약");
+		});
+		const base: CompactionPreparation = {
+			firstKeptEntryId: "kept-1",
+			messagesToSummarize: [{ role: "user", content: "작업 요약 한국어로 해줘", timestamp: 1 }],
+			turnPrefixMessages: [],
+			recentMessages: [],
+			isSplitTurn: false,
+			tokensBefore: 1_000,
+			previousSummary: "## Goal\nOld English summary",
+			fileOps: createFileOps(),
+			settings: { ...DEFAULT_COMPACTION_SETTINGS, remoteEnabled: false },
+			tokenCorrection: { ratio: 1, keepRecentTokensCorrected: DEFAULT_COMPACTION_SETTINGS.keepRecentTokens },
+		};
+
+		await compact(base, MODEL, "key", undefined, undefined, { summaryLanguage: "Korean" });
+
+		expect(captured).toHaveLength(1);
+		const prompt = requestText(captured[0]);
+		expect(prompt).toContain("Write ALL summary prose in Korean");
+		expect(prompt).toContain("Rewrite any retained English prose from <previous-summary> into Korean");
+	});
 });
 
 describe("redactProviderRefusalExplanations", () => {

@@ -1,35 +1,35 @@
 # Brand assets
 
-Sayknow-CLI's mascot is an **octopus** 🐙. The source artwork is
-[`assets/brand/mascot.png`](../assets/brand/mascot.png) (512×512, transparent);
-all product images are derived from it.
+Sayknow-CLI's mascot is a sculptural coral-amber **octopus** 🐙 with obsidian
+eyes and a subtle sonar-cyan rim highlight, paired with the deep obsidian-ink
+aesthetic of the default `ink-octopus` TUI theme. The transparent master artwork
+is [`assets/brand/mascot.png`](../assets/brand/mascot.png) (512×512); all
+product icons and README/docs banners share this visual identity.
 
 | Asset | Purpose |
 | --- | --- |
-| [`assets/brand/mascot.png`](../assets/brand/mascot.png) | Source mascot (transparent, 512×512). Edit/replace this to rebrand. |
-| [`assets/hero.png`](../assets/hero.png) | Wide README/docs hero — mascot + `sayknow` wordmark on a deep-navy field. |
-| [`assets/character.png`](../assets/character.png) | Standalone mascot (square). |
-| [`python/skc-bot/assets/icon.png`](../python/skc-bot/assets/icon.png) | App/service icon (square, transparent). |
-| [`python/skc-bot/assets/icon.jpg`](../python/skc-bot/assets/icon.jpg) | Same, flattened on a navy background for JPEG. |
+| [`assets/brand/mascot.png`](../assets/brand/mascot.png) | Master mascot mark (transparent, 512×512). Edit/replace this to rebrand. |
+| [`assets/hero.png`](../assets/hero.png) | Wide 16:9 README hero (1280×720) — mascot + concentric sonar rings + `Sayknow-CLI` wordmark on deep obsidian ink (`#090D16`). |
+| [`assets/character.png`](../assets/character.png) | Standalone transparent mascot (800×800). |
+| [`assets/telegram-mobile-hero.png`](../assets/telegram-mobile-hero.png) | Wide 16:9 SDK & mobile notifications banner (1280×720) used by `docs/sdk.md` and `docs/notifications-sdk.md`. |
+| [`python/skc-bot/assets/icon.png`](../python/skc-bot/assets/icon.png) | App/service icon (512×512, transparent). |
+| [`python/skc-bot/assets/icon.jpg`](../python/skc-bot/assets/icon.jpg) | Same, flattened on obsidian ink (`#0B1018`) for JPEG surfaces. |
 | [`assets/tool-image-fixture.webp`](../assets/tool-image-fixture.webp) | Minimal WebP fixture for terminal image rendering tests. Not a product brand asset. |
 
-## Regenerating
+## Palette
 
-Derived images are composited from `assets/brand/mascot.png` with ImageMagick:
+- **Obsidian ink backdrop**: `#090D16` → `#121A2A` (matches `ink-octopus` default dark TUI)
+- **Coral-amber mascot**: `#FF8A3D` → `#E04F1F`
+- **Amber highlight**: `#F59E0B`
+- **Sonar cyan accent**: `#38BDF8`
+
+## Regenerating icons from the master mascot
+
+Derived square icons can be regenerated from `assets/brand/mascot.png` with ImageMagick:
 
 ```sh
 SRC=assets/brand/mascot.png
 magick "$SRC" -resize 800x800 assets/character.png
 cp "$SRC" python/skc-bot/assets/icon.png
-magick "$SRC" -background '#06182b' -flatten -resize 512x512 python/skc-bot/assets/icon.jpg
-magick -size 1200x630 gradient:'#0c2a47'-'#020812' \
-  \( "$SRC" -resize 300x300 \) -gravity North -geometry +0+72 -composite \
-  -gravity North -font "/System/Library/Fonts/Supplemental/Arial Bold.ttf" \
-  -fill '#eef7ff' -pointsize 104 -annotate +0+392 'sayknow' \
-  -fill '#ff8a4c' -pointsize 27 -annotate +0+520 'Coding should feel like thinking.' \
-  assets/hero.png
+magick "$SRC" -background '#0B1018' -flatten -resize 512x512 python/skc-bot/assets/icon.jpg
 ```
-
-> Note: the mascot is warm/orange while the bundled TUI theme is `blue-octopus`
-> (blue). They coexist intentionally; if you want the terminal palette to match
-> the mascot, switch the default theme to `red-octopus` or add a warm theme.

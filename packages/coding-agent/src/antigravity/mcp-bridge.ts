@@ -827,8 +827,18 @@ export class AntigravityMcpBridge {
 				arguments: validatedArgs,
 			});
 
-			const requestedSkillName =
-				matched.tool.name === "skill" && typeof validatedArgs.name === "string" ? validatedArgs.name.trim() : "";
+			const requestedSkillNames: string[] = [];
+			if (matched.tool.name === "skill") {
+				if (typeof validatedArgs.name === "string" && validatedArgs.name.trim()) {
+					requestedSkillNames.push(validatedArgs.name.trim());
+				}
+				if (Array.isArray(validatedArgs.names)) {
+					for (const item of validatedArgs.names) {
+						if (typeof item === "string" && item.trim()) requestedSkillNames.push(item.trim());
+					}
+				}
+			}
+			const requestedSkillName = requestedSkillNames.join(", ");
 
 			let result: AgentToolResult<unknown>;
 			let capturedSkillPrompt: string | undefined;
@@ -850,9 +860,9 @@ export class AntigravityMcpBridge {
 			let combinedText = text;
 			if (matched.tool.name === "skill" && requestedSkillName) {
 				let rendered = capturedSkillPrompt ?? sessionBridge.getLatestSkillPrompt?.(requestedSkillName);
-				if (!rendered && sessionBridge.resolveInternalUrl) {
+				if (!rendered && requestedSkillNames.length === 1 && sessionBridge.resolveInternalUrl) {
 					try {
-						const fallback = await sessionBridge.resolveInternalUrl(`skill://${requestedSkillName}`);
+						const fallback = await sessionBridge.resolveInternalUrl(`skill://${requestedSkillNames[0]}`);
 						rendered = fallback.content;
 					} catch {
 						// Best-effort fallback only.

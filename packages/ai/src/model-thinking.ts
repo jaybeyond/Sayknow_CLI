@@ -288,6 +288,37 @@ export function getSupportedEfforts<TApi extends Api>(model: ApiModel<TApi>): re
 }
 
 /**
+ * Whether a model supports disabling reasoning (`off`).
+ *
+ * Explicit `model.thinking.supportsOff` wins so custom/proxy models can override
+ * it. Otherwise always-on reasoning families whose provider APIs reject or
+ * ignore disabling reasoning return `false`.
+ */
+export function supportsThinkingOff<TApi extends Api>(model: ApiModel<TApi> | undefined): boolean {
+	if (!model?.reasoning) {
+		return true;
+	}
+	if (model.thinking?.supportsOff !== undefined) {
+		return model.thinking.supportsOff;
+	}
+	const canonicalId = getCanonicalModelId(model.id).toLowerCase();
+	// OpenAI o-series reasoning models (o1, o3, o3-mini, o3-pro, o4-mini) cannot disable reasoning.
+	if (/^o[134](?:$|[-.])/.test(canonicalId)) {
+		return false;
+	}
+	// Gemini 2.5 Pro and Gemini 3.x Pro have no thinking-off mode (min budget > 0 / low|high only).
+	const parsedGemini = parseGeminiModel(canonicalId);
+	if (parsedGemini && parsedGemini.kind === "pro" && semverGte(parsedGemini.version, "2.5")) {
+		return false;
+	}
+	// Dedicated always-on DeepSeek R1 / reasoner models cannot disable reasoning.
+	if (/^deepseek-(?:reasoner|r1)(?:$|[-.])/.test(canonicalId)) {
+		return false;
+	}
+	return true;
+}
+
+/**
  * Clamps a requested thinking level against explicit model metadata.
  *
  * Non-reasoning models always resolve to `undefined`.
@@ -720,7 +751,8 @@ function thinkingsEqual(left: ThinkingConfig | undefined, right: ThinkingConfig 
 		left.mode !== right.mode ||
 		left.minLevel !== right.minLevel ||
 		left.maxLevel !== right.maxLevel ||
-		left.defaultLevel !== right.defaultLevel
+		left.defaultLevel !== right.defaultLevel ||
+		left.supportsOff !== right.supportsOff
 	)
 		return false;
 	const leftLevels = left.levels;

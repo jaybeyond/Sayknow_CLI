@@ -1,5 +1,5 @@
 import { ThinkingLevel } from "@sayknow-cli/agent-core";
-import { getSupportedEfforts, type Model, modelsAreEqual } from "@sayknow-cli/ai";
+import { type Model, modelsAreEqual } from "@sayknow-cli/ai";
 import {
 	Container,
 	fuzzyFilter,
@@ -40,7 +40,15 @@ import { specialtiesForRole, type TaskModelSpecialty } from "../../config/task-m
 import { t } from "../../i18n";
 import { type ThemeColor, theme } from "../../modes/theme/theme";
 import { formatModelOnboardingInlineHint } from "../../setup/model-onboarding-guidance";
-import { formatClampedModelSelector, getThinkingLevelMetadata, parseThinkingLevel } from "../../thinking";
+import {
+	formatClampedModelSelector,
+	getSelectableThinkingLevels,
+	getThinkingLevelMetadata,
+	getThinkingModeMetadata,
+	parseThinkingLevel,
+	resolveThinkingLevelForModel,
+	splitSelectorThinkingSuffix,
+} from "../../thinking";
 import { getTabBarTheme } from "../shared";
 import { DynamicBorder } from "./dynamic-border";
 
@@ -310,6 +318,8 @@ interface PendingThinkingChoice {
 	item: ModelItem | CanonicalModelItem;
 	role: SkcModelAssignmentTargetId | null;
 	roles?: readonly SkcModelAssignmentTargetId[];
+	/** Set when the pick targets one specialty of `role` rather than the whole role. */
+	specialty?: TaskModelSpecialty;
 	levels: ThinkingLevel[];
 }
 
@@ -1722,20 +1732,24 @@ export class ModelSelectorComponent extends Container {
 	}
 
 	#renderThinkingMenu(choice: PendingThinkingChoice): void {
+		const model = choice.item.model;
 		const targetLabel = choice.roles
 			? choice.roles.includes("default")
 				? "all targets"
 				: "all role agents"
 			: choice.role === null
 				? t("modelSelector.temporaryModel")
-				: SKC_MODEL_ASSIGNMENT_TARGETS[choice.role].name;
+				: choice.specialty
+					? `${SKC_MODEL_ASSIGNMENT_TARGETS[choice.role].name} - ${t(`modelSelector.specialty.${choice.specialty}`)}`
+					: SKC_MODEL_ASSIGNMENT_TARGETS[choice.role].name;
+		const modeMetadata = getThinkingModeMetadata(model);
+		const modelLabel = modeMetadata
+			? `${model.provider}/${model.id} [${modeMetadata.label}]`
+			: `${model.provider}/${model.id}`;
 		this.#listContainer.addChild(new Spacer(1));
 		this.#listContainer.addChild(
 			new Text(
-				theme.fg(
-					"muted",
-					`  ${t("modelSelector.reasoningFor", { target: targetLabel, id: choice.item.model.id })}`,
-				),
+				theme.fg("muted", `  ${t("modelSelector.reasoningFor", { target: targetLabel, id: modelLabel })}`),
 				0,
 				0,
 			),
@@ -1743,7 +1757,7 @@ export class ModelSelectorComponent extends Container {
 		this.#listContainer.addChild(new Spacer(1));
 		for (let i = 0; i < choice.levels.length; i++) {
 			const level = choice.levels[i];
-			const metadata = getThinkingLevelMetadata(level);
+			const metadata = getThinkingLevelMetadata(level, model);
 			const prefix = i === this.#selectedThinkingIndex ? theme.fg("accent", `${theme.nav.cursor} `) : "  ";
 			const label = `${metadata.label}: ${metadata.description}`;
 			this.#listContainer.addChild(
@@ -2088,15 +2102,17 @@ export class ModelSelectorComponent extends Container {
 		item: ModelItem | CanonicalModelItem,
 		role: SkcModelAssignmentTargetId,
 		specialty: TaskModelSpecialty,
+		thinkingLevel?: ThinkingLevel,
 	): void {
-		const thinkingLevel = item.thinkingLevel ?? this.#getCurrentRoleThinkingLevel(role);
+		if (this.#openThinkingMenu({ item, role, specialty }, thinkingLevel)) return;
+		const selectedThinkingLevel = this.#resolveAssignedThinkingLevel(item, role, thinkingLevel);
 		this.#onSelectCallback({
 			kind: "specialtyAssignment",
 			model: item.model,
 			role,
 			specialty,
-			thinkingLevel,
-			selector: formatModelSelectorValue(item.selector, thinkingLevel),
+			thinkingLevel: selectedThinkingLevel,
+			selector: formatModelSelectorValue(item.selector, selectedThinkingLevel),
 		});
 	}
 
@@ -2118,12 +2134,26 @@ export class ModelSelectorComponent extends Container {
 			const level = choice.levels[this.#selectedThinkingIndex];
 			if (!level) return;
 			this.#pendingThinkingChoice = undefined;
+			if (choice.specialty && choice.role !== null) {
+				this.#handleSpecialtySelect(choice.item, choice.role, choice.specialty, level);
+				return;
+			}
 			this.#handleSelect(choice.item, choice.role, level, choice.roles);
 			return;
 		}
 		if (getKeybindings().matches(keyData, "tui.select.cancel")) {
 			this.#pendingThinkingChoice = undefined;
-			if (choice.role !== null) {
+			if (choice.specialty && choice.role !== null) {
+				// A specialty pick came from the detail level; step back onto its row.
+				const specialty = choice.specialty;
+				this.#pendingDetailChoice = { item: choice.item, role: choice.role };
+				this.#selectedDetailIndex = Math.max(
+					0,
+					this.#getDetailActions(choice.role).findIndex(
+						action => action.kind === "specialty" && action.specialty === specialty,
+					),
+				);
+			} else if (choice.role !== null) {
 				// Step back one level, landing on the row that got us here. Located by
 				// descriptor rather than computed from lengths, so the two bulk rows
 				// cannot drift apart from the list that renders them.
@@ -2141,20 +2171,71 @@ export class ModelSelectorComponent extends Container {
 			this.#updateList();
 		}
 	}
-	#getInitialThinkingChoiceIndex(item: ModelItem | CanonicalModelItem, levels: ThinkingLevel[]): number {
-		const preferred = this.#getPreferredThinkingLevel(item);
-		if (preferred && preferred !== ThinkingLevel.Inherit) {
-			const index = levels.indexOf(preferred);
+
+	/**
+	 * Cursor for a freshly opened reasoning menu: the level the pick already
+	 * carries, else the level the target runs at now, else the level a model
+	 * switch would inherit. Each candidate is clamped onto the new model so a
+	 * level it lacks lands on its nearest supported effort instead of `off`.
+	 */
+	#getInitialThinkingChoiceIndex(choice: Omit<PendingThinkingChoice, "levels">, levels: ThinkingLevel[]): number {
+		const model = choice.item.model;
+		const candidates = [
+			choice.item.thinkingLevel,
+			this.#getTargetThinkingLevel(choice),
+			this.#settings.has("defaultThinkingLevel")
+				? this.#settings.get("defaultThinkingLevel")
+				: (model.thinking?.defaultLevel ?? this.#settings.get("defaultThinkingLevel")),
+		];
+		for (const candidate of candidates) {
+			const resolved = resolveThinkingLevelForModel(model, candidate);
+			const index = resolved === undefined ? -1 : levels.indexOf(resolved);
 			if (index !== -1) return index;
 		}
 		return 0;
 	}
 
-	#getPreferredThinkingLevel(item: ModelItem | CanonicalModelItem): ThinkingLevel | undefined {
-		if (item.thinkingLevel && item.thinkingLevel !== ThinkingLevel.Inherit) {
-			return item.thinkingLevel;
+	/** Level the assignment target currently runs at, before this pick replaces it. */
+	#getTargetThinkingLevel(choice: Omit<PendingThinkingChoice, "levels">): ThinkingLevel | undefined {
+		if (choice.role === null) return this.#currentThinkingLevel;
+		if (choice.specialty) {
+			const assigned = selectorHead(this.#settings.get("task.modelRouting.specialtyModels")?.[choice.specialty]);
+			return assigned ? splitSelectorThinkingSuffix(assigned).thinkingLevel : undefined;
 		}
-		return undefined;
+		const roleLevel = this.#getCurrentRoleThinkingLevel(choice.role);
+		// DEFAULT drives the live session, so an unpinned DEFAULT runs at the session's level.
+		if (choice.role === "default" && roleLevel === ThinkingLevel.Inherit) return this.#currentThinkingLevel;
+		return roleLevel;
+	}
+
+	/**
+	 * Open the reasoning menu when the model offers a real effort choice and the
+	 * pick did not already carry one. Provider does not matter: every reasoning
+	 * model with selectable efforts is asked, so a stale level from the previous
+	 * model is never silently copied onto it. Returns true when the menu took over.
+	 */
+	#openThinkingMenu(choice: Omit<PendingThinkingChoice, "levels">, thinkingLevel: ThinkingLevel | undefined): boolean {
+		if (thinkingLevel !== undefined || choice.item.explicitThinkingLevel === true) return false;
+		const levels = getSelectableThinkingLevels(choice.item.model);
+		if (levels.length < 2) return false;
+		this.#pendingThinkingChoice = { ...choice, levels };
+		this.#selectedThinkingIndex = this.#getInitialThinkingChoiceIndex(choice, levels);
+		this.#updateList();
+		return true;
+	}
+
+	/**
+	 * Level stored with an assignment that did not open the menu. A model without
+	 * an effort choice gets no suffix, so the previous model's level is not
+	 * persisted onto a model that cannot use it.
+	 */
+	#resolveAssignedThinkingLevel(
+		item: ModelItem | CanonicalModelItem,
+		role: SkcModelAssignmentTargetId,
+		thinkingLevel: ThinkingLevel | undefined,
+	): ThinkingLevel {
+		if (getSelectableThinkingLevels(item.model).length < 2) return ThinkingLevel.Inherit;
+		return thinkingLevel ?? item.thinkingLevel ?? this.#getCurrentRoleThinkingLevel(role);
 	}
 
 	#handleSelect(
@@ -2163,32 +2244,24 @@ export class ModelSelectorComponent extends Container {
 		thinkingLevel?: ThinkingLevel,
 		roles?: readonly SkcModelAssignmentTargetId[],
 	): void {
-		const itemThinkingLevel = thinkingLevel ?? item.thinkingLevel;
-		const hasExplicitThinkingChoice = thinkingLevel !== undefined || item.explicitThinkingLevel === true;
-		const needsExplicitThinkingChoice = roles
-			? roles.some(targetRole => requiresExplicitThinkingChoice(item.model, targetRole))
-			: requiresExplicitThinkingChoice(item.model, role);
-		if (!hasExplicitThinkingChoice && needsExplicitThinkingChoice) {
-			const levels = getSelectableThinkingLevels(item.model);
-			this.#pendingThinkingChoice = { item, role, roles, levels };
-			this.#selectedThinkingIndex = this.#getInitialThinkingChoiceIndex(item, levels);
-			this.#updateList();
-			return;
-		}
+		if (this.#openThinkingMenu({ item, role, roles }, thinkingLevel)) return;
 
 		// For temporary role, don't save to settings - just notify caller
 		if (role === null) {
+			const temporaryThinkingLevel = thinkingLevel ?? item.thinkingLevel;
 			this.#onSelectCallback({
 				kind: "assignment",
 				model: item.model,
 				role: null,
-				thinkingLevel: itemThinkingLevel,
-				selector: item.selector,
+				thinkingLevel: temporaryThinkingLevel,
+				// Carry the level in the selector too: the caller reuses it as the
+				// runtime fallback entry and the status line, which must not drop it.
+				selector: formatModelSelectorValue(item.selector, temporaryThinkingLevel),
 			});
 			return;
 		}
 
-		const selectedThinkingLevel = itemThinkingLevel ?? this.#getCurrentRoleThinkingLevel(role);
+		const selectedThinkingLevel = this.#resolveAssignedThinkingLevel(item, role, thinkingLevel);
 		const selectorValue = roles
 			? formatModelSelectorValue(item.selector, selectedThinkingLevel)
 			: role === "default"
@@ -2225,29 +2298,6 @@ export class ModelSelectorComponent extends Container {
 	): Promise<void> {
 		await this.#onSelectCallback({ kind: "assignment", ...selection });
 	}
-}
-
-function requiresExplicitThinkingChoice(model: Model, role: SkcModelAssignmentTargetId | null): boolean {
-	if (model.reasoning !== true) return false;
-	if (model.provider === "openai" || model.provider === "openai-codex") return true;
-	return role !== null && SKC_MODEL_ASSIGNMENT_TARGETS[role].settingsPath === "task.agentModelOverrides";
-}
-
-function getSelectableThinkingLevels(model: Model): ThinkingLevel[] {
-	const levels: ThinkingLevel[] = [ThinkingLevel.Off];
-	let efforts: readonly string[];
-	try {
-		efforts = getSupportedEfforts(model);
-	} catch {
-		return levels;
-	}
-	for (const effort of efforts) {
-		const level = parseThinkingLevel(effort);
-		if (level && !levels.includes(level)) {
-			levels.push(level);
-		}
-	}
-	return levels;
 }
 
 /** Extract the first version number from a model ID (e.g. "gemini-2.5-pro" → 2.5, "Anthropic model-sonnet-4-6" → 4.6). */

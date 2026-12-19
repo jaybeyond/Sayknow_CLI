@@ -60,11 +60,9 @@ function createSelector(
 }
 
 /**
- * Reasoning model whose provider alone does NOT force an explicit thinking
- * choice for the DEFAULT target (unlike openai/openai-codex), mirroring
- * Anthropic reasoning models such as claude-fable-5. Role-agent targets
- * (task.agentModelOverrides) still require an explicit choice, so batch
- * assignment must surface the reasoning menu.
+ * Anthropic reasoning model, mirroring claude-fable-5. Every reasoning model
+ * with selectable efforts requires an explicit choice regardless of provider,
+ * so batch assignment must surface the reasoning menu.
  */
 function createAnthropicReasoningModel(id: string): Model {
 	return {

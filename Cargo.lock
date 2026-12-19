@@ -2990,6 +2990,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "skc-cli"
+version = "0.9.8"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "skc-iso"
 version = "0.9.8"
 dependencies = [

@@ -51,26 +51,29 @@ describe("always-on plugin-bundle MCP in a live session", () => {
 			expect(mcpManager?.getConnectedServers()).toContain("domain_docs");
 			expect(mcpManager?.isConnectionSetSealed()).toBe(true);
 
-			// The bundled server advertises a "lookup" tool. Its canonical name must
-			// be registered AND active (always-on), not gated behind MCP selection.
-			const lookup = "mcp__domain_docs_lookup";
-			expect(session.getAllToolNames()).toContain(lookup);
-			expect(session.getActiveToolNames()).toContain(lookup);
-			expect(session.getSelectedMCPToolNames()).not.toContain(lookup);
+			// Under Code Mode MCP (default), connected plugin MCP servers surface via the fixed
+			// 2-tool gateway (`mcp_search` + `mcp_execute`), active and always-on, rather than 1:1 tools.
+			expect(session.getAllToolNames()).toContain("mcp_search");
+			expect(session.getAllToolNames()).toContain("mcp_execute");
+			expect(session.getActiveToolNames()).toContain("mcp_search");
+			expect(session.getActiveToolNames()).toContain("mcp_execute");
+			expect(session.getSelectedMCPToolNames()).not.toContain("mcp_search");
 			expect(sessionManager.buildSessionContext()).toMatchObject({
 				hasPersistedMCPToolSelection: true,
 				selectedMCPToolNames: [],
 			});
 			await session.setActiveToolsByName([]);
-			expect(session.getActiveToolNames()).toContain(lookup);
-			expect(session.getSelectedMCPToolNames()).not.toContain(lookup);
+			expect(session.getActiveToolNames()).toContain("mcp_search");
+			expect(session.getActiveToolNames()).toContain("mcp_execute");
+			expect(session.getSelectedMCPToolNames()).not.toContain("mcp_search");
 			expect(sessionManager.buildSessionContext().selectedMCPToolNames).toEqual([]);
 
-			// Starting a fresh session recomputes MCP selection; plugin-bundle tools
+			// Starting a fresh session recomputes MCP selection; plugin-bundle Code Mode tools
 			// remain always-on rather than falling back behind discovery selection.
 			expect(await session.newSession()).toBe(true);
-			expect(session.getActiveToolNames()).toContain(lookup);
-			expect(session.getSelectedMCPToolNames()).not.toContain(lookup);
+			expect(session.getActiveToolNames()).toContain("mcp_search");
+			expect(session.getActiveToolNames()).toContain("mcp_execute");
+			expect(session.getSelectedMCPToolNames()).not.toContain("mcp_search");
 			await expect(mcpManager?.disconnectServer("domain_docs")).rejects.toThrow("connection set is sealed");
 		} finally {
 			await session.dispose();
@@ -106,27 +109,30 @@ describe("always-on plugin-bundle MCP in a live session", () => {
 			enableLsp: false,
 		});
 
-		const lookup = "mcp__domain_docs_lookup";
+		const gatewayTool = "mcp_search";
 		try {
 			expect(mcpManager?.getConnectedServers()).toContain("domain_docs");
-			expect(session.getActiveToolNames()).toContain(lookup);
-			expect(session.getSelectedMCPToolNames()).not.toContain(lookup);
+			expect(session.getActiveToolNames()).toContain(gatewayTool);
+			expect(session.getActiveToolNames()).toContain("mcp_execute");
+			expect(session.getSelectedMCPToolNames()).not.toContain(gatewayTool);
 
 			const originalSessionFile = session.sessionFile;
 			expect(originalSessionFile).toBeDefined();
 
-			// /new: a fresh session recomputes selection but keeps the plugin tool always-on.
+			// /new: a fresh session recomputes selection but keeps the plugin Code Mode tools always-on.
 			expect(await session.newSession()).toBe(true);
 			expect(session.sessionFile).not.toBe(originalSessionFile);
-			expect(session.getActiveToolNames()).toContain(lookup);
-			expect(session.getSelectedMCPToolNames()).not.toContain(lookup);
+			expect(session.getActiveToolNames()).toContain(gatewayTool);
+			expect(session.getActiveToolNames()).toContain("mcp_execute");
+			expect(session.getSelectedMCPToolNames()).not.toContain(gatewayTool);
 
-			// Resume: switchSession restores MCP selections; the always-on plugin tool
+			// Resume: switchSession restores MCP selections; the always-on plugin Code Mode tools
 			// must survive #restoreMCPSelectionsForSessionContext, not be gated behind
 			// the (empty) restored MCP selection.
 			expect(await session.switchSession(originalSessionFile as string)).toBe(true);
-			expect(session.getActiveToolNames()).toContain(lookup);
-			expect(session.getSelectedMCPToolNames()).not.toContain(lookup);
+			expect(session.getActiveToolNames()).toContain(gatewayTool);
+			expect(session.getActiveToolNames()).toContain("mcp_execute");
+			expect(session.getSelectedMCPToolNames()).not.toContain(gatewayTool);
 
 			// The owned manager is not re-spawned or torn down by session lifecycle ops.
 			expect(mcpManager?.getConnectedServers()).toContain("domain_docs");
@@ -143,7 +149,7 @@ describe("always-on plugin-bundle MCP in a live session", () => {
 		tempDirs.push(cwd);
 		await installSkcPluginBundle(mcpBundle, { scope: "project", cwd });
 		const sessionManager = SessionManager.inMemory(cwd);
-		const sessionSettings = Settings.isolated();
+		const sessionSettings = Settings.isolated({ "mcp.codeMode": false });
 		sessionSettings.set("tools.discoveryMode", "all");
 		const { session } = await createAgentSession({
 			cwd,
@@ -246,9 +252,10 @@ describe("always-on plugin-bundle MCP in a live session", () => {
 		});
 
 		try {
-			const lookup = "mcp__domain_docs_lookup";
-			expect(child.session.getAllToolNames()).toContain(lookup);
-			expect(child.session.getActiveToolNames()).toContain(lookup);
+			expect(child.session.getAllToolNames()).toContain("mcp_search");
+			expect(child.session.getAllToolNames()).toContain("mcp_execute");
+			expect(child.session.getActiveToolNames()).toContain("mcp_search");
+			expect(child.session.getActiveToolNames()).toContain("mcp_execute");
 			// Subagent does not own a manager.
 			expect(child.mcpManager).toBeUndefined();
 		} finally {
@@ -282,7 +289,7 @@ describe("always-on plugin-bundle MCP in a live session", () => {
 			cwd,
 			agentDir: cwd,
 			sessionManager: SessionManager.inMemory(cwd),
-			settings: Settings.isolated(),
+			settings: Settings.isolated({ "mcp.codeMode": false }),
 			model: getBundledModel("openai", "gpt-4o-mini"),
 			disableExtensionDiscovery: true,
 			extensions: [],

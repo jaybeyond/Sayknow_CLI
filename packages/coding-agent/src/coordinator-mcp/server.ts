@@ -4,6 +4,12 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getAgentDir, isKnownSinkPeerClosedError } from "@sayknow-cli/utils";
 import { normalizePathForComparison, VERSION } from "@sayknow-cli/utils/dirs";
+import {
+	buildCodeModeCatalogEntries,
+	type CodeModeJsonRpcRequest,
+	type CodeModeJsonRpcResponse,
+	createCodeModeMcpHandler,
+} from "../code-mode-mcp";
 
 import {
 	COORDINATOR_MCP_PROTOCOL_VERSION,
@@ -309,16 +315,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 	return typeof value === "object" && value !== null && !Array.isArray(value)
 		? (value as Record<string, unknown>)
 		: null;
-}
-
-function textResult(
-	payload: unknown,
-	isError = false,
-): { content: Array<{ type: "text"; text: string }>; isError: boolean } {
-	return {
-		content: [{ type: "text", text: typeof payload === "string" ? payload : JSON.stringify(payload) }],
-		isError,
-	};
 }
 
 function toolSchema(name: CoordinatorToolName): {
@@ -4790,82 +4786,63 @@ export function createCoordinatorMcpServer(options: CoordinatorMcpServerOptions 
 		}
 	}
 
-	async function handleJsonRpc(request: JsonRpcRequest): Promise<JsonRpcResponse> {
-		const id = request.id ?? null;
-		if (request.method === "initialize") {
+	const catalogEntries = buildCodeModeCatalogEntries(
+		COORDINATOR_MCP_TOOL_NAMES.map(name => {
+			const descriptor = toolSchema(name);
 			return {
-				jsonrpc: "2.0",
-				id,
-				result: {
-					protocolVersion: COORDINATOR_MCP_PROTOCOL_VERSION,
-					capabilities: { tools: {}, prompts: {}, resources: {} },
-					serverInfo: { name: COORDINATOR_MCP_SERVER_NAME, version: VERSION },
-				},
+				name: String(descriptor.name),
+				description: String(descriptor.description ?? ""),
+				inputSchema: (descriptor.inputSchema ?? { type: "object", properties: {} }) as Record<string, unknown>,
 			};
-		}
-		if (request.method === "tools/list") {
-			return { jsonrpc: "2.0", id, result: { tools: COORDINATOR_MCP_TOOL_NAMES.map(toolSchema) } };
-		}
-		if (request.method === "prompts/list") {
-			return { jsonrpc: "2.0", id, result: { prompts: [] } };
-		}
-		if (request.method === "resources/list") {
-			return { jsonrpc: "2.0", id, result: { resources: [] } };
-		}
-		if (request.method === "tools/call") {
-			const params = (request.params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
-			const payload = await callTool(params.name ?? "", params.arguments ?? {});
-			return { jsonrpc: "2.0", id, result: textResult(payload, payload.ok === false) };
-		}
-		return { jsonrpc: "2.0", id, error: { code: -32601, message: `unknown_method:${request.method}` } };
+		}),
+	);
+
+	const codeModeHandler = createCodeModeMcpHandler({
+		serverName: COORDINATOR_MCP_SERVER_NAME,
+		serverVersion: VERSION,
+		protocolVersion: COORDINATOR_MCP_PROTOCOL_VERSION,
+		supportedProtocolVersions: [COORDINATOR_MCP_PROTOCOL_VERSION, "2025-03-26", "2025-06-18"],
+		globalName: "skc",
+		includePromptsAndResourcesCapabilities: true,
+		getCatalog: () => ({
+			tools: catalogEntries,
+			internalUrlSchemes: [],
+			hasInternalUrls: false,
+			resourceSchemes: [],
+			hasResources: false,
+		}),
+		callTool: async (name, args) => {
+			const payload = await callTool(name, args);
+			return {
+				text: JSON.stringify(payload),
+				details: payload,
+				isError: payload.ok === false,
+			};
+		},
+	});
+
+	async function handleJsonRpc(request: JsonRpcRequest): Promise<JsonRpcResponse> {
+		const response: CodeModeJsonRpcResponse = await codeModeHandler.handleJsonRpc(request as CodeModeJsonRpcRequest);
+		return response as JsonRpcResponse;
 	}
 
-	return { config, callTool, handleJsonRpc, handle: handleJsonRpc, reapSession, sessionReaper };
-}
-
-function legacyToolResult(payload: unknown): { content: Array<{ type: "text"; text: string }>; isError: boolean } {
-	const failed = typeof payload === "object" && payload !== null && (payload as { ok?: unknown }).ok === false;
-	return textResult(payload, failed);
+	return {
+		config,
+		callTool,
+		handleJsonRpc,
+		handle: handleJsonRpc,
+		reapSession,
+		sessionReaper,
+		tools: [...codeModeHandler.descriptors],
+	};
 }
 
 export async function handleCoordinatorMcpRequest(
 	request: JsonRpcRequest,
 	options: LegacyHandlerOptions = {},
 ): Promise<JsonRpcResponse> {
-	if (request.method === "initialize") {
-		return {
-			jsonrpc: "2.0",
-			id: request.id ?? null,
-			result: {
-				protocolVersion: COORDINATOR_MCP_PROTOCOL_VERSION,
-				capabilities: { tools: {}, prompts: {}, resources: {} },
-				serverInfo: { name: COORDINATOR_MCP_SERVER_NAME, version: VERSION },
-			},
-		};
-	}
-	if (request.method === "tools/list") {
-		return { jsonrpc: "2.0", id: request.id ?? null, result: { tools: COORDINATOR_MCP_TOOL_NAMES.map(toolSchema) } };
-	}
-	if (request.method === "prompts/list") {
-		return { jsonrpc: "2.0", id: request.id ?? null, result: { prompts: [] } };
-	}
-	if (request.method === "resources/list") {
-		return { jsonrpc: "2.0", id: request.id ?? null, result: { resources: [] } };
-	}
-	if (request.method !== "tools/call")
-		return {
-			jsonrpc: "2.0",
-			id: request.id ?? null,
-			error: { code: -32601, message: `unknown_method:${request.method}` },
-		};
-	const params = (request.params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
-	const args = params.arguments ?? {};
 	const server = createCoordinatorMcpServer({ env: options.env ?? process.env });
-	return {
-		jsonrpc: "2.0",
-		id: request.id ?? null,
-		result: legacyToolResult(await server.callTool(params.name ?? "", args)),
-	};
+	return await server.handleJsonRpc(request);
 }
 
 export interface PumpCoordinatorOptions {

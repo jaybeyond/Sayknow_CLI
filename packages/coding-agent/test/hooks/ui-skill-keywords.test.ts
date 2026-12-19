@@ -247,6 +247,8 @@ describe("automatic frontend UI skill routing", () => {
 		expect(leadSkill("use gemini-frontend-design for this web app")).toBe("gemini-frontend-design");
 		expect(leadSkill("make an explainer video and render an mp4 with givemotion")).toBe("givemotion");
 		expect(leadSkill("제품 홍보 영상 만들어줘")).toBe("givemotion");
+		expect(leadSkill("use stylegallery to pick a sticky header and sidebar layout pattern")).toBe("stylegallery");
+		expect(leadSkill("헤더 고정 레이아웃 패턴 알려줘")).toBe("stylegallery");
 	});
 
 	it("bundles unslop and the antislop design skills without upstream install steps", () => {
@@ -357,6 +359,7 @@ describe("automatic frontend UI skill routing", () => {
 	it("builds a directive that names the skills and forbids install prompts", () => {
 		const context = buildUiSkillActivationContext("animate the drawer");
 		expect(context).toContain("load `stageshow` then `animate` then `emil-design-eng` with the `skill` tool");
+		expect(context).toContain('skill({ names: ["stageshow","animate","emil-design-eng"] })');
 		expect(context).toContain('matched "animate"');
 		expect(context).toContain("real product UI included");
 		expect(context).toContain("never tell the user to install them");

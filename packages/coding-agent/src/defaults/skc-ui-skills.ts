@@ -25,6 +25,7 @@ import prototypeSkill from "./skc/ui-skills/prototype/SKILL.md" with { type: "te
 import reactBitsSkill from "./skc/ui-skills/react-bits/SKILL.md" with { type: "text" };
 import reviewAnimationsSkill from "./skc/ui-skills/review-animations/SKILL.md" with { type: "text" };
 import stageshowSkill from "./skc/ui-skills/stageshow/SKILL.md" with { type: "text" };
+import stylegallerySkill from "./skc/ui-skills/stylegallery/SKILL.md" with { type: "text" };
 import unslopSkill from "./skc/ui-skills/unslop/SKILL.md" with { type: "text" };
 
 /**
@@ -59,6 +60,7 @@ export const BUNDLED_SKC_UI_SKILL_NAMES = [
 	"antislop-copywriting",
 	"gemini-frontend-design",
 	"givemotion",
+	"stylegallery",
 ] as const;
 
 export type BundledSkcUiSkillName = (typeof BUNDLED_SKC_UI_SKILL_NAMES)[number];
@@ -130,26 +132,36 @@ const BUNDLED_UI_SKILL_SOURCES: readonly BundledUiSkillSource[] = [
 		relativePath: "ui-skills/givemotion/SKILL.md",
 		content: givemotionSkill,
 	},
+	{
+		name: "stylegallery",
+		relativePath: "ui-skills/stylegallery/SKILL.md",
+		content: stylegallerySkill,
+	},
 ];
 
+let cachedEmbeddedUiSkills: readonly Skill[] | undefined;
+
 export function getEmbeddedSkcUiSkills(): Skill[] {
-	return BUNDLED_UI_SKILL_SOURCES.map(source => {
-		const { frontmatter } = parseFrontmatter(source.content, {
-			source: `embedded:skc/${source.relativePath}`,
-			level: "warn",
+	if (!cachedEmbeddedUiSkills) {
+		cachedEmbeddedUiSkills = BUNDLED_UI_SKILL_SOURCES.map(source => {
+			const { frontmatter } = parseFrontmatter(source.content, {
+				source: `embedded:skc/${source.relativePath}`,
+				level: "warn",
+			});
+			const description =
+				typeof frontmatter.description === "string" ? frontmatter.description : `SKC UI skill ${source.name}`;
+			return {
+				name: source.name,
+				description,
+				filePath: `embedded:skc/${source.relativePath}`,
+				baseDir: `embedded:skc/ui-skills/${source.name}`,
+				source: "bundled:ui",
+				hide: false,
+				content: source.content,
+			};
 		});
-		const description =
-			typeof frontmatter.description === "string" ? frontmatter.description : `SKC UI skill ${source.name}`;
-		return {
-			name: source.name,
-			description,
-			filePath: `embedded:skc/${source.relativePath}`,
-			baseDir: `embedded:skc/ui-skills/${source.name}`,
-			source: "bundled:ui",
-			hide: false,
-			content: source.content,
-		};
-	});
+	}
+	return cachedEmbeddedUiSkills.map(skill => ({ ...skill }));
 }
 
 export function withEmbeddedSkcUiSkills(skills: Skill[]): Skill[] {

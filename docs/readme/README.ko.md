@@ -1,21 +1,21 @@
 <p align="center">
-  <img src="../../assets/hero.png" alt="Sayknow-CLI autonomous coding-agent hero illustration" width="100%" />
+  <img src="../../assets/hero.png" alt="Sayknow-CLI 조각 문어 마스코트 히어로 배너" width="100%" />
 </p>
 
 <h1 align="center">Sayknow-CLI</h1>
 
 <p align="center">
   <strong>코딩은 사고처럼 느껴져야 합니다.</strong><br />
-  인터뷰, 검토된 계획, tmux 네이티브 실행, 견고한 검증을 위한 집중형 코딩 에이전트 러너.
+  구조화된 워크플로, 공유 멀티세션 데몬, QuickJS Code Mode MCP, 번들 디자인·보안 스킬과 지속적 검증을 갖춘 고속 코딩 에이전트 하니스.
 </p>
 
 <p align="center">
-  <a href="https://github.com/jaybeyond/Sayknow_CLI/releases"><img alt="Release" src="https://img.shields.io/github/v/tag/jaybeyond/Sayknow_CLI?sort=semver&label=release&style=flat-square&color=2f9bff"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/jaybeyond/Sayknow_CLI?style=flat-square&color=green"></a>
-  <a href="https://github.com/jaybeyond/Sayknow_CLI/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/jaybeyond/Sayknow_CLI?style=flat-square&color=f5c518"></a>
+  <a href="https://github.com/jaybeyond/Sayknow_CLI/releases"><img alt="Release" src="https://img.shields.io/github/v/tag/jaybeyond/Sayknow_CLI?sort=semver&label=release&style=flat-square&color=f59e0b"></a>
+  <a href="../../LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/jaybeyond/Sayknow_CLI?style=flat-square&color=22c55e"></a>
+  <a href="https://github.com/jaybeyond/Sayknow_CLI/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/jaybeyond/Sayknow_CLI?style=flat-square&color=eab308"></a>
   <a href="https://github.com/jaybeyond/Sayknow_CLI/issues"><img alt="Issues" src="https://img.shields.io/github/issues/jaybeyond/Sayknow_CLI?style=flat-square"></a>
-  <a href="https://bun.sh"><img alt="Built with Bun" src="https://img.shields.io/badge/built%20with-Bun-fbf0df?style=flat-square&logo=bun&logoColor=black"></a>
-  <a href="#languages"><img alt="i18n" src="https://img.shields.io/badge/i18n-7%20languages-2f9bff?style=flat-square"></a>
+  <a href="https://bun.sh"><img alt="Built with Bun" src="https://img.shields.io/badge/runtime-Bun%20%2B%20Rust-0f172a?style=flat-square&logo=bun&logoColor=fbf0df"></a>
+  <a href="#languages"><img alt="i18n" src="https://img.shields.io/badge/i18n-7%20languages-38bdf8?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -28,254 +28,124 @@
   <a href="README.de.md">Deutsch</a>
 </p>
 
-<p align="center">
-  <img src="../../assets/character.png" alt="Sayknow-CLI character mascot" width="320" />
-</p>
+> Sayknow-CLI는 빠르게 발전 중인 베타 프로젝트입니다. 중요한 변경에 반영하기 전에는 출력 결과와 테스트 영수증을 검증하세요.
 
-> Sayknow-CLI는 실험적인 베타 단계 프로젝트입니다. 거친 부분이 있을 수 있으니 중요한 작업에 의존하기 전에 출력 결과를 검증하세요.
+## Sayknow-CLI란?
 
-## Languages
-
-인터페이스는 **7개 언어** — English, 한국어 (Korean),
-中文 (简体 / Simplified Chinese), 日本語 (Japanese), Español (Spanish),
-Français (French), Deutsch (German) — 로 현지화되어 있습니다. 첫 실행 시
-시스템 로케일을 자동으로 감지하며, 언제든지 **Settings → Appearance → Language** 에서
-전환하거나 예를 들어 `LANG=ja_JP.UTF-8 skc` 로 실행할 수 있습니다. 번역되지 않은 문자열은
-English로 대체되며, 브랜드/기술 이름(Claude, OpenAI, MCP, …)은 모든 로케일에서 그대로 유지됩니다.
-
-## What is Sayknow-CLI?
-
-Sayknow-CLI(`skc`)는 외부 코딩 에이전트 하니스입니다. 선택한 저장소나 워크트리에서 실행되며, 에이전트에게 작고 명시적인 워크플로 표면을 제공합니다:
+Sayknow-CLI(`skc`)는 선택한 저장소나 git 워크트리에서 바로 실행되는 외부 코딩 에이전트 하니스입니다. 숨겨진 프롬프트를 난립시키거나 다른 도구를 패치하지 않고, 작고 감사 가능한 워크플로 표면을 제공합니다:
 
 ```text
 sonar -> blueprint -> voyage
-                     └─ optional octo execution when parallel tmux workers help
+                     └─ 병렬 tmux 워커가 유리할 때만 octo 선택 실행
 ```
 
-이것은 의도적으로 Codex CLI, Claude Code, OpenCode, Claw Code의 숨겨진 플러그인이 아닙니다. 구조화된 계획, 지속적인 증거, tmux 기반 워커, 또는 격리된 워크트리를 원할 때 이러한 도구들 옆에서 `skc`를 시작하세요.
+단독 실행(`skc`)은 물론, 상주 멀티세션 데몬(`skc serve`)에 여러 터미널을 고속 연결하거나 Codex CLI, Claude Code, OpenCode, Google Antigravity 옆에서 합의된 계획·검증 증거·격리된 워크트리가 필요할 때 함께 사용할 수 있습니다.
 
-## Install
+## 주요 최신 기능
+
+### 고속 기동, 공유 멀티세션 데몬 & 네이티브 Rust 클라이언트
+- **공유 멀티세션 데몬(`skc serve`)**: 상주 프로세스 하나가 로컬 Unix Domain Socket(`~/.skc/agent/run/session-daemon.sock`) 위에서 여러 `AgentSession`을 동시 호스팅해 도구와 설정을 공유합니다.
+- **네이티브 Rust 고속 클라이언트(`skc-fast`, ~685 KB)**: `crates/skc-cli`로 빌드되며 `--version`, `--help`, `ping`, `stats`, `sessions`, `stop`을 10 ms 미만으로 처리하고, 대화형 첫 입력 도달 ~4.4 ms, 클라이언트 RSS ~2 MB, 자동 데몬 부트스트랩 및 `--standalone` 즉시 위임을 지원합니다.
+- **CLI 런타임 지연 로딩**: `@anthropic-ai/sdk`, `openai`, 검색 모듈, Mermaid 렌더러를 호출 시점에만 로드해 `--version`/`--help` 응답을 약 6~7배 단축하고 진입 RSS를 4배 줄였습니다.
+
+### QuickJS WASM Code Mode MCP & 격리된 `eval` 샌드박스
+- **고정 2도구 MCP 표면(`search` + `execute`)**: 내부 MCP 서버(`sdk`, `coordinator`/`hermes`, `antigravity`)와 기본 외부 MCP 브리지(`mcp.codeMode: true` → `mcp_search` + `mcp_execute`) 전체가 공용 QuickJS WASM 코어(`src/code-mode-mcp`) 위에서 동작하며 `capabilities.tools.listChanged = false`와 구 도구 직통 호출 Fail-Closed 차단을 적용합니다.
+- **하드캡 WASM 격리**: 게스트 힙 128 MiB, 스택 256 KiB, 인터럽트 데드라인, 실행당 도구 호출 상한, 동결된 카탈로그, 프로토타입 오염 키 재귀 제거, 이미지 패스스루 및 `<loaded-instructions>` 보존을 지원합니다.
+- **샌드박스 `eval` 셀**: JavaScript 실행이 전용 QuickJS WASM 워커 스레드(256 MiB 힙, 인터럽트 타임아웃, `Bun`/`process`/`fs`/`fetch` 직접 접근 차단)에서 안전하게 돌아갑니다.
+
+### 전 프로바이더 추론 강도 제어 & 9개 전문 슬롯 라우팅
+- **모든 추론 프로바이더에서 `/model`·`/effort` 지원**: Anthropic, OpenAI, Google, xAI, DeepSeek 등 모든 추론 모델과 9개 작업 전문 분야(`backendArchitecture`, `frontendDesign`, `research`, `implementation`, `frontendImplementation`, `debugging`, `testing`, `review`, `security`)에 모델과 추론 강도를 지정할 수 있습니다.
+- **제어 모드 표시 및 항상 켜짐 모델 보호**: 메뉴에 `provider/id`와 제어 방식(`[adaptive effort]`, `[thinkingLevel]`, `[token budget]`, `[budget + effort]`, `[reasoning effort]`, `[on/off toggle]`)을 표시하고 현재 활성 레벨로 열리며, `defaultThinkingLevel` 기본값은 `medium`입니다. `supportsThinkingOff()`로 `o1`/`o3`/`o4-mini`, Gemini 2.5+/3.x Pro, DeepSeek R1/reasoner 등 비활성화 불가 모델을 보호합니다.
+
+### 25개 번들 UI 디자인 스킬, 보안 리뷰 & 엔지니어링 크래프트
+- **25개 번들 UI 스킬 하이브리드 점진적 공개**: `stageshow`, `stylegallery`, `emil-design-eng`, `impeccable`, `motionsites-web-builder`, `givemotion`, `gemini-frontend-design`, `unslop`, `antislop`, `animate`, `apple-design`, `mobile-native`, `appllama-app-design-skill` 등을 내장합니다. 코어 규칙과 간결한 `## Appendix:` 목차만 먼저 로드해 초기 페이로드를 **73~81% 절감**하고, `skill({ names: [...] })` 단일 턴 배치 호출 및 `skill({ name, section })`, `skill://<name>/<appendix>`, `skill://ui-skills/search?q=...` 온디맨드 조회를 지원합니다.
+- **번들 `security-review` & 5개 크래프트 스킬**: 별도 설치 없이 소스 보안 점검(`security-review`)과 `wish`, `text-debt`, `gardener`, `seven-layers`, `deep-research`를 온디맨드로 호출할 수 있습니다.
+
+### 네이티브 Antigravity ACP, 백그라운드 macOS 제어 & 야간 `/night` 모드
+- **Google Antigravity ACP 네이티브 통합**: SKC TUI 안에서 접이식 도구 그룹(`ctrl+o`), QuickJS Code Mode MCP 브리지, 실시간 컨텍스트 사용량 추적 및 유휴 감시 폴백과 함께 실행됩니다.
+- **Freefall 스타일 macOS `computer` 도구**: 커서를 움직이거나 포커스를 빼앗지 않는 백그라운드 Accessibility 제어(`inspect_elements`, `ax_press`, `ax_type`, `ax_focus`)와 안전한 `open` 액션, 비밀번호 필드 차단(`AXSecureTextField`), 안전 확인 게이트(`computer.mode`, `computer.safetyConfirmations`), Drive 모드 사용자 개입 감지 및 `/computer [status|resume]`을 제공합니다.
+- **장기 세션 복원력 & `/night` 자동화**: 자동 프로바이더 폴백(`/fallback`), 중단 단계 자동 이어서 실행(`retry.autoContinueInterrupted`), 텔레그램 아침 브리핑을 지원하는 `/night`(`skc night`), 그리고 대화 언어를 자동 감지하는 7개 언어 압축·브랜치 요약을 제공합니다.
+
+## 설치
 
 ```sh
-npm install -g sayknow-cli       # 또는: bun install -g sayknow-cli
+# 1. Bun 설치 (bun >= 1.3.14가 이미 있다면 생략)
+curl -fsSL https://bun.sh/install | bash
+
+# 2. skc 설치 및 확인
+bun install -g sayknow-cli       # 또는: npm install -g sayknow-cli
 skc --version
 ```
 
-프리빌드 네이티브(macOS·Linux·Windows)가 포함돼 있어 Rust 툴체인이나 빌드가 필요 없습니다. 업데이트는 `npm install -g sayknow-cli@latest` 또는 터미널에서 `skc update`.
+프리빌드 네이티브(macOS·Linux·Windows)가 포함돼 있어 Rust 툴체인이나 빌드가 필요 없습니다. 업데이트는 `npm install -g sayknow-cli@latest` 또는 터미널에서 `skc update`를 실행하세요.
 
-> 이전에 소스(git clone)로 설치했다면 한 번만 `rm -f ~/.local/bin/skc && npm install -g sayknow-cli`로 전환하세요. 소스/개발 설치는 [영문 README](../../README.md#install-from-source-development) 참고.
+> 이전에 소스(`git clone`)로 설치했다면 한 번만 `rm -f ~/.local/bin/skc && npm install -g sayknow-cli`로 전환하세요. 소스 개발 설치 및 `skc-fast` 빌드는 [영문 README](../../README.md#install-from-source-development)를 참고하세요.
 
-## Quick start
+## 빠른 시작
 
 ```sh
-# Run directly in the current checkout
+# 현재 디렉터리에서 바로 실행
 skc
 
-# Use a tmux-backed leader session
+# 공유 멀티세션 데몬 시작 및 고속 클라이언트 연결
+skc serve
+skc-fast -p "실패한 테스트 요약해줘"
+
+# tmux 기반 리더 세션 실행
 skc --tmux
 
-# Use an isolated worktree for risky or reviewable work
-# --worktree takes an optional branch-like name, not a filesystem path.
+# 격리된 워크트리에서 실행 (--worktree는 파일 경로가 아니라 브랜치형 이름)
 skc --tmux --worktree my-task-branch
-
-# If you already created a worktree directory, launch from that directory instead.
-cd ../my-task-worktree && skc --tmux
 ```
 
-SKC 세션 내부에서는, 공개 워크플로 표면을 사용하세요:
+SKC 세션 내부의 4대 공개 워크플로:
 
 ```text
-/skill:sonar clarify ambiguous requirements
-/skill:blueprint build and critique the implementation plan
+/skill:sonar 모호한 요구사항 구체화
+/skill:blueprint 구현 계획 수립 및 비평
 skc voyage create-goals --brief-file <approved-plan>
 skc voyage complete-goals
 ```
 
-조율된 tmux 워커가 실질적으로 도움이 될 때만 `skc octo ...`을 추가하세요.
+조율된 tmux 워커가 실질적으로 도움이 될 때만 `skc octo ...`를 추가하세요.
 
-## Core capabilities
+## 워크플로 표면
 
-- **추측하기 전에 인터뷰**: `sonar`는 모호한 요청을 구체적인 요구사항으로 바꿉니다.
-- **변경하기 전에 계획**: `blueprint`는 코드 변경 전에 접근 방식을 검토합니다.
-- **증거와 함께 실행**: `voyage`는 목표, 수정, 점검, 완료 증거를 추적합니다.
-- **유용할 때 병렬화**: `octo`는 더 큰 작업을 위해 tmux 기반 워커를 조율합니다.
-- **외부에서 검토 가능하게 유지**: 다른 에이전트 런타임을 패치하지 않고 선택한 저장소나 워크트리에서 실행합니다.
-- **공급자가 실패해도 계속 진행**: 기본 모델이 막히면(자격 증명 없음, 할당량 소진, 인증·서버 오류) 다른 공급자의 모델로 세션을 이어 갑니다. 이 체인은 `/fallback`으로 확인하고 편집할 수 있습니다. 재시작이나 일시적 실패로 중단된 단계는 같은 모델에서 한 번 자동으로 재개됩니다. Z.AI `1113` 같은 할당량 응답은 재시도 예산을 소모하지 않고 요청 한 번 만에 다음으로 넘어갑니다.
-- **긴 세션도 컨텍스트 윈도 안에서**: 압축(compaction) 후 Codex는 `context_length_exceeded`를 향해 계속 불어나는 대신 공급자에게 보이는 새 기준점에서 다시 시작하며, 압축 요약은 공급자가 거부하지 않도록 작성됩니다.
-- **의미로 코드 찾기**: `locate` 도구는 grep할 이름이 없을 때도 평범한 설명만으로 해당 동작이 어디에 있는지 찾아 줍니다.
-- **작업을 알맞은 모델로 라우팅**: `/model`로 역할별·세부 용도별 모델을 지정합니다. 서브에이전트 작업은 `specialty`를 선언해 그 종류의 작업에 지정한 모델에서 실행됩니다.
-- **세션 안에서 PR/MR까지**: `github`와 `gitlab` 도구로 SKC를 벗어나지 않고 풀/머지 리퀘스트를 열고 살펴보며 CI도 확인합니다.
-- **이 코드에서 테스트가 실행됐음을 증명**: `verification-receipts` 플러그인은 테스트를 실행할 때마다 영수증을 저장하고, 그 뒤로 코드가 바뀌면 알려 줍니다.
-- **어떤 세션으로든 복귀**: `alt+r` 재개 선택기, 최신 세션을 이어 가는 `ctrl+q`, `/star`, `/fork`, `/rename`, 그리고 Codex·Claude Code 대화 기록을 가져오는 `/import-session`.
+| 워크플로 스킬 | 역할 |
+| --- | --- |
+| `sonar` | 소크라테스식 요구사항 인터뷰, 승인된 스펙을 `.skc/specs/`에 기록 |
+| `blueprint` | 합의 계획 수립 및 승인 게이트, 계획을 `.skc/plans/`에 기록 |
+| `voyage` | 수정·점검·완료 증거를 추적하는 지속적 멀티목표 실행 장부 |
+| `octo` | 병렬 실행이 유리할 때 tmux 기반 워커 조율 |
 
-## Workflow surface
+번들 역할 에이전트 4종: `executor`(구현·수정·리팩터링), `architect`(읽기 전용 아키텍처·코드 리뷰), `planner`(읽기 전용 순차 계획), `critic`(읽기 전용 계획 비평).
 
-Sayknow-CLI는 네 가지 기본 워크플로 스킬을 제공합니다:
+## 내장 도구
 
-| Skill            | What it does                                                          |
-| ---------------- | --------------------------------------------------------------------- |
-| `sonar`          | 계획이나 코드 변경 전에 모호한 요구사항을 명확히 합니다.     |
-| `blueprint`      | 변경 전에 구현 계획을 구축하고 비평합니다.          |
-| `voyage`         | 실행, 수정, 검증, 증거를 거쳐 목표를 추적합니다. |
-| `octo`           | 병렬 실행이 가치가 있을 때 tmux 기반 워커를 조율합니다.  |
+*옵트인* 도구는 **Settings → Tools**(또는 `~/.skc/config.yml`)에서 활성화할 때까지 꺼져 있습니다.
 
-그리고 네 가지 번들 역할 에이전트:
+| 영역 | 도구 |
+| --- | --- |
+| 파일 및 코드 | `read`, `write`, `edit`, `find`, `search`, `locate`, `ast_grep` / `ast_edit`, `lsp` |
+| 셸 및 런타임 | `bash`, `eval` (QuickJS WASM JS / Python 셀), `ssh`, `debug`, `bisect`, `calc` |
+| 위임 및 추적 | `task` (9개 전문 슬롯 서브에이전트), `subagent`, `job`, `monitor`, `cron`, `irc`, `todo_write`, `goal`, `checkpoint` / `rewind` |
+| Git 호스팅 | `github` (*옵트인*), `gitlab` (*옵트인*, `glab` 필요) |
+| 웹 및 디바이스 | `web_search`, `browser`, `computer` (macOS 백그라운드 AX + 안전 게이트), `render_mermaid`, `generate_image` |
+| 탐색 및 MCP | `mcp_search` / `mcp_execute` (QuickJS Code Mode MCP), `search_tool_bm25`, `skill`, `skill_discovery`, `ask` |
 
-| Agent       | What it does                                       |
-| ----------- | -------------------------------------------------- |
-| `executor`  | 범위가 정해진 구현, 수정, 리팩터.      |
-| `architect` | 읽기 전용 아키텍처 및 코드 리뷰 평가. |
-| `planner`   | 읽기 전용 순서 결정 및 수용 기준.      |
-| `critic`    | 읽기 전용 계획 비평 및 실행 가능성 검토.  |
+## 언어 지원 (Languages)
 
-광범위한 기본 스킬 동물원은 없습니다: SKC는 이 작은 방법을 더 좋게 만들어 개선됩니다.
+인터페이스는 **7개 언어**(English, 한국어, 中文, 日本語, Español, Français, Deutsch)로 현지화되어 있으며, 세션 압축·핸드오프·브랜치 요약 시 사용자가 주로 사용한 대화 언어를 자동 감지해 7개 언어 크롬 라벨로 렌더링합니다.
 
-## Built-in tools
+## TUI 정체성 및 브랜드
 
-에이전트는 다음 도구들로 작업합니다. *opt-in*으로 표시된 도구는 **Settings → Tools**(또는 `~/.skc/config.yml`의 해당 키)에서 켜기 전까지 꺼져 있습니다.
+<p align="center">
+  <img src="../../assets/character.png" alt="Sayknow-CLI 문어 마스코트" width="160" />
+</p>
 
-| Area | Tools |
-| ---- | ----- |
-| 파일과 코드 | `read`, `write`, `edit`, `find`, `search`, `locate`(설명으로 코드 찾기), `ast_grep` / `ast_edit`(구문을 인식하는 검색과 재작성), `lsp` |
-| 셸과 런타임 | `bash`, `eval`(JS/Python 셀), `ssh`, `debug`, `bisect`, `calc` |
-| 위임과 추적 | `task`(서브에이전트), `subagent`, `job`, `monitor`, `cron`, `irc`(실행 중인 에이전트와 대화), `todo_write`, `goal`, `checkpoint` / `rewind` |
-| Git 호스팅 | `github`(*opt-in*, `github.enabled`): `gh`를 통한 풀 리퀘스트, 푸시, CI 실행 · `gitlab`(*opt-in*, `gitlab.enabled`, [`glab`](https://gitlab.com/gitlab-org/cli) 필요): `mr_create`(중복을 만들지 않고 이미 열린 MR을 반환), `mr_view`, `mr_list`, `ci_status` — gitlab.com과 셀프 호스팅 인스턴스 지원 |
-| 웹과 기기 | `web_search`, `browser`, `computer`, `render_mermaid` |
-| 탐색 | `search_tool_bm25`(숨겨진 도구와 MCP 도구를 필요할 때 활성화), `skill`, `skill_discovery`, `ask` |
+기본 다크 테마는 **ink-octopus**(따뜻한 그래파이트 배경, 종이색 텍스트, 앰버 포인트), 라이트 테마는 **blue-octopus-light**입니다. `red-octopus`, `glow-octopus`, `violet-octopus`와 `claude-code`, `codex`, `opencode` 마이그레이션 테마도 Settings 또는 `/theme`에서 바로 선택할 수 있습니다. 브랜드 에셋 규격은 [`docs/brand-assets.md`](../brand-assets.md)를 참고하세요.
 
-한 번의 실행에 쓸 도구 세트는 `--tools read,bash,...`로 고를 수 있으며, 플러그인·커스텀·MCP 도구 이름도 여기에 지정할 수 있습니다.
+## 상세 문서 및 라이선스
 
-## Plugins
-
-SKC는 플러그인 번들(도구, 훅, 스킬, MCP 서버)을 로드합니다. 번들은 설치 시점에 해시로 검사되고, 이후 파일이 바뀌면 격리됩니다. 관리는 `skc plugin install|list|...`로 합니다.
-
-**`verification-receipts`**(이 저장소에 번들로 포함)는 "지금 있는 코드에서 테스트가 실제로 통과했는가?"에 답합니다:
-
-- `verification_run`은 지정한 테스트 파일을 `bun test` 또는 `node --test`로 실행하고, 변경할 수 없는 영수증을 저장합니다: 파일별 통과/실패 개수와 작업 트리의 지문(fingerprint).
-- `verification_status`는 테스트를 다시 실행하지 않고 그 지문을 다시 계산해, `fresh`인지 아니면 코드가 바뀌어 `stale`인지 보고합니다.
-- `verification_loop`와 그 훅은 백그라운드 `task`가 최신 영수증 없이 끝났을 때 알려 줍니다.
-
-참고용(advisory)이고 POSIX 전용이며, `node --test`를 쓰려면 Node 24.11.1+가 필요합니다. npm 패키지에는 포함되지 않으므로 체크아웃에서 설치하세요:
-
-```sh
-git clone https://github.com/jaybeyond/Sayknow_CLI.git
-skc plugin install ./Sayknow_CLI/packages/coding-agent/bundles/verification-receipts --user
-```
-
-## Works beside your existing agent or bot
-
-| Tool or bot | Recommended SKC command | Boundary |
-| ----------- | ----------------------- | -------- |
-| Codex CLI | `skc --tmux --worktree <name>` or `skc` | `--worktree`는 SKC가 관리하는 형제 워크트리의 이름을 지정합니다. 기존 경로의 경우 먼저 그곳으로 `cd` 하세요. |
-| Claude Code | `skc --tmux` or `skc --tmux --worktree <name>` | SKC는 Claude Code 확장이 되지 않습니다. |
-| OpenCode | `skc` or `skc --tmux` | 현재로서는 외부 러너 워크플로만 지원합니다. |
-| Claw Code | `skc --tmux --worktree <name>` | SKC는 Claw Code에 설치되거나 그것을 대체하지 않습니다. |
-| External controller / bot | 호환 가능한 구성을 위한 `skc mcp-serve coordinator` 및 `skc setup hermes`, 또는 서브프로세스 워커를 위한 `skc --mode rpc` | MCP/RPC 지원 봇이라면 무엇이든 스크롤백 스크래핑이 아니라 일반 coordinator/RPC 계약을 통해 SKC를 구동합니다. |
-
-일반 서드파티 봇 설정 및 공급자 독립적 스모크에 대해서는 [`docs/bot-integration.md`](docs/bot-integration.md)를 참조하세요. MCP, RPC, ACP, Bridge/HTTPS 표면 전반의 준비도 분류에 대해서는 [`docs/external-control-readiness.md`](docs/external-control-readiness.md)를 참조하세요. 더 낮은 수준의 프로토콜 세부 사항에 대해서는 [`docs/hermes-mcp-bridge.md`](docs/hermes-mcp-bridge.md), [`docs/rpc.md`](docs/rpc.md), [`docs/bridge.md`](docs/bridge.md)를 참조하세요. 원격 운영자 표면 로드맵에 대해서는 [`docs/sayknow-remote.md`](docs/sayknow-remote.md)(웹 스티어링 휠) 및 [`docs/telegram-remote.md`](docs/telegram-remote.md)(Telegram 라이프사이클 버튼)를 참조하세요.
-
-## Configuration
-
-공급자 재시도, 재개, 폴백 동작은 `~/.skc/config.yml`에서 설정합니다(아래 값이 기본값입니다):
-
-```yaml
-retry:
-  requestMaxRetries: 4
-  streamMaxRetries: 100
-  maxRetries: 3
-  maxDelayMs: 300000
-  autoResume: true          # 중단된 단계를 같은 모델에서 한 번 재개
-  maxSilentTimeouts: 3      # 출력 없는 타임아웃이 이 횟수만큼 나면 중단
-fallback:
-  auto: true                # 기본 모델이 막히면 로그인된 다른 공급자로 계속 진행
-  maxAttempts: 3            # 체인의 다음 모델로 넘어가기 전 모델당 시도 횟수
-```
-
-`requestMaxRetries`는 스트림이 설정되기 전에 적용됩니다. `streamMaxRetries`는 재생 안전한 일시적 스트림 실패에만 적용됩니다. 잘못된 인증, 지원되지 않는 모델/공급자, 잘못된 형식의 요청, 컨텍스트 오버플로, 사용자 중단, 영구적인 할당량 실패는 현재 모델에서 즉시 실패(fail-fast)합니다. `fallback.auto`가 켜져 있으면 막힌 기본 모델은 체인의 다음 모델로 넘겨집니다(`/fallback`으로 확인하고 편집할 수 있습니다).
-
-## TUI identity
-
-기본 TUI 정체성은 SKC **ink-octopus** 테마 — 문어 먹물: 따뜻한 흑연색, 종이색 글자, 호박색 강조 하나 — 로 다크 터미널에 적용되며, 라이트 터미널에는 **blue-octopus-light**가 적용됩니다. 더 어둡고 고대비 팔레트를 선호하는 사람들을 위해 따뜻한 **red-octopus** 변형도 번들로 제공됩니다. 세 가지 추가 마이그레이션 테마 — `claude-code`, `codex`, `opencode` — 는 쉬운 눈 마이그레이션을 위해 해당 도구들의 모습을 그대로 따르며 Settings 또는 `/theme`에서 선택할 수 있습니다. 명시적인 사용자 테마 설정이 여전히 우선합니다.
-
-### Bundled theme grid
-
-Settings (`Appearance -> Dark theme` / `Light theme`) 또는 `/theme`에서 선택하세요.
-
-| Theme | Visual feel | Best fit |
-| --- | --- | --- |
-| `blue-octopus` | 촉수 블루 액센트가 있는 파란 문어 팔레트. | 다크 대안. |
-| `blue-octopus-light` | 밝은 배경용으로 진한 잉크색을 쓴 파란 문어 팔레트. | 라이트 터미널의 기본값. |
-| `red-octopus` | 강한 상태 대비를 가진 따뜻한 빨간 문어 변형. | 고대비 다크 대안. |
-| `ink-octopus` | 문어 먹물 — 따뜻한 흑연색 배경, 종이색 글자, 호박색 강조 하나. | 다크 터미널의 기본값. |
-| `glow-octopus` | 심해 생물발광 — 틸빛 어둠에 발광 초록, 보조로 보라. | 선명한 강조색을 원하는 다크 터미널. |
-| `violet-octopus` | 자줏빛 어둠에 라벤더 강조, 보조로 살구색. | 부드럽고 화사한 다크 대안. |
-| `claude-code` | 테라코타와 핑크 하이라이트가 있는 Claude Code 영감 다크 팔레트. | SKC를 떠나지 않고 Claude Code 근육 기억을 유지. |
-| `codex` | 더 날카로운 코딩 세션 대비를 가진 선명한 다크 블루그레이 팔레트. | Codex 같은 다크 작업 공간. |
-| `opencode` | 더 강렬한 터미널 액센트를 가진 OpenCode 영감 다크 팔레트. | 번들 선택기에서의 OpenCode 근육 기억. |
-
-## Development
-
-의존성을 설치하고, 네이티브 바인딩을 빌드하고, 로컬 기본값을 설정하세요:
-
-```sh
-bun install
-bun run build:native
-bun run install:defaults
-```
-
-`@sayknow-cli/natives`용 `.node` 바이너리는 gitignore되어 있으며 모든 CLI 호출(`install:defaults`, `dev:link`, 테스트) 전에 필요합니다.
-
-### Canonical: build and link the dev `skc`
-
-전역 `skc` 명령이 **이 체크아웃의 TypeScript 소스**(모든 편집에 즉시 반영되며, 스킬/네이티브가 작동함)를 실행하도록 하려면, `PATH`에 링크하세요:
-
-```sh
-bun install
-bun run dev:link
-```
-
-`dev:link`는 `skc` → `packages/coding-agent/src/cli.ts`를 `~/.local/bin`에 심볼릭 링크하고(`SKC_DEV_LINK_DIR`로 재정의 가능), 그 관리되는 대상을 교체하며, 다른 `skc`가 여전히 `PATH`에서 더 앞쪽에 있어 그것을 가린다면 경고하고 실패하며, `--smoke-test`를 실행하여 `@sayknow-cli/natives`가 로드되는지 확인합니다. 전체 부트스트랩(install + link + `setup defaults`)을 위해서는 `bun run install:dev`를 사용하세요.
-
-당신의 `skc`가 표류했는지(잘못된 소스, 또는 스킬을 로드할 수 없는 컴파일된 바이너리) 언제든지 확인하세요:
-
-```sh
-bun run dev:doctor
-```
-
-> 일상적인 개발에는 컴파일된 바이너리를 **사용하지 마세요**. `bun --cwd=packages/coding-agent run build`는 독립 실행형 `dist/skc`를 생성하지만, `bun build --compile` 바이너리는 `@sayknow-cli/natives`를 동적으로 로드할 수 없으므로 스킬이 `Cannot find module '@sayknow-cli/natives' from '/$bunfs/root/skc'`로 실패합니다. `dev:link`를 통해 소스에서 실행하면 이를 피할 수 있습니다. 릴리스를 검증할 때만 바이너리를 빌드하세요.
-
-링크 없이 소스에서 직접 CLI를 실행하세요:
-
-```sh
-bun packages/coding-agent/src/cli.ts --help
-```
-
-기본 워크플로 정의는 커밋된 `.skc` 사본이 아니라 소스에 있습니다:
-
-```text
-packages/coding-agent/src/defaults/skc/skills/<name>/SKILL.md
-packages/coding-agent/src/prompts/agents/<role>.md
-```
-
-워크플로 정의 또는 리브랜드 표면 변경의 경우, 프로젝트 게이트를 실행하세요:
-
-```sh
-bun scripts/check-visible-definitions.ts
-bun scripts/verify-g002-gates.ts
-bun scripts/rebrand-inventory.ts --strict
-bun test packages/coding-agent/test/default-skc-definitions.test.ts
-```
-
-패키지별 맵에 대해서는 [`docs/codebase-overview.md`](docs/codebase-overview.md)를 참조하세요.
-
-## Contributors
-
-기여, 버그 보고, 릴리스 검증은 GitHub Issues와 Pull Request를 통해 환영합니다.
-
-## Inspirations and lineage
-
-Sayknow-CLI의 기본 TUI 정체성은 문어 가족입니다: 다크 기본값 ink-octopus, 라이트 기본값 blue-octopus-light, 그리고 red-octopus·glow-octopus·violet-octopus 대안. 또한 해당 도구들에서 옮겨오는 사용자들이 익숙한 모습을 얻도록 팔레트가 그 도구들에서 영감을 받은 `claude-code`, `codex`, `opencode` 마이그레이션 테마를 번들로 제공합니다. 공개 SKC 표면을 의도적으로 집중된 상태로 유지하면서, 작은 에이전트 하니스 계열에서 얻은 교훈을 바탕으로 만들어졌습니다. 역사적 출처 표기는 [`NOTICE.md`](NOTICE.md)에 보관되어 있습니다.
-
-## License
-
-MIT. [`LICENSE`](LICENSE)를 참조하세요.
+- 플러그인(`verification-receipts`), REA 리버스 엔지니어링, 봇·SDK 연동(`docs/sdk.md`, `docs/bot-integration.md`), 전체 설정과 개발 가이드는 [영문 README](../../README.md)를 참고하세요.
+- **MIT 라이선스** — [`LICENSE`](../../LICENSE) 및 [`NOTICE.md`](../../NOTICE.md) 참고.

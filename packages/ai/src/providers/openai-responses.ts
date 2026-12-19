@@ -1,5 +1,5 @@
 import { $credentialEnv, extractHttpStatusFromError, logger, structuredCloneJSON } from "@sayknow-cli/utils";
-import OpenAI from "openai";
+import type OpenAI from "openai";
 import type {
 	Tool as OpenAITool,
 	ResponseCreateParamsStreaming,
@@ -272,7 +272,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 			// Keep request headers and prompt-cache routing on the same session-derived value.
 			const cacheSessionId = getOpenAIResponsesCacheSessionId(options);
 			const apiKey = options?.apiKey || getEnvApiKey(model.provider) || "";
-			const { client, copilotPremiumRequests, baseUrl } = createClient(
+			const { client, copilotPremiumRequests, baseUrl } = await createClient(
 				model,
 				context,
 				apiKey,
@@ -337,9 +337,10 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 			});
 			const firstEventFallbackMs =
 				model.provider === "alibaba-token-plan" ? ALIBABA_TOKEN_PLAN_FIRST_EVENT_TIMEOUT_MS : undefined;
-			const firstEventWatchdog = createWatchdog(
-				options?.streamFirstEventTimeoutMs ?? getStreamFirstEventTimeoutMs(idleTimeoutMs, firstEventFallbackMs),
-				() => abortTracker.abortLocally(firstEventTimeoutAbortError),
+			const firstEventTimeoutMs =
+				options?.streamFirstEventTimeoutMs ?? getStreamFirstEventTimeoutMs(idleTimeoutMs, firstEventFallbackMs);
+			const firstEventWatchdog = createWatchdog(firstEventTimeoutMs, () =>
+				abortTracker.abortLocally(firstEventTimeoutAbortError),
 			);
 			if (premiumRequestsTotal !== undefined) output.usage.premiumRequests = premiumRequestsTotal;
 			stream.push({ type: "start", partial: output });
@@ -348,6 +349,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 			await processResponsesStream(
 				iterateWithIdleTimeout(openaiStream, {
 					idleTimeoutMs,
+					firstItemTimeoutMs: firstEventTimeoutMs,
 					watchdog: firstEventWatchdog,
 					errorMessage: "OpenAI responses stream stalled while waiting for the next event",
 					onIdle: () => requestAbortController.abort(),
@@ -421,7 +423,9 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 	return stream;
 };
 
-function createClient(
+let cachedOpenAICtor: typeof OpenAI | undefined;
+
+async function createClient(
 	model: Model<"openai-responses">,
 	context: Context,
 	apiKey?: string,
@@ -433,11 +437,11 @@ function createClient(
 	authCredentialType?: OpenAIResponsesOptions["authCredentialType"],
 	requestMaxRetries?: number,
 	maxRetryDelayMs?: number,
-): {
+): Promise<{
 	client: OpenAI;
 	copilotPremiumRequests: number | undefined;
 	baseUrl: string | undefined;
-} {
+}> {
 	if (!apiKey) {
 		apiKey = $credentialEnv("OPENAI_API_KEY");
 		if (!apiKey) {
@@ -485,8 +489,12 @@ function createClient(
 		model.requestTransform,
 		`Sayknow-CLI/${packageJson.version}`,
 	);
+	if (!cachedOpenAICtor) {
+		const { default: OpenAICtor } = await import("openai");
+		cachedOpenAICtor = OpenAICtor;
+	}
 	return {
-		client: new OpenAI({
+		client: new cachedOpenAICtor({
 			apiKey,
 			baseURL: baseUrl,
 			dangerouslyAllowBrowser: true,

@@ -14,4 +14,4 @@ You MUST summarize the prefix to provide context for the retained suffix:
 
 You MUST output only the structured summary. You NEVER include extra text.
 
-You MUST be concise. You MUST preserve exact file paths, function names, error messages, and relevant tool outputs or command results if they appear. You MUST focus on what's needed to understand the kept suffix.
+You MUST be concise. Write all summary prose in the user's primary (most frequently used) language from the conversation, using the latest canonical terminology and dropping obsolete terms. You MUST preserve exact file paths, function names, error messages, and relevant tool outputs or command results if they appear. You MUST focus on what's needed to understand the kept suffix.

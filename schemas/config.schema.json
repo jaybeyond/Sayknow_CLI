@@ -699,7 +699,7 @@
 				"max"
 			],
 			"description": "Reasoning depth for thinking-capable models",
-			"default": "high"
+			"default": "medium"
 		},
 		"hideThinkingBlock": {
 			"type": "boolean",
@@ -2505,6 +2505,10 @@
 		"mcp": {
 			"type": "object",
 			"properties": {
+				"codeMode": {
+					"type": "boolean",
+					"default": true
+				},
 				"enableProjectConfig": {
 					"type": "boolean",
 					"default": false

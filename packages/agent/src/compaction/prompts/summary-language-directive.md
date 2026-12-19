@@ -1,0 +1,1 @@
+Language requirement: Write ALL summary prose in {{summaryLanguage}} (the user's primary language). Rewrite any retained English prose from <previous-summary> into {{summaryLanguage}}. Keep Markdown section headings, code, commands, file paths, symbol names, exact error messages, and quoted output verbatim.

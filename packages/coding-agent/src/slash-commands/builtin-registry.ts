@@ -59,7 +59,7 @@ import {
 	formatProviderSetupResult,
 	parseProviderCompatibility,
 } from "../setup/provider-onboarding";
-import { parseThinkingLevel } from "../thinking";
+import { carryThinkingLevelToModel, parseThinkingLevel } from "../thinking";
 import {
 	getComputerSupervisorStatusForUser,
 	isComputerCallable,
@@ -967,7 +967,13 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 							? selection.thinkingLevel
 							: runtime.session.getActiveModelProfile?.()
 								? undefined
-								: extractExplicitThinkingSelector(runtime.settings.getModelRole("default"), runtime.settings);
+								: carryThinkingLevelToModel(
+										selection.model,
+										extractExplicitThinkingSelector(
+											runtime.settings.getModelRole("default"),
+											runtime.settings,
+										),
+									);
 					const persistedSelector = formatModelSelectorValue(selection.selector, existingDefaultThinkingLevel);
 					for (const targetId of targetIds) {
 						if (targetId === "default") {
@@ -975,7 +981,11 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 							continue;
 						}
 						const thinkingLevel =
-							selection.thinkingLevel ?? extractExplicitThinkingSelector(overrides[targetId], runtime.settings);
+							selection.thinkingLevel ??
+							carryThinkingLevelToModel(
+								selection.model,
+								extractExplicitThinkingSelector(overrides[targetId], runtime.settings),
+							);
 						assignments.set(targetId, formatModelSelectorValue(selection.selector, thinkingLevel));
 					}
 

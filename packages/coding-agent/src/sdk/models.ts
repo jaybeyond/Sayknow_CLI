@@ -4,6 +4,7 @@ import {
 	type Effort,
 	getSupportedEfforts,
 	type Model,
+	supportsThinkingOff,
 	THINKING_CONTROL_MODES,
 	THINKING_EFFORTS,
 	type ThinkingControlMode,
@@ -147,7 +148,7 @@ function projectThinking(
 	}
 
 	return {
-		validLevels: [ThinkingLevel.Off, ...canonicalSupported],
+		validLevels: supportsThinkingOff(model) ? [ThinkingLevel.Off, ...canonicalSupported] : [...canonicalSupported],
 		minLevel: descriptor.minLevel,
 		maxLevel: descriptor.maxLevel,
 		mode: descriptor.mode,

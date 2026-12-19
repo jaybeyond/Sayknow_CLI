@@ -61,4 +61,15 @@ describe("i18n engine", () => {
 			else process.env.LANG = orig;
 		}
 	});
+
+	it("localizes compaction and branch summary labels and headers", () => {
+		setLanguage("ko");
+		expect(t("compaction.label")).toBe("[작업 요약]");
+		expect(t("compaction.collapsed", { tokens: "12,345" })).toBe("12,345 토큰에서 요약됨 (ctrl+o로 펼치기)");
+		expect(t("branchSummary.label")).toBe("[브랜치 요약]");
+
+		setLanguage("en");
+		expect(t("compaction.label")).toBe("[compaction]");
+		expect(t("compaction.collapsed", { tokens: "12,345" })).toBe("Compacted from 12,345 tokens (ctrl+o to expand)");
+	});
 });

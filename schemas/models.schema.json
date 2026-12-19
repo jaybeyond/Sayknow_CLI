@@ -405,6 +405,9 @@
 													"max"
 												]
 											}
+										},
+										"supportsOff": {
+											"type": "boolean"
 										}
 									},
 									"required": [
@@ -783,6 +786,9 @@
 													"max"
 												]
 											}
+										},
+										"supportsOff": {
+											"type": "boolean"
 										}
 									},
 									"required": [

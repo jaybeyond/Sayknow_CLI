@@ -293,6 +293,7 @@ import {
 	buildUiSkillDirectiveForSkill,
 	detectUiSkillKeywords,
 } from "../hooks/ui-skill-keywords";
+import { getLanguage } from "../i18n";
 import { initializeLocalRoot, type LocalProtocolOptions, resolveLocalUrlToPath } from "../internal-urls";
 import { shutdownAll as shutdownAllLspClients } from "../lsp/client";
 import { resolveMemoryBackend } from "../memory-backend";
@@ -319,6 +320,11 @@ import streamRuleInterruptTemplate from "../prompts/system/stream-rules-interrup
 import streamRuleToolReminderTemplate from "../prompts/system/stream-rules-tool-reminder.md" with { type: "text" };
 import type { RecallSessionState } from "../recall/state";
 import { type AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
+import {
+	createRuntimeMcpCodeModeTools,
+	MCP_CODE_MODE_EXECUTE_TOOL_NAME,
+	MCP_CODE_MODE_SEARCH_TOOL_NAME,
+} from "../runtime-mcp/code-mode-gateway";
 import { MCPManager } from "../runtime-mcp/manager";
 import { omitPluginMcpNameShadows, retainPluginMcpMandatoryNames } from "../runtime-mcp/plugin-mcp-name-filter";
 import type { NotificationSessionController } from "../sdk/bus/session-control";
@@ -356,7 +362,12 @@ import {
 } from "../skill-state/workflow-mutation-guard";
 import { invalidateHostMetadata } from "../ssh/connection-manager";
 import { buildVolatileProjectContext } from "../system-prompt";
-import { resolveThinkingLevelForModel, toReasoningEffort } from "../thinking";
+import {
+	carryThinkingLevelToModel,
+	getSelectableThinkingLevels,
+	resolveThinkingLevelForModel,
+	toReasoningEffort,
+} from "../thinking";
 import {
 	buildDiscoverableToolSearchIndex,
 	collectDiscoverableTools,
@@ -408,7 +419,13 @@ import {
 	effectiveFallbackDelay,
 	FallbackChainController,
 } from "./fallback-chain-controller";
-import { buildResponseLanguageReminder, type DetectedLanguage, detectResponseLanguage } from "./response-language";
+import {
+	buildResponseLanguageReminder,
+	type DetectedLanguage,
+	detectFrequentUserLanguage,
+	detectResponseLanguage,
+	type SummaryLanguageMessageLike,
+} from "./response-language";
 
 export { DefaultModelSelectionRecoveryError } from "./default-model-selection";
 
@@ -2176,6 +2193,7 @@ export class AgentSession {
 	#mcpDiscoveryEnabled = false;
 	#discoveryMode: "off" | "mcp-only" | "all" = "off";
 	#discoverableMCPTools = new Map<string, DiscoverableTool>();
+	#runtimeMcpCodeModeBackingTools: CustomTool[] = [];
 	#selectedMCPToolNames = new Set<string>();
 	// Generic tool discovery (covers built-in + MCP + extension when tools.discoveryMode === "all")
 	#discoverableToolSearchIndex: DiscoverableToolSearchIndex | null = null;
@@ -6826,7 +6844,42 @@ export class AgentSession {
 			},
 		});
 
-		for (const customTool of omitPluginMcpNameShadows(mcpTools)) {
+		const useCodeMode = this.settings.get("mcp.codeMode") !== false && !this.settings.get("mcp.discoveryMode");
+		const effectiveMcpTools = omitPluginMcpNameShadows(mcpTools);
+		this.#runtimeMcpCodeModeBackingTools = effectiveMcpTools;
+
+		if (useCodeMode) {
+			this.#toolRegistry.delete(MCP_CODE_MODE_SEARCH_TOOL_NAME);
+			this.#toolRegistry.delete(MCP_CODE_MODE_EXECUTE_TOOL_NAME);
+			if (effectiveMcpTools.length > 0) {
+				const gatewayTools = createRuntimeMcpCodeModeTools({
+					getTools: () => this.#runtimeMcpCodeModeBackingTools,
+					readResource: this.#ownedMcpManager
+						? (serverName, uri) => this.#ownedMcpManager!.readServerResource(serverName, uri)
+						: undefined,
+				});
+				for (const gatewayTool of gatewayTools) {
+					const wrapped = CustomToolAdapter.wrap(gatewayTool as CustomTool, getCustomToolContext) as AgentTool;
+					const finalTool = (
+						this.#extensionRunner ? new ExtensionToolWrapper(wrapped, this.#extensionRunner) : wrapped
+					) as AgentTool;
+					this.#toolRegistry.set(finalTool.name, finalTool);
+				}
+			}
+			const nextActive = [
+				...this.#getActiveNonMCPToolNames().filter(
+					name => name !== MCP_CODE_MODE_SEARCH_TOOL_NAME && name !== MCP_CODE_MODE_EXECUTE_TOOL_NAME,
+				),
+				...(effectiveMcpTools.length > 0 ? [MCP_CODE_MODE_SEARCH_TOOL_NAME, MCP_CODE_MODE_EXECUTE_TOOL_NAME] : []),
+			];
+			await this.#applyActiveToolsByName(nextActive, {
+				previousSelectedMCPToolNames,
+				persistMCPSelection: false,
+			});
+			return;
+		}
+
+		for (const customTool of effectiveMcpTools) {
 			const wrapped = CustomToolAdapter.wrap(customTool, getCustomToolContext) as AgentTool;
 			const finalTool = (
 				this.#extensionRunner ? new ExtensionToolWrapper(wrapped, this.#extensionRunner) : wrapped
@@ -10509,10 +10562,19 @@ export class AgentSession {
 			this.setConfiguredModelChain(role, entries, "model_selection");
 		}
 
-		// Apply the explicitly selected thinking level when the selector supplies one;
-		// otherwise prefer the model's configured defaultLevel, then preserve the current level.
-		this.setThinkingLevel(options?.thinkingLevel ?? model.thinking?.defaultLevel ?? this.thinkingLevel);
+		this.setThinkingLevel(this.#thinkingLevelAfterModelSwitch(model, options?.thinkingLevel));
 		await this.#syncEditToolModeAfterModelChange(previousEditMode);
+	}
+
+	/**
+	 * Thinking level applied after a model switch: the explicitly selected level,
+	 * otherwise the model's configured defaultLevel, otherwise the current level.
+	 * `inherit` is the absence of a choice, not a level; passing it through would
+	 * clear reasoning for the new model instead of inheriting anything.
+	 */
+	#thinkingLevelAfterModelSwitch(model: Model, requested: ThinkingLevel | undefined): ThinkingLevel | undefined {
+		const explicit = requested === ThinkingLevel.Inherit ? undefined : requested;
+		return explicit ?? model.thinking?.defaultLevel ?? this.thinkingLevel;
 	}
 
 	setActiveModelProfile(name: string | undefined): void {
@@ -10672,9 +10734,7 @@ export class AgentSession {
 			);
 			this.settings.getStorage()?.recordModelUsage(`${model.provider}/${model.id}`);
 
-			// Apply explicit thinking level if given; otherwise prefer the model's
-			// configured defaultLevel; otherwise re-clamp the current level.
-			this.setThinkingLevel(thinkingLevel ?? model.thinking?.defaultLevel ?? this.thinkingLevel);
+			this.setThinkingLevel(this.#thinkingLevelAfterModelSwitch(model, thinkingLevel));
 			await this.#syncEditToolModeAfterModelChange(previousEditMode);
 		} catch (error) {
 			if (ownsScope) this.restoreTemporaryProviderSessionScope(scope);
@@ -11327,7 +11387,7 @@ export class AgentSession {
 	cycleThinkingLevel(): ThinkingLevel | undefined {
 		if (!this.model?.reasoning) return undefined;
 
-		const levels = [ThinkingLevel.Off, ...this.getAvailableThinkingLevels()];
+		const levels = getSelectableThinkingLevels(this.model);
 		const currentLevel = this.thinkingLevel === ThinkingLevel.Inherit ? ThinkingLevel.Off : this.thinkingLevel;
 		const currentIndex = currentLevel ? levels.indexOf(currentLevel) : -1;
 		const nextIndex = (currentIndex + 1) % levels.length;
@@ -12023,6 +12083,7 @@ export class AgentSession {
 					customInstructions,
 					promptExtension: this.settings.get("compaction.handoffPromptExtension") || undefined,
 					convertToLlm: messages => this.#summaryConvertToLlm(messages),
+					summaryLanguage: this.#resolveSummaryLanguage(this.agent.state.messages),
 					initiatorOverride: "agent",
 					metadata: this.agent.metadataForProvider(model.provider),
 					telemetry: resolveTelemetry(this.agent.telemetry, this.sessionId),
@@ -12827,6 +12888,16 @@ export class AgentSession {
 		return this.#responseLanguage;
 	}
 
+	/** Preferred language name for compaction, handoff, and branch summaries. */
+	#resolveSummaryLanguage(messages: readonly SummaryLanguageMessageLike[]): string | undefined {
+		const configuredLang = this.settings.get("language");
+		const uiLanguage = configuredLang && configuredLang !== "auto" ? configuredLang : getLanguage();
+		return detectFrequentUserLanguage(messages, {
+			activeLanguage: this.#responseLanguage,
+			uiLanguage,
+		})?.name;
+	}
+
 	#createUiSkillPrelude(promptText: string): AgentMessage | undefined {
 		if (this.#planModeState?.enabled) return undefined;
 		const matched = buildUiSkillActivationContext(promptText);
@@ -13204,7 +13275,9 @@ export class AgentSession {
 	#canonicalSelector(model: Model, selector?: string, thinkingLevel?: ThinkingLevel): string {
 		const parsed = selector ? parseModelString(selector) : undefined;
 		const base = parsed ? `${parsed.provider}/${parsed.id}` : `${model.provider}/${model.id}`;
-		return thinkingLevel === undefined ? (selector ?? base) : `${base}:${String(thinkingLevel).toLowerCase()}`;
+		return thinkingLevel === undefined || thinkingLevel === ThinkingLevel.Inherit
+			? (selector ?? base)
+			: `${base}:${String(thinkingLevel).toLowerCase()}`;
 	}
 
 	#clearActiveRetryFallback(): void {
@@ -13546,7 +13619,10 @@ export class AgentSession {
 		const existingRoleValue = this.settings.getModelRole(role);
 		if (!existingRoleValue) return modelKey;
 
-		const thinkingLevel = extractExplicitThinkingSelector(existingRoleValue, this.settings);
+		const thinkingLevel = carryThinkingLevelToModel(
+			model,
+			extractExplicitThinkingSelector(existingRoleValue, this.settings),
+		);
 		return formatModelSelectorValue(modelKey, thinkingLevel);
 	}
 	#resolveContextPromotionConfiguredTarget(currentModel: Model, availableModels: Model[]): Model | undefined {
@@ -13696,9 +13772,17 @@ export class AgentSession {
 			if (!apiKey) continue;
 
 			try {
+				const summaryLanguage =
+					options?.summaryLanguage ??
+					this.#resolveSummaryLanguage([
+						...preparation.messagesToSummarize,
+						...preparation.turnPrefixMessages,
+						...preparation.recentMessages,
+					]);
 				return await compact(preparation, candidate, apiKey, customInstructions, signal, {
 					...options,
 					...this.#maintenanceProviderTransport(),
+					summaryLanguage,
 					metadata: this.agent.metadataForProvider(candidate.provider),
 					convertToLlm: messages => this.#summaryConvertToLlm(messages),
 					telemetry,
@@ -14099,6 +14183,11 @@ export class AgentSession {
 								promptOverride: compactionPrep.hookPrompt,
 								extraContext: compactionPrep.hookContext,
 								remoteInstructions: this.#baseSystemPrompt.join("\n\n"),
+								summaryLanguage: this.#resolveSummaryLanguage([
+									...preparation.messagesToSummarize,
+									...preparation.turnPrefixMessages,
+									...preparation.recentMessages,
+								]),
 								metadata: this.agent.metadataForProvider(candidate.provider),
 								initiatorOverride: "agent",
 								convertToLlm: messages => this.#summaryConvertToLlm(messages),
@@ -17665,6 +17754,9 @@ export class AgentSession {
 					throw new Error(`No API key for ${model.provider}`);
 				}
 				const branchSummarySettings = this.settings.getGroup("branchSummary");
+				const branchMessages = entriesToSummarize
+					.filter((entry): entry is Extract<typeof entry, { type: "message" }> => entry.type === "message")
+					.map(entry => entry.message);
 				const result = await generateBranchSummary(entriesToSummarize, {
 					...this.#maintenanceProviderTransport(),
 					model,
@@ -17672,6 +17764,7 @@ export class AgentSession {
 					signal: this.#branchSummaryAbortController.signal,
 					customInstructions: options.customInstructions,
 					reserveTokens: branchSummarySettings.reserveTokens,
+					summaryLanguage: this.#resolveSummaryLanguage(branchMessages),
 					metadata: this.agent.metadataForProvider(model.provider),
 					convertToLlm: messages => this.#summaryConvertToLlm(messages),
 					telemetry: resolveTelemetry(this.agent.telemetry, this.sessionId),

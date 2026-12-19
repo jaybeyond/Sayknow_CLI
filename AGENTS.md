@@ -154,6 +154,7 @@ For frontend UI, web, dashboard, mobile-web, animation, visual-polish, and faux 
 | `antislop-ui` / `antislop-human` / `antislop-layoutmobile` / `antislop-copywriting` | antislop depth for visuals, accessibility and contrast, responsive reflow, and interface copy (each loads the `antislop` core) |
 | `gemini-frontend-design` | Gemini-4-tuned website/web-app layout, color, 3-size typography, and hero craft from `google-gemini/demolab` (Apache-2.0; companion under `stageshow`) |
 | `givemotion` | Programmatic HTML/CSS/JS-to-MP4 motion graphics, promos, explainers, animated charts, and vertical clips via `npx givemotion` (`givemotion/givemotion`, MIT) |
+| `stylegallery` | Layout patterns, spatial recipes, responsive shells, design terminology, platform comparisons, and art direction briefs via `npx stylegallery` or bundled catalog/guide (`changeroa/StyleGallery`, MIT / CC BY 4.0) |
 
 Some frontend skills are routed to but deliberately **not** bundled, because their license permits using the content while forbidding redistribution of the collection. Add them to a project once with `skc setup ui-skills` (`--check` to audit, `--force` to reinstall); SKC also installs on demand mid-task when a matching prompt arrives and the skill is absent.
 

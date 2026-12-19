@@ -139,6 +139,12 @@ export const en = {
 	"modelSelector.specialtyCleared": "Cleared detailed-use overrides for {target}.",
 	"modelSelector.reasoningFor": "Reasoning for {target}: {id}",
 	"modelSelector.temporaryModel": "temporary model",
+	"compaction.label": "[compaction]",
+	"compaction.header": "Compacted from {tokens} tokens",
+	"compaction.collapsed": "Compacted from {tokens} tokens (ctrl+o to expand)",
+	"branchSummary.label": "[branch]",
+	"branchSummary.header": "Branch Summary",
+	"branchSummary.collapsed": "Branch summary (ctrl+o to expand)",
 } as const;
 
 export type MsgKey = keyof typeof en;

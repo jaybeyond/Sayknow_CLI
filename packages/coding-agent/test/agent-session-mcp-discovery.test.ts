@@ -160,7 +160,7 @@ describe("AgentSession MCP discovery", () => {
 		const session = new AgentSession({
 			agent,
 			sessionManager: SessionManager.inMemory(),
-			settings: Settings.isolated({ "mcp.discoveryMode": false }),
+			settings: Settings.isolated({ "mcp.discoveryMode": false, "mcp.codeMode": false }),
 			modelRegistry: {} as never,
 			toolRegistry,
 			mcpDiscoveryEnabled: false,
@@ -202,7 +202,7 @@ describe("AgentSession MCP discovery", () => {
 		const session = new AgentSession({
 			agent,
 			sessionManager: SessionManager.inMemory(),
-			settings: Settings.isolated({ "mcp.discoveryMode": false }),
+			settings: Settings.isolated({ "mcp.discoveryMode": false, "mcp.codeMode": false }),
 			modelRegistry: {} as never,
 			toolRegistry,
 			mcpDiscoveryEnabled: false,

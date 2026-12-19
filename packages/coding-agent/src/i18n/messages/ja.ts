@@ -109,4 +109,10 @@ export const ja: Partial<Record<MsgKey, string>> = {
 	"modelSelector.specialtyCleared": "{target} の詳細用途設定を解除しました。",
 	"modelSelector.reasoningFor": "{target} の推論レベル: {id}",
 	"modelSelector.temporaryModel": "一時モデル",
+	"compaction.label": "[作業要約]",
+	"compaction.header": "{tokens} トークンから要約済み",
+	"compaction.collapsed": "{tokens} トークンから要約済み (ctrl+o で展開)",
+	"branchSummary.label": "[ブランチ要約]",
+	"branchSummary.header": "ブランチ要約",
+	"branchSummary.collapsed": "ブランチ要約 (ctrl+o で展開)",
 };

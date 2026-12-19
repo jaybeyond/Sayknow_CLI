@@ -1,5 +1,5 @@
 import { $credentialEnv, $env, extractHttpStatusFromError, logger } from "@sayknow-cli/utils";
-import { AzureOpenAI } from "openai";
+import type { AzureOpenAI } from "openai";
 import type {
 	Tool as OpenAITool,
 	ResponseCreateParamsStreaming,
@@ -124,7 +124,7 @@ export const streamAzureOpenAIResponses: StreamFunction<"azure-openai-responses"
 		try {
 			// Create Azure OpenAI client
 			const apiKey = options?.apiKey || getEnvApiKey(model.provider) || "";
-			const client = createClient(model, apiKey, options);
+			const client = await createClient(model, apiKey, options);
 			const { baseUrl } = resolveAzureConfig(model, options);
 			const params = buildParams(model, context, options, deploymentName, baseUrl);
 			const idleTimeoutMs = getOpenAIStreamIdleTimeoutMs();
@@ -272,7 +272,13 @@ export function resolveAzureConfigForTest(
 	return resolveAzureConfig(model, options);
 }
 
-function createClient(model: Model<"azure-openai-responses">, apiKey: string, options?: AzureOpenAIResponsesOptions) {
+let cachedAzureOpenAICtor: typeof AzureOpenAI | undefined;
+
+async function createClient(
+	model: Model<"azure-openai-responses">,
+	apiKey: string,
+	options?: AzureOpenAIResponsesOptions,
+) {
 	if (!apiKey) {
 		const envKey = $credentialEnv("AZURE_OPENAI_API_KEY");
 		if (!envKey) {
@@ -293,7 +299,11 @@ function createClient(model: Model<"azure-openai-responses">, apiKey: string, op
 
 	const baseFetch = wrapOpenAIFetchForBoundedRateLimits(options?.fetch ?? fetch, options?.maxRetryDelayMs);
 	const onSseEvent = options?.onSseEvent;
-	return new AzureOpenAI({
+	if (!cachedAzureOpenAICtor) {
+		const { AzureOpenAI: AzureOpenAICtor } = await import("openai");
+		cachedAzureOpenAICtor = AzureOpenAICtor;
+	}
+	return new cachedAzureOpenAICtor({
 		apiKey,
 		apiVersion,
 		dangerouslyAllowBrowser: true,

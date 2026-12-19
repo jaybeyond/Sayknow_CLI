@@ -1621,20 +1621,33 @@ describe("Coordinator MCP canonical SDK controls", () => {
 		const root = await tempRoot();
 		const env = { SKC_COORDINATOR_MCP_WORKDIR_ROOTS: root };
 		const listed = await handleCoordinatorMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { env });
-		const names: string[] = listed.result.tools.map((tool: { name: string }) => tool.name);
+		expect(listed.result.tools.map((tool: { name: string }) => tool.name)).toEqual(["search", "execute"]);
+		const searched = await handleCoordinatorMcpRequest(
+			{
+				jsonrpc: "2.0",
+				id: 2,
+				method: "tools/call",
+				params: { name: "search", arguments: { query: "skc_" } },
+			},
+			{ env },
+		);
+		const names: string[] = (JSON.parse(searched.result.content[0].text).tools as Array<{ name: string }>).map(
+			tool => tool.name,
+		);
 		expect(names.filter(name => name.startsWith("skc_delegate_"))).toEqual([
 			"skc_delegate_plan",
 			"skc_delegate_execute",
 			"skc_delegate_octo",
 		]);
 		expect(names).toEqual([...COORDINATOR_MCP_TOOL_NAMES]);
+		const server = createCoordinatorMcpServer({ env });
 		for (const retired of Object.values(RETIRED_WORKFLOW_IDS)) {
 			for (const name of names) expect(name).not.toContain(retired.replaceAll("-", "_"));
 			const toolName = `skc_delegate_${retired.replaceAll("-", "_")}`;
 			const called = await handleCoordinatorMcpRequest(
 				{
 					jsonrpc: "2.0",
-					id: 2,
+					id: 3,
 					method: "tools/call",
 					params: {
 						name: toolName,
@@ -1644,7 +1657,15 @@ describe("Coordinator MCP canonical SDK controls", () => {
 				{ env },
 			);
 			expect(called.result.isError).toBe(true);
-			expect(JSON.parse(called.result.content[0].text)).toEqual({
+			expect(called.result.content[0].text).toContain("Direct tool calls are disabled in Code Mode");
+			expect(
+				await server.callTool(toolName, {
+					cwd: root,
+					task: "retired",
+					idempotency_key: "retired",
+					allow_mutation: true,
+				}),
+			).toEqual({
 				ok: false,
 				reason: "unknown_tool",
 				tool: toolName,

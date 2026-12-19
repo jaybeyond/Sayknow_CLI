@@ -293,4 +293,68 @@ describe("SelectorController effort selector", () => {
 			settings.getStorage()?.close();
 		}
 	});
+
+	it("omits off and renders provider/mode details for always-on reasoning models", () => {
+		const editorContainer = {
+			children: [] as unknown[],
+			clear() {
+				this.children = [];
+			},
+			addChild(child: unknown) {
+				this.children.push(child);
+			},
+		};
+		const settings = Settings.isolated({ defaultThinkingLevel: ThinkingLevel.High });
+		const gemini3Pro = {
+			provider: "google",
+			id: "gemini-3-pro-preview",
+			name: "Gemini 3 Pro Preview",
+			api: "google-generative-ai",
+			baseUrl: "https://generativelanguage.googleapis.com",
+			reasoning: true,
+			thinking: {
+				mode: "google-level" as const,
+				minLevel: "low" as const,
+				maxLevel: "high" as const,
+				levels: ["low", "high"] as const,
+			},
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 1000000,
+			maxTokens: 64000,
+		};
+		const session = {
+			model: gemini3Pro,
+			thinkingLevel: ThinkingLevel.High as ThinkingLevel | undefined,
+			getAvailableThinkingLevels: () => [ThinkingLevel.Low, ThinkingLevel.High],
+			setThinkingLevelForControl: vi.fn(async () => {}),
+		};
+		const ctx = {
+			editorContainer,
+			editor: {},
+			session,
+			settings,
+			ui: { setFocus: vi.fn(), requestRender: vi.fn() },
+			statusLine: { invalidate: vi.fn() },
+			updateEditorBorderColor: vi.fn(),
+			updateEditorTopBorder: vi.fn(),
+			showStatus: vi.fn(),
+			showError: vi.fn(),
+		} as unknown as InteractiveModeContext;
+		try {
+			const controller = new SelectorController(ctx);
+			controller.showEffortSelector();
+			const selector = editorContainer.children[0];
+			if (!(selector instanceof ThinkingSelectorComponent)) {
+				throw new Error("Expected /effort to mount ThinkingSelectorComponent");
+			}
+			const rendered = stripAnsi(selector.render(120).join("\n"));
+			expect(rendered).toContain("Reasoning: google/gemini-3-pro-preview [thinkingLevel]");
+			expect(rendered).toContain("thinkingLevel: LOW");
+			expect(rendered).toContain("thinkingLevel: HIGH");
+			expect(rendered).not.toContain("off");
+		} finally {
+			settings.getStorage()?.close();
+		}
+	});
 });

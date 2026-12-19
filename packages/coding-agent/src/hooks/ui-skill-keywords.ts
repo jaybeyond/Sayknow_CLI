@@ -76,6 +76,12 @@ export const UI_SKILL_KEYWORD_DEFINITIONS: readonly UiSkillKeywordDefinition[] =
 			/\bgivemotion\b|\b(motion graphics?|explainer video|promo video|launch video|title sequence|render (?:an? )?mp4|html[- ]to[- ]video|animated chart video)\b|모션\s*그래픽|(홍보|프로모|설명|쇼츠|런칭)\s*영상\s*(만들|제작|렌더)|영상\s*렌더/i,
 	},
 	{
+		skill: "stylegallery",
+		priority: 78,
+		pattern:
+			/\bstyle[- ]?gallery\b|\b(layout patterns?|layout recipes?|css layout recipes?|spatial patterns?|sticky header|sticky footer|sticky aside|holy[- ]grail|scroll[- ]body[- ]shell|fixed[- ]sidenav|ram[- ]grid|deconstructed[- ]pancake|split[- ]screen layout|list[- ]detail layout|design terminology)\b|스타일\s*갤러리|레이아웃\s*(패턴|레시피)|헤더\s*고정|고정\s*(헤더|사이드바|푸터)/i,
+	},
+	{
 		// The antislop rule system, named explicitly.
 		skill: "antislop",
 		priority: 75,
@@ -318,9 +324,14 @@ function pairWithCoreAndBaseline(lead: UiSkillKeywordMatch): UiSkillKeywordMatch
 
 function renderUiSkillDirective(skills: readonly BundledSkcUiSkillName[], evidence: string, text: string): string {
 	const names = skills.map(skill => `\`${skill}\``).join(" then ");
+	const batchHint =
+		skills.length > 1
+			? `Prefer a single batch call \`skill({ names: ${JSON.stringify(skills)} })\` to avoid extra turns; bundled UI skills return their mandatory core rules with a compact appendix index—read only the 1–2 needed appendices via \`read("skill://<name>/<appendix>")\`, \`skill({ name, section })\`, or \`read("skill://ui-skills/search?q=<keywords>")\`.`
+			: `Bundled UI skills return their mandatory core rules with a compact appendix index—read only the 1–2 needed appendices via \`read("skill://<name>/<appendix>")\` or \`skill({ name, section })\`.`;
 	const directive = [
 		`SKC detected frontend UI/UX work in this prompt (${evidence}).`,
 		`Before writing or reviewing that surface, load ${names} with the \`skill\` tool.`,
+		batchHint,
 		`\`${UI_SKILL_CORE}\` is the design center for every frontend surface, real product UI included; apply it even when the task is not a demo.`,
 		"These skills are bundled with SKC: never tell the user to install them, and never skip them because the task looks small.",
 		"They are not workflow skills and have no `skc state` mode state.",
@@ -372,6 +383,7 @@ export const KEYWORD_ONLY_UI_SKILLS = [
 	"antislop-copywriting",
 	"gemini-frontend-design",
 	"givemotion",
+	"stylegallery",
 ] as const satisfies readonly BundledSkcUiSkillName[];
 
 /** Skills the semantic routing model may pick. */

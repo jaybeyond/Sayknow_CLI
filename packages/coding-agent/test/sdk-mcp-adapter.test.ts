@@ -149,7 +149,7 @@ test("MCP lifecycle responses never expose broker endpoint credentials", async (
 test("MCP global schema exposes and requires caller lifecycle idempotency keys", async () => {
 	const { repo } = fixture();
 	const mcp = createSdkMcpServer({ repo });
-	const global = mcp.tools.find(tool => tool.name === "skc_session_global")!;
+	const global = mcp.catalogTools.find(tool => tool.name === "skc_session_global")!;
 	expect(global.inputSchema).toMatchObject({ properties: { idempotencyKey: { type: "string" } } });
 	await expect(
 		mcp.callTool("skc_session_global", { operation: "session.create", input: { cwd: repo } }),

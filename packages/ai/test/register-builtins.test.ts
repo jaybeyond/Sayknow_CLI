@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
+import "openai";
 import "../src/providers/openai-completions";
 import "../src/providers/openai-responses";
 import { getBundledModel } from "../src/models";
@@ -209,8 +210,8 @@ describe("outer lazy-stream first-event watchdog (fake timers)", () => {
 		return { ...createModel(), provider: "alibaba-token-plan" };
 	}
 
-	/** Flush pending microtasks so async generators and Promise.race settle. */
-	async function flush(ticks = 20): Promise<void> {
+	/** Flush pending microtasks so async generators, lazy SDK imports, and Promise.race settle. */
+	async function flush(ticks = 50): Promise<void> {
 		for (let i = 0; i < ticks; i++) await Promise.resolve();
 	}
 

@@ -1008,12 +1008,12 @@ export const SETTINGS_SCHEMA = {
 	defaultThinkingLevel: {
 		type: "enum",
 		values: DEFAULT_THINKING_LEVELS,
-		default: THINKING_EFFORTS[3],
+		default: THINKING_EFFORTS[2],
 		ui: {
 			tab: "model",
 			label: "Thinking Level",
 			description: "Reasoning depth for thinking-capable models",
-			options: [...DEFAULT_THINKING_LEVELS.map(getThinkingLevelMetadata)],
+			options: [...DEFAULT_THINKING_LEVELS.map(level => getThinkingLevelMetadata(level))],
 		},
 	},
 
@@ -3277,6 +3277,11 @@ export const SETTINGS_SCHEMA = {
 	},
 
 	// MCP
+	"mcp.codeMode": {
+		type: "boolean",
+		default: true,
+	},
+
 	"mcp.enableProjectConfig": {
 		type: "boolean",
 		default: false,

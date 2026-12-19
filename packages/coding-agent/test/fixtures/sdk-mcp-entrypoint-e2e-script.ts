@@ -10,21 +10,41 @@ const cliEntry = path.join(packageRoot, "src", "cli.ts");
 
 const repo = await mkdtemp(path.join(tmpdir(), "mcp-sdk-e2e-"));
 const received: string[] = [];
-let server: ReturnType<typeof Bun.serve> | undefined;
-let child: ReturnType<typeof Bun.spawn> | undefined;
+let server: Bun.Server<{ t: string }> | undefined;
+let child: Bun.Subprocess<"pipe", "pipe", "pipe"> | undefined;
+
+// The child exits ~1s after stdin EOF on an idle machine; the budget absorbs a
+// loaded CI runner while staying well inside the outer test's 60s limit.
+const CHILD_EXIT_BUDGET_MS = 30_000;
+
+// Resolve with "timeout" after `ms`, clearing the timer either way. A bare
+// `Bun.sleep` in a race keeps this script alive until it fires even when the
+// other side already won.
+async function settleWithin<T>(promise: Promise<T>, ms: number): Promise<T | "timeout"> {
+	const timeout = Promise.withResolvers<"timeout">();
+	const timer = setTimeout(() => timeout.resolve("timeout"), ms);
+	try {
+		return await Promise.race([promise, timeout.promise]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+// Accumulate a pipe as it streams, so a hung child still yields what it wrote.
+async function drain(stream: ReadableStream<Uint8Array>, sink: { text: string }): Promise<void> {
+	const decoder = new TextDecoder();
+	for await (const chunk of stream) sink.text += decoder.decode(chunk, { stream: true });
+	sink.text += decoder.decode();
+}
 
 const cleanup = async () => {
 	if (child) {
 		try {
-			child.kill();
+			child.kill("SIGKILL");
 		} catch {
 			// already exited
 		}
-		try {
-			await Promise.race([child.exited, Bun.sleep(2_000)]);
-		} catch {
-			// ignore
-		}
+		await settleWithin(child.exited, 2_000);
 		child = undefined;
 	}
 	if (server) {
@@ -88,35 +108,64 @@ try {
 	proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" })}\n`);
 	proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
 	proc.stdin.write(
-		`${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "skc_session_query", arguments: { sessionId: "s1", query: "session.metadata" } } })}\n`,
+		`${JSON.stringify({
+			jsonrpc: "2.0",
+			id: 5,
+			method: "tools/call",
+			params: { name: "search", arguments: { query: "skc_session_query" } },
+		})}\n`,
 	);
 	proc.stdin.write(
-		`${JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "skc_session_global", arguments: { operation: "session.get_endpoint" } } })}\n`,
+		`${JSON.stringify({
+			jsonrpc: "2.0",
+			id: 3,
+			method: "tools/call",
+			params: {
+				name: "execute",
+				arguments: {
+					code: `const r = await skc.tools.skc_session_query({ sessionId: "s1", query: "session.metadata" }); return r.text;`,
+				},
+			},
+		})}\n`,
+	);
+	proc.stdin.write(
+		`${JSON.stringify({
+			jsonrpc: "2.0",
+			id: 4,
+			method: "tools/call",
+			params: {
+				name: "execute",
+				arguments: {
+					code: `const r = await skc.tools.skc_session_global({ operation: "session.get_endpoint" }); return r.text;`,
+				},
+			},
+		})}\n`,
 	);
 	await proc.stdin.end();
 
-	// Bound wait: kill the child if it does not exit after stdin EOF so the outer
-	// suite never sits on an open stdout pipe for the full 60s.
-	const outPromise = new Response(proc.stdout).text();
-	const errPromise = new Response(proc.stderr).text();
-	const exitState = await Promise.race([
-		proc.exited.then(code => ({ kind: "exit" as const, code })),
-		Bun.sleep(15_000).then(() => ({ kind: "timeout" as const })),
-	]);
-	if (exitState.kind === "timeout") {
-		try {
-			child.kill();
-		} catch {
-			// ignore
-		}
+	// Bound every wait. A child that ignores stdin EOF is SIGKILLed, and pipe
+	// reads are bounded too: a SIGTERMed child that kept running, or a
+	// descendant still holding the pipe, previously parked this script on an
+	// unbounded read until the outer test's 60s timeout swallowed all output.
+	const stdout = { text: "" };
+	const stderr = { text: "" };
+	const drained = Promise.all([drain(proc.stdout, stdout), drain(proc.stderr, stderr)]);
+	const exitCode = await settleWithin(proc.exited, CHILD_EXIT_BUDGET_MS);
+	if (exitCode === "timeout") {
+		proc.kill("SIGKILL");
+		await settleWithin(drained, 2_000);
+		throw new Error(
+			`mcp-serve sdk did not exit within ${CHILD_EXIT_BUDGET_MS / 1000}s after stdin EOF; killed\nstdout:\n${stdout.text}\nstderr:\n${stderr.text}`,
+		);
 	}
-	const [out, err] = await Promise.all([outPromise, errPromise]);
-	const exitCode = exitState.kind === "exit" ? exitState.code : await child.exited;
-	if (exitState.kind === "timeout") {
-		throw new Error(`mcp-serve sdk did not exit within 15s after stdin EOF\nstdout:\n${out}\nstderr:\n${err}`);
+	if ((await settleWithin(drained, 5_000)) === "timeout") {
+		throw new Error(
+			`mcp-serve sdk exited ${exitCode} but its pipes stayed open (a descendant holds them)\nstdout:\n${stdout.text}\nstderr:\n${stderr.text}`,
+		);
 	}
+	const out = stdout.text;
 	if (exitCode !== 0) {
-		throw new Error(`mcp-serve sdk exited ${exitCode}\nstdout:\n${out}\nstderr:\n${err}`);
+		throw new Error(`mcp-serve sdk exited ${exitCode}\nstdout:\n${out}\nstderr:\n${stderr.text}`);
 	}
 
 	const lines = out
@@ -126,8 +175,12 @@ try {
 		.map(l => JSON.parse(l));
 	const byId = Object.fromEntries(lines.map(l => [l.id, l]));
 	if (byId[1]?.result?.serverInfo?.name !== "skc-sdk-mcp") throw new Error(`initialize failed: ${out}`);
-	if (!byId[2]?.result?.tools?.some((t: { name: string }) => t.name === "skc_session_query"))
-		throw new Error("tools/list failed");
+	const toolNames = (byId[2]?.result?.tools ?? []).map((t: { name: string }) => t.name);
+	if (JSON.stringify(toolNames) !== JSON.stringify(["search", "execute"]))
+		throw new Error(`tools/list failed: ${JSON.stringify(toolNames)}`);
+	const searchResult = JSON.parse(byId[5].result.content[0].text);
+	if (!searchResult.tools?.some((t: { name: string }) => t.name === "skc_session_query"))
+		throw new Error("search did not surface skc_session_query");
 	const queryText = JSON.parse(byId[3].result.content[0].text);
 	if (queryText.page?.items?.[0]?.sessionId !== "s1")
 		throw new Error(`query did not reach the SDK socket: ${JSON.stringify(queryText)}`);

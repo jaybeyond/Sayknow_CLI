@@ -55,8 +55,26 @@ test("shipped MCP stdio advertises confirm and forwards confirmed destructive co
 				id: 2,
 				method: "tools/call",
 				params: {
-					name: "skc_session_control",
-					arguments: { sessionId, operation: "context.clear", input: {}, confirm: true },
+					name: "search",
+					arguments: { query: "skc_session_control" },
+				},
+			})}\n`,
+		);
+		child.stdin.write(
+			`${JSON.stringify({
+				jsonrpc: "2.0",
+				id: 3,
+				method: "tools/call",
+				params: {
+					name: "execute",
+					arguments: {
+						code: `const res = await skc.tools.skc_session_control(${JSON.stringify({
+							sessionId,
+							operation: "context.clear",
+							input: {},
+							confirm: true,
+						})}); return res.text;`,
+					},
 				},
 			})}\n`,
 		);
@@ -73,14 +91,21 @@ test("shipped MCP stdio advertises confirm and forwards confirmed destructive co
 		const toolList = responses.find(response => response.id === 1)?.result as {
 			tools?: Array<Record<string, unknown>>;
 		};
-		const control = toolList.tools?.find(tool => tool.name === "skc_session_control");
+		expect(toolList.tools?.map(tool => tool.name)).toEqual(["search", "execute"]);
+		const searchPayload = responses.find(response => response.id === 2)?.result as {
+			content?: Array<{ text?: string }>;
+		};
+		const searchResult = JSON.parse(searchPayload.content?.[0]?.text ?? "{}") as {
+			tools?: Array<Record<string, unknown>>;
+		};
+		const control = searchResult.tools?.find(tool => tool.name === "skc_session_control");
 		expect(control).toMatchObject({
 			inputSchema: {
 				additionalProperties: false,
 				properties: { confirm: { type: "boolean" } },
 			},
 		});
-		const controlPayload = responses.find(response => response.id === 2)?.result as {
+		const controlPayload = responses.find(response => response.id === 3)?.result as {
 			content?: Array<{ text?: string }>;
 		};
 		expect(JSON.parse(controlPayload.content?.[0]?.text ?? "{}")).toMatchObject({ ok: true, cleared: true });

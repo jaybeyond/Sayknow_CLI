@@ -1,14 +1,27 @@
-import { type AsciiRenderOptions, renderMermaidASCII } from "beautiful-mermaid";
+import { createRequire } from "node:module";
+import type { AsciiRenderOptions } from "beautiful-mermaid";
 
 export type { AsciiRenderOptions as MermaidAsciiRenderOptions };
 
+type RenderMermaidAsciiFn = (source: string, options?: AsciiRenderOptions) => string;
+let cachedRenderMermaidAscii: RenderMermaidAsciiFn | undefined;
+
+function getRenderMermaidAscii(): RenderMermaidAsciiFn {
+	if (!cachedRenderMermaidAscii) {
+		const req = createRequire(import.meta.url);
+		const mod = req("beautiful-mermaid") as { renderMermaidASCII: RenderMermaidAsciiFn };
+		cachedRenderMermaidAscii = mod.renderMermaidASCII;
+	}
+	return cachedRenderMermaidAscii;
+}
+
 export function renderMermaidAscii(source: string, options?: AsciiRenderOptions): string {
-	return renderMermaidASCII(source, options);
+	return getRenderMermaidAscii()(source, options);
 }
 
 export function renderMermaidAsciiSafe(source: string, options?: AsciiRenderOptions): string | null {
 	try {
-		return renderMermaidASCII(source, options);
+		return getRenderMermaidAscii()(source, options);
 	} catch {
 		return null;
 	}

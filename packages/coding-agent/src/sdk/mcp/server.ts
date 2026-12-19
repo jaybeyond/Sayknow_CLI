@@ -1,5 +1,11 @@
 import path from "node:path";
 import { getAgentDir, VERSION } from "@sayknow-cli/utils";
+import {
+	buildCodeModeCatalogEntries,
+	type CodeModeJsonRpcRequest,
+	type CodeModeJsonRpcResponse,
+	createCodeModeMcpHandler,
+} from "../../code-mode-mcp";
 import { ensureBroker } from "../broker/ensure";
 import { SdkClient, SdkClientError } from "../client/client";
 import {
@@ -103,17 +109,6 @@ function isObject(value: unknown): value is Arguments {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Echo a supported client protocol version; otherwise offer the newest one this server speaks. */
-function negotiatedProtocolVersion(params: unknown): string {
-	const requestedProtocolVersion = isObject(params) ? params.protocolVersion : undefined;
-	if (
-		typeof requestedProtocolVersion === "string" &&
-		(SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requestedProtocolVersion)
-	)
-		return requestedProtocolVersion;
-	return NEWEST_PROTOCOL_VERSION;
-}
-
 function asString(args: Arguments, name: string): string | null {
 	return typeof args[name] === "string" && args[name] ? (args[name] as string) : null;
 }
@@ -174,14 +169,7 @@ function redactLifecycleCredentials(value: unknown): unknown {
 	);
 }
 
-function textResult(
-	payload: unknown,
-	isError: boolean,
-): { content: Array<{ type: "text"; text: string }>; isError: boolean } {
-	return { content: [{ type: "text", text: JSON.stringify(payload) }], isError };
-}
-
-/** Creates the model-facing MCP adapter using only SDK discovery records and v3 WebSockets. */
+/** Creates the model-facing Code Mode MCP adapter using only SDK discovery records and v3 WebSockets. */
 export function createSdkMcpServer(options: SdkMcpServerOptions = {}) {
 	const repo = options.repo ?? process.cwd();
 	const agentDir = options.agentDir ?? getAgentDir();
@@ -277,33 +265,52 @@ export function createSdkMcpServer(options: SdkMcpServerOptions = {}) {
 		return { ok: false, error: { code: "unknown_tool", message: `Unknown SDK MCP tool: ${name}` } };
 	}
 
-	async function handleJsonRpc(request: JsonRpcRequest): Promise<JsonRpcResponse> {
-		const id = request.id ?? null;
-		if (request.method === "initialize")
-			return {
-				jsonrpc: "2.0",
-				id,
-				result: {
-					protocolVersion: negotiatedProtocolVersion(request.params),
-					capabilities: { tools: {} },
-					serverInfo: { name: SERVER_NAME, version: VERSION },
-				},
-			};
-		if (request.method === "tools/list")
-			return { jsonrpc: "2.0", id, result: { tools: SDK_MCP_TOOL_NAMES.map(schema) } };
-		if (request.method === "tools/call") {
-			const params = isObject(request.params) ? request.params : {};
-			const payload = await callTool(
-				typeof params.name === "string" ? params.name : "",
-				isObject(params.arguments) ? params.arguments : {},
-			);
+	const catalogTools = SDK_MCP_TOOL_NAMES.map(name => {
+		const descriptor = schema(name);
+		return {
+			name: String(descriptor.name),
+			description: String(descriptor.description ?? ""),
+			inputSchema: (descriptor.inputSchema ?? { type: "object", properties: {} }) as Record<string, unknown>,
+		};
+	});
+	const catalogEntries = buildCodeModeCatalogEntries(catalogTools);
+
+	const codeModeHandler = createCodeModeMcpHandler({
+		serverName: SERVER_NAME,
+		serverVersion: VERSION,
+		protocolVersion: NEWEST_PROTOCOL_VERSION,
+		supportedProtocolVersions: SUPPORTED_PROTOCOL_VERSIONS,
+		globalName: "skc",
+		getCatalog: () => ({
+			tools: catalogEntries,
+			internalUrlSchemes: [],
+			hasInternalUrls: false,
+			resourceSchemes: [],
+			hasResources: false,
+		}),
+		callTool: async (name, args) => {
+			const payload = await callTool(name, args);
 			const failed = isObject(payload) && payload.ok === false;
-			return { jsonrpc: "2.0", id, result: textResult(payload, failed) };
-		}
-		return { jsonrpc: "2.0", id, error: { code: -32601, message: `unknown_method:${request.method}` } };
+			return {
+				text: JSON.stringify(payload),
+				details: payload,
+				isError: failed,
+			};
+		},
+	});
+
+	async function handleJsonRpc(request: JsonRpcRequest): Promise<JsonRpcResponse> {
+		const response: CodeModeJsonRpcResponse = await codeModeHandler.handleJsonRpc(request as CodeModeJsonRpcRequest);
+		return response as JsonRpcResponse;
 	}
 
-	return { callTool, handleJsonRpc, handle: handleJsonRpc, tools: SDK_MCP_TOOL_NAMES.map(schema) };
+	return {
+		callTool,
+		handleJsonRpc,
+		handle: handleJsonRpc,
+		tools: [...codeModeHandler.descriptors],
+		catalogTools: SDK_MCP_TOOL_NAMES.map(schema),
+	};
 }
 
 /**

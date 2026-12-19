@@ -105,4 +105,10 @@ export const fr: Partial<Record<MsgKey, string>> = {
 	"modelSelector.specialtyCleared": "Usages detailles effaces pour {target}.",
 	"modelSelector.reasoningFor": "Raisonnement pour {target} : {id}",
 	"modelSelector.temporaryModel": "modèle temporaire",
+	"compaction.label": "[résumé]",
+	"compaction.header": "Compacté depuis {tokens} jetons",
+	"compaction.collapsed": "Compacté depuis {tokens} jetons (ctrl+o pour développer)",
+	"branchSummary.label": "[branche]",
+	"branchSummary.header": "Résumé de branche",
+	"branchSummary.collapsed": "Résumé de branche (ctrl+o pour développer)",
 };

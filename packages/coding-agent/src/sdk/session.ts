@@ -115,7 +115,7 @@ import asideUserPrompt from "../prompts/system/aside-user.md" with { type: "text
 import asyncResultTemplate from "../prompts/tools/async-result.md" with { type: "text" };
 import type { RecallSessionState } from "../recall/state";
 import { AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
-import { MCPManager } from "../runtime-mcp";
+import { createRuntimeMcpCodeModeTools, MCPManager } from "../runtime-mcp";
 import { omitPluginMcpNameShadows, retainPluginMcpMandatoryNames } from "../runtime-mcp/plugin-mcp-name-filter";
 import { createNotificationsExtension } from "../sdk/bus";
 import {
@@ -1780,7 +1780,17 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			logger.warn("Failed to load always-on SKC plugin tools", { error });
 		}
 
+		const useRuntimeMcpCodeMode = settings.get("mcp.codeMode") !== false && !settings.get("mcp.discoveryMode");
 		const preExactCustomToolNames = customTools.map(tool => tool.name);
+		const exposeRuntimeMcpTools = (tools: CustomTool[], manager?: MCPManager): CustomTool[] => {
+			if (tools.length === 0) return [];
+			if (!useRuntimeMcpCodeMode) return tools;
+			const snapshot = [...tools];
+			return createRuntimeMcpCodeModeTools({
+				getTools: () => (manager ? (manager.getTools() as CustomTool[]) : snapshot),
+				readResource: manager ? (serverName, uri) => manager.readServerResource(serverName, uri) : undefined,
+			}) as CustomTool[];
+		};
 		if (explicitMcpConfigPath !== undefined) {
 			const owned = new MCPManager(cwd, null, {
 				toolsOnly: true,
@@ -1794,8 +1804,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			cleanupOwnedMcpManager = () => owned.disconnectAll();
 			const result = await owned.discoverAndConnect({ configPath: explicitMcpConfigPath });
 			const resultTools = result.tools as CustomTool[];
-			exactMcpToolNames.push(...resultTools.map(tool => tool.name));
-			customTools.push(...resultTools);
+			const exposedTools = exposeRuntimeMcpTools(resultTools, owned);
+			exactMcpToolNames.push(...exposedTools.map(tool => tool.name));
+			customTools.push(...exposedTools);
 			if (result.errors.size > 0 || result.tools.length === 0) {
 				logger.warn("MCP tools could not be loaded.");
 			}
@@ -1826,10 +1837,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 						if (result.connectedServers.length > 0) {
 							mcpManager = owned;
 							ownsMcpManager = true;
-							customTools.push(...(result.tools as CustomTool[]));
+							const exposedTools = exposeRuntimeMcpTools(result.tools as CustomTool[], owned);
+							customTools.push(...exposedTools);
 							pluginMcpManagerServers.set(owned, new Set(result.connectedServers));
 							owned.sealConnectionSet();
-							pluginMcpToolNames.push(...result.tools.map(tool => tool.name));
+							pluginMcpToolNames.push(...exposedTools.map(tool => tool.name));
 						} else {
 							await owned.disconnectAll().catch(() => {});
 						}
@@ -1853,14 +1865,21 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			if (inherited) {
 				try {
 					const inheritedTools = inherited.getTools();
-					if (inheritedTools.length > 0) customTools.push(...(inheritedTools as CustomTool[]));
-					const pluginServers = pluginMcpManagerServers.get(inherited);
-					if (pluginServers) {
-						pluginMcpToolNames.push(
-							...inheritedTools
-								.filter(tool => tool.mcpServerName !== undefined && pluginServers.has(tool.mcpServerName))
-								.map(tool => tool.name),
-						);
+					if (inheritedTools.length > 0) {
+						const exposedTools = exposeRuntimeMcpTools(inheritedTools as CustomTool[], inherited);
+						customTools.push(...exposedTools);
+						const pluginServers = pluginMcpManagerServers.get(inherited);
+						if (pluginServers) {
+							pluginMcpToolNames.push(
+								...(useRuntimeMcpCodeMode
+									? exposedTools.map(tool => tool.name)
+									: inheritedTools
+											.filter(
+												tool => tool.mcpServerName !== undefined && pluginServers.has(tool.mcpServerName),
+											)
+											.map(tool => tool.name)),
+							);
+						}
 					}
 				} catch (error) {
 					logger.warn("Failed to inherit MCP tools in subagent", { error });

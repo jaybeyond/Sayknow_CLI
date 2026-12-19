@@ -152,6 +152,7 @@ process.exitCode = await child.exited;`;
 			"notify",
 			"sdk",
 			"daemon",
+			"serve",
 			"web-search",
 			"local-provider",
 			"mcp-serve",

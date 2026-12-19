@@ -6,6 +6,8 @@ Output ONLY the handoff document. No preamble, no commentary, no wrapper text.
 
 <instruction>
 Capture exact technical state, not abstractions.
+- Write all summary prose in the user's primary (most frequently used) language from the conversation; keep Markdown section headings, code, commands, file paths, symbol names, exact error messages, and quoted output verbatim
+- Use the latest canonical names, labels, versions, and decisions; rewrite or drop superseded or obsolete terminology
 - File paths, symbol names, commands run
 - Test results, observed failures
 - Decisions made
@@ -42,6 +44,12 @@ Use exactly this structure:
 ## Next Steps
 1. [What should happen next]
 </output>
+
+{{#if summaryLanguage}}
+<instruction>
+Language requirement: Write ALL handoff prose in {{summaryLanguage}} (the user's primary language). Keep Markdown section headings, code, commands, file paths, symbol names, exact error messages, and quoted output verbatim.
+</instruction>
+{{/if}}
 
 {{#if promptExtension}}
 <instruction>

@@ -47,6 +47,7 @@ interface CreateSelectorOptions {
 	temporaryOnly?: boolean;
 	thinkingLevel?: ThinkingLevel | null;
 	explicitThinkingLevel?: boolean;
+	currentThinkingLevel?: ThinkingLevel;
 }
 
 function createSelector(
@@ -86,6 +87,7 @@ function createSelector(
 		() => {},
 		{
 			temporaryOnly: options.temporaryOnly,
+			currentThinkingLevel: options.currentThinkingLevel,
 		},
 	);
 }
@@ -206,6 +208,10 @@ describe("ModelSelector canonical model selection", () => {
 		expect(actionRendered).not.toContain("Set as SMOL");
 		expect(actionRendered).not.toContain("Set as TASK");
 
+		selector.handleInput("\n");
+		// Anthropic reasoning models get the same explicit effort choice as OpenAI.
+		expect(selected).toBeUndefined();
+		expect(normalizeRenderedText(selector.render(220).join("\n"))).toContain("Reasoning for Default");
 		selector.handleInput("\n");
 		const selectedAfterEnter = selected;
 		if (!selectedAfterEnter) throw new Error("Expected Enter to select a model");
@@ -381,12 +387,16 @@ describe("ModelSelector canonical model selection", () => {
 		installTestTheme();
 
 		selector.handleInput("\n");
+		expect(selected).toBeUndefined();
+		expect(normalizeRenderedText(selector.render(220).join("\n"))).toContain("Reasoning for temporary model");
+		// The scoped level is preselected, so Enter keeps it.
+		selector.handleInput("\n");
 
 		const selectedAfterEnter = selected;
 		if (!selectedAfterEnter) throw new Error("Expected temporary selection");
 		expect(selectedAfterEnter.role).toBeNull();
 		expect(selectedAfterEnter.thinkingLevel).toBe(ThinkingLevel.Low);
-		expect(selectedAfterEnter.selector).toBe(`${model.provider}/${model.id}`);
+		expect(selectedAfterEnter.selector).toBe(`${model.provider}/${model.id}:low`);
 	});
 
 	test("canonical scoped model assignment preserves selected reasoning", async () => {
@@ -525,8 +535,7 @@ describe("ModelSelector canonical model selection", () => {
 		expect(thinkingRendered).toContain("off");
 		expect(thinkingRendered).toContain("high");
 
-		selector.handleInput("\x1b[B");
-		selector.handleInput("\x1b[B");
+		// The cursor opens on the model default (medium); one step down is high.
 		selector.handleInput("\x1b[B");
 		selector.handleInput("\n");
 
@@ -557,6 +566,9 @@ describe("ModelSelector canonical model selection", () => {
 
 		selector.handleInput("\n");
 		selector.handleInput("\n");
+		// From the model default (medium), two steps up reach off.
+		selector.handleInput("\x1b[A");
+		selector.handleInput("\x1b[A");
 		selector.handleInput("\n");
 
 		const selectedAfterThinking = selected;
@@ -592,8 +604,6 @@ describe("ModelSelector canonical model selection", () => {
 		const thinkingRendered = normalizeRenderedText(selector.render(220).join("\n"));
 		expect(thinkingRendered).toContain("Reasoning for Executor");
 
-		selector.handleInput("\x1b[B");
-		selector.handleInput("\x1b[B");
 		selector.handleInput("\x1b[B");
 		selector.handleInput("\n");
 
@@ -693,24 +703,132 @@ describe("ModelSelector canonical model selection", () => {
 		expect(selectedAfterEnter.selector).toBe(`${model.provider}/${model.id}`);
 	});
 
-	test("limits missing OpenAI thinking metadata to off choice", async () => {
+	test("assigns directly when reasoning metadata offers no effort choice", async () => {
 		installTestTheme();
 		const model = createOpenAIModel("openai", "gpt-missing-thinking-metadata");
 		model.thinking = undefined;
 		const settings = Settings.isolated({});
 
-		const selector = createSelector(model, settings, () => {}, { thinkingLevel: null });
+		let selected: SelectionCapture | undefined;
+		const selector = createSelector(
+			model,
+			settings,
+			selection => {
+				if (selection.kind === "assignment") selected = selection;
+			},
+			{ thinkingLevel: null },
+		);
 		await Bun.sleep(0);
 		installTestTheme();
 
 		selector.handleInput("\n");
 		selector.handleInput("\n");
 
-		const thinkingRendered = normalizeRenderedText(selector.render(220).join("\n"));
-		expect(thinkingRendered).toContain("Reasoning for Default");
-		expect(thinkingRendered).toContain("off");
-		expect(thinkingRendered).not.toContain("high");
-		expect(thinkingRendered).not.toContain("xhigh");
+		// A one-row "off" menu is not a choice; it would only force reasoning off.
+		const selectedAfterEnter = selected;
+		if (!selectedAfterEnter) throw new Error("Expected direct selection without an effort choice");
+		expect(selectedAfterEnter.role).toBe("default");
+		expect(selectedAfterEnter.thinkingLevel).toBe(ThinkingLevel.Inherit);
+		expect(selectedAfterEnter.selector).toBe(`${model.provider}/${model.id}`);
+	});
+
+	test("prompts Anthropic reasoning default models with the configured level preselected", async () => {
+		installTestTheme();
+		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
+		if (!model) throw new Error("Expected bundled model anthropic/claude-sonnet-4-5");
+		const settings = Settings.isolated({
+			modelRoles: { default: `${model.provider}/${model.id}:high` },
+		});
+
+		let selected: SelectionCapture | undefined;
+		const selector = createSelector(
+			model,
+			settings,
+			selection => {
+				if (selection.kind === "assignment") selected = selection;
+			},
+			{ thinkingLevel: null },
+		);
+		await Bun.sleep(0);
+		installTestTheme();
+
+		selector.handleInput("\n");
+		selector.handleInput("\n");
+
+		expect(selected).toBeUndefined();
+		expect(normalizeRenderedText(selector.render(220).join("\n"))).toContain("Reasoning for Default");
+
+		// The configured DEFAULT level is preselected, so Enter keeps it rather than dropping to off.
+		selector.handleInput("\n");
+
+		const selectedAfterThinking = selected;
+		if (!selectedAfterThinking) throw new Error("Expected Anthropic selection after reasoning choice");
+		expect(selectedAfterThinking.role).toBe("default");
+		expect(selectedAfterThinking.thinkingLevel).toBe(ThinkingLevel.High);
+		expect(selectedAfterThinking.selector).toBe(`${model.provider}/${model.id}`);
+	});
+
+	test("reasoning menu opens on the session level clamped to the new model", async () => {
+		installTestTheme();
+		const model = createOpenAIModel("openai", "gpt-clamped-cursor-test");
+		const settings = Settings.isolated({});
+
+		let selected: SelectionCapture | undefined;
+		const selector = createSelector(
+			model,
+			settings,
+			selection => {
+				if (selection.kind === "assignment") selected = selection;
+			},
+			// The session runs at xhigh; this model tops out at high.
+			{ thinkingLevel: null, currentThinkingLevel: ThinkingLevel.XHigh },
+		);
+		await Bun.sleep(0);
+		installTestTheme();
+
+		selector.handleInput("\n");
+		selector.handleInput("\n");
+		expect(selected).toBeUndefined();
+		selector.handleInput("\n");
+
+		const selectedAfterThinking = selected;
+		if (!selectedAfterThinking) throw new Error("Expected selection after reasoning choice");
+		expect(selectedAfterThinking.role).toBe("default");
+		expect(selectedAfterThinking.thinkingLevel).toBe(ThinkingLevel.High);
+	});
+
+	test("reasoning menu opens on a role's pinned level ahead of the model default", async () => {
+		installTestTheme();
+		const model = createOpenAIModel("openai", "gpt-role-cursor-test");
+		const settings = Settings.isolated({
+			"task.agentModelOverrides": { executor: `${model.provider}/${model.id}:low` },
+		});
+
+		let selected: SelectionCapture | undefined;
+		const selector = createSelector(
+			model,
+			settings,
+			selection => {
+				if (selection.kind === "assignment") selected = selection;
+			},
+			{ thinkingLevel: null },
+		);
+		await Bun.sleep(0);
+		installTestTheme();
+
+		selector.handleInput("\n");
+		selector.handleInput("\x1b[B");
+		selector.handleInput("\n");
+		selector.handleInput("\n");
+		expect(selected).toBeUndefined();
+		// Executor is pinned to low; the model default (medium) must not win.
+		selector.handleInput("\n");
+
+		const selectedAfterThinking = selected;
+		if (!selectedAfterThinking) throw new Error("Expected executor selection after reasoning choice");
+		expect(selectedAfterThinking.role).toBe("executor");
+		expect(selectedAfterThinking.thinkingLevel).toBe(ThinkingLevel.Low);
+		expect(selectedAfterThinking.selector).toBe(`${model.provider}/${model.id}:low`);
 	});
 
 	test("does not prompt for non-reasoning OpenAI models", async () => {
@@ -738,6 +856,123 @@ describe("ModelSelector canonical model selection", () => {
 		expect(selectedAfterEnter.role).toBe("default");
 		expect(selectedAfterEnter.thinkingLevel).toBe(ThinkingLevel.Inherit);
 		expect(selectedAfterEnter.selector).toBe(`${model.provider}/${model.id}`);
+	});
+
+	test("renders provider/model mode header and mode-specific level descriptions", async () => {
+		installTestTheme();
+		const openaiMaxModel: Model = {
+			id: "gpt-5.6-test",
+			name: "GPT 5.6 Test",
+			api: "openai-responses",
+			provider: "openai",
+			baseUrl: "https://api.openai.com/v1",
+			reasoning: true,
+			thinking: {
+				mode: "effort",
+				minLevel: Effort.Low,
+				maxLevel: Effort.Max,
+				defaultLevel: Effort.High,
+			},
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 200000,
+			maxTokens: 32000,
+		};
+		const settings = Settings.isolated({});
+		const selector = createSelector(openaiMaxModel, settings, () => {}, { thinkingLevel: null });
+		await Bun.sleep(0);
+		installTestTheme();
+
+		selector.handleInput("\n");
+		selector.handleInput("\n");
+
+		const rendered = normalizeRenderedText(selector.render(220).join("\n"));
+		expect(rendered).toContain("openai/gpt-5.6-test [reasoning effort]");
+		expect(rendered).toContain("high: Deep reasoning (effort: high) [default]");
+		expect(rendered).toContain("max: Maximum reasoning (effort: max)");
+		expect(rendered).not.toContain("Opus maximum reasoning");
+		expect(rendered).not.toContain("~8k tokens");
+	});
+
+	test("omits off and shows thinkingLevel mode for always-on Gemini 3 Pro", async () => {
+		installTestTheme();
+		const gemini3Pro: Model = {
+			id: "gemini-3-pro-preview",
+			name: "Gemini 3 Pro Preview",
+			api: "google-generative-ai",
+			provider: "google",
+			baseUrl: "https://generativelanguage.googleapis.com",
+			reasoning: true,
+			thinking: {
+				mode: "google-level",
+				minLevel: Effort.Low,
+				maxLevel: Effort.High,
+				levels: [Effort.Low, Effort.High],
+			},
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 1000000,
+			maxTokens: 64000,
+		};
+		const settings = Settings.isolated({});
+		let selected: SelectionCapture | undefined;
+		const selector = createSelector(
+			gemini3Pro,
+			settings,
+			selection => {
+				if (selection.kind === "assignment") selected = selection;
+			},
+			{ thinkingLevel: null, currentThinkingLevel: ThinkingLevel.Off },
+		);
+		await Bun.sleep(0);
+		installTestTheme();
+
+		selector.handleInput("\n");
+		selector.handleInput("\n");
+
+		const rendered = normalizeRenderedText(selector.render(220).join("\n"));
+		expect(rendered).toContain("google/gemini-3-pro-preview [thinkingLevel]");
+		expect(rendered).toContain("low: Light reasoning (thinkingLevel: LOW)");
+		expect(rendered).toContain("high: Deep reasoning (thinkingLevel: HIGH)");
+		expect(rendered).not.toContain("off: No reasoning");
+
+		// Pressing Enter picks the clamped supported level (`low`), never `off`.
+		selector.handleInput("\n");
+		expect(selected?.thinkingLevel).toBe(ThinkingLevel.Low);
+	});
+
+	test("renders adaptive effort descriptions for Anthropic adaptive models", async () => {
+		installTestTheme();
+		const adaptiveModel: Model = {
+			id: "claude-opus-4-7",
+			name: "Claude Opus 4.7",
+			api: "anthropic-messages",
+			provider: "anthropic",
+			baseUrl: "https://api.anthropic.com",
+			reasoning: true,
+			thinking: {
+				mode: "anthropic-adaptive",
+				minLevel: Effort.Minimal,
+				maxLevel: Effort.Max,
+			},
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 200000,
+			maxTokens: 64000,
+		};
+		const settings = Settings.isolated({});
+		const selector = createSelector(adaptiveModel, settings, () => {}, { thinkingLevel: null });
+		await Bun.sleep(0);
+		installTestTheme();
+
+		selector.handleInput("\n");
+		selector.handleInput("\n");
+
+		const rendered = normalizeRenderedText(selector.render(220).join("\n"));
+		expect(rendered).toContain("anthropic/claude-opus-4-7 [adaptive effort]");
+		expect(rendered).toContain("off: No reasoning");
+		expect(rendered).toContain("high: Adaptive thinking (high effort)");
+		expect(rendered).toContain("max: Adaptive thinking (max effort)");
 	});
 });
 

@@ -1,7 +1,12 @@
 import { ThinkingLevel, type ThinkingLevel as ThinkingLevelValue } from "@sayknow-cli/agent-core";
 import { Container, type SelectItem, SelectList, Text } from "@sayknow-cli/tui";
 import { getSelectListTheme, theme } from "../../modes/theme/theme";
-import { getThinkingLevelMetadata, type ThinkingLevelValue as ThinkingMetadataValue } from "../../thinking-metadata";
+import {
+	getThinkingLevelMetadata,
+	getThinkingModeMetadata,
+	type ThinkingMetadataModel,
+	type ThinkingLevelValue as ThinkingMetadataValue,
+} from "../../thinking-metadata";
 import { DynamicBorder } from "./dynamic-border";
 
 const SCOPE_ITEMS = [
@@ -29,6 +34,7 @@ export class ThinkingSelectorComponent extends Container {
 	#selectList: SelectList;
 	#levelList: SelectList;
 	#selectedLevel: ThinkingLevelValue | undefined;
+	readonly #model?: ThinkingMetadataModel;
 	readonly #onSelect: (selection: ThinkingSelectorSelection) => void;
 	readonly #onCancel: () => void;
 
@@ -37,15 +43,17 @@ export class ThinkingSelectorComponent extends Container {
 		availableLevels: ThinkingLevelValue[],
 		onSelect: (selection: ThinkingSelectorSelection) => void,
 		onCancel: () => void,
+		model?: ThinkingMetadataModel,
 	) {
 		super();
 
+		this.#model = model;
 		this.#onSelect = onSelect;
 		this.#onCancel = onCancel;
 
 		const currentValue = currentLevel ?? ThinkingLevel.Off;
 		const thinkingLevels: SelectItem[] = availableLevels.map(level => {
-			const metadata = getThinkingLevelMetadata(level as ThinkingMetadataValue);
+			const metadata = getThinkingLevelMetadata(level as ThinkingMetadataValue, model);
 			return level === currentValue
 				? { ...metadata, label: metadata.label + theme.fg("muted", " (current)") }
 				: metadata;
@@ -72,11 +80,26 @@ export class ThinkingSelectorComponent extends Container {
 		this.#renderLevelList();
 	}
 
+	#formatModelHeader(): string | undefined {
+		const model = this.#model;
+		if (!model) return undefined;
+		const mode = getThinkingModeMetadata(model);
+		const modelName = model.provider && model.id ? `${model.provider}/${model.id}` : model.id;
+		if (modelName && mode) return `  Reasoning: ${modelName} [${mode.label}]`;
+		if (modelName) return `  Reasoning: ${modelName}`;
+		if (mode) return `  Reasoning [${mode.label}]`;
+		return undefined;
+	}
+
 	#renderLevelList(): void {
 		this.detachAll();
 		this.#selectedLevel = undefined;
 		this.#selectList = this.#levelList;
 		this.addChild(new DynamicBorder());
+		const header = this.#formatModelHeader();
+		if (header) {
+			this.addChild(new Text(theme.fg("muted", header), 0, 0));
+		}
 		this.addChild(this.#levelList);
 		this.addChild(new DynamicBorder());
 	}
@@ -96,7 +119,7 @@ export class ThinkingSelectorComponent extends Container {
 			this.#renderLevelList();
 		};
 
-		const metadata = getThinkingLevelMetadata(level as ThinkingMetadataValue);
+		const metadata = getThinkingLevelMetadata(level as ThinkingMetadataValue, this.#model);
 		this.detachAll();
 		this.#selectList = scopeList;
 		this.addChild(new DynamicBorder());

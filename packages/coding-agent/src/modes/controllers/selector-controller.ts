@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { ThinkingLevel } from "@sayknow-cli/agent-core";
+import { supportsThinkingOff } from "@sayknow-cli/ai";
 import { getOAuthProviders } from "@sayknow-cli/ai/utils/oauth";
 import type { OAuthProvider } from "@sayknow-cli/ai/utils/oauth/types";
 import type { Component, OverlayHandle, SlashCommand } from "@sayknow-cli/tui";
@@ -1238,9 +1239,10 @@ export class SelectorController {
 	}
 
 	showEffortSelector(): void {
+		const currentModel = this.ctx.session.model;
 		const availableLevels = [
 			ThinkingLevel.Inherit,
-			ThinkingLevel.Off,
+			...(supportsThinkingOff(currentModel) ? [ThinkingLevel.Off] : []),
 			...this.ctx.session.getAvailableThinkingLevels(),
 		];
 
@@ -1280,6 +1282,7 @@ export class SelectorController {
 					done();
 					this.ctx.ui.requestRender();
 				},
+				currentModel,
 			);
 			return { component: selector, focus: selector };
 		});

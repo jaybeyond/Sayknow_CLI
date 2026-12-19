@@ -8,6 +8,7 @@ import {
 	mapEffortToAnthropicAdaptiveEffort,
 	mapEffortToGoogleThinkingLevel,
 	requireSupportedEffort,
+	supportsThinkingOff,
 } from "@sayknow-cli/ai/model-thinking";
 import type { Api, Model, Provider } from "@sayknow-cli/ai/types";
 
@@ -574,5 +575,48 @@ describe("model thinking runtime helpers", () => {
 		} satisfies Model<"openai-responses">);
 
 		expect(model.thinking).toBeUndefined();
+	});
+
+	it("identifies always-on reasoning models that do not support thinking off", () => {
+		const alwaysOnModels = [
+			createModel({ id: "o3", api: "openai-responses", provider: "openai" }),
+			createModel({ id: "o4-mini", api: "openai-responses", provider: "openai" }),
+			createModel({ id: "gemini-2.5-pro", api: "google-generative-ai", provider: "google" }),
+			createModel({ id: "gemini-3-pro-preview", api: "google-generative-ai", provider: "google" }),
+			createModel({ id: "gemini-3.1-pro-preview", api: "google-vertex", provider: "google-vertex" }),
+			createModel({ id: "deepseek/deepseek-r1", api: "openai-completions", provider: "openrouter" }),
+			createModel({ id: "deepseek-reasoner", api: "openai-completions", provider: "deepseek" }),
+		];
+		for (const model of alwaysOnModels) {
+			expect(supportsThinkingOff(model)).toBe(false);
+		}
+
+		const disableableModels = [
+			createModel({ id: "claude-opus-4-7", api: "anthropic-messages", provider: "anthropic" }),
+			createModel({ id: "gpt-5.4", api: "openai-responses", provider: "openai" }),
+			createModel({ id: "gemini-3-flash-preview", api: "google-generative-ai", provider: "google" }),
+			createModel({ id: "gpt-4o", api: "openai-completions", provider: "openai", reasoning: false }),
+		];
+		for (const model of disableableModels) {
+			expect(supportsThinkingOff(model)).toBe(true);
+		}
+
+		const explicitFalse = {
+			...createModel({ id: "gpt-5.4", api: "openai-responses", provider: "openai" }),
+			thinking: { mode: "effort" as const, minLevel: Effort.Low, maxLevel: Effort.High, supportsOff: false },
+		};
+		expect(supportsThinkingOff(explicitFalse)).toBe(false);
+
+		const explicitTrue = {
+			...createModel({ id: "gemini-3-pro-preview", api: "google-generative-ai", provider: "google" }),
+			thinking: {
+				mode: "google-level" as const,
+				minLevel: Effort.Low,
+				maxLevel: Effort.High,
+				levels: [Effort.Low, Effort.High],
+				supportsOff: true,
+			},
+		};
+		expect(supportsThinkingOff(explicitTrue)).toBe(true);
 	});
 });

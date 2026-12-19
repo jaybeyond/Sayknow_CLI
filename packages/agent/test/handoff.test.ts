@@ -150,6 +150,14 @@ describe("handoff helpers", () => {
 		expect(renderHandoffPrompt(undefined, undefined)).toBe(base);
 		expect(base).not.toContain("supplements — does not replace");
 		expect(base).not.toContain("Additional focus:");
+		expect(base).not.toContain("Language requirement:");
+	});
+
+	test("renders an explicit language requirement when summaryLanguage is provided", () => {
+		const rendered = renderHandoffPrompt(undefined, undefined, "Korean");
+
+		expect(rendered).toContain("Language requirement: Write ALL handoff prose in Korean");
+		expect(rendered).toContain("## Next Steps");
 	});
 
 	test("threads the prompt extension through generateHandoff", async () => {

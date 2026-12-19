@@ -105,4 +105,10 @@ export const es: Partial<Record<MsgKey, string>> = {
 	"modelSelector.specialtyCleared": "Se borraron los usos detallados de {target}.",
 	"modelSelector.reasoningFor": "Razonamiento para {target}: {id}",
 	"modelSelector.temporaryModel": "modelo temporal",
+	"compaction.label": "[resumen]",
+	"compaction.header": "Compactado desde {tokens} tokens",
+	"compaction.collapsed": "Compactado desde {tokens} tokens (ctrl+o para expandir)",
+	"branchSummary.label": "[rama]",
+	"branchSummary.header": "Resumen de rama",
+	"branchSummary.collapsed": "Resumen de rama (ctrl+o para expandir)",
 };

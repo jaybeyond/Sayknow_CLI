@@ -122,4 +122,10 @@ export const ko: Partial<Record<MsgKey, string>> = {
 	"modelSelector.specialtyCleared": "{target}의 세부 업무 설정을 해제했습니다.",
 	"modelSelector.reasoningFor": "{target} 추론 수준: {id}",
 	"modelSelector.temporaryModel": "임시 모델",
+	"compaction.label": "[작업 요약]",
+	"compaction.header": "{tokens} 토큰에서 요약됨",
+	"compaction.collapsed": "{tokens} 토큰에서 요약됨 (ctrl+o로 펼치기)",
+	"branchSummary.label": "[브랜치 요약]",
+	"branchSummary.header": "브랜치 요약",
+	"branchSummary.collapsed": "브랜치 요약 (ctrl+o로 펼치기)",
 };

@@ -17,7 +17,8 @@ bun scripts/build-ui-skill-bundle.ts \
   --source heydamir=<checkout> \
   --source miqdadbadjuber=<checkout> \
   --source demolab=<checkout> \
-  --source givemotion=<checkout>
+  --source givemotion=<checkout> \
+  --source changeroa=<checkout>
 ```
 
 Only `SKILL.md` is compiled into the binary, and a bundled skill's `baseDir`
@@ -38,6 +39,7 @@ loose companion files here expecting them to be readable at runtime.
 | [miqdadbadjuber/anti-slop](https://github.com/miqdadbadjuber/anti-slop) at `823aa67` (antislop 4.1.1) | MIT (`LICENSE.miqdadbadjuber`), Copyright (c) 2026 Miqdad Badjuber; the `antislop-ui` and `antislop-human` references adapt Addy Osmani's web-quality-skills, MIT (`LICENSE.addyosmani`) | `antislop`, `antislop-ui`, `antislop-human`, `antislop-layoutmobile`, `antislop-copywriting` (`SKILL.md` and `references/*.md` inlined). Modified by SKC: upstream update and mode sections are replaced by the overlays below |
 | [google-gemini/demolab](https://github.com/google-gemini/demolab) at `482f4ef` | Apache-2.0 (`LICENSE.demolab`), Google Gemini | `gemini-frontend-design` (`SKILL.md`). Modified by SKC: overlay keeps `stageshow` as the mandatory design center |
 | [givemotion/givemotion](https://github.com/givemotion/givemotion) at `5d7080a` (`0.1.8`) | MIT (`LICENSE.givemotion`), Leonardo Grigorio | `givemotion` (`SKILL.md` with core `references/{api,direction,review,timeline}.md` inlined; specialized genre/technique recipes read on demand from the pinned commit) |
+| [changeroa/StyleGallery](https://github.com/changeroa/StyleGallery) at `6359054` | MIT for source (`LICENSE.changeroa`) and CC BY 4.0 for documentation (`LICENSE.changeroa-docs`), Copyright (c) 2026 IYEN | `stylegallery`: SKC-authored entry (`scripts/ui-skill-overlays/stylegallery.entry.md`, adapted from `skills/stylegallery-search/SKILL.md`) with `CATALOG.md` and `GUIDE.md` inlined as on-demand appendices; individual pattern/recipe docs queried via `npx stylegallery` or read from the pinned commit. Modified by SKC: coordinates with `stageshow` and hybrid section loading |
 
 ## SKC overlays
 

@@ -1,7 +1,7 @@
 // QuickJS Code Mode MCP guest prelude.
 // Receives a single host bridge object `__host` (unreachable from globalThis after install)
-// and installs read-only `catalog` (search mode) or `skc` + `sleep` (execute mode) plus
-// captured console/print formatting and `__skc_cm_final__` / `__skc_import__` hooks.
+// and installs deeply-frozen read-only `catalog` (search mode) or `skc`/`env` + `sleep` (execute mode)
+// plus captured console/print formatting and `__skc_set_final_expr__` / `__skc_import__` hooks.
 ((__host) => {
 	"use strict";
 
@@ -20,6 +20,17 @@
 	const _Set = Set;
 	const _String = String;
 	const _Number = Number;
+
+	function deepFreeze(value, seen) {
+		if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+		if (seen.has(value)) return value;
+		seen.add(value);
+		const keys = _keys(value);
+		for (let i = 0; i < keys.length; i++) {
+			deepFreeze(value[keys[i]], seen);
+		}
+		return _freeze(value);
+	}
 
 	function formatValue(val, depth, seen) {
 		if (val === null) return "null";
@@ -161,15 +172,17 @@
 	if (__host.mode === "search") {
 		const catalogData = _parse(__host.catalogJson);
 		_defineProperty(globalThis, "catalog", {
-			value: _freeze(catalogData),
+			value: deepFreeze(catalogData, new _Set()),
 			writable: false,
 			configurable: false,
 			enumerable: true,
 		});
 	} else {
+		const globalName = typeof __host.globalName === "string" && __host.globalName ? __host.globalName : "skc";
+
 		function invokeTool(name, args) {
 			if (typeof name !== "string" || name.trim().length === 0) {
-				return _Promise.reject(new _TypeError("skc.call(name, args): name must be a non-empty string"));
+				return _Promise.reject(new _TypeError(`${globalName}.call(name, args): name must be a non-empty string`));
 			}
 			const payload = args === undefined ? "{}" : safeJsonStringify(args);
 			return __host.callTool(name, payload).then((rawJson) => _parse(rawJson));
@@ -177,7 +190,7 @@
 
 		function readInternalUrl(url) {
 			if (typeof url !== "string" || url.trim().length === 0) {
-				return _Promise.reject(new _TypeError("skc.readInternalUrl(url): url must be a non-empty string"));
+				return _Promise.reject(new _TypeError(`${globalName}.readResource(uri): uri must be a non-empty string`));
 			}
 			return __host.readInternalUrl(url).then((rawJson) => _parse(rawJson));
 		}
@@ -199,19 +212,36 @@
 			},
 		});
 
-		const skcApi = _freeze({
+		const sdkApi = _freeze({
 			call: invokeTool,
 			tools: toolsProxy,
 			readInternalUrl,
+			readResource: readInternalUrl,
 			listTools,
 		});
 
-		_defineProperty(globalThis, "skc", {
-			value: skcApi,
+		_defineProperty(globalThis, globalName, {
+			value: sdkApi,
 			writable: false,
 			configurable: false,
 			enumerable: true,
 		});
+		if (globalName !== "env") {
+			_defineProperty(globalThis, "env", {
+				value: sdkApi,
+				writable: false,
+				configurable: false,
+				enumerable: true,
+			});
+		}
+		if (globalName !== "skc") {
+			_defineProperty(globalThis, "skc", {
+				value: sdkApi,
+				writable: false,
+				configurable: false,
+				enumerable: true,
+			});
+		}
 		_defineProperty(globalThis, "sleep", {
 			value: sleep,
 			writable: false,
