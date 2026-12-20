@@ -152,7 +152,11 @@ const AntigravityDiscoveryApiResponseSchema: z.ZodType<AntigravityDiscoveryApiRe
 export interface FetchAntigravityDiscoveryModelsOptions {
 	/** OAuth access token used as `Authorization: Bearer <token>`. */
 	token: string;
-	/** Optional endpoint override. Defaults to Antigravity fallback endpoints. */
+	/**
+	 * Optional endpoint tried first. For `google-antigravity` the default
+	 * Antigravity endpoints remain as fallbacks, so a stale or retired catalog
+	 * host cannot pin discovery to a failing URL.
+	 */
 	endpoint?: string;
 	/** Deprecated and ignored for antigravity discovery parity. */
 	project?: string;
@@ -181,9 +185,15 @@ export async function fetchAntigravityDiscoveryModels(
 ): Promise<Model<"google-gemini-cli">[] | null> {
 	const fetcher = options.fetcher ?? fetch;
 	const targetProvider = options.targetProvider ?? "google-antigravity";
+	const defaults = DEFAULT_ANTIGRAVITY_DISCOVERY_ENDPOINTS.map(trimTrailingSlashes);
 	const endpoints = options.endpoint
-		? [trimTrailingSlashes(options.endpoint)]
-		: DEFAULT_ANTIGRAVITY_DISCOVERY_ENDPOINTS.map(trimTrailingSlashes);
+		? [
+				...new Set([
+					trimTrailingSlashes(options.endpoint),
+					...(targetProvider === "google-antigravity" ? defaults : []),
+				]),
+			]
+		: defaults;
 
 	for (const endpoint of endpoints) {
 		let response: Response;

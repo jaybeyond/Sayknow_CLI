@@ -359,7 +359,7 @@ describe("imageGenTool", () => {
 	});
 });
 
-const ANTIGRAVITY_URL = "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:streamGenerateContent?alt=sse";
+const ANTIGRAVITY_URL = "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse";
 
 function antigravitySseResponse(): Response {
 	const chunk = {
@@ -385,7 +385,7 @@ const ANTIGRAVITY_MODEL = {
 	provider: "google-antigravity",
 	id: "gemini-3-pro-image",
 	name: "Gemini 3 Pro Image (Antigravity)",
-	baseUrl: "https://daily-cloudcode-pa.sandbox.googleapis.com",
+	baseUrl: "https://daily-cloudcode-pa.googleapis.com",
 } as Model;
 
 function makeAntigravityCtx(modelRegistry: Partial<ModelRegistry>): CustomToolContext {

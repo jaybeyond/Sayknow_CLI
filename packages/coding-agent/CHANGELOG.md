@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Antigravity image generation calling the retired `daily-cloudcode-pa.sandbox.googleapis.com` host (HTTP 403); it now uses `daily-cloudcode-pa.googleapis.com`
+
 ## [0.9.9] - 2026-12-19
 
 ### Added

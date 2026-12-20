@@ -389,7 +389,7 @@ function applyClaudeOpusVisionCorrections(models: readonly Model[]): Model[] {
 	});
 }
 
-const ANTIGRAVITY_ENDPOINT = "https://daily-cloudcode-pa.sandbox.googleapis.com";
+const ANTIGRAVITY_ENDPOINT = "https://daily-cloudcode-pa.googleapis.com";
 
 async function getOAuthAccessFromStorage(provider: OAuthProvider): Promise<OAuthAccess | null> {
 	try {
@@ -538,7 +538,13 @@ async function generateModels() {
 				!discoveryOnlyProviders.has(model.provider) &&
 				!isRetiredBundledModel(model)
 			) {
-				allModels.push(model.provider === "openai" ? { ...model, baseUrl: "" } : model);
+				allModels.push(
+					model.provider === "openai"
+						? { ...model, baseUrl: "" }
+						: model.provider === "google-antigravity"
+							? { ...model, baseUrl: ANTIGRAVITY_ENDPOINT }
+							: model,
+				);
 			}
 		}
 	}
