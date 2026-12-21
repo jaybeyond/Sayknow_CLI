@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.11] - 2026-12-21
+
 ### Fixed
 
 - Non-macOS builds of `runComputerIndicatorHelper` no longer fail `clippy::missing_const_for_fn` under `-D warnings`, which blocked the Linux and Windows native builds for 0.9.10.
