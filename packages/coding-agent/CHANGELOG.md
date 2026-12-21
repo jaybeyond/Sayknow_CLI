@@ -31,6 +31,7 @@
 - The Antigravity system prompt append drops SKC native-tool sections (`<inventory>`, `<tool-priority>`, `<lsp>`, `<ast-tools>`), so activating a tool mid-conversation no longer reopens the ACP session.
 - While a side pane is visible, the welcome card measures the transcript at the split's left width, so wrapped transcript rows no longer push the frame past the viewport.
 - `skc voyage create-goals` now reads `--scope-paths-json`, `--scope-surfaces-json`, and `--integration-base-ref`, and `skc voyage expand-scope` now reads `--paths-json` and `--surfaces-json`; the CLI previously dropped these values, so shorthand scoping failed with `verification_scope_required` and `expand-scope` always reported missing flags.
+- Fixed Antigravity image generation calling the retired `daily-cloudcode-pa.sandbox.googleapis.com` host (HTTP 403); it now uses `daily-cloudcode-pa.googleapis.com`
 
 ## [0.9.9] - 2026-12-19
 

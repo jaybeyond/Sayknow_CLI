@@ -78,6 +78,55 @@ describe("Antigravity model discovery", () => {
 		expect(models?.map(model => model.id)).toEqual(["gemini-3.1-pro-high", "gemini-3.1-pro-low"]);
 	});
 
+	it("falls back to the default Antigravity endpoints when the configured endpoint is rejected", async () => {
+		const discoveryFetcher = createDiscoveryFetcher();
+		const requested: string[] = [];
+		const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input);
+			requested.push(url);
+			return url.startsWith("https://retired.example.test")
+				? new Response("ÜberProxy: Error 403", { status: 403 })
+				: discoveryFetcher(input, init);
+		}) as unknown as typeof fetch;
+
+		const models = await fetchAntigravityDiscoveryModels({
+			token: "test-token",
+			endpoint: "https://retired.example.test/",
+			fetcher,
+		});
+
+		expect(requested).toEqual([
+			"https://retired.example.test/v1internal:fetchAvailableModels",
+			"https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
+		]);
+		expect(models?.map(model => [model.id, model.baseUrl])).toEqual([
+			["gemini-3.1-pro-low", "https://daily-cloudcode-pa.googleapis.com"],
+		]);
+	});
+
+	it("keeps google-gemini-cli discovery on its configured endpoint", async () => {
+		const requested: string[] = [];
+		const fetcher = (async (input: string | URL | Request) => {
+			requested.push(String(input));
+			return new Response("forbidden", { status: 403 });
+		}) as unknown as typeof fetch;
+
+		const models = await fetchAntigravityDiscoveryModels({
+			token: "test-token",
+			endpoint: "https://cloudcode-pa.googleapis.com",
+			fetcher,
+			targetProvider: "google-gemini-cli",
+		});
+
+		expect(models).toBeNull();
+		expect(requested).toEqual(["https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels"]);
+	});
+
+	it("bundles Antigravity models on the reachable daily endpoint, not the retired sandbox host", () => {
+		const baseUrls = new Set(getBundledModels("google-antigravity").map(model => model.baseUrl));
+		expect([...baseUrls]).toEqual(["https://daily-cloudcode-pa.googleapis.com"]);
+	});
+
 	it("does not expose retired selectors from the bundled registry", () => {
 		expect(getBundledModel("google-antigravity", "gemini-3.1-pro-high")).toBeUndefined();
 		expect(getBundledModels("google-antigravity").map(model => model.id)).not.toContain("gemini-3.1-pro-high");
