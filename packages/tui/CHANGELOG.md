@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `TUI.measureFrameRowsAfter(child)` returns, during a frame, how many rows the direct children after `child` render (before the pinned suffix is trimmed). Each later child is rendered at most once per frame and the frame reuses that render; outside a frame, or for a component that is not a direct child, it returns `undefined`.
+
 ## [0.9.9] - 2026-12-19
 
 ## [0.9.4] - 2026-12-15

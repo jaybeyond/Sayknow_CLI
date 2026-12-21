@@ -9,6 +9,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@sayknow-cli/tui";
+import { SIXEL_FALLBACK_PLACEHOLDER } from "../modes/components/side-pane-split";
 import type { Theme } from "../modes/theme/theme";
 import { containsSixelSequence, getSixelLineMask } from "../utils/sixel";
 import type { State } from "./types";
@@ -72,7 +73,7 @@ export function renderOutputBlock(options: OutputBlockOptions, theme: Theme): st
 				continue;
 			}
 			if (sixelLine && sixelLineMask?.[lineIndex - 1] && !containsSixelSequence(allLines[lineIndex]!)) continue;
-			const line = sixelLine ? "[SIXEL image hidden while IRC sidebar is visible]" : allLines[lineIndex]!;
+			const line = sixelLine ? SIXEL_FALLBACK_PLACEHOLDER : allLines[lineIndex]!;
 			const wrappedLines = wrapTextWithAnsi(line.trimEnd(), contentWidth);
 			for (const wrappedLine of wrappedLines) {
 				const innerPadding = padding(Math.max(0, contentWidth - visibleWidth(wrappedLine)));

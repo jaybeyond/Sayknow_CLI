@@ -27,6 +27,90 @@
 //! ```
 
 use core::fmt;
+use std::collections::VecDeque;
+
+/// Maximum number of recent capture frames kept in [`FrameRegistry`].
+pub const MAX_REGISTERED_FRAMES: usize = 16;
+
+/// Target kind of a registered capture frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FrameKind {
+	/// Full physical display capture.
+	Display,
+	/// Single window capture cropped from its display, with the logical window
+	/// bounds observed at capture time so stale moves/resizes are detected.
+	Window { window_id: u32, origin_x: f64, origin_y: f64, width: f64, height: f64 },
+	/// Logical region cropped from a display.
+	Region,
+	/// Virtual display capture.
+	VirtualDisplay { display_id: u32 },
+}
+
+/// Geometry and provenance for one captured frame, keyed by `capture_id`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RegisteredFrame {
+	pub capture_id:    u32,
+	pub display:       NormalizedDisplay,
+	pub display_epoch: u64,
+	pub display_id:    u32,
+	pub kind:          FrameKind,
+}
+
+/// Bounded LRU registry of recent capture frames (framework-free).
+#[derive(Debug, Default)]
+pub struct FrameRegistry {
+	entries: VecDeque<RegisteredFrame>,
+}
+
+impl FrameRegistry {
+	#[must_use]
+	pub fn new() -> Self {
+		Self { entries: VecDeque::with_capacity(MAX_REGISTERED_FRAMES) }
+	}
+
+	/// Record a captured frame, evicting the least-recently-used entry when
+	/// full.
+	pub fn insert(&mut self, frame: RegisteredFrame) {
+		if let Some(pos) = self
+			.entries
+			.iter()
+			.position(|e| e.capture_id == frame.capture_id)
+		{
+			self.entries.remove(pos);
+		}
+		if self.entries.len() >= MAX_REGISTERED_FRAMES {
+			self.entries.pop_front();
+		}
+		self.entries.push_back(frame);
+	}
+
+	/// Look up a frame by `capture_id`, promoting it to most-recently-used.
+	pub fn get(&mut self, capture_id: u32) -> Option<RegisteredFrame> {
+		let pos = self
+			.entries
+			.iter()
+			.position(|e| e.capture_id == capture_id)?;
+		let frame = self.entries.remove(pos)?;
+		self.entries.push_back(frame);
+		Some(frame)
+	}
+
+	/// Remove all registered frames (e.g. on display scope switch or exclusion
+	/// change).
+	pub fn clear(&mut self) {
+		self.entries.clear();
+	}
+
+	#[must_use]
+	pub fn len(&self) -> usize {
+		self.entries.len()
+	}
+
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.entries.is_empty()
+	}
+}
 
 /// A point in macOS logical (point) coordinate space, suitable for `CGEvent`
 /// injection by the native input backend.
@@ -263,5 +347,36 @@ mod tests {
 			display.to_logical_point(999.0, 999.0),
 			Err(CoordError::InvalidScale { .. })
 		));
+	}
+
+	#[test]
+	fn frame_registry_evicts_lru_beyond_capacity() {
+		use super::{FrameKind, FrameRegistry, MAX_REGISTERED_FRAMES, RegisteredFrame};
+		let mut reg = FrameRegistry::new();
+		let disp = NormalizedDisplay::new(200, 100, 2.0, 2.0, -50.0, 10.0);
+		for id in 1..=(MAX_REGISTERED_FRAMES as u32) {
+			reg.insert(RegisteredFrame {
+				capture_id:    id,
+				display:       disp,
+				display_epoch: 42,
+				display_id:    1,
+				kind:          FrameKind::Display,
+			});
+		}
+		assert_eq!(reg.len(), MAX_REGISTERED_FRAMES);
+		// Touch id=1 so id=2 becomes LRU.
+		assert!(reg.get(1).is_some());
+		reg.insert(RegisteredFrame {
+			capture_id:    (MAX_REGISTERED_FRAMES as u32) + 1,
+			display:       disp,
+			display_epoch: 42,
+			display_id:    1,
+			kind:          FrameKind::Region,
+		});
+		assert_eq!(reg.len(), MAX_REGISTERED_FRAMES);
+		assert!(reg.get(1).is_some());
+		assert!(reg.get(2).is_none());
+		reg.clear();
+		assert!(reg.is_empty());
 	}
 }

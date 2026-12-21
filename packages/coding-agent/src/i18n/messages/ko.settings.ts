@@ -807,6 +807,7 @@ export const koSettings: Record<string, string> = {
 	"cmd:context:d": "활성 컨텍스트 토큰 사용량 내역 표시",
 	"cmd:usage:d": "공급자 사용량 및 한도 표시",
 	"cmd:hotkeys:d": "모든 키보드 단축키 표시",
+	"cmd:activity:d": "활동 맵 사이드 패널 전환",
 	"cmd:tools:d": "에이전트에 현재 표시되는 도구 표시",
 	"cmd:monitors:d": "모니터/cron 작업 오버레이 열기",
 	"cmd:tree:d": "세션 트리 탐색 (브랜치 전환)",
@@ -954,6 +955,9 @@ export const koSettings: Record<string, string> = {
 	"set:irc.enabled:l": "IRC",
 	"set:irc.sidebar.enabled:l": "IRC 사이드바",
 	"set:irc.sidebar.enabled:d": "IRC 메시지 사이드바를 켭니다 (전환 키로 열고, 처음에는 닫혀 있습니다)",
+	"set:activityMap.mode:l": "활동 맵",
+	"set:activityMap.mode:d":
+		"활동 맵 사이드 패널: off (수집 안 함), on (전환 키로 열고 처음에는 닫힘), open (시작 시 열림). 사이드 패널이 보이는 동안 SIXEL과 iTerm2 인라인 이미지는 자리 표시 텍스트로 바뀝니다",
 	"set:web.insaneFallback:l": "Insane 검색 대체 (호환용)",
 	"set:web.insaneFallback:d":
 		"호환용 설정입니다. 원격 렌더러 대체는 검증된 홉별 네트워크 경로를 지킬 수 없어 계속 꺼져 있습니다.",
@@ -1005,6 +1009,24 @@ export const koSettings: Record<string, string> = {
 	"set:computer.screenshotGc.staleMs:d": "수정 시각이 이 시간(ms)보다 오래된 스크린샷 폴더를 지웁니다.",
 	"set:computer.screenshotGc.scanIntervalMs:l": "스크린샷 검사 주기 (ms)",
 	"set:computer.screenshotGc.scanIntervalMs:d": "오래된 스크린샷 폴더를 찾기 위해 임시 폴더를 검사하는 최소 간격.",
+	"set:computer.capture.excludeApps:l": "컴퓨터 제어 제외 앱",
+	"set:computer.capture.excludeApps:d":
+		"컴퓨터 제어 캡처, 접근성 검사, 요소 동작, decider 입력, 추적 기록에서 숨길 번들 ID. 기본값은 내장 비밀번호 관리자와 키체인 접근이며, 도구 호출로는 이 목록에 추가만 할 수 있습니다.",
+	"set:computer.clickVerification:l": "컴퓨터 제어 클릭 검증",
+	"set:computer.clickVerification:d":
+		"접근성 요소가 없는 화면의 좌표 클릭 처리: when_provided는 expect 대상이 주어지지 않으면 실행하고, required는 검증할 수 없으므로 거부합니다.",
+	"set:computer.virtualDisplay.enabled:l": "컴퓨터 제어 가상 디스플레이",
+	"set:computer.virtualDisplay.enabled:d":
+		"isolate_start가 가상 디스플레이를 만들도록 허용합니다(비공개 macOS API, macOS 14 이상). 시작할 때마다 승인을 묻고 중지하면 창을 원래대로 돌립니다. 커서, 포커스, 클립보드는 공유됩니다.",
+	"set:computer.decider.enabled:l": "컴퓨터 제어 decider",
+	"set:computer.decider.enabled:d":
+		"expect 검사가 실패하면 작은 모델이 플래너가 미리 작성한 배치 분기 중 하나를 고르게 합니다. 새 동작을 만들거나 안전 확인을 건너뛰지 않습니다.",
+	"set:computer.liveCapture.enabled:l": "컴퓨터 제어 실시간 캡처",
+	"set:computer.liveCapture.enabled:d":
+		"live_start 화면 스트림을 허용합니다(macOS 14 이상). 프레임은 메모리에만 두고 디스크에 저장하지 않습니다.",
+	"set:computer.indicator.enabled:l": "컴퓨터 제어 표시 테두리",
+	"set:computer.indicator.enabled:d":
+		"SKC가 제어 중인 Mac 앱, headed 브라우저 창 및 지정 모니터 주위에 클릭 통과 테두리를 표시합니다.",
 	"set:tasksPane.defaultVisible:l": "작업 창 기본 표시",
 	"set:tasksPane.defaultVisible:d": "대화형 UI를 시작할 때 통합 작업 창을 엽니다",
 	"set:providers.imageModel:l": "이미지 모델",

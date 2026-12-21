@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+### Added
+
+- Antigravity tool activity rows in the TUI now carry a bounded output preview (command output, diff summary, or error), shown under grouped rows and on expanding a single row.
+- Activity map side pane: a static station map of where the agent is working (files, shell, network, browser, memory, agents, skills, hooks around a Model core with context usage) plus a short activity feed. Controlled by the `activityMap.mode` setting (`off` | `on` | `open`, default `on`: available but closed at start), toggled with `alt+m` (`app.activityMap.toggle`), the command palette, or `/activity`. It has no timers or animations and shares the right-hand split with the IRC sidebar, so only one of them is open at a time. See `docs/activity-map.md`.
+- `computer`: `inspect_elements` rows carry stable `ref` ids (`r1_…`) usable by `ax_press`/`ax_focus`/`ax_type` and `click`; coordinate `click`/`double_click`/`drag` accept `expect` (`{ref}` or `{role?, name?}`) and fail with `COMPUTER_TARGET_MISMATCH` when the live hit-test differs; `inspect_elements` accepts `diff_from` for a value-free snapshot diff.
+- `computer`: `wait_for` waits on element, value, window, app-running, `ax_changed`, `screen_stable`/`screen_changed` (backed by opt-in in-memory `live_start`/`live_frame`/`live_stop` streams), and `all`/`any` conditions (`COMPUTER_WAIT_TIMEOUT` at the action deadline).
+- `computer`: macOS 14+ `ScreenCaptureKit` filtered capture (`display`, `window`, and `region` targets with native app/indicator exclusion and LRU `capture_id` frame registry), opt-in `CGVirtualDisplay` isolation (`isolate_start`/`isolate_stop`/`isolate_status` with write-ahead AX restoration journal), single-monitor scope restriction (`list_displays`, `set_display_scope`, `COMPUTER_OUT_OF_SCOPE`, `COMPUTER_DISPLAY_SCOPE_LOST`), and click-through active-window indicator overlays (`computer.indicator.enabled`).
+- `computer`: cross-process app/window/drive leases with `claim`/`release` (`COMPUTER_APP_BUSY`, `COMPUTER_DRIVE_BUSY`), and a `parallel` action that runs 1..4 per-app lanes of `ref`-based AX steps, concurrently across apps and in turn within one app.
+- `computer`: `batch` steps accept a one-shot `expect_condition` alongside pointer target `expect`. A false precondition or `wait_for` timeout can use `on_mismatch: "decide"` with up to 4 planner-written branches. With `computer.decider.enabled` (default off), a session model picks one branch from role/name-only element lines (at most 8 decisions per batch); chosen actions keep the normal gate, approvals, leases, and mode ceiling, otherwise the batch fails with `COMPUTER_NEEDS_PLANNER`.
+- `computer`: `/computer record start|stop|list|delete` records `skc-computer-trace/1` traces (no screenshots; typed text parameterized unless `--include-text`), and `skc computer replay <trace>` replays them without an LLM (`--dry-run`, `--param-file`, `--allow-app`, `--report json`; exit 0 success, 1 UI mismatch, 2 invalid or not approved).
+- `computer`: new settings `computer.capture.excludeApps` (defaults to Keychain Access, Passwords, and common password managers), `computer.clickVerification` (`when_provided` | `required`), and `computer.decider.enabled`.
+
+### Changed
+
+- The SIXEL fallback now reads `[SIXEL image hidden while a side pane is visible]` and applies while any side pane (IRC sidebar or activity map) is visible; iTerm2 inline images likewise show a placeholder while the activity map is visible, as they already did with the IRC sidebar.
+- The IRC sidebar split host was generalized into a shared side-pane host used by both the IRC sidebar and the activity map.
+- `computer` now commits every AX action and Drive input through a native guard (lease, verification token, exclusion list) after resolving the target live; the safety gate's risky-target rules also cover hit-tested `click`, `double_click`, and each `drag` endpoint. A hit-test that gets no answer within 500 ms (one internal retry) fails with `COMPUTER_TARGET_UNVERIFIABLE` without input, and clicks are never retried.
+- `computer.capture.excludeApps` covers bundle IDs and their dot-separated helpers across inspection, element actions, leases, waits, pointer targets, recording, replay, and macOS 14+ `ScreenCaptureKit` captures/streams. On macOS <14, filtered or targeted capture fails with `COMPUTER_CAPTURE_UNSUPPORTED_OS`.
+- The `computer` tool prompt and `docs/tools/computer.md` describe the current schema, limits, leases, decider restrictions, and capture refusal.
+
+### Fixed
+
+- Antigravity ACP now forwards turn instructions and live tool changes, applies SKC planning restrictions before automatic approvals, and stays out of structured decision calls.
+- Antigravity ACP no longer launches with `--dangerously-skip-permissions` under YOLO; every native permission passes through SKC so a skill that starts planning mid-turn still blocks writes.
+- During planning, Antigravity native shell requests use the read-only allowlist (checking `rawInput.command` as well as the title), and native edits in `sonar`/`blueprint`/`voyage` are approved only when every target is an absolute path the SKC workflow mutation guard accepts.
+- Planning-time SKC `bash` calls through the Antigravity Code Mode bridge are bound to the current session and workspace, so `skc` commands naming another `--session-id` or `--worktree-root` are rejected.
+- The Antigravity system prompt append drops SKC native-tool sections (`<inventory>`, `<tool-priority>`, `<lsp>`, `<ast-tools>`), so activating a tool mid-conversation no longer reopens the ACP session.
+- While a side pane is visible, the welcome card measures the transcript at the split's left width, so wrapped transcript rows no longer push the frame past the viewport.
+- `skc voyage create-goals` now reads `--scope-paths-json`, `--scope-surfaces-json`, and `--integration-base-ref`, and `skc voyage expand-scope` now reads `--paths-json` and `--surfaces-json`; the CLI previously dropped these values, so shorthand scoping failed with `verification_scope_required` and `expand-scope` always reported missing flags.
+
 ## [0.9.9] - 2026-12-19
 
 ### Added

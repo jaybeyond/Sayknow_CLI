@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "bun:test";
-import { IrcSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { IrcSidebarPane } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { SidePaneSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { IrcObservationLedger } from "@sayknow-cli/coding-agent/modes/irc-observation-ledger";
 import { initTheme, theme } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import type { InteractiveModeContext } from "@sayknow-cli/coding-agent/modes/types";
@@ -92,8 +93,9 @@ describe("formatIrcMessageBlock", () => {
 
 		const ledger = new IrcObservationLedger();
 		ledger.observe(parsed, false);
-		const split = new IrcSplitViewComponent(new Container(), ledger, theme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new Container(), theme);
+		const ircPane = new IrcSidebarPane(ledger, theme);
+		split.setPane(ircPane);
 		const sidebar = Bun.stripANSI(split.render(200).join("\n"));
 		const block = formatIrcMessageBlock(parsed);
 		const header = `[IRC] ${block.sender} → ${block.recipient} · ${block.time}`;

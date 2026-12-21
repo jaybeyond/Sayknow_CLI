@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { BashExecutionComponent } from "@sayknow-cli/coding-agent/modes/components/bash-execution";
-import { IrcSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { IrcSidebarPane } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { SidePaneSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { IrcObservationLedger } from "@sayknow-cli/coding-agent/modes/irc-observation-ledger";
 import { getThemeByName, setThemeInstance, theme } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import { sanitizeWithOptionalSixelPassthrough } from "@sayknow-cli/coding-agent/utils/sixel";
@@ -104,15 +105,16 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
 		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
-		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
+		const split = new SidePaneSplitViewComponent(component, theme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), theme);
 		component.setComplete(0, false, { output: `before\n${SIXEL}\nafter` });
 
 		expect(split.render(80).join("\n")).toContain(SIXEL);
-		split.setVisible(true);
+		split.setPane(ircPane);
 		const visible = split.render(80).join("\n");
 		expect(visible).not.toContain(SIXEL);
 		expect(visible).not.toContain("\x1bP");
-		split.setVisible(false);
+		split.setPane(null);
 		expect(split.render(80).join("\n")).toContain(SIXEL);
 	});
 
@@ -121,15 +123,16 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
 		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
-		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(component, theme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), theme);
+		split.setPane(ircPane);
 		component.setComplete(0, false, { output: SIXEL });
 
 		const visible = split.render(160).join("\n");
-		expect(Bun.stripANSI(visible)).toContain("[SIXEL image hidden while IRC sidebar is visible]");
+		expect(Bun.stripANSI(visible)).toContain("[SIXEL image hidden while a side pane is visible]");
 		expect(visible).not.toContain("\x1bP");
 
-		split.setVisible(false);
+		split.setPane(null);
 		expect(split.render(160).join("\n")).toContain(SIXEL);
 	});
 
@@ -138,13 +141,14 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
 		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
-		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
+		const split = new SidePaneSplitViewComponent(component, theme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), theme);
 		component.setComplete(0, false, { output: SIXEL });
-		split.setVisible(true);
+		split.setPane(ircPane);
 		component.setExpanded(true);
 
 		const visible = split.render(160).join("\n");
-		expect(Bun.stripANSI(visible)).toContain("[SIXEL image hidden while IRC sidebar is visible]");
+		expect(Bun.stripANSI(visible)).toContain("[SIXEL image hidden while a side pane is visible]");
 		expect(visible).not.toContain("\x1bP");
 	});
 
@@ -153,14 +157,15 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
 		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
-		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(component, theme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), theme);
+		split.setPane(ircPane);
 		component.setComplete(0, false, { output: `before\n${SIXEL}\nafter` });
 
 		const visible = split.render(160).join("\n");
-		expect(Bun.stripANSI(visible)).toContain("[SIXEL image hidden while IRC sidebar is visible]");
+		expect(Bun.stripANSI(visible)).toContain("[SIXEL image hidden while a side pane is visible]");
 		expect(visible).not.toContain("\x1bP");
-		split.setVisible(false);
+		split.setPane(null);
 		expect(split.render(160).join("\n")).toContain(SIXEL);
 	});
 
@@ -169,17 +174,18 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
 		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
-		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
+		const split = new SidePaneSplitViewComponent(component, theme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), theme);
 		component.setComplete(0, false, {
 			output: `${Array.from({ length: 25 }, (_, index) => `line ${index}`).join("\n")}\n${SIXEL}`,
 		});
-		split.setVisible(true);
+		split.setPane(ircPane);
 		const raw = split.render(160).join("\n");
 		const visible = Bun.stripANSI(raw);
 		expect(visible).toContain("line 6");
 		expect(visible).not.toContain("line 0");
-		expect(visible).toContain("[SIXEL image hidden while IRC sidebar is visible]");
-		expect(visible.split("[SIXEL image hidden while IRC sidebar is visible]").length - 1).toBe(1);
+		expect(visible).toContain("[SIXEL image hidden while a side pane is visible]");
+		expect(visible.split("[SIXEL image hidden while a side pane is visible]").length - 1).toBe(1);
 		expect(raw).not.toContain("\x1bP");
 		expect(visible).toContain("6 more lines");
 	});
@@ -189,16 +195,17 @@ describe("BashExecutionComponent SIXEL sanitization", () => {
 		Bun.env.SKC_FORCE_IMAGE_PROTOCOL = "sixel";
 		Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH = "1";
 		const component = new BashExecutionComponent("echo sixel", ui, false);
-		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
+		const split = new SidePaneSplitViewComponent(component, theme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), theme);
 		component.setComplete(0, false, {
 			output: `${Array.from({ length: 25 }, (_, index) => `line ${index}`).join("\n")}\n${SIXEL}`,
 		});
 		component.setExpanded(true);
-		split.setVisible(true);
+		split.setPane(ircPane);
 		const raw = split.render(120).join("\n");
 		const visible = Bun.stripANSI(raw);
 		expect(visible).toContain("line 0");
-		expect(visible).toContain("[SIXEL image hidden while IRC sidebar is visible]");
+		expect(visible).toContain("[SIXEL image hidden while a side pane is visible]");
 		expect(raw).not.toContain("\x1bP");
 		expect(visible).not.toContain("more lines");
 	});

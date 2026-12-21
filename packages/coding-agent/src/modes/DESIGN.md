@@ -358,3 +358,172 @@ The immutable matrix has exactly 20 keys: `live-overflow`, `manual-history`,
 `narrow-cjk/48x10/unicode-color`. Do not add or replace a manual-follow case.
 
 Each key has only `terminal.txt`, ANSI-preserving `terminal-ansi.txt`, `terminal.html`, and `metadata.json`; the manifest records SHA-256 and byte length. Per-key metadata binds immutable font/render assumptions and the ANSI-aware wrapping/truncation policy. `VirtualTerminal` reconstructs ANSI from visible xterm cells, including cell padding, palette/RGB colors, attributes, and inverse video; plain text is always the stripped reconstruction. The verifier owns an independent literal 20-key oracle and fails closed unless stripped ANSI equals text, `terminal.html` equals the exported canonical `ansiToHtml(terminal-ansi.txt)` byte-for-byte (including its complete document envelope and global CSS), HTML independently preserves the ANSI style-run text, every retained row has the exact `Bun.stringWidth` cell width (including trailing spaces), and `ansi_mode` agrees with required Unicode color SGR or ASCII/no-color output. Every metadata entry has exact CJK phrase-boundary metadata: the narrow-CJK key has only the three canonical boundaries in order and every other key has `[]`. Manual captures prove successful production wheel and PageUp paths and retain observable historical transcript-row evidence. It validates exact payload paths (no duplicates or traversal), immutable source/output revisions, state/status/suffix order, notice cardinality, capacity, actual mouse-copied transcript-only selection, composer, CJK, and provenance invariants. `review-input.json` binds the exact manifest digest, capture author/executor identity, acceptance/design versions, required artifacts, narrow-CJK boundaries, and deterministic host matrix. `--require-independent-review` requires an attestation with an exact root key set; exact per-key result and artifact-check key sets; exact defect `{ description, accepted }` keys with a trimmed, nonblank description; canonical trimmed reviewer identity distinct from both bound identities; the independent-terminal-reviewer role; fixture revision; expected and observed counts of 20; exact checked keys; accepted per-key artifact-check/notes results; accepted artifact/CJK/host decisions; bound digest; and final `accept`. Any malformed, incomplete, or extra attestation content fails closed.
+
+## Activity map side pane
+
+A read-only pane beside the transcript that answers "where is the agent working
+now". It borrows the station-map idea of `alexeyw/lot-map` (MIT, reference
+only; no code or assets copied). It shares the right-hand split with the IRC
+sidebar: one pane at a time, toggled by `app.activityMap.toggle` (`alt+m` or
+the command palette) or `/activity`, enabled by `activityMap.mode = off | on | open` (default `on`:
+available, closed at start; `open` opens it at start).
+
+### Anatomy
+
+Top to bottom, never wrapped:
+
+1. **Title row** - translated title (bold `text`) left, running count right
+   (omitted at 0).
+2. **Map block** (map mode only) - 36 x 7 cells, fixed; a wider pane does not
+   stretch it. The core is the focal object: `Model`, the context percentage,
+   a 6-cell context bar, and `●` while a model request streams or
+   auto-compaction runs.
+3. **Station strip** (rows mode only) - used stations, failing first, then
+   running, then by session total; at most two rows, overflow as `+N`. The
+   strip has no glyph column, so every running station shows `×N` even at 1,
+   after `!N` when it also has errors (`Network !2 ×1`). Rows mode never shows
+   the current model or context level (the status line owns them); model IDs
+   appear only in `◆` feed rows.
+4. **Now row** - the newest running call `● Station · name` plus `+N`. With no
+   tool call running, `● Model · request` while a model request streams or
+   `● Model · compaction` while auto-compaction runs; otherwise the dim
+   translated idle text.
+5. **Feed** - at most 16 visible rows (64 kept after folding):
+   `● running`, `· done`, `✕ failed`, `◆ model change`. Finished rows (by end
+   time) come first, then running rows (by start time). Consecutive finished
+   rows of one station fold into the newest name plus `+N`; failed and model
+   rows never fold. Running rows are never pushed out and take at most half of
+   the visible feed; extra running calls fold into `+N` on the last one.
+
+Map block column table (rows r2-r5; every row is exactly 36 cells):
+
+| Columns | Content |
+| --- | --- |
+| 0-6 | left label (left-aligned, padded) |
+| 7 | space |
+| 8 | left glyph |
+| 9-11 | left count (right-aligned) |
+| 12-13 | left spoke |
+| 14 | core left wall or junction |
+| 15-20 | core interior |
+| 21 | core right wall or junction |
+| 22-23 | right spoke |
+| 24-26 | right count (left-aligned) |
+| 27 | right glyph |
+| 28 | space |
+| 29-35 | right label (left-aligned, padded) |
+
+r0 holds `You`: label right-aligned in columns 10-16, glyph at 18, count at
+20-22. r1 is `┌───┴──┐` and r6 is `└──────┘` in columns 14-21 (junction at
+18, `┸` when the You spoke is heavy). Left stations: Files, Shell, Network,
+Browser. Right stations: Memory, Agents, Skills, Hooks.
+
+```
+              You ○ 3
+              ┌───┴──┐
+Files   ● 41━━┥Model ├──2  ○ Memory
+Shell   ● ×2──┤ 42%  ┝━━7  ○ Agents
+Network ✕ !1──┤███░░░├──3  ○ Skills
+Browser ·   ──┤  ●   ├──   · Hooks
+              └──────┘
+```
+
+### States and tokens
+
+- Glyph priority: running `●` > error `✕` > used `○` > unused `·`.
+- Count cell: errors `!N` (`!9+`) > concurrency of 2 or more `×N` (`×9+`) >
+  session total (blank at 0, `1k+` above 999).
+- Spokes: thin `──` with walls `┤`/`├` for totals 1-4 (dim at 0); heavy `━━`
+  with walls `┥`/`┝` from 5.
+- Theme roles only, no literal SGR: title `text` bold, running `accent`,
+  used/done `muted`, unused/separators/idle `dim`, errors `error`, model change
+  `warning`, structure `border`, context level via the status-line context
+  threshold color.
+- State is never color-only: glyph shape and `!N`/`×N` text always carry it.
+  The `ascii` symbol preset uses `*` running, `x` error, `o` used, `.` unused,
+  `#` model change, `--`/`==` spokes, `|` walls, `+` corners, `#`/`.` bar,
+  `x` for `×`, `->` for `→`, ` - ` for the ` · ` separator. No-color drops
+  only SGR.
+- Errors clear on the next non-synthetic user message; `✕` feed rows stay as
+  history.
+- **One home per fact exception:** the core restates the context level with the
+  status line's value, thresholds, and color as an instrument reading. The
+  model name never appears in the core; it appears only in `◆` rows as
+  `◆ Model · old → new` (provider omitted). When narrow, the new ID keeps its
+  width and the old ID shortens into the rest; with fewer than 6 cells left for
+  it, only `→ new` remains (IDs from one vendor share a long prefix, so shrinking
+  both would make them look alike); `◆ Model` never shrinks.
+
+### Labels and text
+
+- Station labels are fixed English proper names (`You`, `Files`, `Shell`,
+  `Network`, `Browser`, `Memory`, `Agents`, `Skills`, `Hooks`, core `Model`),
+  ASCII, at most 7 cells, identical in every locale and mode, like tool names.
+  Natural translations do not fit the 7-cell column.
+- Translated: title, idle text, narrow-terminal and off notices, setting text,
+  and the `/activity` description; the palette label stays English like every
+  palette action label. All pane strings pass `sanitizeText` and `replaceTabs`, are measured
+  with `visibleWidth`, and are truncated, never wrapped, so no CJK phrase can
+  break mid-phrase.
+- Truncation keeps glyphs, labels and `+N`; the name shrinks first (24 cells
+  max) and drops with its ` · ` when no cell remains.
+- **Ambiguous width:** `×`, `●`, `○`, `◆`, `█`, `░`, `→`, `·`, and box-drawing
+  characters are East Asian Ambiguous; the pane assumes 1 cell, like the rest
+  of the TUI. Terminals rendering them at 2 cells should use the `ascii`
+  preset.
+
+### Responsive behavior and hysteresis
+
+| Terminal | Result |
+| --- | --- |
+| under 65 columns (pane under 30 cells) | pane hidden, transcript full width; toggling shows the narrow notice once |
+| pane under 36 cells, or under 30 rows | rows mode |
+| pane 36 cells or more and 30 rows or more | map-capable |
+
+In map-capable mode the 7-row map block is atomic: it shows once the row
+budget reaches 12 (title, map, now, 3 feed rows) and hides when the budget
+drops under 9; between 9 and 11 it keeps its previous state. At 120x36 the
+map hides once the rows below the split reach 27. Hidden map draws rows mode.
+
+### Row budget invariants
+
+The host enforces these on the activity pane; the pane is not trusted:
+
+- **I1 viewport bound:** pane rows <= max(0, terminal rows - rows below the
+  split - 1).
+- **I2 row-count neutral:** pane rows <= transcript rows, so the pane never
+  changes the frame height.
+- **I3 same frame:** rows below the split come from this frame's sibling
+  renders (`TUI.measureFrameRowsAfter`); unknown means a budget of 0.
+
+Consequences: every row the pane changes stays inside the live viewport, so
+the pane causes no full redraws. In an empty session the pane is 0 rows and
+grows with the conversation; a 0-row budget keeps the split width (restoring
+it would rewrap the whole transcript) and shows no notice. The welcome
+reservation measures the transcript at the split's transcript width. The
+IRC pane stays unbounded.
+
+### Motion and manual history
+
+No motion. The pane, ledger, and classifier own no timers, animation
+callbacks, or render requests; the wiring layer requests at most one render
+per ledger change, coalesced with the event's own frame. Pane updates never
+count as visible transcript output, so `New output — type to follow` never
+lights for them. In manual history the pane stays in transcript coordinates,
+usually below the visible window.
+
+### Showcase matrix
+
+`test/fixtures/tui/activity-map-showcase.ts` owns the literal keys
+`<state>/<cols>x<rows>/<symbols>-<color>/<locale>` and
+`scripts/capture-activity-map-showcase.ts` writes `terminal.txt`,
+`terminal-ansi.txt`, `terminal.html`, and `metadata.json` per key under
+`.skc/qa/` (not committed). 39 keys: 27 unicode-color `en` keys across
+`empty-idle`, `working-mixed`, `concurrent-x3`, `error-marked`,
+`error-cleared`, `model-change`, `context-warning`, `context-error`,
+`feed-folded`, `feed-running-pinned`, `budget-tight`, `fresh-session`,
+`irc-exclusive`, `narrow-yield`, `manual-history`, `sixel-hidden`; 9 locale
+keys (`working-mixed` ko/ja/zh at 80x24 and 120x36, `empty-idle` ko/ja/zh at
+120x36); 3 ascii no-color keys (`working-mixed` 80x24 and 120x36,
+`error-marked` 120x36). A reviewer who did not implement the pane signs off
+the evidence against this section.

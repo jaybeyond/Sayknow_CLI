@@ -2,9 +2,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "bun:te
 import type { AssistantMessage } from "@sayknow-cli/ai";
 import { resetSettingsForTest, Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AssistantMessageComponent } from "@sayknow-cli/coding-agent/modes/components/assistant-message";
-import { IrcSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { SidePaneSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { EventController } from "@sayknow-cli/coding-agent/modes/controllers/event-controller";
-import { IrcObservationLedger } from "@sayknow-cli/coding-agent/modes/irc-observation-ledger";
 import { initTheme } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import type { InteractiveModeContext } from "@sayknow-cli/coding-agent/modes/types";
 import { UiHelpers } from "@sayknow-cli/coding-agent/modes/utils/ui-helpers";
@@ -114,11 +113,12 @@ describe("EventController completion viewport", () => {
 					const anchorId = `assistant:test:${testCase.label}:${clearOnShrink}`;
 					associateSessionMessageViewportAnchorId(startMessage, anchorId);
 					const streamingComponent = new AssistantMessageComponent(startMessage, false, undefined, anchorId);
-					const split = new IrcSplitViewComponent(chatContainer, new IrcObservationLedger(), {
+					const sidebarTheme = {
 						fg: (_color: "dim" | "accent", text: string) => text,
 						bold: (text: string) => text,
 						boxSharp: { vertical: "│" },
-					});
+					};
+					const split = new SidePaneSplitViewComponent(chatContainer, sidebarTheme);
 					const pendingMessagesContainer = new Container();
 					const statusContainer = new Container();
 					statusContainer.addChild(new Text("working", 0, 0));

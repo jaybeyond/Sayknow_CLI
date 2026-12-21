@@ -62,6 +62,7 @@ Set an action to an empty array to disable it:
 | `app.clipboard.copyPrompt` | `alt+shift+c` | Copy the whole prompt |
 | `app.stt.toggle` | `alt+h` | Toggle speech-to-text recording |
 | `app.irc.sidebar.toggle` | `alt+i` | Toggle IRC sidebar |
+| `app.activityMap.toggle` | `alt+m` | Toggle the [activity map](activity-map.md) side pane |
 
 Older unqualified action names are migrated when `keybindings.json` is loaded, but new docs and new configs should use the namespaced action IDs above.
 
@@ -180,6 +181,7 @@ Authoritative inventory of the keybinding registry, one row per action. Generate
 | `app.history.search` | ctrl+r | composer |
 | `app.stt.toggle` | alt+h | composer |
 | `app.irc.sidebar.toggle` | alt+i | composer |
+| `app.activityMap.toggle` | alt+m | composer |
 | `app.transcript.browse` | _(none)_ | composer |
 | `app.transcript.prevTurn` | _(none)_ | composer |
 | `app.transcript.nextTurn` | _(none)_ | composer |

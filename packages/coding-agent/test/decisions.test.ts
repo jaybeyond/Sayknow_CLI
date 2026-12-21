@@ -372,6 +372,86 @@ test("the ceiling is configurable for callers that accept the cost", async () =>
 	expect(reached).toBe(true);
 });
 
+// --- antigravity-acp exclusion -----------------------------------------------
+
+/**
+ * An `antigravity-acp` model is a live ACP session: a forced `emit_decisions` call would
+ * hijack it. It is cheap, flash-named and from the preferred provider, so without the
+ * exclusion it would win every selection path below.
+ */
+function registryWithAcp() {
+	const acp = {
+		api: "antigravity-acp",
+		provider: "antigravity-acp",
+		id: "gemini-4-flash",
+		baseUrl: "antigravity-acp://local",
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		reasoning: false,
+	};
+	const hosted = {
+		api: "anthropic-messages",
+		provider: "anthropic",
+		id: "claude-haiku-4-5",
+		baseUrl: "https://api.anthropic.com",
+		cost: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 },
+		reasoning: false,
+	};
+	const picked: string[] = [];
+	const registry = {
+		getAvailable: () => [acp, hosted],
+		async getApiKey(model: { provider: string; id: string }) {
+			picked.push(`${model.provider}/${model.id}`);
+			return undefined; // stop before the network
+		},
+	};
+	return { acp, registry: registry as never, picked };
+}
+
+test("auto ranking never routes a decision through an antigravity-acp session", async () => {
+	clearDeadModelCache();
+	const { registry, picked } = registryWithAcp();
+	const backend = createLlmDecisionBackend({
+		registry,
+		settings: settingsStub(),
+		preferredProvider: "antigravity-acp",
+	});
+	await backend.decide({ state: "x", questions: tsQuestions });
+	expect(picked).toEqual(["anthropic/claude-haiku-4-5"]);
+});
+
+test("an explicit antigravity-acp override falls back to the ranked hosted model", async () => {
+	clearDeadModelCache();
+	const { registry, acp, picked } = registryWithAcp();
+	const backend = createLlmDecisionBackend({ registry, settings: settingsStub(), model: acp as never });
+	await backend.decide({ state: "x", questions: tsQuestions });
+	expect(picked).toEqual(["anthropic/claude-haiku-4-5"]);
+});
+
+test("a smol role pointing at antigravity-acp falls back to the ranked hosted model", async () => {
+	clearDeadModelCache();
+	const { registry, picked } = registryWithAcp();
+	const backend = createLlmDecisionBackend({
+		registry,
+		settings: settingsStub("antigravity-acp/gemini-4-flash"),
+	});
+	await backend.decide({ state: "x", questions: tsQuestions });
+	expect(picked).toEqual(["anthropic/claude-haiku-4-5"]);
+});
+
+test("an ignored antigravity-acp override does not lift the cost ceiling", async () => {
+	clearDeadModelCache();
+	const { registry, acp, picked } = registryWithAcp();
+	// Ceiling below the hosted model: the override must not smuggle in the bypass.
+	const backend = createLlmDecisionBackend({
+		registry,
+		settings: settingsStub(),
+		model: acp as never,
+		maxInputCostPerMTok: 0.5,
+	});
+	expect(await backend.decide({ state: "x", questions: tsQuestions })).toBeNull();
+	expect(picked).toEqual([]);
+});
+
 // --- local runtime preference ------------------------------------------------
 
 import { clearLocalRuntimeLivenessCache } from "../src/decisions/llm-backend";

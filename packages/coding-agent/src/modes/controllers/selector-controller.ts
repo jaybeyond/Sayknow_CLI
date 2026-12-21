@@ -1666,6 +1666,9 @@ export class SelectorController {
 					this.ctx.settings.get("irc.enabled") === true && this.ctx.settings.get("irc.sidebar.enabled") === true,
 				);
 				break;
+			case "activityMap.mode":
+				this.ctx.applyActivityMapMode();
+				break;
 
 			// Provider settings - update runtime preferences
 			case "providers.webSearch":
@@ -2152,7 +2155,7 @@ export class SelectorController {
 					}
 
 					try {
-						this.ctx.resetIrcSidebarSession();
+						this.ctx.resetSidePaneSession();
 						this.ctx.resetObserverRegistry();
 						this.#refreshSessionTerminalTitle();
 						this.ctx.statusLine.invalidate();
@@ -2391,7 +2394,7 @@ export class SelectorController {
 		if (!detached) {
 			return false;
 		}
-		this.ctx.resetIrcSidebarSession();
+		this.ctx.resetSidePaneSession();
 
 		this.#refreshSessionTerminalTitle();
 
@@ -2444,7 +2447,7 @@ export class SelectorController {
 			onSwitched?.();
 			this.#clearTransientSessionUi();
 			const switchingToDifferentSession = previousSessionId !== this.ctx.sessionManager.getSessionId();
-			if (switchingToDifferentSession) this.ctx.resetIrcSidebarSession();
+			if (switchingToDifferentSession) this.ctx.resetSidePaneSession();
 			this.#refreshSessionTerminalTitle();
 			this.ctx.updateEditorBorderColor();
 

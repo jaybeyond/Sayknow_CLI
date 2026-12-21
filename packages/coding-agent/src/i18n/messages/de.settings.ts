@@ -826,6 +826,7 @@ export const deSettings: Record<string, string> = {
 	"cmd:theme:d": "Themenauswahl öffnen",
 	"cmd:mission:d": "Zielmodus umschalten (persistentes autonomes Ziel für diese Sitzung)",
 	"cmd:hotkeys:d": "Alle Tastenkürzel anzeigen",
+	"cmd:activity:d": "Seitenbereich der Aktivitätskarte umschalten",
 	"cmd:monitors:d": "Monitor-/Cron-Job-Overlay öffnen",
 	"cmd:tree:d": "Sitzungsbaum navigieren (Branches wechseln)",
 	"cmd:login:d": "Mit OAuth-Anbieter anmelden",
@@ -883,6 +884,9 @@ export const deSettings: Record<string, string> = {
 	"set:astGrep.enabled:l": "AST Grep",
 	"set:irc.enabled:l": "IRC",
 	"set:irc.sidebar.enabled:l": "IRC-Seitenleiste",
+	"set:activityMap.mode:l": "Aktivitätskarte",
+	"set:activityMap.mode:d":
+		"Seitenbereich der Aktivitätskarte: off (keine Erfassung), on (Umschalttaste, startet geschlossen), open (beim Start geöffnet). SIXEL- und iTerm2-Inline-Bilder werden durch einen Platzhalter ersetzt, solange ein Seitenbereich sichtbar ist",
 	"set:web.insaneFallback:l": "Insane-Suche als Ausweich (Kompatibilität)",
 	"set:github.enabled:l": "GitHub CLI",
 	"set:web_search.timeout:l": "Zeitlimit der Websuche",
@@ -902,6 +906,24 @@ export const deSettings: Record<string, string> = {
 	"set:computer.screenshotGc.enabled:l": "Screenshot-Bereinigung",
 	"set:computer.screenshotGc.staleMs:l": "Alter für Screenshot-Bereinigung (ms)",
 	"set:computer.screenshotGc.scanIntervalMs:l": "Scanintervall für Screenshots (ms)",
+	"set:computer.capture.excludeApps:l": "Ausgeschlossene Apps der Computersteuerung",
+	"set:computer.capture.excludeApps:d":
+		"Bundle-IDs, die von Aufnahme, Bedienungshilfen-Prüfung, Elementaktionen, Decider-Eingabe und Traces ausgeschlossen sind. Standardmäßig integrierte Passwortmanager und die Schlüsselbundverwaltung; Tool-Aufrufe können diese Liste nur erweitern.",
+	"set:computer.clickVerification:l": "Klick-Verifizierung",
+	"set:computer.clickVerification:d":
+		"Koordinatenklicks auf Oberflächen ohne Bedienungshilfen-Elemente: when_provided führt sie aus, sofern kein expect-Ziel angegeben ist; required lehnt sie als nicht verifizierbar ab.",
+	"set:computer.virtualDisplay.enabled:l": "Virtueller Bildschirm",
+	"set:computer.virtualDisplay.enabled:d":
+		"Erlaubt isolate_start, einen virtuellen Bildschirm zu erstellen (private macOS-API, macOS 14+). Jeder Start erfordert eine Freigabe; Fenster werden beim Stoppen wiederhergestellt. Cursor, Fokus und Zwischenablage bleiben geteilt.",
+	"set:computer.decider.enabled:l": "Decider",
+	"set:computer.decider.enabled:d":
+		"Lässt ein kleines Modell einen der vom Planer vorab geschriebenen Batch-Zweige wählen, wenn eine expect-Prüfung fehlschlägt. Es erstellt nie Aktionen und umgeht keine Sicherheitsbestätigungen.",
+	"set:computer.liveCapture.enabled:l": "Live-Aufnahme",
+	"set:computer.liveCapture.enabled:d":
+		"Erlaubt Bildschirm-Streams per live_start (macOS 14+). Frames bleiben nur im Arbeitsspeicher und werden nie auf die Festplatte geschrieben.",
+	"set:computer.indicator.enabled:l": "Steuerungsindikator",
+	"set:computer.indicator.enabled:d":
+		"Zeichnet einen durchlässigen Rahmen um Mac-Apps, sichtbare Browserfenster und den beschränkten Monitor unter SKC-Steuerung.",
 	"set:tasksPane.defaultVisible:l": "Aufgabenbereich standardmäßig zeigen",
 	"set:providers.imageModel:l": "Bildmodell",
 	"set:providers.imageCustomUrl:l": "Eigene Bild-URL",

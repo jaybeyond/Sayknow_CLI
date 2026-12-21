@@ -489,7 +489,7 @@ export class ExtensionUiController {
 				const previousSessionId = this.ctx.sessionManager.getSessionId();
 				await this.ctx.session.reload();
 				const sessionIdentityChanged = previousSessionId !== this.ctx.sessionManager.getSessionId();
-				if (sessionIdentityChanged) this.ctx.resetIrcSidebarSession();
+				if (sessionIdentityChanged) this.ctx.resetSidePaneSession();
 				this.ctx.rebuildInitialMessages(sessionIdentityChanged ? "replace-identity" : "reconcile-same-transcript");
 				await this.ctx.reloadTodos();
 				this.ctx.showStatus("Reloaded session");
@@ -507,7 +507,7 @@ export class ExtensionUiController {
 					this.ctx.loadingAnimation = undefined;
 				}
 				this.ctx.statusContainer.clear();
-				this.ctx.resetIrcSidebarSession();
+				this.ctx.resetSidePaneSession();
 				setSessionTerminalTitle(this.ctx.sessionManager.getSessionName(), this.ctx.sessionManager.getCwd());
 
 				if (options?.setup) {
@@ -540,7 +540,7 @@ export class ExtensionUiController {
 				if (result.cancelled) {
 					return { cancelled: true };
 				}
-				this.ctx.resetIrcSidebarSession();
+				this.ctx.resetSidePaneSession();
 
 				// Update UI
 				this.ctx.rebuildInitialMessages("replace-identity");
@@ -576,7 +576,7 @@ export class ExtensionUiController {
 					return { cancelled: true };
 				}
 				const switchingToDifferentSession = previousSessionId !== this.ctx.sessionManager.getSessionId();
-				if (switchingToDifferentSession) this.ctx.resetIrcSidebarSession();
+				if (switchingToDifferentSession) this.ctx.resetSidePaneSession();
 
 				setSessionTerminalTitle(this.ctx.sessionManager.getSessionName(), this.ctx.sessionManager.getCwd());
 				this.ctx.rebuildInitialMessages(
@@ -790,7 +790,7 @@ export class ExtensionUiController {
 				const previousSessionId = this.ctx.sessionManager.getSessionId();
 				await this.ctx.session.reload();
 				const sessionIdentityChanged = previousSessionId !== this.ctx.sessionManager.getSessionId();
-				if (sessionIdentityChanged) this.ctx.resetIrcSidebarSession();
+				if (sessionIdentityChanged) this.ctx.resetSidePaneSession();
 				this.ctx.rebuildInitialMessages(sessionIdentityChanged ? "replace-identity" : "reconcile-same-transcript");
 				await this.ctx.reloadTodos();
 				this.ctx.showStatus("Reloaded session");
@@ -811,7 +811,7 @@ export class ExtensionUiController {
 					this.ctx.loadingAnimation = undefined;
 				}
 				this.ctx.statusContainer.clear();
-				this.ctx.resetIrcSidebarSession();
+				this.ctx.resetSidePaneSession();
 
 				if (options?.setup) {
 					await options.setup(this.ctx.sessionManager);
@@ -841,7 +841,7 @@ export class ExtensionUiController {
 				if (result.cancelled) {
 					return { cancelled: true };
 				}
-				this.ctx.resetIrcSidebarSession();
+				this.ctx.resetSidePaneSession();
 
 				// Update UI
 				this.ctx.rebuildInitialMessages("replace-identity");
@@ -883,7 +883,7 @@ export class ExtensionUiController {
 					return { cancelled: true };
 				}
 				const switchingToDifferentSession = previousSessionId !== this.ctx.sessionManager.getSessionId();
-				if (switchingToDifferentSession) this.ctx.resetIrcSidebarSession();
+				if (switchingToDifferentSession) this.ctx.resetSidePaneSession();
 				this.ctx.rebuildInitialMessages(
 					switchingToDifferentSession ? "replace-identity" : "reconcile-same-transcript",
 				);

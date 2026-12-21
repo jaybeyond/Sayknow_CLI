@@ -1,12 +1,20 @@
 # Native computer-use tool
 
-Status: **implemented (macOS Apple Silicon)** — coordinate contract, native
-`screenshot` capture, TCC preflight, supervisor-gated Drive input primitives,
-background Accessibility actions, safe `open`, deterministic safety gate,
-double-`Esc` kill-switch + `/computer [status|resume]` user-only reset, and
-Drive-mode human takeover detection are implemented and verified by automated
-unit/integration tests; operator-run live macOS desktop acceptance drills remain
-manual.
+Status: **implemented (macOS Apple Silicon)** — coordinate contract, macOS 14+
+`ScreenCaptureKit` filtered capture (`display`, `window`, `region`) and legacy
+fallback, bounded in-memory live streams (`live_start`/`live_frame`/`live_stop`),
+opt-in `CGVirtualDisplay` isolation with AX restoration journal, single-monitor
+display scope (`list_displays`/`set_display_scope`), click-through active-window
+indicator overlays, TCC preflight, guarded Drive input primitives, background
+Accessibility actions with stable refs and `expect` checks, `wait_for`
+conditions, cross-process app/drive leases with `claim`/`release`, `parallel`
+per-app lanes, an opt-in batch branch decider, trace recording
+(`/computer record`) and LLM-free replay (`skc computer replay`), safe `open`,
+deterministic safety gate, double-`Esc` kill-switch + `/computer
+[status|resume]` user-only reset, and Drive-mode human takeover detection are
+implemented and verified by automated unit/integration tests; operator-run live
+macOS desktop acceptance drills remain manual. See
+[`docs/tools/computer.md`](../tools/computer.md) for the full contract.
 
 A new, model-agnostic `computer` tool that lets any model drive the user's real
 macOS desktop via the OpenAI computer-use action set. Built fresh (the
@@ -25,15 +33,18 @@ the committed summary and roadmap.
 - **Driver:** any model via a generic structured tool-call interface — no
   provider-specific computer-use API.
 - **Action set:** the exact OpenAI computer-use primitives — `screenshot`,
-  `click`, `double_click`, `move`, `drag`, `scroll`, `type`, `keypress`, `wait`.
+  `click`, `double_click`, `move`, `drag`, `scroll`, `type`, `keypress`, `wait`
+  — later extended with Accessibility, `wait_for`, lease, `batch`, and
+  `parallel` actions (see below).
 - **Implementation:** built fresh in the Rust `skc-natives` crate (napi),
   exposed through `packages/natives` to a new
   `packages/coding-agent/src/tools/computer.ts`, kept deliberately lower-level
   than the existing `browser` tool (coordinate/input primitives only, no web
   semantics).
-- **Coordinate contract:** a single normalized virtual display. The returned
-  screenshot's pixel dimensions *are* the action coordinate space; Rust owns the
-  transform to macOS logical points (Retina/HiDPI-safe) and display selection.
+- **Coordinate contract:** one normalized coordinate space for the primary
+  display. The returned screenshot's pixel dimensions *are* the action
+  coordinate space; Rust owns the transform to macOS logical points
+  (Retina/HiDPI-safe).
 - **Permissions:** macOS TCC (Accessibility + Screen Recording) auto-preflighted;
   on a missing grant, open the relevant Settings pane and return a clear
   "grant then retry/relaunch" error.
@@ -72,6 +83,17 @@ logical bounds, surfacing a missing Screen Recording grant as
 real, non-uniform primary-display capture decodes as a PNG with matching
 dimensions (`cargo test -p skc-natives --ignored captures_non_uniform_primary_display`).
 
+This CoreGraphics capture is unfiltered: excluded apps would appear in the
+pixels. `crates/skc-natives/src/computer/screen.rs` adds a ScreenCaptureKit
+capture with an app filter (macOS 14+, no fallback to the unfiltered path), but
+it is not exposed through the N-API `ComputerController` yet. Until it is, the
+TypeScript tool refuses every screenshot (direct, `include_screenshot`,
+`computer.autoScreenshot`, batch) with `COMPUTER_APP_EXCLUDED` whenever
+`computer.capture.excludeApps` is non-empty. The default list is non-empty
+(Keychain Access, Passwords, 1Password, Bitwarden, LastPass, Dashlane,
+KeePassXC, Enpass, Proton Pass), so screenshots are off unless the user empties
+it.
+
 ## Delivery roadmap
 
 Delivery ships a `screenshot`+`click`+`type` vertical slice first; the remaining
@@ -89,6 +111,13 @@ manual macOS E2E).
 | Central `execute_input` / `gate_supervisor_action` gate | preflight + supervisor + human takeover + cancellation + release-all | **done** (unit-tested) |
 | Kill-switch supervisor + retryable `CGEventTap` listener | `supervisor` (fail-closed `input_allowed`, user-only `resetSupervisor` / `/computer resume`) + `arbiter` + retryable `hotkey` `CFRunLoop` thread | **done** (unit-tested) |
 | Background AX, safe `open`, modes & deterministic safety gate | `ax.rs`, `open_target.rs`, `safety-gate.ts`, `computer.ts`, `ComputerController` napi, turn-scoped `clearUserTakeover` | **done** (unit & integration tested) |
+| Refs, guarded commits, exclusions | `ax_ref.rs` selectors and `r1_` refs, `resolveTarget`/`commitAx`, `ComputerGuard` on every input call, `computer.capture.excludeApps`, `expect`, `computer.clickVerification` | **done** (unit & integration tested) |
+| Leases and `parallel` lanes | `lease.rs` cross-process `flock` leases (app, window, `drive`), `claim`/`release`, 1..4 per-app lanes | **done** (unit & integration tested) |
+| `wait_for`, `diff_from`, branch decider | `conditions.ts`, `ax_diff.rs`, `decider.ts` (`computer.decider.enabled`, off by default) | **done** (unit tested) |
+| Trace recording and replay | `/computer record`, `skc-computer-trace/1`, `skc computer replay` | **done** (unit tested) |
+| Filtered capture (ScreenCaptureKit) | `screen.rs` / `screen.m` app-filtered `display`/`window`/`region` capture, `FrameRegistry`, OS branch | **done** (unit & integration tested; live SCK fixture probe requires attended consent) |
+| Live screen streams & virtual displays | `capture_stream.rs`, `virtual_display.rs`/`.m`, `live_start`/`live_frame`/`live_stop`, `isolate_start`/`isolate_stop`, AX window frame restorer | **done** (unit & integration tested; virtual display creation requires per-start consent) |
+| Display scope & active-window indicator | `display.rs`, `scope.rs`, `indicator.rs`, `indicator_overlay.m`, `list_displays`, `set_display_scope`, browser headed PID gate | **done** (unit & integration tested) |
 | Manual macOS E2E acceptance | Live app background AX write, physical double-`Esc`, Drive mouse takeover, and `#[ignore]` live Rust drills | manual (requires macOS hardware + granted TCC + human operator) |
 
 Automated Rust, native N-API, and TypeScript suites cover the coordinate
@@ -122,4 +151,45 @@ keeping full backward compatibility):
 - **Deterministic safety gate (`safety-gate.ts`)**: hard-denies shell-obfuscated
   dangerous commands, refused URI schemes, and secure fields; requires user
   confirmation for quit/close/delete/send chords, multi-line typed text, and
-  risky AX buttons/dialogs (with safe back-out button recognition).
+  risky buttons/dialogs targeted by AX actions or hit-tested coordinate
+  clicks/drags (with safe back-out button recognition).
+
+## Verified targets, waits, leases, and replay
+
+- **Refs and `expect`:** `inspect_elements` returns a stable `ref` per element,
+  derived from a structural selector (app, window, role/identifier/ordinal path;
+  never names, values, or coordinates). AX actions and `click` accept `ref`;
+  coordinate actions accept `expect` (`{ref}` or `{role?, name?}`).
+- **Guarded native contract:** TypeScript resolves the live target, runs the
+  safety gate on it, and passes a `ComputerGuard` (owner, optional reserved leases, verification
+  tokens, exclusion list) to native code. Native input refuses without a guard,
+  acquires or validates leases, re-hit-tests each pointer point against the tokens, and
+  refuses keyboard input into an excluded frontmost app; `commitAx` re-resolves
+  and re-checks lease and token. Any failure posts zero input. The final
+  hit-test and the HID post are still separate calls.
+- **Click timeouts:** hit-tests use a 500 ms AX timeout with one internal retry,
+  then fail with `COMPUTER_TARGET_UNVERIFIABLE` and send nothing. The tool never
+  retries a click; a call whose deadline passes during the hit-test returns
+  `COMPUTER_CANCELLED`, and the late result takes no lease and posts no input.
+- **`wait_for`:** element, value, window, app-running, `ax_changed`, and
+  `all`/`any` conditions polled with 100–500 ms backoff until the action
+  deadline (default 30 s).
+  Inside `batch`, a step's `expect_condition` takes the same condition and
+  checks it once before the step runs; it is separate from the pointer `expect`.
+- **Leases and `parallel`:** cross-process `flock` leases per app, per window,
+  and one global `drive` lock; conflicts fail immediately with
+  `COMPUTER_APP_BUSY`/`COMPUTER_DRIVE_BUSY`. `parallel` runs up to 4 per-app lanes
+  of AX actions by `ref`; lanes on different apps run concurrently, lanes on the
+  same app run in turn.
+- **Branch decider:** off by default (`computer.decider.enabled`). Only after a
+  decide step's `expect_condition` is false or its `wait_for` times out, a small session model picks one
+  planner-written branch (max 4) from role/name-only element lines (≤12,000
+  chars, no values, refs, secure fields, or excluded apps), at most 8 times per
+  batch. It never writes actions, and chosen actions go through the normal gate,
+  approvals, leases, and mode ceiling; otherwise `COMPUTER_NEEDS_PLANNER`.
+- **Recording and replay:** `/computer record start|stop|list|delete` writes
+  `skc-computer-trace/1` JSONL traces (5,000 steps / 5 MiB, no screenshots,
+  typed text parameterized unless `--include-text`). `skc computer replay`
+  replays AX/ref steps and waits without an LLM, needs `--allow-app` or an
+  interactive yes, keeps per-action approvals, and exits `0`/`1`
+  (`COMPUTER_REPLAY_MISMATCH`)/`2`.

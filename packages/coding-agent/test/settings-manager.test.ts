@@ -463,6 +463,31 @@ describe("Settings", () => {
 			expect(sidebarDefault).toBe(true);
 		});
 	});
+	describe("Activity map mode", () => {
+		it("defaults activityMap.mode to on (available, closed at start)", () => {
+			expect(Settings.isolated().get("activityMap.mode")).toBe("on");
+		});
+
+		it("reads persisted off/open values back", async () => {
+			await writeSettings({ activityMap: { mode: "open" } });
+			let settings = await Settings.init({ cwd: projectDir, agentDir });
+			expect(settings.get("activityMap.mode")).toBe("open");
+
+			resetSettingsForTest();
+			await writeSettings({ activityMap: { mode: "off" } });
+			settings = await Settings.init({ cwd: projectDir, agentDir });
+			expect(settings.get("activityMap.mode")).toBe("off");
+		});
+
+		it("publishes the enum and default in the generated JSON schema", async () => {
+			const schema = JSON.parse(
+				await Bun.file(new URL("../../../schemas/config.schema.json", import.meta.url)).text(),
+			);
+			const mode = schema?.properties?.activityMap?.properties?.mode;
+			expect(mode?.enum).toEqual(["off", "on", "open"]);
+			expect(mode?.default).toBe("on");
+		});
+	});
 	describe("causally ordered atomic persistence", () => {
 		it("persists a later durable batch after an earlier ordinary set", async () => {
 			const settings = await Settings.init({ cwd: projectDir, agentDir });

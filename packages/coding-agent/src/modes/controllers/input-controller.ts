@@ -129,6 +129,7 @@ export class InputController {
 			"app.history.search": () => this.ctx.showHistorySearch(),
 			"app.stt.toggle": () => this.ctx.handleSTTToggle(),
 			"app.irc.sidebar.toggle": () => this.ctx.toggleIrcSidebar(),
+			"app.activityMap.toggle": () => this.ctx.toggleActivityMap(),
 			"app.transcript.prevTurn": () => this.#jumpTranscriptTurn(-1),
 			"app.transcript.nextTurn": () => this.#jumpTranscriptTurn(1),
 			"app.tasks.toggle": () => this.ctx.showTasksPane(),
@@ -698,6 +699,13 @@ export class InputController {
 		for (const key of this.ctx.keybindings.getKeys("app.irc.sidebar.toggle")) {
 			this.ctx.editor.setCustomKeyHandler(key, () => {
 				this.#executeAction("app.irc.sidebar.toggle");
+				return true;
+			});
+		}
+		this.#registerCommandPaletteAction("app.activityMap.toggle", () => this.#executeAction("app.activityMap.toggle"));
+		for (const key of this.ctx.keybindings.getKeys("app.activityMap.toggle")) {
+			this.ctx.editor.setCustomKeyHandler(key, () => {
+				this.#executeAction("app.activityMap.toggle");
 				return true;
 			});
 		}

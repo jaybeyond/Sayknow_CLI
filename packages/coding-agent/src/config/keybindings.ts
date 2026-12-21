@@ -71,6 +71,7 @@ interface AppKeybindings {
 	"app.history.search": true;
 	"app.stt.toggle": true;
 	"app.irc.sidebar.toggle": true;
+	"app.activityMap.toggle": true;
 	"app.transcript.browse": true;
 	"app.transcript.prevTurn": true;
 	"app.transcript.nextTurn": true;
@@ -265,6 +266,10 @@ export const KEYBINDINGS = {
 	"app.irc.sidebar.toggle": {
 		defaultKeys: "alt+i",
 		description: "Toggle IRC sidebar",
+	},
+	"app.activityMap.toggle": {
+		defaultKeys: "alt+m",
+		description: "Toggle activity map",
 	},
 	"app.transcript.browse": {
 		defaultKeys: [],

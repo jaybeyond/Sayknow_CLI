@@ -49,21 +49,48 @@ const COMPUTER_CONTROLLER_DECLARATION = `/**
  */
 export declare class ComputerController {
   constructor()
+  capture(opts?: ComputerCaptureOptions | undefined | null): ComputerScreenshot
+  activeDisplay(): ComputerDisplay
   screenshot(): ComputerScreenshot
+  /** Primary-display geometry (no pixels, no Screen Recording). */
+  primaryDisplay(): ComputerDisplay
   /** Check Screen Recording and Accessibility before a batch containing input. */
   checkInputPermissions(): void
-  click(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null): void
-  doubleClick(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null): void
-  move(expectedEpoch: number | undefined | null, x: number, y: number): void
-  drag(expectedEpoch: number | undefined | null, x: number, y: number, toX: number, toY: number, button?: string | undefined | null): void
-  scroll(expectedEpoch: number | undefined | null, x: number, y: number, scrollX: number, scrollY: number): void
-  type(expectedEpoch: number | undefined | null, text: string): void
-  keypress(expectedEpoch: number | undefined | null, keys: Array<string>): void
-  wait(expectedEpoch: number | undefined | null, ms: number): void
-  inspectElements(app?: string | undefined | null, limit?: number | undefined | null): AxSnapshot
-  axPress(snapshotId: number, elementId: number): AxActionResult
-  axFocus(snapshotId: number, elementId: number): AxActionResult
-  axType(snapshotId: number, elementId: number, text: string, replace?: boolean | undefined | null): AxActionResult
+  click(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null, guard?: ComputerGuard | undefined | null): void
+  doubleClick(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null, guard?: ComputerGuard | undefined | null): void
+  move(expectedEpoch: number | undefined | null, x: number, y: number, guard?: ComputerGuard | undefined | null): void
+  drag(expectedEpoch: number | undefined | null, x: number, y: number, toX: number, toY: number, button?: string | undefined | null, guard?: ComputerGuard | undefined | null): void
+  scroll(expectedEpoch: number | undefined | null, x: number, y: number, scrollX: number, scrollY: number, guard?: ComputerGuard | undefined | null): void
+  type(expectedEpoch: number | undefined | null, text: string, guard?: ComputerGuard | undefined | null): void
+  keypress(expectedEpoch: number | undefined | null, keys: Array<string>, guard?: ComputerGuard | undefined | null): void
+  wait(expectedEpoch: number | undefined | null, ms: number, cancelId?: string | undefined | null): Promise<void>
+  cancelWait(cancelId: string): void
+  inspectElements(app?: string | undefined | null, limit?: number | undefined | null, excluded?: Array<string> | undefined | null): Promise<AxSnapshot>
+  previousSnapshot(snapshotId: number, excluded: Array<string>): AxSnapshot
+  resolveTarget(snapshotId?: number | undefined | null, elementId?: number | undefined | null, ref?: string | undefined | null, x?: number | undefined | null, y?: number | undefined | null, excluded?: Array<string> | undefined | null, captureId?: number | undefined | null): Promise<AxSnapshot>
+  commitAx(action: "ax_press" | "ax_focus" | "ax_type", snapshotId: number, elementId: number, text: string | undefined | null, replace: boolean, guard: ComputerGuard): Promise<AxActionResult>
+  claim(owner: string, app: string | undefined | null, windowId: number | undefined | null, drive: boolean, explicit: boolean, excluded: Array<string>): string
+  /** Reserve before prompting. Drive with no targets reserves the frontmost app and global Drive lock. */
+  reserve(owner: string, targets: Array<ComputerLeaseTarget>, drive: boolean, excluded: Array<string>): ComputerReservation
+  release(owner: string, id: string): boolean
+  shutdown(owner: string, dispose: boolean): void
+  liveStart(opts: ComputerLiveStartOptions): string
+  liveFrame(owner: string, streamId: string, sinceSeq?: number | undefined | null, excluded?: Array<string> | undefined | null): ComputerLiveFrame
+  liveStop(owner: string, streamId: string): boolean
+  streamStatus(owner: string, streamId: string, excluded?: Array<string> | undefined | null): ComputerStreamStatus
+  isolateStart(owner: string, journalDir?: string | undefined | null, width?: number | undefined | null, height?: number | undefined | null): ComputerVirtualDisplayStatus
+  isolateMove(owner: string, app: string | undefined | null, windowId: number | undefined | null, excluded: Array<string>): ComputerVirtualDisplayStatus
+  isolateStop(owner?: string | undefined | null): ComputerRestoreReport
+  isolateStatus(): ComputerVirtualDisplayStatus
+  recoverIsolatedWindows(journalDir?: string | undefined | null): ComputerRestoreReport
+  listDisplays(): Array<ComputerDisplayInfo>
+  displayScopeStatus(): ComputerDisplayScopeStatus
+  setDisplayScope(uuid?: string | undefined | null, owner?: string | undefined | null): ComputerDisplayScopeStatus
+  configureIndicator(enabled: boolean, command?: Array<string> | undefined | null): void
+  indicatorStatus(): ComputerIndicatorStatus
+  registerBrowserPid(pid: number): string
+  unregisterBrowserPid(id: string): boolean
+  browserGate(id?: string | undefined | null, strictListener?: boolean | undefined | null): void
   openTarget(target: string, background?: boolean | undefined | null, dryRun?: boolean | undefined | null): OpenTargetResult
   supervisorStatus(): ComputerSupervisorStatus
   clearUserTakeover(): void
@@ -276,14 +303,29 @@ function buildGeneratedBlock(dts: string): string {
 	return `${MARKER_START}\n${lines.join("\n")}\n${MARKER_END}`;
 }
 
+const COMPUTER_CONTROLLER_CLASS_RE = /^export declare class ComputerController \{[\s\S]*?\n\}/m;
+
+/** Method names declared at two-space indent inside a class declaration block. */
+function declaredMethods(block: string): string[] {
+	return [...block.matchAll(/^ {2}(\w+)\(/gm)].map(m => m[1]!).sort();
+}
+
 function patchCompatibilityDeclarations(dts: string): string {
 	let patched = dts;
 	if (!patched.includes("macOS computer-use controller")) {
-		if (/^export declare class ComputerController \{[\s\S]*?\n\}/m.test(patched)) {
-			patched = patched.replace(
-				/^export declare class ComputerController \{[\s\S]*?\n\}/m,
-				COMPUTER_CONTROLLER_DECLARATION.trim(),
-			);
+		const generated = patched.match(COMPUTER_CONTROLLER_CLASS_RE)?.[0];
+		if (generated !== undefined) {
+			// The hand-written declaration overrides the macOS napi output; fail the
+			// build instead of silently shipping a stale method list.
+			const native = declaredMethods(generated).join(",");
+			const declared = declaredMethods(COMPUTER_CONTROLLER_DECLARATION).join(",");
+			if (native !== declared) {
+				throw new Error(
+					`gen-enums: COMPUTER_CONTROLLER_DECLARATION is out of sync with the native ComputerController.\n` +
+						`  native:   ${native}\n  declared: ${declared}`,
+				);
+			}
+			patched = patched.replace(COMPUTER_CONTROLLER_CLASS_RE, COMPUTER_CONTROLLER_DECLARATION.trim());
 		} else {
 			patched = patched.replace(
 				"/* eslint-disable */\n",

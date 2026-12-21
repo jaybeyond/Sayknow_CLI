@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { logger } from "@sayknow-cli/utils";
 import type { Subprocess } from "bun";
 import type { Browser, CDPSession } from "puppeteer-core";
+import type { BrowserComputerAdapter } from "../computer/runtime";
 import { ToolAbortError, ToolError } from "../tool-errors";
 import {
 	findFreeCdpPort,
@@ -47,6 +48,8 @@ export interface BrowserHandle {
 	pid?: number;
 	subprocess?: Subprocess;
 	refCount: number;
+	browserPidRegId?: string;
+	computerAdapter?: BrowserComputerAdapter;
 	stealth: { browserSession: CDPSession | null; override: UserAgentOverride | null };
 }
 
@@ -80,6 +83,7 @@ export interface AcquireBrowserOptions {
 	viewport?: { width: number; height: number; deviceScaleFactor?: number };
 	appArgs?: string[];
 	signal?: AbortSignal;
+	computerAdapter?: BrowserComputerAdapter;
 	/**
 	 * Profile-reuse posture for the default headless path (from settings
 	 * `browser.profileReuse`, resolved by the settings-aware caller). When set,
@@ -152,13 +156,24 @@ async function openBrowserHandle(
 				profileWarmupDir = reuse.warmupDir;
 			}
 		}
+		const adapter = !kind.headless ? opts.computerAdapter : undefined;
+		const scoped = adapter?.activeScopedDisplay();
 		const browser = await launchHeadlessBrowser({
 			headless: kind.headless,
 			viewport: opts.viewport,
 			profileWarmupDir,
 			...(geo ? { geo } : {}),
+			...(scoped
+				? {
+						windowPosition: { x: scoped.originX + 40, y: scoped.originY + 60 },
+						maxWindowSize: {
+							width: Math.max(320, Math.round(scoped.widthPt - 80)),
+							height: Math.max(240, Math.round(scoped.heightPt - 100)),
+						},
+					}
+				: {}),
 		});
-		return {
+		const handle: BrowserHandle = {
 			key,
 
 			kind,
@@ -166,8 +181,33 @@ async function openBrowserHandle(
 
 			browser,
 			refCount: 0,
+			computerAdapter: adapter,
 			stealth: { browserSession: null, override: null },
 		};
+		if (adapter) {
+			const pid = browser.process()?.pid;
+			if (pid !== undefined) {
+				const regId = adapter.registerBrowserPid(pid);
+				handle.browserPidRegId = regId;
+				// ponytail: PID reuse before `disconnected` can briefly highlight another window;
+				// upgrade path is matching process start time at registration (R10).
+				browser.once?.("disconnected", () => {
+					if (handle.browserPidRegId === regId) {
+						handle.browserPidRegId = undefined;
+						adapter.unregisterBrowserPid(regId);
+					}
+				});
+			}
+			if (scoped) {
+				try {
+					adapter.browserGate(handle.browserPidRegId);
+				} catch (err) {
+					await disposeBrowserHandle(handle, { kill: true });
+					throw err;
+				}
+			}
+		}
+		return handle;
 	}
 	if (kind.kind === "connected") {
 		const cdpUrl = kind.cdpUrl.replace(/\/+$/, "");
@@ -285,6 +325,12 @@ export async function openChromeProfileHandle(
 					"SKC will not kill or relaunch an existing Chrome profile. Close that Chrome profile first, or restart Chrome yourself with --remote-debugging-address=127.0.0.1 and --remote-debugging-port=<port> then use app.cdp_url.",
 		);
 	} else {
+		if (opts.computerAdapter?.activeScopedDisplay()) {
+			throw new ToolError(
+				"COMPUTER_OUT_OF_SCOPE: Cannot launch a new Chrome profile window while a display scope is active. Open Chrome on the scoped display first or clear the display scope.",
+				{ code: "COMPUTER_OUT_OF_SCOPE" },
+			);
+		}
 		if (await hasChromeProfileLock(kind.userDataDir)) {
 			throw new ToolError(
 				`Chrome user data directory ${kind.userDataDir} appears to be locked by an existing Chrome process without an attachable localhost CDP endpoint. ` +
@@ -326,7 +372,7 @@ export async function openChromeProfileHandle(
 		if (subprocess) await gracefulKillTreeOnce(subprocess.pid);
 		throw new ToolError(`Connected to ${cdpUrl} but puppeteer.connect failed: ${(err as Error).message}`);
 	}
-	return {
+	const handle: BrowserHandle = {
 		key: browserKey(kind),
 
 		kind,
@@ -335,8 +381,29 @@ export async function openChromeProfileHandle(
 		pid,
 		subprocess,
 		refCount: 0,
+		computerAdapter: opts.computerAdapter,
 		stealth: { browserSession: null, override: null },
 	};
+	if (opts.computerAdapter && pid !== undefined) {
+		const regId = opts.computerAdapter.registerBrowserPid(pid);
+		handle.browserPidRegId = regId;
+		browser.once?.("disconnected", () => {
+			if (handle.browserPidRegId === regId) {
+				handle.browserPidRegId = undefined;
+				opts.computerAdapter?.unregisterBrowserPid(regId);
+			}
+		});
+		if (opts.computerAdapter.activeScopedDisplay()) {
+			try {
+				opts.computerAdapter.browserGate(regId);
+			} catch (err) {
+				// Reused instance: disconnect only, never kill user's browser (R3-5).
+				await disposeBrowserHandle(handle, { kill: false });
+				throw err;
+			}
+		}
+	}
+	return handle;
 }
 
 async function openSpawnedBrowserHandle(
@@ -358,6 +425,12 @@ async function openSpawnedBrowserHandle(
 		cdpUrl = reused.cdpUrl;
 		pid = reused.pid;
 	} else {
+		if (opts.computerAdapter?.activeScopedDisplay()) {
+			throw new ToolError(
+				"COMPUTER_OUT_OF_SCOPE: Cannot launch a new browser instance while a display scope is active. Open the browser on the scoped display first or clear the display scope.",
+				{ code: "COMPUTER_OUT_OF_SCOPE" },
+			);
+		}
 		const killed = await killExistingByPath(exe, opts.signal);
 		if (killed > 0) logger.debug("Killed existing instances before attach", { exe, killed });
 		const port = await findFreeCdpPort();
@@ -393,7 +466,7 @@ async function openSpawnedBrowserHandle(
 		if (subprocess) await gracefulKillTreeOnce(subprocess.pid);
 		throw new ToolError(`Connected to ${cdpUrl} but puppeteer.connect failed: ${(err as Error).message}`);
 	}
-	return {
+	const handle: BrowserHandle = {
 		key: browserKey(kind),
 
 		kind,
@@ -402,8 +475,29 @@ async function openSpawnedBrowserHandle(
 		pid,
 		subprocess,
 		refCount: 0,
+		computerAdapter: opts.computerAdapter,
 		stealth: { browserSession: null, override: null },
 	};
+	if (opts.computerAdapter && pid !== undefined) {
+		const regId = opts.computerAdapter.registerBrowserPid(pid);
+		handle.browserPidRegId = regId;
+		browser.once?.("disconnected", () => {
+			if (handle.browserPidRegId === regId) {
+				handle.browserPidRegId = undefined;
+				opts.computerAdapter?.unregisterBrowserPid(regId);
+			}
+		});
+		if (opts.computerAdapter.activeScopedDisplay()) {
+			try {
+				opts.computerAdapter.browserGate(regId);
+			} catch (err) {
+				// Reused instance: disconnect only, never kill user's browser (R3-5).
+				await disposeBrowserHandle(handle, { kill: false });
+				throw err;
+			}
+		}
+	}
+	return handle;
 }
 
 export function holdBrowser(handle: BrowserHandle): void {
@@ -419,6 +513,11 @@ export async function releaseBrowser(handle: BrowserHandle, opts: { kill: boolea
 }
 
 async function disposeBrowserHandle(handle: BrowserHandle, opts: { kill: boolean }): Promise<void> {
+	if (handle.browserPidRegId) {
+		const regId = handle.browserPidRegId;
+		handle.browserPidRegId = undefined;
+		handle.computerAdapter?.unregisterBrowserPid(regId);
+	}
 	if (handle.kind.kind === "headless") {
 		// Capture the launched Chrome process before close() so a forced (signal-path)
 		// teardown can SIGTERM/SIGKILL the tree even if the CDP close hangs on a wedged

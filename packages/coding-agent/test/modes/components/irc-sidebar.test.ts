@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import {
-	computeIrcSplitWidths,
 	getIrcSidebarSemanticToken,
 	IRC_SIDEBAR_MAX_RENDER_ROWS,
+	IrcSidebarPane,
 	type IrcSidebarTheme,
-	IrcSplitViewComponent,
 } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import {
+	computeSidePaneSplitWidths,
+	type SidePaneHostTheme,
+	SidePaneSplitViewComponent,
+} from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import {
 	IRC_OBSERVATION_LEDGER_MAX_RETAINED_UTF8_BYTES,
 	IrcObservationLedger,
@@ -27,7 +31,7 @@ const sidebarTheme = {
 	fg: (_color: "dim" | "accent", text: string) => text,
 	bold: (text: string) => text,
 	boxSharp: { vertical: "|" },
-} satisfies IrcSidebarTheme;
+} satisfies IrcSidebarTheme & SidePaneHostTheme;
 
 const BASE64_ONE_PIXEL_PNG =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==";
@@ -125,10 +129,10 @@ describe("IrcObservationLedger sidebar contracts", () => {
 		).toBeDefined();
 	});
 });
-describe("computeIrcSplitWidths", () => {
+describe("computeSidePaneSplitWidths", () => {
 	it("keeps exact split invariants for every width from 1 through 500", () => {
 		for (let width = 1; width <= 500; width++) {
-			const result = computeIrcSplitWidths(width);
+			const result = computeSidePaneSplitWidths(width);
 			expect(result.leftWidth).toBeGreaterThanOrEqual(0);
 			expect(result.separatorWidth).toBeGreaterThanOrEqual(0);
 			expect(result.rightWidth).toBeGreaterThanOrEqual(0);
@@ -140,10 +144,10 @@ describe("computeIrcSplitWidths", () => {
 	});
 });
 
-describe("IrcSplitViewComponent", () => {
+describe("IRC side pane split view", () => {
 	it("delegates hidden rendering at full width", () => {
 		const pane = new TestPane("transcript");
-		const split = new IrcSplitViewComponent(pane, new IrcObservationLedger(), sidebarTheme);
+		const split = new SidePaneSplitViewComponent(pane, sidebarTheme);
 
 		expect(split.render(80)).toEqual(["transcript"]);
 		expect(pane.widths).toEqual([80]);
@@ -151,19 +155,21 @@ describe("IrcSplitViewComponent", () => {
 
 	it("keeps the left pane full width when the sidebar cannot meet its minimum", () => {
 		const pane = new TestPane("transcript");
-		const split = new IrcSplitViewComponent(pane, new IrcObservationLedger(), sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(pane, sidebarTheme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), sidebarTheme);
+		split.setPane(ircPane);
 
 		expect(split.render(64)).toEqual(["transcript"]);
 		expect(pane.widths).toEqual([64]);
 	});
 
 	it("reports requested visibility as ineffective below the sidebar minimum width", () => {
-		const split = new IrcSplitViewComponent(new TestPane("transcript"), new IrcObservationLedger(), sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("transcript"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), sidebarTheme);
+		split.setPane(ircPane);
 
-		expect(split.effectiveSidebarVisible(64)).toBe(false);
-		expect(split.effectiveSidebarVisible(65)).toBe(true);
+		expect(split.effectivePaneVisible(64)).toBe(false);
+		expect(split.effectivePaneVisible(65)).toBe(true);
 	});
 
 	it("preserves transcript metadata while excluding inline and right-only IRC rows", () => {
@@ -175,7 +181,8 @@ describe("IrcSplitViewComponent", () => {
 		left.addChild(inlineIrc);
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "right one\nright two\nright three\nright four");
-		const split = new IrcSplitViewComponent(left, ledger, sidebarTheme);
+		const split = new SidePaneSplitViewComponent(left, sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
 
 		const hidden = split.renderWithViewportAnchors(80);
 		const hiddenPlain = hidden.lines.map(line => Bun.stripANSI(line));
@@ -184,7 +191,7 @@ describe("IrcSplitViewComponent", () => {
 		expect(hidden.anchors[hiddenSemantic]?.id).toBe("message-1");
 		expect(hidden.anchors[hiddenInline]).toBeNull();
 
-		split.setVisible(true);
+		split.setPane(ircPane);
 		const visible = split.renderWithViewportAnchors(80);
 		const visiblePlain = visible.lines.map(line => Bun.stripANSI(line));
 		const visibleSemantic = visiblePlain.findIndex(line => line.includes("semantic transcript row"));
@@ -199,7 +206,7 @@ describe("IrcSplitViewComponent", () => {
 		expect(rightOnlyRows.length).toBeGreaterThan(0);
 		for (const row of rightOnlyRows) expect(visible.anchors[row]).toBeNull();
 
-		split.setVisible(false);
+		split.setPane(null);
 		expect(split.renderWithViewportAnchors(80).anchors.some(anchor => anchor?.id === "message-1")).toBe(true);
 	});
 
@@ -207,11 +214,12 @@ describe("IrcSplitViewComponent", () => {
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "first line\nsecond line", "first");
 		addRecord(ledger, "latest IRC line", "latest");
-		const split = new IrcSplitViewComponent(new TestPane(["older", "newer", "live tail"]), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane(["older", "newer", "live tail"]), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
 		const lines = split.render(80).map(line => Bun.stripANSI(line));
-		const sidebarRows = lines.map(line => line.slice(computeIrcSplitWidths(80).leftWidth + 3));
+		const sidebarRows = lines.map(line => line.slice(computeSidePaneSplitWidths(80).leftWidth + 3));
 		expect(sidebarRows).toContain(`alice → bob · ${localTime(Date.parse("2026-01-02T03:04:05.000Z"))}`);
 		expect(sidebarRows).toContain("  first line");
 		expect(sidebarRows).toContain("  second line");
@@ -224,10 +232,11 @@ describe("IrcSplitViewComponent", () => {
 		const ledger = new IrcObservationLedger();
 		const body = "안녕하세요 👩🏽‍💻 e\u0301 ".repeat(20);
 		addRecord(ledger, body);
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
-		const widths = computeIrcSplitWidths(80);
+		const widths = computeSidePaneSplitWidths(80);
 		const rendered = split.render(80);
 		expect(rendered.every(line => visibleWidth(line) <= 80)).toBe(true);
 		const bodyRows = rendered.map(line => Bun.stripANSI(line).slice(widths.leftWidth + widths.separatorWidth));
@@ -238,9 +247,10 @@ describe("IrcSplitViewComponent", () => {
 	it("preserves grapheme boundaries and composes text deterministically in a process-style virtual terminal", async () => {
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "👩🏽‍💻👨‍👩‍👧‍👦 e\u0301 ".repeat(12));
-		const split = new IrcSplitViewComponent(new TestPane("left transcript"), ledger, sidebarTheme);
-		split.setVisible(true);
-		const layout = computeIrcSplitWidths(80);
+		const split = new SidePaneSplitViewComponent(new TestPane("left transcript"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
+		const layout = computeSidePaneSplitWidths(80);
 		const sidebarRows = split
 			.render(80)
 			.map(line => Bun.stripANSI(line).slice(layout.leftWidth + layout.separatorWidth))
@@ -271,8 +281,9 @@ describe("IrcSplitViewComponent", () => {
 		const ledger = new IrcObservationLedger();
 		const body = Array.from({ length: 80 }, (_, index) => `line ${index}`).join("\n");
 		addRecord(ledger, body);
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
 		const rendered = Bun.stripANSI(split.render(80).join("\n"));
 		expect(rendered).toContain("  line 0");
@@ -283,8 +294,9 @@ describe("IrcSplitViewComponent", () => {
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "x".repeat(15 * 1_024 * 1_024), "near-budget");
 		expect(ledger.getSidebarRecords()).toHaveLength(1);
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
 		const rendered = split.render(80);
 		expect(rendered.length).toBeLessThanOrEqual(IRC_SIDEBAR_MAX_RENDER_ROWS);
@@ -305,8 +317,9 @@ describe("IrcSplitViewComponent", () => {
 			false,
 		);
 		expect(ledger.getSidebarRecords()).toHaveLength(1);
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
 		const rendered = split.render(80);
 		expect(rendered.length).toBeLessThanOrEqual(IRC_SIDEBAR_MAX_RENDER_ROWS);
@@ -316,8 +329,9 @@ describe("IrcSplitViewComponent", () => {
 	it("clips the UTF-8 source projection only at complete grapheme boundaries", () => {
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "e\u0301👩🏽‍💻界".repeat(20_000), "unicode-near-budget");
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
 		const plainLines = split.render(80).map(line => Bun.stripANSI(line));
 		expect(plainLines.join("\n")).toContain("… message elided …");
@@ -332,8 +346,9 @@ describe("IrcSplitViewComponent", () => {
 		const ledger = new IrcObservationLedger();
 		for (let index = 0; index < 10_000; index++) addRecord(ledger, `message-${index}`, `record-${index}`);
 		expect(ledger.getSidebarRecords()).toHaveLength(10_000);
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
 		const rendered = split.render(80);
 		const plain = Bun.stripANSI(rendered.join("\n"));
@@ -346,9 +361,10 @@ describe("IrcSplitViewComponent", () => {
 	it("shows records captured before opening the sidebar", () => {
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "backfill");
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
 
-		split.setVisible(true);
+		split.setPane(ircPane);
 		expect(Bun.stripANSI(split.render(80).join("\n"))).toContain("backfill");
 	});
 
@@ -357,12 +373,13 @@ describe("IrcSplitViewComponent", () => {
 			render: () => [isTerminalGraphicsFallbackActive() ? "[image hidden]" : "\x1bPqSIXEL\x1b\\"],
 			invalidate: () => {},
 		};
-		const split = new IrcSplitViewComponent(pane, new IrcObservationLedger(), sidebarTheme);
+		const split = new SidePaneSplitViewComponent(pane, sidebarTheme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), sidebarTheme);
 
 		expect(split.render(80).join("\n")).toContain("\x1bPqSIXEL\x1b\\");
-		split.setVisible(true);
+		split.setPane(ircPane);
 		expect(split.render(80).join("\n")).not.toContain("\x1bPqSIXEL\x1b\\");
-		split.setVisible(false);
+		split.setPane(null);
 		expect(split.render(80).join("\n")).toContain("\x1bPqSIXEL\x1b\\");
 	});
 
@@ -370,8 +387,9 @@ describe("IrcSplitViewComponent", () => {
 		const pane = new TestPane("left");
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "right");
-		const split = new IrcSplitViewComponent(pane, ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(pane, sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
 		const wide = split.render(80);
 		const narrow = split.render(40);
@@ -393,8 +411,9 @@ describe("IrcSplitViewComponent", () => {
 			},
 			false,
 		);
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
 		const lines = split.render(80).map(line => Bun.stripANSI(line));
 		expect(lines.every(line => visibleWidth(line) <= 80)).toBe(true);
@@ -405,51 +424,55 @@ describe("IrcSplitViewComponent", () => {
 		mutableTerminal.imageProtocol = ImageProtocol.Kitty;
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "peer message");
-		const split = new IrcSplitViewComponent(image(), ledger, sidebarTheme);
+		const split = new SidePaneSplitViewComponent(image(), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
 
-		split.setVisible(true);
+		split.setPane(ircPane);
 		const visible = split.render(80).join("\n");
 		expect(visible).toContain("\x1b_G");
 		expect(Bun.stripANSI(visible)).toContain("peer message");
 
-		split.setVisible(false);
+		split.setPane(null);
 		expect(split.render(80).join("\n")).toContain("\x1b_G");
 	});
 
 	it("suppresses iTerm2 images in the visible split and restores them when hidden", () => {
 		mutableTerminal.imageProtocol = ImageProtocol.Iterm2;
-		const split = new IrcSplitViewComponent(image(), new IrcObservationLedger(), sidebarTheme);
+		const split = new SidePaneSplitViewComponent(image(), sidebarTheme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), sidebarTheme);
 
-		split.setVisible(true);
+		split.setPane(ircPane);
 		const visible = split.render(80);
 		expect(visible.join("\n")).not.toContain("\x1b]1337;File=");
 		expect(Bun.stripANSI(visible.join("\n"))).toContain("[image/png");
 		expect(visible.every(line => visibleWidth(line) <= 80)).toBe(true);
 
-		split.setVisible(false);
+		split.setPane(null);
 		expect(split.render(80).join("\n")).toContain("\x1b]1337;File=");
 	});
 
 	it("keeps sixel suppressed in the visible split even with kitty permission active", () => {
 		mutableTerminal.imageProtocol = ImageProtocol.Sixel;
-		const split = new IrcSplitViewComponent(image(), new IrcObservationLedger(), sidebarTheme);
+		const split = new SidePaneSplitViewComponent(image(), sidebarTheme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), sidebarTheme);
 
-		split.setVisible(true);
+		split.setPane(ircPane);
 		const visible = split.render(80).join("\n");
 		expect(visible).not.toContain("\x1bP");
 		expect(Bun.stripANSI(visible)).toContain("[image/png");
 	});
 
 	it("resolves injected theme accessors and message styles on every render", () => {
-		let currentTheme: IrcSidebarTheme = {
+		let currentTheme: IrcSidebarTheme & SidePaneHostTheme = {
 			fg: (_color, text) => `\x1b[31m${text}\x1b[0m`,
 			bold: text => `\x1b[1m${text}\x1b[22m`,
 			boxSharp: { vertical: "│" },
 		};
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "message");
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, () => currentTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), () => currentTheme);
+		const ircPane = new IrcSidebarPane(ledger, () => currentTheme);
+		split.setPane(ircPane);
 
 		const first = split.render(80).join("\n");
 		expect(first).toContain("\x1b[31m\x1b[1malice\x1b[22m\x1b[0m");
@@ -465,8 +488,9 @@ describe("IrcSplitViewComponent", () => {
 	it("renders ledger mutations without retaining stale sidebar output", () => {
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "first entry", "first");
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 
 		expect(Bun.stripANSI(split.render(80).join("\n"))).toContain("first entry");
 		addRecord(ledger, "second entry", "second");
@@ -478,8 +502,9 @@ describe("IrcSplitViewComponent", () => {
 	it("clears sidebar output after a ledger reset", () => {
 		const ledger = new IrcObservationLedger();
 		addRecord(ledger, "reset entry", "reset");
-		const split = new IrcSplitViewComponent(new TestPane("left"), ledger, sidebarTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new TestPane("left"), sidebarTheme);
+		const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+		split.setPane(ircPane);
 		expect(Bun.stripANSI(split.render(80).join("\n"))).toContain("reset entry");
 
 		ledger.reset();
@@ -488,7 +513,7 @@ describe("IrcSplitViewComponent", () => {
 
 	it("hashes semantic tokens compactly while preserving and changing them with projected semantics", () => {
 		const ledger = new IrcObservationLedger();
-		const width = computeIrcSplitWidths(80).rightWidth;
+		const width = computeSidePaneSplitWidths(80).rightWidth;
 		addRecord(ledger, "visible token", "visible");
 		const initial = getIrcSidebarSemanticToken(ledger, width);
 		expect(initial).toMatch(/^[a-f0-9]{64}$/);
@@ -507,8 +532,9 @@ it("keeps a short anchored transcript visible after manual sidebar-history navig
 	transcript.setViewportAnchorSource(transcriptRow, { id: "short-transcript" });
 	const ledger = new IrcObservationLedger();
 	for (let index = 0; index < 40; index++) addRecord(ledger, `long sidebar history ${index}`, `history-${index}`);
-	const split = new IrcSplitViewComponent(transcript, ledger, sidebarTheme);
-	split.setVisible(true);
+	const split = new SidePaneSplitViewComponent(transcript, sidebarTheme);
+	const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+	split.setPane(ircPane);
 	const status = new Text("status: pinned", 0, 0);
 	const editor = new Text("> editor: pinned", 0, 0);
 	const terminal = new VirtualTerminal(80, 10, { isProcessTerminal: true });

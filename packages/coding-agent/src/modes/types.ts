@@ -19,6 +19,7 @@ import type { HistoryStorage } from "../session/history-storage";
 import type { SessionContext, SessionManager } from "../session/session-manager";
 import type { CredentialAutoImportOptions } from "../setup/credential-auto-import";
 import type { LspStartupServerInfo } from "../tools";
+import type { ActivityLedger } from "./activity/activity-ledger";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import type { BashExecutionComponent } from "./components/bash-execution";
 import type { CommandPaletteAction } from "./components/command-palette";
@@ -114,6 +115,8 @@ export interface InteractiveModeContext {
 	/** Toggle only the current session; absent in ACP/lightweight test contexts. */
 	setCurrentSessionNotificationsEnabled?(enabled: boolean): Promise<NotificationSessionReconcileResult | undefined>;
 	readonly ircLedger: IrcObservationLedger;
+	/** Present only while `activityMap.mode` is not `off`; absent means no activity is collected. */
+	readonly activityLedger?: ActivityLedger;
 	// State
 	isInitialized: boolean;
 	isBackgrounded: boolean;
@@ -267,7 +270,11 @@ export interface InteractiveModeContext {
 	toggleIrcSidebar(): void;
 	captureIrcArrivalSnapshot(): IrcArrivalSnapshot;
 	applyIrcSidebarAvailability(enabled: boolean): void;
-	resetIrcSidebarSession(): void;
+	resetSidePaneSession(): void;
+	// Activity map side pane
+	toggleActivityMap(): void;
+	applyActivityMapMode(): void;
+	isActivityMapEffective?(): boolean;
 	// Command handling
 	handleExportCommand(text: string): Promise<void>;
 	handleShareCommand(): Promise<void>;

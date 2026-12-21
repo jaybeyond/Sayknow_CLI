@@ -5,6 +5,8 @@ import { flattenToolRootCombinators, toolWireSchema } from "@sayknow-cli/ai/util
 import { validateToolArguments } from "@sayknow-cli/ai/utils/validation";
 import { logger, sanitizeText } from "@sayknow-cli/utils";
 import { VERSION } from "@sayknow-cli/utils/dirs";
+import type { MutationGatedSkill } from "../skill-state/workflow-mutation-guard";
+import { checkBashAllowedPrefixes, type SkcSessionBinding } from "../tools/bash-allowed-prefixes";
 import {
 	CODE_MODE_DEFAULT_EXECUTE_TIMEOUT_MS,
 	CODE_MODE_DEFAULT_SEARCH_TIMEOUT_MS,
@@ -31,6 +33,7 @@ export const INTERNAL_URL_SCHEMES = [
 const DEFAULT_MCP_PROTOCOL_VERSION = "2025-03-26";
 const SUPPORTED_MCP_PROTOCOL_VERSIONS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
 const MAX_MCP_TOOL_NAME_LENGTH = 64;
+const MAX_ACTIVITY_OUTPUT_CHARS = 4_000;
 
 /**
  * Pure filesystem/shell tools already provided natively by Antigravity ACP, plus
@@ -54,6 +57,7 @@ export interface AntigravityBridgedToolActivity {
 	readonly toolCallId: string;
 	readonly title: string;
 	readonly status: "in_progress" | "completed" | "failed";
+	readonly output?: string;
 }
 
 export interface AntigravityResolvedInternalUrl {
@@ -63,9 +67,16 @@ export interface AntigravityResolvedInternalUrl {
 	readonly notes?: readonly string[];
 }
 
+export type AntigravityPlanningMode = "plan" | MutationGatedSkill;
+
 export interface AntigravitySessionBridge {
 	/** Return the currently active SKC AgentTools for this session. */
 	getActiveTools(): readonly AgentTool[];
+	getPlanningMode?(): Promise<AntigravityPlanningMode | undefined>;
+	/** Throw when the active SKC workflow guard forbids native writes to these absolute paths. */
+	assertNativeMutationAllowed?(absolutePaths: string[]): Promise<void>;
+	/** Session and workspace that planning-time `skc` commands are bound to; planning bash is denied without it. */
+	getSkcSessionBinding?(): SkcSessionBinding;
 	/** Return the active AgentToolContext (UI hooks, sessionManager, settings, etc.). */
 	getToolContext?(toolCall?: {
 		id: string;
@@ -267,17 +278,60 @@ function formatToolDisplayTitle(toolName: string, args: Record<string, unknown>)
 	return clean.length > 80 ? `${clean.slice(0, 79).trimEnd()}…` : clean;
 }
 
+function formatActivityOutput(raw: string | undefined): string | undefined {
+	if (!raw) return undefined;
+	const clean = sanitizeText(raw).replace(/\r\n?/g, "\n").trim();
+	if (!clean) return undefined;
+	if (clean.length <= MAX_ACTIVITY_OUTPUT_CHARS) return clean;
+	return `${clean.slice(0, MAX_ACTIVITY_OUTPUT_CHARS - 1).trimEnd()}…`;
+}
+
+// In planning, expose the SKC-guarded artifact path instead of native writes.
+const PLANNING_TOOLS = new Set([
+	"ask",
+	"resolve",
+	"skill",
+	"skill_discovery",
+	"todo_write",
+	"ast_grep",
+	"task",
+	"subagent",
+]);
+const WORKFLOW_COMMANDS = {
+	sonar: [
+		"skc sonar read",
+		"skc sonar write",
+		"skc sonar stage",
+		"skc sonar check",
+		"skc sonar apply",
+		"skc sonar discard",
+		"skc sonar --write",
+	],
+	blueprint: ["skc blueprint --write"],
+	voyage: ["skc voyage status", "skc voyage create-goals", "skc voyage validate-boundary"],
+};
+
+function canBridgeTool(name: string, planning?: AntigravityPlanningMode): boolean {
+	if (!planning) return !ANTIGRAVITY_EXCLUDED_BRIDGE_TOOLS.has(name);
+	if (planning === "plan" && (name === "write" || name === "edit")) return true;
+	if (planning !== "plan" && name === "bash") return true;
+	return PLANNING_TOOLS.has(name);
+}
+
 /**
  * List the underlying active SKC tool names accessible through Code Mode MCP
  * (`skc.tools.<name>` / `skc.call`). Excludes filesystem/shell tools provided
  * natively by Antigravity ACP.
  */
-export function listBridgedToolNames(sessionBridge: AntigravitySessionBridge | undefined): string[] {
+export function listBridgedToolNames(
+	sessionBridge: AntigravitySessionBridge | undefined,
+	planning?: AntigravityPlanningMode,
+): string[] {
 	if (!sessionBridge) return [];
 	const usedNames = new Set<string>([CODE_MODE_SEARCH_TOOL_NAME, CODE_MODE_EXECUTE_TOOL_NAME]);
 	const names: string[] = [];
 	for (const tool of sessionBridge.getActiveTools()) {
-		if (!tool?.name || ANTIGRAVITY_EXCLUDED_BRIDGE_TOOLS.has(tool.name)) {
+		if (!tool?.name || !canBridgeTool(tool.name, planning)) {
 			continue;
 		}
 		const baseName = sanitizeMcpToolName(tool.name);
@@ -300,6 +354,7 @@ export interface AntigravityMcpBridgeOptions {
 	getSessionBridge: () => AntigravitySessionBridge | undefined;
 	getActiveTurnSignal?: () => AbortSignal | undefined;
 	onToolActivity?: (activity: AntigravityBridgedToolActivity) => void;
+	onCodeModeCallHandled?: (toolName: "search" | "execute") => void;
 }
 
 /**
@@ -377,13 +432,16 @@ export class AntigravityMcpBridge {
 		}
 	}
 
-	#collectBridgedTools(sessionBridge: AntigravitySessionBridge): BridgedToolEntry[] {
+	#collectBridgedTools(
+		sessionBridge: AntigravitySessionBridge,
+		planning?: AntigravityPlanningMode,
+	): BridgedToolEntry[] {
 		const activeTools = sessionBridge.getActiveTools();
 		const usedNames = new Set<string>([CODE_MODE_SEARCH_TOOL_NAME, CODE_MODE_EXECUTE_TOOL_NAME]);
 		const entries: BridgedToolEntry[] = [];
 
 		for (const tool of activeTools) {
-			if (!tool?.name || ANTIGRAVITY_EXCLUDED_BRIDGE_TOOLS.has(tool.name)) {
+			if (!tool?.name || !canBridgeTool(tool.name, planning)) {
 				continue;
 			}
 			const baseName = sanitizeMcpToolName(tool.name);
@@ -416,8 +474,11 @@ export class AntigravityMcpBridge {
 		return entries;
 	}
 
-	#buildCatalogSnapshot(sessionBridge: AntigravitySessionBridge): CodeModeCatalogSnapshot {
-		const entries = this.#collectBridgedTools(sessionBridge);
+	#buildCatalogSnapshot(
+		sessionBridge: AntigravitySessionBridge,
+		planning?: AntigravityPlanningMode,
+	): CodeModeCatalogSnapshot {
+		const entries = this.#collectBridgedTools(sessionBridge, planning);
 		return {
 			tools: entries.map(entry => entry.catalogEntry),
 			internalUrlSchemes: [...INTERNAL_URL_SCHEMES],
@@ -651,7 +712,7 @@ export class AntigravityMcpBridge {
 		this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "in_progress" });
 
 		try {
-			const catalog = this.#buildCatalogSnapshot(sessionBridge);
+			const catalog = this.#buildCatalogSnapshot(sessionBridge, await sessionBridge.getPlanningMode?.());
 			const rawCode = typeof args.code === "string" ? args.code.trim() : "";
 			const rawQuery = typeof args.query === "string" ? args.query.trim() : "";
 
@@ -662,10 +723,12 @@ export class AntigravityMcpBridge {
 					timeoutMs: CODE_MODE_DEFAULT_SEARCH_TIMEOUT_MS,
 					signal: this.#options.getActiveTurnSignal?.(),
 				});
+				const output = formatActivityOutput(result.text);
 				this.#options.onToolActivity?.({
 					toolCallId: callId,
 					title: displayTitle,
 					status: result.isError ? "failed" : "completed",
+					...(output ? { output } : {}),
 				});
 				return {
 					...(result.isError ? { isError: true } : {}),
@@ -682,7 +745,17 @@ export class AntigravityMcpBridge {
 					const haystack = `${entry.name} ${entry.exposedName} ${entry.description}`.toLowerCase();
 					return tokens.every(token => haystack.includes(token));
 				});
-				this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "completed" });
+				const output = formatActivityOutput(
+					matches.length > 0
+						? `${matches.length} matches: ${matches.map(entry => entry.name).join(", ")}`
+						: `0 matches for "${rawQuery}"`,
+				);
+				this.#options.onToolActivity?.({
+					toolCallId: callId,
+					title: displayTitle,
+					status: "completed",
+					...(output ? { output } : {}),
+				});
 				return {
 					content: [
 						{
@@ -703,7 +776,17 @@ export class AntigravityMcpBridge {
 				};
 			}
 
-			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "completed" });
+			const listOutput = formatActivityOutput(
+				catalog.tools.length > 0
+					? `${catalog.tools.length} tools: ${catalog.tools.map(entry => entry.name).join(", ")}`
+					: "0 tools available",
+			);
+			this.#options.onToolActivity?.({
+				toolCallId: callId,
+				title: displayTitle,
+				status: "completed",
+				...(listOutput ? { output: listOutput } : {}),
+			});
 			return {
 				content: [
 					{
@@ -727,8 +810,16 @@ export class AntigravityMcpBridge {
 			};
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "failed" });
+			const output = formatActivityOutput(message);
+			this.#options.onToolActivity?.({
+				toolCallId: callId,
+				title: displayTitle,
+				status: "failed",
+				...(output ? { output } : {}),
+			});
 			return { isError: true, content: [{ type: "text", text: message }] };
+		} finally {
+			this.#options.onCodeModeCallHandled?.(CODE_MODE_SEARCH_TOOL_NAME);
 		}
 	}
 
@@ -738,57 +829,85 @@ export class AntigravityMcpBridge {
 	): Promise<{ content: McpToolContentBlock[]; isError?: boolean }> {
 		const rawCode = typeof args.code === "string" ? args.code.trim() : "";
 		if (!rawCode) {
+			const message = "Code Mode execute requires a non-empty `code` string.";
+			const callId = `skc-acp-exec-${crypto.randomUUID().slice(0, 12)}`;
+			this.#options.onToolActivity?.({
+				toolCallId: callId,
+				title: `SKC:${CODE_MODE_EXECUTE_TOOL_NAME}`,
+				status: "failed",
+				output: message,
+			});
+			this.#options.onCodeModeCallHandled?.(CODE_MODE_EXECUTE_TOOL_NAME);
 			return {
 				isError: true,
-				content: [{ type: "text", text: "Code Mode execute requires a non-empty `code` string." }],
+				content: [{ type: "text", text: message }],
 			};
 		}
 
 		const timeoutMs = clampCodeModeTimeoutMs(args.timeoutMs, CODE_MODE_DEFAULT_EXECUTE_TIMEOUT_MS);
 		const collectedImages: Array<{ data: string; mimeType: string }> = [];
 		const capturedSkillBlocks: Array<{ skillName: string; block: string }> = [];
+		let bridgedActivityCount = 0;
 
-		const result = await runCodeModeExecute({
-			code: rawCode,
-			timeoutMs,
-			signal: this.#options.getActiveTurnSignal?.(),
-			bridge: {
-				callTool: async (targetToolName, targetArgs, callSignal) => {
-					return await this.#executeBridgedTool(
-						sessionBridge,
-						targetToolName,
-						targetArgs,
-						callSignal,
-						collectedImages,
-						capturedSkillBlocks,
-					);
+		try {
+			const planning = await sessionBridge.getPlanningMode?.();
+			const result = await runCodeModeExecute({
+				code: rawCode,
+				timeoutMs,
+				signal: this.#options.getActiveTurnSignal?.(),
+				bridge: {
+					callTool: async (targetToolName, targetArgs, callSignal) => {
+						bridgedActivityCount += 1;
+						return await this.#executeBridgedTool(
+							sessionBridge,
+							targetToolName,
+							targetArgs,
+							callSignal,
+							collectedImages,
+							capturedSkillBlocks,
+						);
+					},
+					readInternalUrl: async (url, _callSignal) => {
+						bridgedActivityCount += 1;
+						return await this.#executeReadInternalUrl(sessionBridge, url);
+					},
+					listTools: () => this.#buildCatalogSnapshot(sessionBridge, planning).tools,
 				},
-				readInternalUrl: async (url, _callSignal) => {
-					return await this.#executeReadInternalUrl(sessionBridge, url);
-				},
-				listTools: () => this.#buildCatalogSnapshot(sessionBridge).tools,
-			},
-		});
+			});
 
-		const blocks: McpToolContentBlock[] = [];
-		let finalText = result.text;
-		// Preserve rendered skill instructions even if the guest script didn't explicitly return them.
-		for (const captured of capturedSkillBlocks) {
-			const rawTag = `<loaded-skill-instructions name="${captured.skillName}">`;
-			const jsonEscapedTag = `<loaded-skill-instructions name=\\"${captured.skillName}\\">`;
-			if (!finalText.includes(rawTag) && !finalText.includes(jsonEscapedTag)) {
-				finalText = `${finalText}\n${captured.block}`;
+			if (bridgedActivityCount === 0) {
+				const callId = `skc-acp-exec-${crypto.randomUUID().slice(0, 12)}`;
+				const output = formatActivityOutput(result.text);
+				this.#options.onToolActivity?.({
+					toolCallId: callId,
+					title: `SKC:${CODE_MODE_EXECUTE_TOOL_NAME}`,
+					status: result.isError ? "failed" : "completed",
+					...(output ? { output } : {}),
+				});
 			}
-		}
-		blocks.push({ type: "text", text: finalText });
-		for (const image of collectedImages) {
-			blocks.push({ type: "image", data: image.data, mimeType: image.mimeType });
-		}
 
-		return {
-			...(result.isError ? { isError: true } : {}),
-			content: blocks,
-		};
+			const blocks: McpToolContentBlock[] = [];
+			let finalText = result.text;
+			// Preserve rendered skill instructions even if the guest script didn't explicitly return them.
+			for (const captured of capturedSkillBlocks) {
+				const rawTag = `<loaded-skill-instructions name="${captured.skillName}">`;
+				const jsonEscapedTag = `<loaded-skill-instructions name=\\"${captured.skillName}\\">`;
+				if (!finalText.includes(rawTag) && !finalText.includes(jsonEscapedTag)) {
+					finalText = `${finalText}\n${captured.block}`;
+				}
+			}
+			blocks.push({ type: "text", text: finalText });
+			for (const image of collectedImages) {
+				blocks.push({ type: "image", data: image.data, mimeType: image.mimeType });
+			}
+
+			return {
+				...(result.isError ? { isError: true } : {}),
+				content: blocks,
+			};
+		} finally {
+			this.#options.onCodeModeCallHandled?.(CODE_MODE_EXECUTE_TOOL_NAME);
+		}
 	}
 
 	async #executeBridgedTool(
@@ -804,7 +923,9 @@ export class AntigravityMcpBridge {
 		this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "in_progress" });
 
 		try {
-			const entries = this.#collectBridgedTools(sessionBridge);
+			// A skill earlier in the same execute script can change the active workflow.
+			const planning = await sessionBridge.getPlanningMode?.();
+			const entries = this.#collectBridgedTools(sessionBridge, planning);
 			const matched = entries.find(
 				entry => entry.exposedName === targetToolName || entry.tool.name === targetToolName,
 			);
@@ -821,6 +942,37 @@ export class AntigravityMcpBridge {
 				name: matched.tool.name,
 				arguments: transformedArgs,
 			}) as Record<string, unknown>;
+			if (
+				planning &&
+				matched.tool.name === "task" &&
+				!["architect", "planner", "critic"].includes(String(validatedArgs.agent))
+			) {
+				throw new Error("Only read-only roles can be delegated during planning.");
+			}
+			if (
+				planning &&
+				matched.tool.name === "subagent" &&
+				!["list", "inspect", "await"].includes(String(validatedArgs.action))
+			) {
+				throw new Error("Only subagent observation is available during planning.");
+			}
+			if (planning && matched.tool.name === "bash") {
+				const { command, env, cwd } = validatedArgs;
+				const prefixes = planning === "plan" ? [] : WORKFLOW_COMMANDS[planning];
+				const skcSessionBinding = sessionBridge.getSkcSessionBinding?.();
+				if (
+					typeof command !== "string" ||
+					cwd ||
+					!skcSessionBinding ||
+					!checkBashAllowedPrefixes(command, ["skc state", ...prefixes], {
+						profile: "workflow",
+						skcSessionBinding,
+					}).allowed ||
+					(env && Object.keys(env).some(key => key !== `SKC_${planning.toUpperCase()}_ARTIFACT`))
+				) {
+					throw new Error("Only sanctioned SKC workflow commands are available during planning.");
+				}
+			}
 			const toolContext = sessionBridge.getToolContext?.({
 				id: callId,
 				name: matched.tool.name,
@@ -875,7 +1027,15 @@ export class AntigravityMcpBridge {
 				}
 			}
 
-			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "completed" });
+			const output = formatActivityOutput(
+				text || (images.length > 0 ? `[${images.length} image${images.length === 1 ? "" : "s"}]` : undefined),
+			);
+			this.#options.onToolActivity?.({
+				toolCallId: callId,
+				title: displayTitle,
+				status: "completed",
+				...(output ? { output } : {}),
+			});
 			return {
 				text: combinedText,
 				imagesCount: images.length,
@@ -884,7 +1044,13 @@ export class AntigravityMcpBridge {
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			logger.debug("Antigravity Code Mode MCP bridged tool call failed", { tool: targetToolName, error: message });
-			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "failed" });
+			const output = formatActivityOutput(message);
+			this.#options.onToolActivity?.({
+				toolCallId: callId,
+				title: displayTitle,
+				status: "failed",
+				...(output ? { output } : {}),
+			});
 			throw new Error(message);
 		}
 	}
@@ -908,7 +1074,13 @@ export class AntigravityMcpBridge {
 				);
 			}
 			const resolved = await sessionBridge.resolveInternalUrl(rawUrl);
-			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "completed" });
+			const output = formatActivityOutput(resolved.content);
+			this.#options.onToolActivity?.({
+				toolCallId: callId,
+				title: displayTitle,
+				status: "completed",
+				...(output ? { output } : {}),
+			});
 			return {
 				content: resolved.content,
 				...(resolved.sourcePath ? { sourcePath: resolved.sourcePath } : {}),
@@ -917,7 +1089,13 @@ export class AntigravityMcpBridge {
 			};
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			this.#options.onToolActivity?.({ toolCallId: callId, title: displayTitle, status: "failed" });
+			const output = formatActivityOutput(message);
+			this.#options.onToolActivity?.({
+				toolCallId: callId,
+				title: displayTitle,
+				status: "failed",
+				...(output ? { output } : {}),
+			});
 			throw new Error(message);
 		}
 	}

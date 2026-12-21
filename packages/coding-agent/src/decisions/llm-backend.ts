@@ -18,6 +18,7 @@
  */
 import { type Api, type AssistantMessage, completeSimple, type Model, type Tool } from "@sayknow-cli/ai";
 import { logger } from "@sayknow-cli/utils";
+import { ANTIGRAVITY_ACP_API } from "../antigravity/acp-runtime";
 import type { ModelRegistry } from "../config/model-registry";
 import { resolveRoleSelection } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
@@ -390,13 +391,26 @@ export function createLlmDecisionBackend(deps: LlmBackendDeps): DecisionBackend 
 			//      and move on when one is dead or slow
 			// `default` is deliberately absent: it is whatever the user chats with, which is
 			// exactly the frontier model this feature exists to avoid spending on.
+			// `antigravity-acp` is a live ACP session, not a stateless completion API: a
+			// forced `emit_decisions` call would run a full agent turn on (and contend with)
+			// the user's session. Drop it from every source — override, role, ranking — and
+			// fall through to the next one, as the title generator does.
+			const usable = (model: Model<Api> | undefined) => (model?.api === ANTIGRAVITY_ACP_API ? undefined : model);
+			const override = usable(deps.model);
 			const configured =
-				deps.model ?? resolveRoleSelection(["smol"], deps.settings, available, deps.registry)?.model;
+				override ?? usable(resolveRoleSelection(["smol"], deps.settings, available, deps.registry)?.model);
 			const preferredProvider =
 				typeof deps.preferredProvider === "function" ? deps.preferredProvider() : deps.preferredProvider;
 			const candidates = configured
 				? [configured]
-				: (await rankSmallModels(available, costCeiling, preferredProvider, deps.fetchImpl))
+				: (
+						await rankSmallModels(
+							available.filter(model => model.api !== ANTIGRAVITY_ACP_API),
+							costCeiling,
+							preferredProvider,
+							deps.fetchImpl,
+						)
+					)
 						.filter(model => !isDead(model))
 						.slice(0, MAX_AUTO_ATTEMPTS);
 			if (candidates.length === 0) {
@@ -411,7 +425,7 @@ export function createLlmDecisionBackend(deps: LlmBackendDeps): DecisionBackend 
 				if (request.signal?.aborted) return null;
 				// The ceiling still applies to an explicitly configured `smol` role — a role can
 				// point anywhere, including at a frontier model.
-				if (!deps.model && model.cost.input > costCeiling) {
+				if (!override && model.cost.input > costCeiling) {
 					logger.debug("decisions/llm: declining, model too expensive for a decision", {
 						id: modelKey(model),
 						inputCostPerMTok: model.cost.input,

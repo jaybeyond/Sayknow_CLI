@@ -9,21 +9,48 @@
  */
 export declare class ComputerController {
   constructor()
+  capture(opts?: ComputerCaptureOptions | undefined | null): ComputerScreenshot
+  activeDisplay(): ComputerDisplay
   screenshot(): ComputerScreenshot
+  /** Primary-display geometry (no pixels, no Screen Recording). */
+  primaryDisplay(): ComputerDisplay
   /** Check Screen Recording and Accessibility before a batch containing input. */
   checkInputPermissions(): void
-  click(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null): void
-  doubleClick(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null): void
-  move(expectedEpoch: number | undefined | null, x: number, y: number): void
-  drag(expectedEpoch: number | undefined | null, x: number, y: number, toX: number, toY: number, button?: string | undefined | null): void
-  scroll(expectedEpoch: number | undefined | null, x: number, y: number, scrollX: number, scrollY: number): void
-  type(expectedEpoch: number | undefined | null, text: string): void
-  keypress(expectedEpoch: number | undefined | null, keys: Array<string>): void
-  wait(expectedEpoch: number | undefined | null, ms: number): void
-  inspectElements(app?: string | undefined | null, limit?: number | undefined | null): AxSnapshot
-  axPress(snapshotId: number, elementId: number): AxActionResult
-  axFocus(snapshotId: number, elementId: number): AxActionResult
-  axType(snapshotId: number, elementId: number, text: string, replace?: boolean | undefined | null): AxActionResult
+  click(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null, guard?: ComputerGuard | undefined | null): void
+  doubleClick(expectedEpoch: number | undefined | null, x: number, y: number, button?: string | undefined | null, guard?: ComputerGuard | undefined | null): void
+  move(expectedEpoch: number | undefined | null, x: number, y: number, guard?: ComputerGuard | undefined | null): void
+  drag(expectedEpoch: number | undefined | null, x: number, y: number, toX: number, toY: number, button?: string | undefined | null, guard?: ComputerGuard | undefined | null): void
+  scroll(expectedEpoch: number | undefined | null, x: number, y: number, scrollX: number, scrollY: number, guard?: ComputerGuard | undefined | null): void
+  type(expectedEpoch: number | undefined | null, text: string, guard?: ComputerGuard | undefined | null): void
+  keypress(expectedEpoch: number | undefined | null, keys: Array<string>, guard?: ComputerGuard | undefined | null): void
+  wait(expectedEpoch: number | undefined | null, ms: number, cancelId?: string | undefined | null): Promise<void>
+  cancelWait(cancelId: string): void
+  inspectElements(app?: string | undefined | null, limit?: number | undefined | null, excluded?: Array<string> | undefined | null): Promise<AxSnapshot>
+  previousSnapshot(snapshotId: number, excluded: Array<string>): AxSnapshot
+  resolveTarget(snapshotId?: number | undefined | null, elementId?: number | undefined | null, ref?: string | undefined | null, x?: number | undefined | null, y?: number | undefined | null, excluded?: Array<string> | undefined | null, captureId?: number | undefined | null): Promise<AxSnapshot>
+  commitAx(action: "ax_press" | "ax_focus" | "ax_type", snapshotId: number, elementId: number, text: string | undefined | null, replace: boolean, guard: ComputerGuard): Promise<AxActionResult>
+  claim(owner: string, app: string | undefined | null, windowId: number | undefined | null, drive: boolean, explicit: boolean, excluded: Array<string>): string
+  /** Reserve before prompting. Drive with no targets reserves the frontmost app and global Drive lock. */
+  reserve(owner: string, targets: Array<ComputerLeaseTarget>, drive: boolean, excluded: Array<string>): ComputerReservation
+  release(owner: string, id: string): boolean
+  shutdown(owner: string, dispose: boolean): void
+  liveStart(opts: ComputerLiveStartOptions): string
+  liveFrame(owner: string, streamId: string, sinceSeq?: number | undefined | null, excluded?: Array<string> | undefined | null): ComputerLiveFrame
+  liveStop(owner: string, streamId: string): boolean
+  streamStatus(owner: string, streamId: string, excluded?: Array<string> | undefined | null): ComputerStreamStatus
+  isolateStart(owner: string, journalDir?: string | undefined | null, width?: number | undefined | null, height?: number | undefined | null): ComputerVirtualDisplayStatus
+  isolateMove(owner: string, app: string | undefined | null, windowId: number | undefined | null, excluded: Array<string>): ComputerVirtualDisplayStatus
+  isolateStop(owner?: string | undefined | null): ComputerRestoreReport
+  isolateStatus(): ComputerVirtualDisplayStatus
+  recoverIsolatedWindows(journalDir?: string | undefined | null): ComputerRestoreReport
+  listDisplays(): Array<ComputerDisplayInfo>
+  displayScopeStatus(): ComputerDisplayScopeStatus
+  setDisplayScope(uuid?: string | undefined | null, owner?: string | undefined | null): ComputerDisplayScopeStatus
+  configureIndicator(enabled: boolean, command?: Array<string> | undefined | null): void
+  indicatorStatus(): ComputerIndicatorStatus
+  registerBrowserPid(pid: number): string
+  unregisterBrowserPid(id: string): boolean
+  browserGate(id?: string | undefined | null, strictListener?: boolean | undefined | null): void
   openTarget(target: string, background?: boolean | undefined | null, dryRun?: boolean | undefined | null): OpenTargetResult
   supervisorStatus(): ComputerSupervisorStatus
   clearUserTakeover(): void
@@ -715,10 +742,7 @@ export interface AstReplaceResult {
   parseErrors?: Array<string>
 }
 
-/**
- * Result of a background Accessibility action (`axPress`, `axType`,
- * `axFocus`).
- */
+/** Result of a background Accessibility commit (`commitAx`). */
 export interface AxActionResult {
   snapshotId: number
   elementId: number
@@ -731,6 +755,16 @@ export interface AxActionResult {
 /** One inspected macOS Accessibility element (password/secure fields excluded). */
 export interface AxElement {
   id: number
+  /** Stable `r1_…` ref; absent when the app has no bundle id or exe path. */
+  ref?: string
+  /** Canonical selector JSON backing `ref`. */
+  selector?: string
+  /** Gate token (`t1_…`) compared at commit. */
+  token: string
+  /** `CGWindowID` of the element's window, when identified. */
+  windowId?: number
+  /** Hit-test reached only the window/app surface (AX-unsupported content). */
+  surfaceOnly: boolean
   role: string
   subrole?: string
   title?: string
@@ -752,10 +786,14 @@ export interface AxElement {
 export interface AxSnapshot {
   snapshotId: number
   appName: string
+  /** Lease/exclusion app id: bundle id, else `exe:<path>`, else `pid:<n>`. */
+  appId: string
   bundleId?: string
   pid: number
   truncated: boolean
   elements: Array<AxElement>
+  /** Sanitized titles of the app's windows (for title-based waits). */
+  windowTitles?: Array<string>
 }
 
 /**
@@ -782,6 +820,163 @@ export interface ClipboardImage {
   data: Uint8Array
   /** MIME type for the encoded image payload. */
   mimeType: string
+}
+
+/** Options for filtered screenshot capture (`capture`). */
+export interface ComputerCaptureOptions {
+  /** Target kind: `"display"` (default), `"window"`, or `"region"`. */
+  target?: string
+  /** Target app name/bundle id for `"window"` capture. */
+  app?: string
+  /** Optional window title substring for `"window"` capture. */
+  titleContains?: string
+  /** Logical crop rect for `"region"` capture. */
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  /** Effective excluded app bundle ids / `exe:` paths. */
+  excluded?: Array<string>
+  /** Timeout in milliseconds (defaults to 5000). */
+  timeoutMs?: number
+}
+
+/**
+ * Primary-display geometry without pixels (`primaryDisplay`). Same contract
+ * as [`ComputerScreenshot`]'s geometry fields.
+ */
+export interface ComputerDisplay {
+  widthPx: number
+  heightPx: number
+  scaleX: number
+  scaleY: number
+  originX: number
+  originY: number
+  displayEpoch: number
+}
+
+/** One physical display returned by `listDisplays`. */
+export interface ComputerDisplayInfo {
+  index: number
+  uuid: string
+  displayId: number
+  originX: number
+  originY: number
+  widthPt: number
+  heightPt: number
+  widthPx: number
+  heightPx: number
+  scaleX: number
+  scaleY: number
+  main: boolean
+  builtin: boolean
+  mirrored: boolean
+  position: string
+  name?: string
+}
+
+/**
+ * Process-global display scope status returned by `displayScopeStatus` /
+ * `setDisplayScope`.
+ */
+export interface ComputerDisplayScopeStatus {
+  status: string
+  uuid?: string
+  displayId?: number
+  index?: number
+  generation: number
+}
+
+/**
+ * Commit guard required by every mutating native call.
+ *
+ * `leases` absent (allow mode): the commit resolves its live targets, reuses
+ * any covering lease `owner` already holds (explicit or lane included), takes
+ * automatic leases for the rest, validates them, re-checks the gate token,
+ * and only then writes. Newly taken leases are released on any failure and
+ * otherwise live until `shutdown(owner)`.
+ *
+ * `leases` present (confirm/lane mode): only these ids are validated and
+ * nothing is acquired; an empty list, empty id, or id `owner` does not hold
+ * fails with `COMPUTER_LEASE_UNAVAILABLE`.
+ *
+ * Required coverage: the target app/window for `commitAx`; for HID input the
+ * global `drive` lease plus the app/window under every pointer point (drag:
+ * start and end) or the frontmost app for keyboard input. `tokens` are the
+ * gate tokens from `resolveTarget`, one per resolved point (drag: start, end)
+ * or one for `commitAx`. `excluded` is the effective excluded-app list.
+ */
+export interface ComputerGuard {
+  owner: string
+  leases?: Array<string>
+  tokens: Array<string>
+  excluded: Array<string>
+  /**
+   * Frame the coordinates came from. Not validated natively yet; the frame
+   * registry lands with the capture (SCK) stage.
+   */
+  captureId?: number
+}
+
+/** Overlay indicator subsystem status returned by `indicatorStatus`. */
+export interface ComputerIndicatorStatus {
+  state: string
+  activeCount: number
+  browserPidCount: number
+  helperPid?: number
+}
+
+/** One app (`pid`) or window (`pid` + `CGWindowID`) to reserve. */
+export interface ComputerLeaseTarget {
+  pid: number
+  windowId?: number
+}
+
+/** Frame or unchanged marker returned by `liveFrame`. */
+export interface ComputerLiveFrame {
+  streamId: string
+  frameSeq: number
+  unchanged: boolean
+  active: boolean
+  stoppedReason?: string
+  png?: Uint8Array
+  widthPx?: number
+  heightPx?: number
+  scaleX?: number
+  scaleY?: number
+  originX?: number
+  originY?: number
+  displayEpoch?: number
+  captureId?: number
+}
+
+/** Options for starting a live capture stream (`liveStart`). */
+export interface ComputerLiveStartOptions {
+  owner: string
+  target?: string
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  fps?: number
+  maxDurationSecs?: number
+  excluded?: Array<string>
+}
+
+/**
+ * Result of `reserve`: every covering lease (reused ones included) and the
+ * subset this call newly acquired.
+ */
+export interface ComputerReservation {
+  leases: Array<string>
+  acquired: Array<string>
+}
+
+/** Result of `isolateStop` / `recoverIsolatedWindows`. */
+export interface ComputerRestoreReport {
+  restored: number
+  missing: number
+  failed: number
 }
 
 /**
@@ -824,6 +1019,15 @@ export interface ComputerScreenshot {
   captureId: number
 }
 
+/** Read-only live stream status returned by `streamStatus`. */
+export interface ComputerStreamStatus {
+  streamId: string
+  frameSeq: number
+  changedAtMs: number
+  active: boolean
+  stoppedReason?: string
+}
+
 /** Read-only snapshot of the native kill-switch and takeover supervisor. */
 export interface ComputerSupervisorStatus {
   suspended: boolean
@@ -831,6 +1035,18 @@ export interface ComputerSupervisorStatus {
   heartbeatFresh: boolean
   userTakeover: boolean
   stopReason: string
+}
+
+/**
+ * Virtual display isolation status returned by `isolateStart` /
+ * `isolateStatus`.
+ */
+export interface ComputerVirtualDisplayStatus {
+  active: boolean
+  displayId?: number
+  isolatedWindows: number
+  journalId?: string
+  cleanupFailed: boolean
 }
 
 /** A context line (before or after a match). */
@@ -2145,6 +2361,12 @@ export declare function retainBrokerPublication(agentDir: string): NativeRetaine
 export interface RetireIfUnclaimedResult {
   status: 'retired' | 'already_terminal' | 'claimed' | 'stale'
 }
+
+/**
+ * Run the blocking `AppKit` indicator overlay helper loop (macOS only).
+ * Invoked exclusively by the hidden `skc computer __indicator` subprocess.
+ */
+export declare function runComputerIndicatorHelper(): number
 
 /** A raw v3 SDK frame paired with its actual WebSocket connection id. */
 export interface SdkFrameEvent {

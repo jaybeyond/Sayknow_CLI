@@ -285,6 +285,10 @@ export interface LaunchHeadlessOptions {
 	 * coherent value (e.g. one matching a configured proxy egress).
 	 */
 	geo?: { timezone?: string; locale?: string };
+	/** Optional initial window position (managed headed launch under active display scope). */
+	windowPosition?: { x: number; y: number };
+	/** Optional max window size clamp (managed headed launch under active display scope). */
+	maxWindowSize?: { width: number; height: number };
 }
 
 export async function launchHeadlessBrowser(opts: LaunchHeadlessOptions): Promise<Browser> {
@@ -295,6 +299,10 @@ export async function launchHeadlessBrowser(opts: LaunchHeadlessOptions): Promis
 		deviceScaleFactor: vp.deviceScaleFactor ?? DEFAULT_VIEWPORT.deviceScaleFactor,
 	};
 	const puppeteer = await loadPuppeteer();
+	const winW = opts.maxWindowSize ? Math.min(initialViewport.width, opts.maxWindowSize.width) : initialViewport.width;
+	const winH = opts.maxWindowSize
+		? Math.min(initialViewport.height, opts.maxWindowSize.height)
+		: initialViewport.height;
 	const launchArgs = [
 		"--no-sandbox",
 		"--disable-setuid-sandbox",
@@ -303,8 +311,11 @@ export async function launchHeadlessBrowser(opts: LaunchHeadlessOptions): Promis
 		// (a common bot tell). Keeps WebRTC functional over the default public
 		// interface only; 15_stealth_webrtc.txt adds a candidate-level guard.
 		"--force-webrtc-ip-handling-policy=default_public_interface_only",
-		`--window-size=${initialViewport.width},${initialViewport.height}`,
+		`--window-size=${winW},${winH}`,
 	];
+	if (opts.windowPosition) {
+		launchArgs.push(`--window-position=${Math.round(opts.windowPosition.x)},${Math.round(opts.windowPosition.y)}`);
+	}
 	if (opts.profileWarmupDir) {
 		// Isolated copy only (caller guarantees). Never point this at a live profile.
 		launchArgs.push(`--user-data-dir=${opts.profileWarmupDir}`);

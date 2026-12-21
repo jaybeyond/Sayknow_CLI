@@ -3016,6 +3016,7 @@ dependencies = [
  "anyhow",
  "arboard",
  "ast-grep-core",
+ "cc",
  "clap",
  "dashmap",
  "globset",

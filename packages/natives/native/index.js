@@ -81,6 +81,7 @@ export const readImageFromClipboard = nativeBindings.readImageFromClipboard;
 export const renameNoReplacePath = nativeBindings.renameNoReplacePath;
 export const repairOwnerOnlyPathSecurityExpected = nativeBindings.repairOwnerOnlyPathSecurityExpected;
 export const retainBrokerPublication = nativeBindings.retainBrokerPublication;
+export const runComputerIndicatorHelper = nativeBindings.runComputerIndicatorHelper;
 export const search = nativeBindings.search;
 export const sliceWithWidth = nativeBindings.sliceWithWidth;
 export const snapshotDirectoryTree = nativeBindings.snapshotDirectoryTree;

@@ -34,6 +34,7 @@ let sessionSeq = 0;
 let pendingPromptId = null;
 let pendingPromptText = "";
 let receivedPrompts = [];
+const systemPromptBySession = {};
 
 const config = () => [
   {
@@ -101,6 +102,7 @@ for await (const line of lines) {
   }
   if (req.method === "session/new") {
     sessionSeq += 1;
+    systemPromptBySession["sess-" + sessionSeq] = req.params._meta?.antigravity?.systemPrompt?.append ?? null;
     send({
       id: req.id,
       result: {
@@ -118,9 +120,39 @@ for await (const line of lines) {
     continue;
   }
   if (req.method === "session/prompt") {
-    const text = req.params.prompt.map((b) => (b.type === "text" ? b.text : "[image]")).join("\\n");
+    const blockText = (b) => (b.type === "text" ? b.text : "[image]");
+    const text = req.params.prompt.map(blockText).join("\\n");
+    // Triggers only fire from the current request, never from a replayed handoff transcript.
+    const current = req.params.prompt
+      .filter((b) => !(b.type === "text" && b.text.startsWith("<skc_prior_conversation>")))
+      .map(blockText)
+      .join("\\n");
     receivedPrompts.push({ sessionId: req.params.sessionId, text, model, thinking });
-    if (text.includes("TRIGGER_PERMISSION")) {
+    if (current.includes("TRIGGER_ECHO")) {
+      const blocks = req.params.prompt.map((b) =>
+        b.type === "text" ? { type: "text", text: b.text } : { type: b.type, mimeType: b.mimeType, data: b.data },
+      );
+      send({
+        method: "session/update",
+        params: {
+          sessionId: req.params.sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: {
+              type: "text",
+              text: JSON.stringify({ sessionId: req.params.sessionId, mode, systemPrompt: systemPromptBySession[req.params.sessionId], blocks }),
+            },
+          },
+        },
+      });
+      send({ id: req.id, result: { stopReason: "end_turn" } });
+      continue;
+    }
+    const permission = current.match(/TRIGGER_PERMISSION(?:_([A-Z]+))?(?: AT=(\\S+))?/);
+    if (permission) {
+      const variant = (permission[1] ?? "edit").toLowerCase();
+      const kind = variant === "git" ? "execute" : variant;
+      const title = variant === "git" ? "git status" : kind === "execute" ? "npm test" : "edit src/app.ts";
       pendingPromptId = req.id;
       pendingPromptText = text;
       send({
@@ -128,7 +160,12 @@ for await (const line of lines) {
         method: "session/request_permission",
         params: {
           sessionId: req.params.sessionId,
-          toolCall: { toolCallId: "tc-1", title: "edit src/app.ts", kind: "edit" },
+          toolCall: {
+            toolCallId: "tc-1",
+            title,
+            kind,
+            ...(permission[2] ? { locations: [{ path: permission[2] }] } : {}),
+          },
           options: [
             { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
             { optionId: "reject_once", name: "Reject once", kind: "reject_once" },
@@ -137,7 +174,7 @@ for await (const line of lines) {
       });
       continue;
     }
-    if (text.includes("TRIGGER_CANCEL")) {
+    if (current.includes("TRIGGER_CANCEL")) {
       pendingPromptId = req.id;
       send({
         method: "session/update",
@@ -225,12 +262,47 @@ for await (const line of lines) {
 `;
 
 const activeRuntimes: AntigravityAcpRuntime[] = [];
+const activeRoots: string[] = [];
 
 afterEach(async () => {
 	while (activeRuntimes.length > 0) {
 		await activeRuntimes.pop()?.dispose();
 	}
+	while (activeRoots.length > 0) {
+		await fs.rm(activeRoots.pop()!, { recursive: true, force: true });
+	}
 });
+
+const carbonModel = {
+	id: "gemini-4-carbon",
+	name: "Gemini 4 Carbon",
+	api: ANTIGRAVITY_ACP_API,
+	provider: ANTIGRAVITY_ACP_PROVIDER_ID,
+} as Model;
+
+async function createFakeRuntime(): Promise<AntigravityAcpRuntime> {
+	const root = await createTrustedAntigravityTempDir(".skc-agy-rt-");
+	activeRoots.push(root);
+	const server = path.join(root, "fake-acp");
+	const workspace = path.join(root, "workspace");
+	const agentDir = path.join(root, "agent");
+	await fs.mkdir(workspace, { recursive: true });
+	await fs.mkdir(agentDir, { recursive: true });
+	await Bun.write(server, fakeAcpServerScript(process.execPath));
+	await fs.chmod(server, 0o700);
+	const runtime = new AntigravityAcpRuntime();
+	activeRuntimes.push(runtime);
+	runtime.configureContext({ cwd: workspace, agentDir, serverOverride: server });
+	return runtime;
+}
+
+/** Runs one turn and appends the assistant reply to `context.messages`, returning its text. */
+async function runTurn(runtime: AntigravityAcpRuntime, context: Context): Promise<string> {
+	const result = await runtime.streamTurn(carbonModel, context).result();
+	context.messages.push(result);
+	const text = result.content.find(block => block.type === "text");
+	return text?.type === "text" ? text.text : "";
+}
 
 describe("AntigravityAcpRuntime SKC provider integration", () => {
 	test("normalizes staged-cwd traversal paths, workspace/home paths, and truncates long commands with ellipsis", () => {
@@ -570,6 +642,120 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 			} finally {
 				await fs.rm(root, { recursive: true, force: true });
 			}
+		},
+		15000,
+	);
+
+	test.skipIf(process.platform === "win32")(
+		"yolo auto-approves by default; planning allows read-only shell and guard-approved workflow edits only",
+		async () => {
+			const runtime = await createFakeRuntime();
+			let planning: "plan" | "sonar" | "blueprint" | "voyage" | undefined;
+			const guarded: string[][] = [];
+			runtime.setPermissionPolicy("yolo");
+			runtime.setSessionBridge({
+				getActiveTools: () => [],
+				getPlanningMode: async () => planning,
+				assertNativeMutationAllowed: async paths => {
+					guarded.push(paths);
+					if (!paths.every(p => p.startsWith("/skc-guard-allowed/"))) throw new Error("blocked by guard");
+				},
+			});
+			// The UI asks for default mode and would allow everything; planning must still win.
+			runtime.setUiHooks({
+				getDesiredMode: () => "default",
+				onPermissionRequest: async () => ({ outcome: { outcome: "selected", optionId: "allow_once" } }),
+			});
+			const context: Context = { messages: [] };
+			const say = (content: string) => {
+				context.messages.push({ role: "user", content, timestamp: context.messages.length });
+				return runTurn(runtime, context);
+			};
+
+			expect(await say("TRIGGER_PERMISSION")).toBe("decision:allow_once");
+			expect(JSON.parse(await say("status")).mode).toBe("default");
+
+			for (const mode of ["sonar", "blueprint", "plan"] as const) {
+				planning = mode;
+				guarded.length = 0;
+				// No path, a relative path (resolved by Antigravity against its install dir),
+				// or a guard rejection all fail closed.
+				expect(await say("TRIGGER_PERMISSION")).toBe("decision:reject_once");
+				expect(await say("TRIGGER_PERMISSION AT=src/app.ts")).toBe("decision:reject_once");
+				expect(await say("TRIGGER_PERMISSION AT=/workspace/src/app.ts")).toBe("decision:reject_once");
+				expect(await say("TRIGGER_PERMISSION AT=/skc-guard-allowed/spec.md")).toBe(
+					mode === "plan" ? "decision:reject_once" : "decision:allow_once",
+				);
+				// `/plan` edits route through SKC write/edit, so the guard is never consulted.
+				expect(guarded).toEqual(mode === "plan" ? [] : [["/workspace/src/app.ts"], ["/skc-guard-allowed/spec.md"]]);
+				expect(await say("TRIGGER_PERMISSION_EXECUTE")).toBe("decision:reject_once");
+				expect(await say("TRIGGER_PERMISSION_GIT")).toBe("decision:allow_once");
+				expect(JSON.parse(await say("status")).mode).toBe("plan");
+			}
+
+			planning = undefined;
+			expect(JSON.parse(await say("status")).mode).toBe("default");
+			expect(await say("TRIGGER_PERMISSION")).toBe("decision:allow_once");
+			expect(await say("TRIGGER_PERMISSION_EXECUTE")).toBe("decision:allow_once");
+		},
+		15000,
+	);
+
+	test.skipIf(process.platform === "win32")(
+		"sends developer/user/image blocks, developer-only follow-ups without replay, and resyncs a changed system prompt",
+		async () => {
+			const runtime = await createFakeRuntime();
+			const padding = "x".repeat(30_000);
+			const context: Context = {
+				systemPrompt: ["Rules v1.\n\n<inventory>\n- `read`\n</inventory>"],
+				messages: [
+					{ role: "developer", content: "Dev note A", timestamp: 1 },
+					{
+						role: "user",
+						content: [
+							{ type: "text", text: "TRIGGER_ECHO first" },
+							{ type: "image", data: "aW1n", mimeType: "image/png" },
+						],
+						timestamp: 2,
+					},
+					{ role: "user", content: `second ${padding}`, timestamp: 3 },
+				],
+			};
+
+			const first = JSON.parse(await runTurn(runtime, context));
+			expect(first.sessionId).toBe("sess-1");
+			expect(first.systemPrompt).toContain("Rules v1.");
+			expect(first.systemPrompt).not.toContain("<inventory>");
+			expect(first.blocks).toEqual([
+				{ type: "text", text: "<skc_developer>\nDev note A\n</skc_developer>" },
+				{ type: "text", text: "TRIGGER_ECHO first" },
+				{ type: "image", mimeType: "image/png", data: "aW1n" },
+				{ type: "text", text: `second ${padding}` },
+			]);
+
+			// Developer-only follow-up on the live session: only the new block is sent. A tool
+			// activation re-renders only <inventory>, which must not reopen the session.
+			context.systemPrompt = ["Rules v1.\n\n<inventory>\n- `read`\n- `browser`\n</inventory>"];
+			context.messages.push({ role: "developer", content: "TRIGGER_ECHO dev-only", timestamp: 5 });
+			const second = JSON.parse(await runTurn(runtime, context));
+			expect(second.sessionId).toBe("sess-1");
+			expect(second.blocks).toEqual([
+				{ type: "text", text: "<skc_developer>\nTRIGGER_ECHO dev-only\n</skc_developer>" },
+			]);
+
+			// Changed system prompt: fresh session with the new _meta append and a bounded handoff.
+			context.systemPrompt = ["Rules v2."];
+			context.messages.push({ role: "user", content: "TRIGGER_ECHO after prompt change", timestamp: 7 });
+			const third = JSON.parse(await runTurn(runtime, context));
+			expect(third.sessionId).toBe("sess-2");
+			expect(third.systemPrompt).toContain("Rules v2.");
+			expect(third.systemPrompt).not.toContain("Rules v1.");
+			expect(third.blocks).toHaveLength(2);
+			const handoff: string = third.blocks[0].text;
+			expect(handoff.startsWith("<skc_prior_conversation>")).toBe(true);
+			expect(handoff).toContain("…(earlier turns omitted)…");
+			expect(handoff.length).toBeLessThan(24_200);
+			expect(third.blocks[1]).toEqual({ type: "text", text: "TRIGGER_ECHO after prompt change" });
 		},
 		15000,
 	);

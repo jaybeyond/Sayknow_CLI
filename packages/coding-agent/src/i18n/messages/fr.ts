@@ -111,4 +111,8 @@ export const fr: Partial<Record<MsgKey, string>> = {
 	"branchSummary.label": "[branche]",
 	"branchSummary.header": "Résumé de branche",
 	"branchSummary.collapsed": "Résumé de branche (ctrl+o pour développer)",
+	"activityMap.title": "Activité",
+	"activityMap.idle": "Inactif",
+	"activityMap.narrow": "La carte d'activité nécessite un terminal plus large",
+	"activityMap.off": "La carte d'activité est désactivée (activityMap.mode)",
 };

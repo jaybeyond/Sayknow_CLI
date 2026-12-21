@@ -145,6 +145,12 @@ export const en = {
 	"branchSummary.label": "[branch]",
 	"branchSummary.header": "Branch Summary",
 	"branchSummary.collapsed": "Branch summary (ctrl+o to expand)",
+
+	// ── Activity map side pane ──
+	"activityMap.title": "Activity",
+	"activityMap.idle": "Idle",
+	"activityMap.narrow": "Activity map needs a wider terminal",
+	"activityMap.off": "Activity map is off (activityMap.mode)",
 } as const;
 
 export type MsgKey = keyof typeof en;

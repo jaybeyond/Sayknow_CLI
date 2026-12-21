@@ -169,6 +169,7 @@ process.exitCode = await child.exited;`;
 			"completion",
 			"launch",
 			"telegram",
+			"computer",
 		]);
 	});
 

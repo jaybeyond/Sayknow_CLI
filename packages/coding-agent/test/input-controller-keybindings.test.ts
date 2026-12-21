@@ -63,6 +63,8 @@ async function createContext(options?: {
 	busyPromptMode?: "steer" | "queue";
 	followUpKeys?: string[];
 	ircSidebarToggleKeys?: string[];
+	activityMapToggleKeys?: string[];
+	activityMapMode?: "off" | "on" | "open";
 }) {
 	let editorText = "";
 	const keyMap: Record<string, string[]> = {
@@ -72,6 +74,7 @@ async function createContext(options?: {
 		"app.message.followUp": options?.followUpKeys ?? [],
 		"app.message.dequeue": ["alt+up", "alt+down"],
 		"app.irc.sidebar.toggle": options?.ircSidebarToggleKeys ?? ["alt+i"],
+		"app.activityMap.toggle": options?.activityMapToggleKeys ?? ["alt+m"],
 		"app.oauth.copyUrl": ["alt+shift+u"],
 		"app.todo.toggle": ["alt+shift+t"],
 		"tui.select.confirm": ["enter"],
@@ -87,6 +90,7 @@ async function createContext(options?: {
 	const onInputCallback = vi.fn();
 	const showHookSelector = vi.fn(async () => "Attach images" as string | undefined);
 	const toggleIrcSidebar = vi.fn();
+	const toggleActivityMap = vi.fn();
 	const hasOAuthAuthorizationUrl = vi.fn(() => false);
 	const copyOAuthAuthorizationUrl = vi.fn(async () => {});
 	const toggleTodoExpansion = vi.fn();
@@ -230,6 +234,7 @@ async function createContext(options?: {
 			get(path: string) {
 				if (path === "images.autoResize") return false;
 				if (path === "busyPromptMode") return options?.busyPromptMode ?? "steer";
+				if (path === "activityMap.mode") return options?.activityMapMode ?? "on";
 				return undefined;
 			},
 		} as unknown as InteractiveModeContext["settings"],
@@ -280,6 +285,7 @@ async function createContext(options?: {
 		showSessionSelector: vi.fn(),
 		handleSTTToggle: vi.fn(),
 		toggleIrcSidebar,
+		toggleActivityMap,
 		showDebugSelector: vi.fn(),
 		showHistorySearch: vi.fn(),
 		toggleThinkingBlockVisibility: vi.fn(),
@@ -317,6 +323,7 @@ async function createContext(options?: {
 			removeQueuedMessageForEditing,
 			moveQueuedMessageForEditing,
 			toggleIrcSidebar,
+			toggleActivityMap,
 			hasOAuthAuthorizationUrl,
 			copyOAuthAuthorizationUrl,
 			toggleTodoExpansion,
@@ -463,6 +470,59 @@ describe("InputController keybinding setup", () => {
 		new InputController(ctx).setupKeyHandlers();
 
 		expect(editor.setCustomKeyHandler).not.toHaveBeenCalledWith("alt+i", expect.any(Function));
+	});
+
+	it("registers the default activity map shortcut and routes it through the action", async () => {
+		const { InputController, ctx, editor, spies } = await createContext();
+		const controller = new InputController(ctx);
+
+		controller.setupKeyHandlers();
+
+		const registration = (editor.setCustomKeyHandler as Mock<FakeEditor["setCustomKeyHandler"]>).mock.calls.find(
+			([key]) => key === "alt+m",
+		);
+		expect(registration).toBeDefined();
+		const handler = registration?.[1] as () => boolean;
+
+		expect(handler()).toBe(true);
+		await Bun.sleep(0);
+		expect(spies.toggleActivityMap).toHaveBeenCalledTimes(1);
+		expect(controller.actionRegistry.isAvailable("app.activityMap.toggle")).toBe(true);
+	});
+
+	it("registers remapped activity map shortcuts only", async () => {
+		const { InputController, ctx, editor } = await createContext({ activityMapToggleKeys: ["ctrl+alt+m"] });
+		new InputController(ctx).setupKeyHandlers();
+
+		expect(editor.setCustomKeyHandler).toHaveBeenCalledWith("ctrl+alt+m", expect.any(Function));
+		expect(editor.setCustomKeyHandler).not.toHaveBeenCalledWith("alt+m", expect.any(Function));
+	});
+
+	it("routes alt+m and the palette entry to the toggle even while activityMap.mode is off, so it can show the off notice", async () => {
+		const { InputController, ctx, editor, spies } = await createContext({ activityMapMode: "off" });
+		const showCommandPalette = vi.fn();
+		ctx.showCommandPalette = showCommandPalette;
+		const controller = new InputController(ctx);
+		controller.setupKeyHandlers();
+
+		const registration = (editor.setCustomKeyHandler as Mock<FakeEditor["setCustomKeyHandler"]>).mock.calls.find(
+			([key]) => key === "alt+m",
+		);
+		expect((registration?.[1] as () => boolean)()).toBe(true);
+		await Bun.sleep(0);
+		expect(spies.toggleActivityMap).toHaveBeenCalledTimes(1);
+
+		controller.openCommandPalette();
+		const actions = showCommandPalette.mock.calls[0]?.[1] as Array<{
+			id: string;
+			label: string;
+			handler: () => void;
+		}>;
+		const entry = actions.find(action => action.id === "app.activityMap.toggle");
+		expect(entry?.label).toBe("Toggle activity map");
+		entry?.handler();
+		await Bun.sleep(0);
+		expect(spies.toggleActivityMap).toHaveBeenCalledTimes(2);
 	});
 
 	it("registers an explicit queue action separately from immediate submit", async () => {

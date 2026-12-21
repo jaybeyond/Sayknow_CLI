@@ -162,4 +162,84 @@ describe("computer safety gate", () => {
 		expect(evaluateComputerSafetyGate({ action: "open", target: "https://example.com" }).action).toBe("allow");
 		expect(evaluateComputerSafetyGate({ action: "open", target: "Notes" }).action).toBe("allow");
 	});
+
+	it("applies the risky name and dialog floor to coordinate actions with live hit-test context", () => {
+		for (const action of ["click", "double_click", "drag"]) {
+			const named = evaluateComputerSafetyGate({ action, axElement: { role: "AXButton", title: "Delete Account" } });
+			expect(named.action, action).toBe("confirm");
+			expect(named.rule).toBe("risky_ax_element");
+			expect(named.reason).toContain("target (AXButton");
+
+			// Non-actionable hit (static text) inside a risky dialog still confirms.
+			const dialog = evaluateComputerSafetyGate({
+				action,
+				axElement: { role: "AXStaticText", inDialog: true, dialogText: "Send this message now?" },
+			});
+			expect(dialog.action, action).toBe("confirm");
+			expect(dialog.rule).toBe("risky_ax_dialog");
+
+			const backOut = evaluateComputerSafetyGate({
+				action,
+				axElement: { role: "AXButton", title: "Cancel", inDialog: true, dialogText: "Delete Report 12?" },
+			});
+			expect(backOut.action, action).toBe("allow");
+
+			expect(evaluateComputerSafetyGate({ action, axElement: { role: "AXButton", title: "Open" } })).toEqual({
+				action: "allow",
+			});
+			expect(
+				evaluateComputerSafetyGate(
+					{ action, axElement: { role: "AXButton", title: "Delete Account" } },
+					{ confirmations: false },
+				),
+			).toEqual({ action: "allow" });
+		}
+
+		// Without live context (window-level surface), coordinate actions are not gated here.
+		expect(evaluateComputerSafetyGate({ action: "click" })).toEqual({ action: "allow" });
+		// Actions outside the targeted set ignore element names.
+		expect(
+			evaluateComputerSafetyGate({ action: "scroll", axElement: { role: "AXButton", title: "Delete" } }).action,
+		).toBe("allow");
+	});
+
+	it("names ref targets and hard-denies secure contexts flagged by native resolve", () => {
+		const verdict = evaluateComputerSafetyGate({
+			action: "click",
+			axElement: { ref: "r1_abcdefghijklmnop", role: "AXButton", title: "Pay now" },
+		});
+		expect(verdict.action).toBe("confirm");
+		expect(verdict.reason).toContain("element r1_abcdefghijklmnop");
+
+		const secure = evaluateComputerSafetyGate(
+			{ action: "click", axElement: { role: "AXTextField", secure: true } },
+			{ confirmations: false },
+		);
+		expect(secure.action).toBe("deny");
+		expect(secure.rule).toBe("secure_field");
+	});
+
+	it("always confirms isolate_start even when confirmations are disabled", () => {
+		for (const confirmations of [true, false]) {
+			const verdict = evaluateComputerSafetyGate({ action: "isolate_start" }, { confirmations });
+			expect(verdict.action).toBe("confirm");
+			expect(verdict.alwaysConfirm).toBe(true);
+			expect(verdict.rule).toBe("isolate_start");
+		}
+	});
+
+	it("allows the new non-input actions", () => {
+		for (const action of [
+			"wait_for",
+			"claim",
+			"release",
+			"live_start",
+			"live_frame",
+			"live_stop",
+			"isolate_stop",
+			"isolate_move",
+		]) {
+			expect(evaluateComputerSafetyGate({ action }, { confirmations: true }), action).toEqual({ action: "allow" });
+		}
+	});
 });

@@ -3,10 +3,31 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@sayknow-cli/agent-core";
 import type { ImageContent } from "@sayknow-cli/ai";
-import { prompt } from "@sayknow-cli/utils";
+import { logger, postmortem, prompt } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
 import computerDescription from "../prompts/tools/computer.md" with { type: "text" };
 import { formatDimensionNote, resizeImage } from "../utils/image-resize";
+import {
+	ConditionWaitError,
+	conditionSchema,
+	diffSnapshots,
+	evaluateCondition,
+	waitForCondition,
+} from "./computer/conditions";
+import { chooseBranch } from "./computer/decider";
+import { recordComputerStep, stopComputerRecordingForOwner } from "./computer/recording";
+import {
+	assertCurrent,
+	type DisplayDescriptor,
+	exclusions,
+	fail,
+	inspect,
+	observe,
+	ownerFor,
+	resolveDisplaySelector,
+	resolveLive,
+	serialized,
+} from "./computer/runtime";
 import { evaluateComputerSafetyGate, type SafetyAxElementContext, type SafetyVerdict } from "./computer/safety-gate";
 import { markScreenshotFallbackDirCreatedForGc } from "./computer-gc";
 import type { ToolSession } from "./index";
@@ -27,13 +48,53 @@ const shared = {
 		),
 };
 
-const screenshotSchema = z.object({ action: z.literal("screenshot"), ...shared }).strict();
+const reference = z.string().regex(/^r1_[a-zA-Z2-7]{16}$/);
+const expectedTarget = z.union([
+	z.strictObject({ ref: reference }),
+	z
+		.strictObject({ role: z.string().min(1).optional(), name: z.string().min(1).optional() })
+		.refine(v => v.name || v.role),
+]);
+const pointer = { capture_id: z.number().int().positive().optional() };
+const verifiedPointer = { ...pointer, expect: expectedTarget.optional() };
+const screenshotSchema = z
+	.object({
+		action: z.literal("screenshot"),
+		target: z.enum(["display", "window", "region"]).optional(),
+		app: z.string().min(1).optional(),
+		title_contains: z.string().min(1).optional(),
+		x: z.number().optional(),
+		y: z.number().optional(),
+		width: z.number().positive().optional(),
+		height: z.number().positive().optional(),
+		exclude_apps: z.array(z.string().min(1)).optional(),
+		...shared,
+	})
+	.strict()
+	.refine(v => {
+		const hasRegion = v.x !== undefined || v.y !== undefined || v.width !== undefined || v.height !== undefined;
+		const allRegion = v.x !== undefined && v.y !== undefined && v.width !== undefined && v.height !== undefined;
+		const hasWindow = v.app !== undefined || v.title_contains !== undefined;
+		if (v.target === "region") return allRegion && !hasWindow;
+		if (v.target === "window") return v.app !== undefined && !hasRegion;
+		return !hasRegion && !hasWindow;
+	});
 const clickSchema = z
-	.object({ action: z.literal("click"), x: z.number(), y: z.number(), button: buttonSchema.optional(), ...shared })
-	.strict();
+	.object({
+		action: z.literal("click"),
+		x: z.number().optional(),
+		y: z.number().optional(),
+		ref: reference.optional(),
+		button: buttonSchema.optional(),
+		...verifiedPointer,
+		...shared,
+	})
+	.strict()
+	.refine(v => (v.ref ? v.x === undefined && v.y === undefined : v.x !== undefined && v.y !== undefined));
 const doubleClickSchema = z
 	.object({
 		action: z.literal("double_click"),
+		...verifiedPointer,
 		x: z.number(),
 		y: z.number(),
 		button: buttonSchema.optional(),
@@ -41,11 +102,19 @@ const doubleClickSchema = z
 	})
 	.strict();
 const moveSchema = z
-	.object({ action: z.literal("move"), x: z.number(), y: z.number(), button: buttonSchema.optional(), ...shared })
+	.object({
+		action: z.literal("move"),
+		x: z.number(),
+		y: z.number(),
+		button: buttonSchema.optional(),
+		...pointer,
+		...shared,
+	})
 	.strict();
 const dragSchema = z
 	.object({
 		action: z.literal("drag"),
+		...verifiedPointer,
 		x: z.number(),
 		y: z.number(),
 		to_x: z.number(),
@@ -57,6 +126,7 @@ const dragSchema = z
 const scrollSchema = z
 	.object({
 		action: z.literal("scroll"),
+		...pointer,
 		x: z.number(),
 		y: z.number(),
 		scroll_x: z.number(),
@@ -72,6 +142,7 @@ const waitSchema = z.object({ action: z.literal("wait"), ms: z.number().int().no
 const inspectElementsSchema = z
 	.object({
 		action: z.literal("inspect_elements"),
+		diff_from: z.union([z.literal("last"), z.number().int().positive()]).optional(),
 		app: z
 			.string()
 			.min(1)
@@ -87,47 +158,26 @@ const inspectElementsSchema = z
 		...shared,
 	})
 	.strict();
-const axPressSchema = z
-	.object({
-		action: z.literal("ax_press"),
-		element_id: z.number().int().positive().describe("Element #N from inspect_elements."),
-		snapshot_id: z
-			.number()
-			.int()
-			.positive()
-			.optional()
-			.describe("Snapshot id from inspect_elements; defaults to the latest snapshot in this session."),
-		...shared,
-	})
-	.strict();
+const axTarget = {
+	element_id: z.number().int().positive().optional(),
+	snapshot_id: z.number().int().positive().optional(),
+	ref: reference.optional(),
+	...shared,
+};
+function validAxTarget(v: { ref?: string; element_id?: number; snapshot_id?: number }): boolean {
+	return v.ref ? v.element_id === undefined && v.snapshot_id === undefined : v.element_id !== undefined;
+}
+const axPressSchema = z.strictObject({ action: z.literal("ax_press"), ...axTarget }).refine(validAxTarget);
+const axFocusSchema = z.strictObject({ action: z.literal("ax_focus"), ...axTarget }).refine(validAxTarget);
 const axTypeSchema = z
-	.object({
-		action: z.literal("ax_type"),
-		element_id: z.number().int().positive().describe("Element #N from inspect_elements."),
-		text: z.string().describe("Text to write into the Accessibility element."),
-		replace: z.boolean().optional().describe("Replace existing field value (true, default) or append to it (false)."),
-		snapshot_id: z
-			.number()
-			.int()
-			.positive()
-			.optional()
-			.describe("Snapshot id from inspect_elements; defaults to the latest snapshot in this session."),
-		...shared,
-	})
-	.strict();
-const axFocusSchema = z
-	.object({
-		action: z.literal("ax_focus"),
-		element_id: z.number().int().positive().describe("Element #N from inspect_elements."),
-		snapshot_id: z
-			.number()
-			.int()
-			.positive()
-			.optional()
-			.describe("Snapshot id from inspect_elements; defaults to the latest snapshot in this session."),
-		...shared,
-	})
-	.strict();
+	.strictObject({ action: z.literal("ax_type"), text: z.string(), replace: z.boolean().optional(), ...axTarget })
+	.refine(validAxTarget);
+const waitForSchema = z.strictObject({
+	action: z.literal("wait_for"),
+	app: z.string().min(1).optional(),
+	condition: conditionSchema,
+	...shared,
+});
 const openSchema = z
 	.object({
 		action: z.literal("open"),
@@ -154,19 +204,117 @@ const singleActionSchemas = [
 	axTypeSchema,
 	axFocusSchema,
 	openSchema,
+	waitForSchema,
+	z.strictObject({
+		action: z.literal("claim"),
+		app: z.string().min(1),
+		window: z.number().int().positive().optional(),
+		...shared,
+	}),
+	z.strictObject({ action: z.literal("release"), lease: z.string().min(1), ...shared }),
+	z.strictObject({
+		action: z.literal("list_displays"),
+		include_identify: z.boolean().optional(),
+		...shared,
+	}),
+	z.strictObject({
+		action: z.literal("set_display_scope"),
+		display: z.union([z.number().int().positive(), z.string().min(1)]),
+		...shared,
+	}),
+	z.strictObject({
+		action: z.literal("live_start"),
+		target: z.enum(["display", "region"]).optional(),
+		x: z.number().optional(),
+		y: z.number().optional(),
+		width: z.number().positive().optional(),
+		height: z.number().positive().optional(),
+		fps: z.number().int().min(1).max(5).optional(),
+		max_duration: z.number().int().min(1).max(300).optional(),
+		exclude_apps: z.array(z.string().min(1)).optional(),
+		...shared,
+	}),
+	z.strictObject({
+		action: z.literal("live_frame"),
+		stream_id: z.string().min(1),
+		since_seq: z.number().int().nonnegative().optional(),
+		...shared,
+	}),
+	z.strictObject({
+		action: z.literal("live_stop"),
+		stream_id: z.string().min(1),
+		...shared,
+	}),
+	z.strictObject({
+		action: z.literal("isolate_start"),
+		width: z.number().int().min(640).max(3840).optional(),
+		height: z.number().int().min(480).max(2160).optional(),
+		...shared,
+	}),
+	z.strictObject({
+		action: z.literal("isolate_move"),
+		app: z.string().min(1).optional(),
+		window_id: z.number().int().positive().optional(),
+		...shared,
+	}),
+	z.strictObject({ action: z.literal("isolate_stop"), ...shared }),
+	z.strictObject({ action: z.literal("isolate_status"), ...shared }),
 ] as const;
 
 export const singleComputerSchema = z.discriminatedUnion("action", singleActionSchemas);
 
+const laneSchema = z.strictObject({
+	app: z.string().min(1),
+	actions: z
+		.array(
+			z.discriminatedUnion("action", [
+				inspectElementsSchema,
+				waitForSchema,
+				axPressSchema,
+				axFocusSchema,
+				axTypeSchema,
+			]),
+		)
+		.min(1)
+		.max(100),
+});
+const parallelSchema = z.strictObject({
+	action: z.literal("parallel"),
+	lanes: z.array(laneSchema).min(1).max(4),
+	...shared,
+});
+const branch = z.strictObject({
+	label: z.string().min(1).max(80),
+	when: z.string().min(1).max(200),
+	actions: z.array(singleComputerSchema).min(1).max(100),
+});
+const branches = z.array(branch).min(1).max(4);
+// Validate the action separately so the model schema only embeds the branch grammar once.
+const guardedStep = z
+	.looseObject({
+		action: z.enum(singleActionSchemas.map(schema => schema.shape.action.value)),
+		expect_condition: conditionSchema,
+		on_mismatch: z.enum(["stop", "decide"]).optional(),
+		branches: branches.optional(),
+	})
+	.refine(
+		({ expect_condition: _condition, on_mismatch, branches, ...action }) =>
+			(on_mismatch === "decide") === (branches !== undefined) && singleComputerSchema.safeParse(action).success,
+	);
+const batchStep = z.union([
+	singleComputerSchema,
+	waitForSchema.safeExtend({ on_mismatch: z.literal("decide"), branches }),
+	guardedStep,
+]);
 const batchSchema = z
 	.object({
 		action: z.literal("batch"),
-		actions: z.array(singleComputerSchema).min(1).describe("Sequence of computer actions to execute in order."),
+		actions: z.array(batchStep).min(1).max(100).describe("Sequence of computer actions to execute in order."),
 		...shared,
 	})
 	.strict();
 
-export const computerSchema = z.union([singleComputerSchema, batchSchema]);
+export const computerSchema = z.union([singleComputerSchema, batchSchema, parallelSchema]);
 
 export type SingleComputerParams = z.infer<typeof singleComputerSchema>;
 export type ComputerParams = z.infer<typeof computerSchema>;
@@ -189,6 +337,11 @@ export interface ComputerScreenshotDetails {
 
 export interface ComputerAxElement {
 	id: number;
+	ref?: string;
+	token?: string;
+	selector?: string;
+	windowId?: number;
+	surfaceOnly?: boolean;
 	role: string;
 	subrole?: string;
 	title?: string;
@@ -208,6 +361,9 @@ export interface ComputerAxElement {
 
 export interface ComputerAxSnapshotDetails {
 	snapshotId: number;
+	appId?: string;
+	elements?: ComputerAxElement[];
+	windowTitles?: string[];
 	appName: string;
 	bundleId?: string;
 	pid: number;
@@ -258,12 +414,24 @@ export interface ComputerToolDetails {
 	axAction?: ComputerAxActionDetails;
 	openResult?: ComputerOpenTargetDetails;
 	supervisor?: string;
+	/** Canonical opaque AX ref (`r1_…`) the action targeted; never a selector or text. */
+	ref?: string;
+	/** Zero-based index of the `parallel` lane that produced this step. */
+	lane?: number;
+	/** Elapsed `wait_for` time in ms, including waits that timed out. */
+	waitMs?: number;
+	/** Number of apps in the exclusion policy the operation ran under. */
+	excludedAppCount?: number;
+	/** Decider (`chooseBranch`) invocations made by this batch. */
+	deciderCalls?: number;
 	steps?: ComputerToolDetails[];
 	meta?: OutputMeta;
 }
 
-interface NativeAxSnapshot {
+export interface NativeAxSnapshot {
 	snapshotId: number;
+	appId?: string;
+	windowTitles?: string[];
 	appName: string;
 	bundleId?: string;
 	pid: number;
@@ -295,18 +463,185 @@ export interface ComputerSupervisorStatus {
 	stopReason: string;
 }
 
-type NativeController = {
+interface ComputerGuard {
+	owner: string;
+	/** Omitted only for automatic acquisition inside the native commit. */
+	leases?: string[];
+	tokens: string[];
+	excluded: string[];
+	captureId?: number;
+}
+export type NativeController = {
+	activeDisplay?: () => ComputerScreenshotDetails;
+	primaryDisplay?: () => ComputerScreenshotDetails;
+	previousSnapshot?: (id: number, excluded: string[]) => NativeAxSnapshot;
+	streamStatus?: (
+		owner: string,
+		id: string,
+		excluded: string[],
+	) =>
+		| { changeSeq: number; msSinceChange: number }
+		| { streamId: string; frameSeq: number; changedAtMs: number; active: boolean; stoppedReason?: string | null };
+	liveStart?: (opts: {
+		owner: string;
+		target?: string;
+		x?: number;
+		y?: number;
+		width?: number;
+		height?: number;
+		fps?: number;
+		maxDurationSecs?: number;
+		excluded?: string[];
+	}) => string;
+	liveFrame?: (
+		owner: string,
+		streamId: string,
+		sinceSeq?: number,
+		excluded?: string[],
+	) => {
+		streamId: string;
+		frameSeq: number;
+		unchanged: boolean;
+		active: boolean;
+		stoppedReason?: string | null;
+		png?: Uint8Array;
+		widthPx?: number;
+		heightPx?: number;
+		scaleX?: number;
+		scaleY?: number;
+		originX?: number;
+		originY?: number;
+		displayEpoch?: number;
+		captureId?: number;
+	};
+	liveStop?: (owner: string, streamId: string) => boolean;
+	isolateStart?: (
+		owner: string,
+		journalDir?: string,
+		width?: number,
+		height?: number,
+	) => {
+		active: boolean;
+		displayId?: number | null;
+		isolatedWindows: number;
+		journalId?: string | null;
+		cleanupFailed: boolean;
+	};
+	isolateMove?: (
+		owner: string,
+		app: string | undefined,
+		windowId: number | undefined,
+		excluded: string[],
+	) => {
+		active: boolean;
+		displayId?: number | null;
+		isolatedWindows: number;
+		journalId?: string | null;
+		cleanupFailed: boolean;
+	};
+	isolateStop?: (owner?: string) => { restored: number; missing: number; failed: number };
+	isolateStatus?: () => {
+		active: boolean;
+		displayId?: number | null;
+		isolatedWindows: number;
+		journalId?: string | null;
+		cleanupFailed: boolean;
+	};
+	recoverIsolatedWindows?: (journalDir?: string) => { restored: number; missing: number; failed: number };
+	listDisplays?: () => DisplayDescriptor[];
+	displayScopeStatus?: () => {
+		status: string;
+		uuid?: string | null;
+		displayId?: number | null;
+		index?: number | null;
+		generation: number;
+	};
+	setDisplayScope?: (
+		uuid?: string | null,
+		owner?: string,
+	) => { status: string; uuid?: string | null; displayId?: number | null; index?: number | null; generation: number };
+	configureIndicator?: (enabled: boolean, command?: string[]) => void;
+	indicatorStatus?: () => { state: string; activeCount: number; browserPidCount: number; helperPid?: number | null };
+	resolveTarget?: (
+		snapshotId?: number,
+		elementId?: number,
+		ref?: string,
+		x?: number,
+		y?: number,
+		excluded?: string[],
+		captureId?: number,
+	) => Promise<NativeAxSnapshot>;
+	commitAx?: (
+		action: "ax_press" | "ax_focus" | "ax_type",
+		snapshotId: number,
+		elementId: number,
+		text: string | undefined,
+		replace: boolean,
+		guard: ComputerGuard,
+	) => Promise<NativeAxActionResult>;
+	reserve?: (
+		owner: string,
+		targets: { pid: number; windowId?: number }[],
+		drive: boolean,
+		excluded: string[],
+	) => { leases: string[]; acquired: string[] };
+	claim?: (
+		owner: string,
+		app: string | undefined,
+		windowId: number | undefined,
+		drive: boolean,
+		explicit: boolean,
+		excluded: string[],
+	) => string;
+	release?: (owner: string, id: string) => boolean;
+	shutdown?: (owner: string, dispose: boolean) => void;
 	checkInputPermissions?: () => void;
 	screenshot?: () => Promise<NativeScreenshot> | NativeScreenshot;
-	click?: (expectedEpoch: number | undefined, x: number, y: number, button?: string) => void;
-	doubleClick?: (expectedEpoch: number | undefined, x: number, y: number, button?: string) => void;
-	move?: (expectedEpoch: number | undefined, x: number, y: number) => void;
-	drag?: (expectedEpoch: number | undefined, x: number, y: number, toX: number, toY: number, button?: string) => void;
-	scroll?: (expectedEpoch: number | undefined, x: number, y: number, scrollX: number, scrollY: number) => void;
-	type?: (expectedEpoch: number | undefined, text: string) => void;
-	keypress?: (expectedEpoch: number | undefined, keys: string[]) => void;
-	wait?: (expectedEpoch: number | undefined, ms: number) => void;
-	inspectElements?: (app?: string, limit?: number) => Promise<NativeAxSnapshot> | NativeAxSnapshot;
+	capture?: (options: {
+		target?: string;
+		app?: string;
+		titleContains?: string;
+		x?: number;
+		y?: number;
+		width?: number;
+		height?: number;
+		excluded: string[];
+	}) => Promise<NativeScreenshot> | NativeScreenshot;
+	click?: (expectedEpoch: number | undefined, x: number, y: number, button?: string, guard?: ComputerGuard) => void;
+	doubleClick?: (
+		expectedEpoch: number | undefined,
+		x: number,
+		y: number,
+		button?: string,
+		guard?: ComputerGuard,
+	) => void;
+	move?: (expectedEpoch: number | undefined, x: number, y: number, guard?: ComputerGuard) => void;
+	drag?: (
+		expectedEpoch: number | undefined,
+		x: number,
+		y: number,
+		toX: number,
+		toY: number,
+		button?: string,
+		guard?: ComputerGuard,
+	) => void;
+	scroll?: (
+		expectedEpoch: number | undefined,
+		x: number,
+		y: number,
+		scrollX: number,
+		scrollY: number,
+		guard?: ComputerGuard,
+	) => void;
+	type?: (expectedEpoch: number | undefined, text: string, guard?: ComputerGuard) => void;
+	keypress?: (expectedEpoch: number | undefined, keys: string[], guard?: ComputerGuard) => void;
+	wait?: (expectedEpoch: number | undefined, ms: number, cancelId?: string) => void | Promise<void>;
+	cancelWait?: (cancelId: string) => void;
+	inspectElements?: (
+		app?: string,
+		limit?: number,
+		excluded?: string[],
+	) => Promise<NativeAxSnapshot> | NativeAxSnapshot;
 	axPress?: (snapshotId: number, elementId: number) => Promise<NativeAxActionResult> | NativeAxActionResult;
 	axFocus?: (snapshotId: number, elementId: number) => Promise<NativeAxActionResult> | NativeAxActionResult;
 	axType?: (
@@ -360,7 +695,27 @@ const NATIVE_ERROR_CODES = new Set([
 	"COMPUTER_OPEN_NOT_FOUND",
 	"COMPUTER_AX_FAILED",
 	"COMPUTER_MODE_RESTRICTED",
+	"COMPUTER_OUT_OF_SCOPE",
+	"COMPUTER_DISPLAY_SCOPE_LOST",
+	"COMPUTER_DISPLAY_NOT_FOUND",
+	"COMPUTER_DISPLAY_AMBIGUOUS",
+	"COMPUTER_CAPTURE_UNSUPPORTED_OS",
+	"COMPUTER_CAPTURE_TARGET_NOT_FOUND",
+	"COMPUTER_WINDOW_AMBIGUOUS",
+	"COMPUTER_STREAM_LIMIT",
+	"COMPUTER_STREAM_UNAVAILABLE",
+	"COMPUTER_VIRTUAL_DISPLAY_UNAVAILABLE",
+	"COMPUTER_VIRTUAL_DISPLAY_FAILED",
+	"COMPUTER_FEATURE_DISABLED",
 ]);
+
+export function getComputerControllerIfAvailable(): NativeController | undefined {
+	try {
+		return controllerFactory();
+	} catch {
+		return undefined;
+	}
+}
 
 function createNativeComputerController(): NativeController {
 	const natives = require("@sayknow-cli/natives") as { ComputerController?: new () => NativeController };
@@ -370,7 +725,15 @@ function createNativeComputerController(): NativeController {
 		});
 	}
 	const controller = new natives.ComputerController();
-	if (typeof controller.checkInputPermissions !== "function") {
+	if (
+		typeof controller.checkInputPermissions !== "function" ||
+		!controller.resolveTarget ||
+		!controller.commitAx ||
+		!controller.claim ||
+		!controller.reserve ||
+		!controller.release ||
+		!controller.shutdown
+	) {
 		throw new ToolError("Computer permission preflight is unavailable. Rebuild or update the SKC native addon.", {
 			code: "COMPUTER_UNAVAILABLE",
 		});
@@ -384,9 +747,58 @@ let platformOverrideForTests: NodeJS.Platform | undefined;
 let archOverrideForTests: NodeJS.Architecture | undefined;
 const screenshotFallbackDirs = new WeakMap<ToolSession, Promise<string>>();
 const latestScreenshotContexts = new WeakMap<ToolSession, ScreenshotContext>();
-const latestAxSnapshots = new WeakMap<ToolSession, Map<number, NativeAxSnapshot>>();
+const snapshotIdsByApp = new WeakMap<ToolSession, Map<number, number>>();
+const lastPolicies = new WeakMap<ToolSession, string>();
+const activeControllers = new WeakMap<
+	ToolSession["settings"],
+	{
+		controllers: Map<string, NativeController>;
+		unregister: () => void;
+	}
+>();
+function trackController(session: ToolSession, controller: NativeController): void {
+	const { settings } = session;
+	let group = activeControllers.get(settings);
+	if (!group) {
+		const unregister = postmortem.register("computer-native", async () => {
+			shutdownComputerForSession(settings, true);
+			await stopComputerRecordingForOwner(settings);
+		});
+		group = { controllers: new Map(), unregister };
+		activeControllers.set(settings, group);
+	}
+	group.controllers.set(ownerFor(session), controller);
+}
+export function shutdownComputerForSession(settings: ToolSession["settings"], dispose: boolean): void {
+	const group = activeControllers.get(settings);
+	if (!group) return;
+	if (dispose) {
+		activeControllers.delete(settings);
+		group.unregister();
+	}
+	for (const [owner, controller] of group.controllers) {
+		try {
+			controller.shutdown?.(owner, dispose);
+		} catch {
+			logger.warn("Computer native cleanup failed", { dispose });
+		}
+	}
+}
 const latestAxSnapshotIds = new WeakMap<ToolSession, number>();
-const MAX_SESSION_AX_SNAPSHOTS = 4;
+let orphanedIsolationRecovered = false;
+function refreshPolicy(session: ToolSession): void {
+	const key = JSON.stringify(exclusions(session));
+	const prev = lastPolicies.get(session);
+	if (key !== prev) {
+		latestAxSnapshotIds.delete(session);
+		snapshotIdsByApp.delete(session);
+		latestScreenshotContexts.delete(session);
+		lastPolicies.set(session, key);
+		if (prev !== undefined) {
+			shutdownComputerForSession(session.settings, false);
+		}
+	}
+}
 
 const COMPUTER_INLINE_SCREENSHOT_MAX_WIDTH = 1568;
 const COMPUTER_INLINE_SCREENSHOT_MAX_HEIGHT = 1568;
@@ -528,6 +940,19 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 			const timeoutSeconds = clampTimeout("computer", params.timeout);
 			const timeoutMs = timeoutSeconds > 0 ? timeoutSeconds * 1000 : undefined;
 			const controller = controllerFactory();
+			refreshPolicy(this.session);
+			const initialPolicy = exclusions(this.session);
+			details.excludedAppCount = initialPolicy.length;
+			if (
+				initialPolicy.length &&
+				!controller.capture &&
+				controller.screenshot &&
+				(params.action === "screenshot" ||
+					(effectiveMode !== "dry_run" && shouldCapturePostActionScreenshot(params, this.session)))
+			) {
+				fail("COMPUTER_APP_EXCLUDED", "Unfiltered capture is unavailable under the current policy.");
+			}
+			trackController(this.session, controller);
 			const deadline = createComputerDeadline(timeoutMs);
 
 			if (effectiveMode !== "dry_run") {
@@ -538,6 +963,73 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 				}
 			}
 
+			if (params.action === "parallel") {
+				const excluded = exclusions(this.session);
+				const lanes = await Promise.all(
+					params.lanes.map(async (lane): Promise<BatchDispatchResult> => {
+						try {
+							const identity = await runComputerOperation(
+								() => inspect(this.session, controller, lane.app, 1, excluded),
+								deadline,
+								signal,
+							);
+							return await serialized(identity.pid, async () => {
+								throwIfAborted(signal);
+								assertComputerDeadline(deadline);
+								assertCurrent(this.session, excluded, identity);
+								const scoped = lane.actions.map(step => {
+									if (step.action === "inspect_elements" || step.action === "wait_for")
+										return { ...step, app: String(identity.pid) };
+									if (!step.ref) fail("COMPUTER_ELEMENT_STALE", "Parallel actions require a ref.");
+									return step;
+								});
+								const owner = ownerFor(this.session);
+								const lease =
+									effectiveMode === "dry_run"
+										? undefined
+										: controller.claim?.(owner, String(identity.pid), undefined, false, false, excluded);
+								if (effectiveMode !== "dry_run" && !lease)
+									fail("COMPUTER_LEASE_UNAVAILABLE", "Lane requires an app lease.");
+								try {
+									return await dispatchBatchComputerActions(
+										this.session,
+										controller,
+										scoped,
+										effectiveMode,
+										timeoutMs,
+										hotkey,
+										undefined,
+										false,
+										false,
+										ctx,
+										signal,
+										deadline,
+										identity.pid,
+										lease,
+									);
+								} finally {
+									if (lease) controller.release?.(owner, lease);
+								}
+							});
+						} catch (error) {
+							if (error instanceof ToolAbortError) throw error;
+							const mapped = mapComputerError(error, hotkey);
+							return { steps: [], failedStep: { code: mapped.code, message: mapped.code }, deciderCalls: 0 };
+						}
+					}),
+				);
+				assertCurrent(this.session, excluded);
+				details.steps = lanes.flatMap((l, lane) => l.steps.map(step => ({ ...step, lane })));
+				details.deciderCalls = lanes.reduce((sum, l) => sum + l.deciderCalls, 0);
+				const failure = lanes.find(l => l.failedStep)?.failedStep;
+				details.status = failure ? "error" : "success";
+				details.code = failure?.code;
+				details.message = lanes
+					.map((l, i) => `Lane ${i + 1}: ${l.failedStep?.code ?? l.textAppend ?? "completed"}`)
+					.join("\n");
+				await writeComputerAuditLog(this.session, details);
+				return { ...toolResult(details).text(details.message).done(), isError: Boolean(failure) };
+			}
 			if (params.action === "batch") {
 				if (
 					effectiveMode !== "dry_run" &&
@@ -564,6 +1056,8 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 					deadline,
 				);
 				details.steps = batchResult.steps;
+				details.deciderCalls = batchResult.deciderCalls;
+				assertCurrent(this.session, initialPolicy);
 				if (batchResult.screenshot) {
 					details.screenshot = batchResult.screenshot;
 					rememberLatestScreenshot(this.session, batchResult.screenshot);
@@ -588,6 +1082,7 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 				}
 				const image = await inlineImageContentFromNativeResult(batchResult.screenshotSource, details, this.session);
 				await writeComputerAuditLog(this.session, details);
+				assertCurrent(this.session, initialPolicy);
 				return image
 					? toolResult(details)
 							.content([{ type: "text", text: details.message }, image])
@@ -607,8 +1102,9 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 			applySingleResultToDetails(details, dispatched);
 			let screenshotSource: unknown = dispatched.screenshotSource;
 			if (shouldCapturePostActionScreenshot(params, this.session) && effectiveMode !== "dry_run") {
-				screenshotSource = await captureScreenshot(controller, deadline, signal);
+				screenshotSource = await captureScreenshot(this.session, controller, deadline, signal);
 			}
+			assertCurrent(this.session, initialPolicy);
 			const screenshot = normalizeScreenshot(screenshotSource);
 			if (screenshot) {
 				details.screenshot = screenshot;
@@ -616,12 +1112,13 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 			}
 			details.status = "success";
 			details.message = describeComputerSuccess(details, dispatched.textOutput);
-			if (screenshot) {
+			if (screenshot && params.action !== "live_frame") {
 				await persistScreenshotFallback(screenshotSource, details.screenshot, this.session);
 				details.message = describeComputerSuccess(details, dispatched.textOutput);
 			}
 			const image = await inlineImageContentFromNativeResult(screenshotSource, details, this.session);
 			await writeComputerAuditLog(this.session, details);
+			assertCurrent(this.session, initialPolicy);
 			return image
 				? toolResult(details)
 						.content([{ type: "text", text: details.message }, image])
@@ -630,6 +1127,20 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 		} catch (error) {
 			if (error instanceof ToolAbortError) throw error;
 			const mapped = mapComputerError(error, hotkey);
+			if (error instanceof ConditionWaitError) details.waitMs = error.elapsedMs;
+			if (mapped.code === "COMPUTER_APP_EXCLUDED") {
+				delete details.app;
+				delete details.target;
+				delete details.ref;
+				delete details.axSnapshot;
+				delete details.steps;
+				delete details.screenshot;
+				delete details.axAction;
+				mapped.message =
+					error instanceof ToolError && error.message.includes("Exclusion policy changed")
+						? "COMPUTER_APP_EXCLUDED: Exclusion policy changed; inspect again."
+						: "COMPUTER_APP_EXCLUDED: Protected application.";
+			}
 			details.status = mapped.code === COMPUTER_DISABLED_CODE ? "disabled" : "error";
 			details.code = mapped.code;
 			details.message = mapped.message;
@@ -652,8 +1163,8 @@ interface ScreenshotContext extends CoordinateBounds {
 
 function validatePointerCoordinates(action: string, x: number, y: number, bounds: CoordinateBounds | undefined): void {
 	if (!bounds) return;
-	const minX = bounds.originX ?? 0;
-	const minY = bounds.originY ?? 0;
+	const minX = 0;
+	const minY = 0;
 	const maxX = minX + bounds.widthPx;
 	const maxY = minY + bounds.heightPx;
 	if (x < minX || x >= maxX || y < minY || y >= maxY) {
@@ -681,19 +1192,42 @@ function rememberLatestScreenshot(session: ToolSession, screenshot: ComputerScre
 	});
 }
 
-function captureScreenshot(
+async function captureScreenshot(
+	session: ToolSession,
 	controller: NativeController,
 	deadline: ComputerDeadline | undefined,
 	signal?: AbortSignal,
+	params?: Extract<SingleComputerParams, { action: "screenshot" }>,
 ): Promise<unknown> {
-	return runComputerOperation(
+	const basePolicy = exclusions(session);
+	const extra = params?.exclude_apps ?? [];
+	const policy = extra.length
+		? [...new Set([...basePolicy, ...extra.map(s => s.trim().toLowerCase())])].sort()
+		: basePolicy;
+	const result = await runComputerOperation(
 		() => {
-			if (!controller.screenshot) missingNativeMethod("screenshot", "screenshot");
+			if (controller.capture) {
+				return controller.capture({
+					target: params?.target,
+					app: params?.app,
+					titleContains: params?.title_contains,
+					x: params?.x,
+					y: params?.y,
+					width: params?.width,
+					height: params?.height,
+					excluded: [...policy],
+				});
+			}
+			if (!controller.screenshot) missingNativeMethod("screenshot", "capture");
+			if (policy.length)
+				fail("COMPUTER_APP_EXCLUDED", "Unfiltered capture is unavailable under the current policy.");
 			return controller.screenshot();
 		},
 		deadline,
 		signal,
 	);
+	assertCurrent(session, basePolicy);
+	return result;
 }
 
 function missingNativeMethod(action: string, method: string): never {
@@ -857,17 +1391,11 @@ function getConfiguredPointerTolerance(session: Pick<ToolSession, "settings">): 
 }
 
 function rememberAxSnapshot(session: ToolSession, snapshot: NativeAxSnapshot): void {
-	let map = latestAxSnapshots.get(session);
-	if (!map) {
-		map = new Map<number, NativeAxSnapshot>();
-		latestAxSnapshots.set(session, map);
-	}
-	map.set(snapshot.snapshotId, snapshot);
-	while (map.size > MAX_SESSION_AX_SNAPSHOTS) {
-		const oldest = map.keys().next().value;
-		if (oldest === undefined) break;
-		map.delete(oldest);
-	}
+	const ids = snapshotIdsByApp.get(session) ?? new Map<number, number>();
+	ids.delete(snapshot.pid);
+	ids.set(snapshot.pid, snapshot.snapshotId);
+	if (ids.size > 8) ids.delete(ids.keys().next().value!);
+	snapshotIdsByApp.set(session, ids);
 	latestAxSnapshotIds.set(session, snapshot.snapshotId);
 }
 
@@ -881,27 +1409,6 @@ function resolveSnapshotIdForAxAction(session: ToolSession, requested?: number):
 		);
 	}
 	return latest;
-}
-
-function lookupCachedAxElement(
-	session: ToolSession,
-	snapshotId: number,
-	elementId: number,
-): SafetyAxElementContext | undefined {
-	const snap = latestAxSnapshots.get(session)?.get(snapshotId);
-	const found = snap?.elements.find(el => el.id === elementId);
-	if (!found) return undefined;
-	return {
-		id: found.id,
-		role: found.role,
-		subrole: found.subrole,
-		title: found.title,
-		label: found.label,
-		placeholder: found.placeholder,
-		identifier: found.identifier,
-		inDialog: found.inDialog,
-		dialogText: found.dialogText,
-	};
 }
 
 function formatAxSnapshotTable(snapshot: NativeAxSnapshot): string {
@@ -918,7 +1425,7 @@ function formatAxSnapshotTable(snapshot: NativeAxSnapshot): string {
 		const statePart = el.enabled ? "" : " [disabled]";
 		const dialogPart = el.inDialog ? ` [dialog${el.dialogText ? `: "${el.dialogText.slice(0, 80)}"` : ""}]` : "";
 		const rect = `@(${Math.round(el.x)},${Math.round(el.y)} ${Math.round(el.width)}x${Math.round(el.height)})`;
-		return `#${el.id} [${el.role}]${primary}${valPart}${statePart}${dialogPart} ${rect}`;
+		return `#${el.id} [${el.role}]${primary}${valPart}${statePart}${dialogPart} ${rect}${el.ref ? ` ref=${el.ref}` : ""}`;
 	});
 	return `${header}\n${lines.join("\n")}`;
 }
@@ -932,6 +1439,7 @@ interface SingleDispatchResult {
 	textOutput?: string;
 	dryRun?: boolean;
 	snapshotId?: number;
+	waitMs?: number;
 }
 
 function applySingleResultToDetails(details: ComputerToolDetails, dispatched: SingleDispatchResult): void {
@@ -952,6 +1460,7 @@ function applySingleResultToDetails(details: ComputerToolDetails, dispatched: Si
 	if (dispatched.snapshotId !== undefined && details.snapshotId === undefined) {
 		details.snapshotId = dispatched.snapshotId;
 	}
+	if (dispatched.waitMs !== undefined) details.waitMs = dispatched.waitMs;
 	if (dispatched.safetyVerdict) {
 		details.safetyVerdict = dispatched.safetyVerdict.action;
 		if (dispatched.safetyVerdict.rule) details.safetyRule = dispatched.safetyVerdict.rule;
@@ -989,6 +1498,8 @@ function describeActionForPrompt(params: SingleComputerParams, axElement?: Safet
 			return "screenshot";
 		case "inspect_elements":
 			return `inspect_elements${params.app ? ` (${params.app})` : ""}`;
+		default:
+			return params.action;
 	}
 }
 
@@ -997,6 +1508,7 @@ async function enforceSafetyGateForLive(
 	verdict: SafetyVerdict,
 	axElement: SafetyAxElementContext | undefined,
 	ctx: AgentToolContext | undefined,
+	beforePrompt?: () => void,
 ): Promise<void> {
 	if (verdict.action === "allow") return;
 	if (verdict.action === "deny") {
@@ -1007,6 +1519,7 @@ async function enforceSafetyGateForLive(
 	const summary = describeActionForPrompt(params, axElement);
 	const reason = verdict.reason ?? "high-risk action";
 	if (ctx?.hasUI && ctx.ui?.confirm) {
+		beforePrompt?.();
 		const accepted = await ctx.ui.confirm("Confirm computer action", `Allow ${summary}?\nReason: ${reason}`);
 		if (!accepted) {
 			throw new ToolError(`COMPUTER_CONFIRMATION_DENIED: User declined ${summary} (${reason}).`, {
@@ -1030,167 +1543,442 @@ async function executeSingleComputerAction(
 	context: ScreenshotContext | undefined,
 	ctx: AgentToolContext | undefined,
 	signal?: AbortSignal,
+	lanePid?: number,
+	laneLease?: string,
 ): Promise<SingleDispatchResult> {
-	// Read-only actions always run (including in background and dry_run).
-	if (params.action === "screenshot") {
-		const screenshotSource = await dispatchComputerAction(controller, params, deadline, context, signal);
-		return { screenshotSource };
-	}
-	if (params.action === "inspect_elements") {
-		const snapshot = await runComputerOperation(
-			() => {
-				if (!controller.inspectElements) missingNativeMethod("inspect_elements", "inspectElements");
-				return controller.inspectElements(params.app, params.limit);
-			},
+	const started = performance.now();
+	try {
+		// Read-only actions always run (including in background and dry_run).
+		if (params.action === "screenshot") {
+			const screenshotSource = await captureScreenshot(session, controller, deadline, signal, params);
+			return { screenshotSource };
+		}
+		if (params.action === "list_displays") {
+			if (!controller.listDisplays) missingNativeMethod("list_displays", "listDisplays");
+			const displays = controller.listDisplays();
+			const scope = controller.displayScopeStatus?.() ?? { status: "none", generation: 0 };
+			const lines = displays.map(
+				d =>
+					`#${d.index} ${d.position}${d.main ? " (main)" : ""}${d.builtin ? " [builtin]" : ""} ${d.widthPt}x${d.heightPt}pt @ (${d.originX},${d.originY}) scale ${d.scaleX}x uuid=${d.uuid}`,
+			);
+			lines.push(`Scope: ${scope.status}${scope.uuid ? ` (${scope.uuid})` : ""}`);
+			return { textOutput: lines.join("\n") };
+		}
+		if (params.action === "set_display_scope") {
+			if (!controller.listDisplays || !controller.setDisplayScope)
+				missingNativeMethod("set_display_scope", "setDisplayScope");
+			const isOff = typeof params.display === "string" && params.display.trim().toLowerCase() === "off";
+			const targetDisplay = isOff ? undefined : resolveDisplaySelector(controller.listDisplays(), params.display);
+			const verdict = evaluateComputerSafetyGate(
+				{ action: "set_display_scope" },
+				{ confirmations: isSafetyConfirmationsEnabled(session) },
+			);
+			if (effectiveMode === "dry_run") {
+				return {
+					dryRun: true,
+					textOutput: isOff
+						? "Would clear display scope."
+						: `Would set display scope to #${targetDisplay!.index} (${targetDisplay!.position}, ${targetDisplay!.widthPt}x${targetDisplay!.heightPt}pt).`,
+				};
+			}
+			await enforceSafetyGateForLive(params, verdict, undefined, ctx);
+			const updated = controller.setDisplayScope(targetDisplay?.uuid ?? null, ownerFor(session));
+			latestScreenshotContexts.delete(session);
+			snapshotIdsByApp.delete(session);
+			return {
+				textOutput:
+					updated.status === "none"
+						? "Display scope cleared."
+						: `Display scope set to #${targetDisplay!.index} (${targetDisplay!.position}, ${targetDisplay!.uuid}).`,
+			};
+		}
+		if (params.action === "live_start" || params.action === "live_frame" || params.action === "live_stop") {
+			if (!session.settings.get("computer.liveCapture.enabled")) {
+				fail("COMPUTER_FEATURE_DISABLED", "Live capture is disabled (set computer.liveCapture.enabled=true).");
+			}
+			const owner = ownerFor(session);
+			if (params.action === "live_start") {
+				if (effectiveMode === "dry_run") return { dryRun: true, textOutput: "Would start live capture stream." };
+				if (!controller.liveStart) missingNativeMethod("live_start", "liveStart");
+				const basePolicy = exclusions(session);
+				const extra = params.exclude_apps ?? [];
+				const policy = extra.length
+					? [...new Set([...basePolicy, ...extra.map(s => s.trim().toLowerCase())])].sort()
+					: basePolicy;
+				const streamId = controller.liveStart({
+					owner,
+					target: params.target,
+					x: params.x,
+					y: params.y,
+					width: params.width,
+					height: params.height,
+					fps: params.fps,
+					maxDurationSecs: params.max_duration,
+					excluded: policy,
+				});
+				return { textOutput: `Live stream started: ${streamId}` };
+			}
+			if (params.action === "live_frame") {
+				if (!controller.liveFrame) missingNativeMethod("live_frame", "liveFrame");
+				const frame = controller.liveFrame(owner, params.stream_id, params.since_seq, exclusions(session));
+				if (frame.unchanged || !frame.png) {
+					return {
+						textOutput: JSON.stringify({
+							stream_id: frame.streamId,
+							frame_seq: frame.frameSeq,
+							unchanged: true,
+							active: frame.active,
+							stopped_reason: frame.stoppedReason ?? undefined,
+						}),
+					};
+				}
+				return {
+					screenshotSource: {
+						png: frame.png,
+						widthPx: frame.widthPx,
+						heightPx: frame.heightPx,
+						scaleX: frame.scaleX,
+						scaleY: frame.scaleY,
+						originX: frame.originX,
+						originY: frame.originY,
+						displayEpoch: frame.displayEpoch,
+						captureId: frame.captureId ? String(frame.captureId) : undefined,
+					},
+					textOutput: `Live frame #${frame.frameSeq} (${frame.streamId})`,
+				};
+			}
+			if (!controller.liveStop) missingNativeMethod("live_stop", "liveStop");
+			const stopped = controller.liveStop(owner, params.stream_id);
+			return {
+				textOutput: stopped
+					? `Live stream stopped: ${params.stream_id}`
+					: `Live stream not active: ${params.stream_id}`,
+			};
+		}
+		if (
+			params.action === "isolate_start" ||
+			params.action === "isolate_move" ||
+			params.action === "isolate_stop" ||
+			params.action === "isolate_status"
+		) {
+			if (!session.settings.get("computer.virtualDisplay.enabled")) {
+				fail(
+					"COMPUTER_FEATURE_DISABLED",
+					"Virtual display isolation is disabled (set computer.virtualDisplay.enabled=true).",
+				);
+			}
+			if (!orphanedIsolationRecovered && controller.recoverIsolatedWindows) {
+				orphanedIsolationRecovered = true;
+				try {
+					controller.recoverIsolatedWindows();
+				} catch {
+					logger.warn("Orphaned virtual display recovery failed");
+				}
+			}
+			const owner = ownerFor(session);
+			if (params.action === "isolate_status") {
+				if (!controller.isolateStatus) missingNativeMethod("isolate_status", "isolateStatus");
+				return { textOutput: JSON.stringify(controller.isolateStatus()) };
+			}
+			if (params.action === "isolate_move") {
+				if (effectiveMode === "dry_run")
+					return { dryRun: true, textOutput: "Would move window to virtual display." };
+				if (!controller.isolateMove) missingNativeMethod("isolate_move", "isolateMove");
+				const st = controller.isolateMove(owner, params.app, params.window_id, exclusions(session));
+				return {
+					textOutput: `Window isolated on virtual display (displayId=${st.displayId}, isolatedWindows=${st.isolatedWindows}).`,
+				};
+			}
+			if (params.action === "isolate_start") {
+				const verdict = evaluateComputerSafetyGate(
+					{ action: "isolate_start" },
+					{ confirmations: isSafetyConfirmationsEnabled(session) },
+				);
+				if (effectiveMode === "dry_run")
+					return { dryRun: true, textOutput: "Would start virtual display isolation." };
+				await enforceSafetyGateForLive(params, verdict, undefined, ctx);
+				if (!controller.isolateStart) missingNativeMethod("isolate_start", "isolateStart");
+				const st = controller.isolateStart(owner, undefined, params.width, params.height);
+				return { textOutput: `Virtual display started (displayId=${st.displayId}, journal=${st.journalId}).` };
+			}
+			if (effectiveMode === "dry_run") return { dryRun: true, textOutput: "Would stop virtual display isolation." };
+			if (!controller.isolateStop) missingNativeMethod("isolate_stop", "isolateStop");
+			const rep = controller.isolateStop(owner);
+			return {
+				textOutput: `Virtual display stopped (restored=${rep.restored}, missing=${rep.missing}, failed=${rep.failed}).`,
+			};
+		}
+		const excluded = exclusions(session);
+		const owner = ownerFor(session);
+		if (params.action === "inspect_elements") {
+			const snapshot = await runComputerOperation(
+				() => inspect(session, controller, params.app, params.limit, excluded),
+				deadline,
+				signal,
+			);
+			const axSnapshot = { ...snapshot, elementCount: snapshot.elements.length };
+			let textOutput = formatAxSnapshotTable(snapshot);
+			if (params.diff_from) {
+				const id =
+					params.diff_from === "last" ? snapshotIdsByApp.get(session)?.get(snapshot.pid) : params.diff_from;
+				if (id) {
+					const before = controller.previousSnapshot?.(id, excluded);
+					if (!before || before.pid !== snapshot.pid || before.snapshotId !== id)
+						fail("COMPUTER_ELEMENT_STALE", "Snapshot not available for this application.");
+					assertCurrent(session, excluded, before);
+					textOutput = `AX snapshot #${snapshot.snapshotId}: ${JSON.stringify(diffSnapshots({ ...before, elementCount: before.elements.length }, axSnapshot))}`;
+				}
+			}
+			rememberAxSnapshot(session, snapshot);
+			return { axSnapshot, snapshotId: snapshot.snapshotId, textOutput };
+		}
+		if (params.action === "wait_for") {
+			const waitStarted = Date.now();
+			const observed = await waitForCondition(
+				params.condition,
+				() => observe(session, controller, params.app, params.condition, excluded),
+				Math.max(1, (remainingComputerTimeoutMs(deadline) ?? 30000) - 250),
+				signal,
+				() => {
+					if (controller.supervisorStatus?.().suspended) fail("COMPUTER_SUSPENDED", "Supervisor stopped.");
+					assertCurrent(session, excluded);
+				},
+			);
+			assertCurrent(session, excluded);
+			return {
+				textOutput: `Condition ${params.condition.type} satisfied.`,
+				snapshotId: observed.snapshot?.snapshotId,
+				waitMs: Date.now() - waitStarted,
+			};
+		}
+		if (params.action === "claim" || params.action === "release") {
+			if (effectiveMode === "dry_run") return { dryRun: true, textOutput: `Would ${params.action}.` };
+			if (!controller.claim || !controller.release) fail("COMPUTER_LEASE_UNAVAILABLE", "Native leases unavailable.");
+			if (params.action === "claim")
+				return {
+					textOutput: `Lease: ${controller.claim(owner, params.app, params.window, false, true, excluded)}`,
+				};
+			if (!controller.release(owner, params.lease)) fail("COMPUTER_LEASE_UNAVAILABLE", "Unknown lease.");
+			return { textOutput: "Lease released." };
+		}
+
+		// Enforce strict background mode before safety/dispatch.
+		if (effectiveMode === "background" && isDriveOnlyAction(params.action)) {
+			throw new ToolError(
+				`COMPUTER_MODE_RESTRICTED: Action '${params.action}' requires moving the real mouse/keyboard and is blocked in background mode. Use inspect_elements + ax_press/ax_type/ax_focus, or switch to drive mode.`,
+				{ code: "COMPUTER_MODE_RESTRICTED" },
+			);
+		}
+
+		// Coordinate validation applies in both live and dry-run modes.
+		validateActionCoordinatesIfNeeded(params, context);
+
+		let axSnapshotId: number | undefined;
+		if (params.action === "ax_press" || params.action === "ax_type" || params.action === "ax_focus") {
+			if (!validAxTarget(params)) fail("COMPUTER_ELEMENT_STALE", "Provide one target.");
+			if (!params.ref) axSnapshotId = resolveSnapshotIdForAxAction(session, params.snapshot_id);
+		}
+		const live = await runComputerOperation(
+			() => resolveLive(session, controller, params, axSnapshotId, excluded),
 			deadline,
 			signal,
 		);
-		rememberAxSnapshot(session, snapshot);
-		return {
-			axSnapshot: {
-				snapshotId: snapshot.snapshotId,
-				appName: snapshot.appName,
-				bundleId: snapshot.bundleId,
-				pid: snapshot.pid,
-				truncated: snapshot.truncated,
-				elementCount: snapshot.elements.length,
-			},
-			snapshotId: snapshot.snapshotId,
-			textOutput: formatAxSnapshotTable(snapshot),
+		const target = live.targets[0];
+		if (lanePid !== undefined && target && target.pid !== lanePid)
+			fail("COMPUTER_TARGET_MISMATCH", "Target outside lane.");
+		const axElement = target?.elements[0];
+		const recordSuccess = () => {
+			recordComputerStep(session.settings, {
+				action: params.action,
+				status: "success",
+				durationMs: performance.now() - started,
+				app: target?.appId ?? target?.bundleId,
+				target:
+					axElement?.selector && axElement.token
+						? { selector: axElement.selector, token: axElement.token }
+						: undefined,
+				text: params.action === "ax_type" ? params.text : undefined,
+				ms: params.action === "wait" ? params.ms : undefined,
+			});
 		};
-	}
-
-	// Enforce strict background mode before safety/dispatch.
-	if (effectiveMode === "background" && isDriveOnlyAction(params.action)) {
-		throw new ToolError(
-			`COMPUTER_MODE_RESTRICTED: Action '${params.action}' requires moving the real mouse/keyboard and is blocked in background mode. Use inspect_elements + ax_press/ax_type/ax_focus, or switch to drive mode.`,
-			{ code: "COMPUTER_MODE_RESTRICTED" },
-		);
-	}
-
-	// Coordinate validation applies in both live and dry-run modes.
-	validateActionCoordinatesIfNeeded(params, context);
-
-	// Resolve AX snapshot/element context for safety gate before execution.
-	let axSnapshotId: number | undefined;
-	let axElement: SafetyAxElementContext | undefined;
-	if (params.action === "ax_press" || params.action === "ax_type" || params.action === "ax_focus") {
-		axSnapshotId = resolveSnapshotIdForAxAction(session, params.snapshot_id);
-		axElement = lookupCachedAxElement(session, axSnapshotId, params.element_id);
-	}
-
-	const safetyVerdict = evaluateComputerSafetyGate(
-		{
-			action: params.action,
-			text: "text" in params ? params.text : undefined,
-			keys: "keys" in params ? params.keys : undefined,
-			target: "target" in params ? params.target : undefined,
-			axElement,
-		},
-		{ confirmations: isSafetyConfirmationsEnabled(session) },
-	);
-
-	// Dry-run mode: validate and report without posting OS input or launching apps.
-	if (effectiveMode === "dry_run") {
-		if (params.action === "open" && controller.openTarget) {
-			const resolved = await runComputerOperation(
-				() => controller.openTarget!(params.target, true, true),
-				deadline,
-				signal,
+		const verdictFor = (axElement?: ComputerAxElement) =>
+			evaluateComputerSafetyGate(
+				{
+					action: params.action,
+					text: "text" in params ? params.text : undefined,
+					keys: "keys" in params ? params.keys : undefined,
+					target: "target" in params ? params.target : undefined,
+					axElement,
+				},
+				{
+					confirmations: isSafetyConfirmationsEnabled(session),
+					displayScopeActive: controller.displayScopeStatus?.().status === "active",
+				},
 			);
+		const verdicts = [verdictFor(axElement), ...live.targets.slice(1).map(t => verdictFor(t.elements[0]))];
+		const safetyVerdict =
+			verdicts.find(v => v.action === "deny") ?? verdicts.find(v => v.action === "confirm") ?? verdicts[0];
+
+		// Dry-run mode: validate and report without posting OS input or launching apps.
+		if (effectiveMode === "dry_run") {
+			if (params.action === "open" && controller.openTarget) {
+				const resolved = await runComputerOperation(
+					() => controller.openTarget!(params.target, true, true),
+					deadline,
+					signal,
+				);
+				const verdictNote = formatDryRunVerdict(safetyVerdict);
+				return {
+					openResult: resolved,
+					safetyVerdict,
+					dryRun: true,
+					textOutput: `Dry-run (no input posted): would open ${resolved.kind} '${resolved.resolved}' [safety: ${verdictNote}].`,
+				};
+			}
+			const summary = describeActionForPrompt(params, axElement);
 			const verdictNote = formatDryRunVerdict(safetyVerdict);
 			return {
-				openResult: resolved,
 				safetyVerdict,
 				dryRun: true,
-				textOutput: `Dry-run (no input posted): would open ${resolved.kind} '${resolved.resolved}' [safety: ${verdictNote}].`,
+				snapshotId: axSnapshotId,
+				textOutput: `Dry-run (no input posted): would run ${summary} [safety: ${verdictNote}].`,
 			};
 		}
-		const summary = describeActionForPrompt(params, axElement);
-		const verdictNote = formatDryRunVerdict(safetyVerdict);
-		return {
-			safetyVerdict,
-			dryRun: true,
-			snapshotId: axSnapshotId,
-			textOutput: `Dry-run (no input posted): would run ${summary} [safety: ${verdictNote}].`,
+
+		// Live execution: enforce safety gate (hard deny / interactive confirm).
+		const drive = isDriveOnlyAction(params.action);
+		const guard: ComputerGuard | undefined =
+			drive || target
+				? {
+						owner,
+						...(laneLease ? { leases: [laneLease] } : {}),
+						tokens: live.targets.map(t => t.elements[0].token!),
+						excluded,
+						captureId: "capture_id" in params ? params.capture_id : undefined,
+					}
+				: undefined;
+		let acquired: string[] = [];
+		const reserveForPrompt = () => {
+			if (!guard || laneLease) return;
+			if (!controller.reserve || !controller.release)
+				fail("COMPUTER_LEASE_UNAVAILABLE", "Native reservations unavailable.");
+			const targets = live.targets.map(t => ({ pid: t.pid, windowId: t.elements[0].windowId }));
+			const reservation = controller.reserve(owner, targets, drive, excluded);
+			acquired = reservation.acquired;
+			guard.leases = reservation.leases;
+			if (!guard.leases?.length) fail("COMPUTER_LEASE_UNAVAILABLE", "No reserved target.");
 		};
-	}
-
-	// Live execution: enforce safety gate (hard deny / interactive confirm).
-	await enforceSafetyGateForLive(params, safetyVerdict, axElement, ctx);
-
-	switch (params.action) {
-		case "ax_press": {
-			const sid = axSnapshotId!;
-			const res = await runComputerOperation(
-				() => {
-					if (!controller.axPress) missingNativeMethod("ax_press", "axPress");
-					return controller.axPress(sid, params.element_id);
-				},
-				deadline,
-				signal,
-			);
-			return {
-				axAction: res,
-				safetyVerdict,
-				snapshotId: res.snapshotId,
-				textOutput: `Computer ax_press completed in background on ${res.appName} #${res.elementId} (${res.label}; cursor untouched).`,
+		try {
+			const gate = async () => {
+				throwIfAborted(signal);
+				assertComputerDeadline(deadline);
+				assertCurrent(session, excluded, target);
+				await enforceSafetyGateForLive(params, safetyVerdict, axElement, ctx, reserveForPrompt);
 			};
+			if (safetyVerdict.action === "confirm") await serialized(-1, gate);
+			else await gate();
+			if (guard && !controller.claim) fail("COMPUTER_LEASE_UNAVAILABLE", "Native lease unavailable.");
+			assertCurrent(session, excluded, target);
+			throwIfAborted(signal);
+			assertComputerDeadline(deadline);
+			if (
+				!isComputerCallable(session) ||
+				resolveEffectiveMode(session, params.mode, effectiveMode) !== effectiveMode
+			)
+				fail("COMPUTER_MODE_RESTRICTED", "Computer policy changed.");
+			switch (params.action) {
+				case "ax_press":
+				case "ax_focus":
+				case "ax_type": {
+					if (!controller.commitAx || !guard || !target)
+						fail("COMPUTER_ELEMENT_STALE", "Missing verified target.");
+					const res = await runComputerOperation(
+						() =>
+							controller.commitAx!(
+								params.action,
+								target.snapshotId,
+								axElement.id,
+								params.action === "ax_type" ? params.text : undefined,
+								params.action === "ax_type" ? (params.replace ?? true) : true,
+								guard,
+							),
+						deadline,
+						signal,
+					);
+					acquired = [];
+					assertCurrent(session, excluded, target);
+					recordSuccess();
+					return {
+						axAction: res,
+						safetyVerdict,
+						snapshotId: res.snapshotId,
+						textOutput: `Computer ${params.action} completed in background on ${res.appName} #${res.elementId} (${res.label}; cursor untouched).`,
+					};
+				}
+				case "open": {
+					const background = effectiveMode !== "drive";
+					const res = await runComputerOperation(
+						() => {
+							if (!controller.openTarget) missingNativeMethod("open", "openTarget");
+							return controller.openTarget(params.target, background, false);
+						},
+						deadline,
+						signal,
+					);
+					recordSuccess();
+					return {
+						openResult: res,
+						safetyVerdict,
+						textOutput: `Computer open completed (${res.kind}: ${res.resolved}; ${res.background ? "background" : "foreground"}).`,
+					};
+				}
+				case "wait": {
+					if (!controller.wait) missingNativeMethod("wait", "wait");
+					const id = `${owner}:${crypto.randomUUID()}`;
+					try {
+						await runComputerOperation(
+							() => controller.wait!(undefined, capWaitMs(params.ms, remainingComputerTimeoutMs(deadline)), id),
+							deadline,
+							signal,
+						);
+						recordSuccess();
+						return { safetyVerdict };
+					} catch (error) {
+						controller.cancelWait?.(id);
+						throw error;
+					}
+				}
+				default: {
+					const screenshotSource = await dispatchComputerAction(
+						controller,
+						live.params,
+						deadline,
+						live.display ?? context,
+						signal,
+						guard,
+					);
+					acquired = [];
+					assertCurrent(session, excluded, target);
+					recordSuccess();
+					return { screenshotSource, safetyVerdict };
+				}
+			}
+		} catch (error) {
+			for (const lease of acquired) controller.release?.(owner, lease);
+			throw error;
 		}
-		case "ax_focus": {
-			const sid = axSnapshotId!;
-			const res = await runComputerOperation(
-				() => {
-					if (!controller.axFocus) missingNativeMethod("ax_focus", "axFocus");
-					return controller.axFocus(sid, params.element_id);
-				},
-				deadline,
-				signal,
-			);
-			return {
-				axAction: res,
-				safetyVerdict,
-				snapshotId: res.snapshotId,
-				textOutput: `Computer ax_focus completed in background on ${res.appName} #${res.elementId} (${res.label}; cursor untouched).`,
-			};
+	} catch (error) {
+		if (effectiveMode !== "dry_run") {
+			const { code } = mapComputerError(error);
+			recordComputerStep(session.settings, {
+				action: params.action,
+				status: "error",
+				code,
+				durationMs: performance.now() - started,
+				excluded: code === "COMPUTER_APP_EXCLUDED",
+			});
 		}
-		case "ax_type": {
-			const sid = axSnapshotId!;
-			const res = await runComputerOperation(
-				() => {
-					if (!controller.axType) missingNativeMethod("ax_type", "axType");
-					return controller.axType(sid, params.element_id, params.text, params.replace ?? true);
-				},
-				deadline,
-				signal,
-			);
-			return {
-				axAction: res,
-				safetyVerdict,
-				snapshotId: res.snapshotId,
-				textOutput: `Computer ax_type completed in background on ${res.appName} #${res.elementId} (${res.label}; cursor untouched).`,
-			};
-		}
-		case "open": {
-			const background = effectiveMode !== "drive";
-			const res = await runComputerOperation(
-				() => {
-					if (!controller.openTarget) missingNativeMethod("open", "openTarget");
-					return controller.openTarget(params.target, background, false);
-				},
-				deadline,
-				signal,
-			);
-			return {
-				openResult: res,
-				safetyVerdict,
-				textOutput: `Computer open completed (${res.kind}: ${res.resolved}; ${res.background ? "background" : "foreground"}).`,
-			};
-		}
-		default: {
-			const screenshotSource = await dispatchComputerAction(controller, params, deadline, context, signal);
-			return { screenshotSource, safetyVerdict };
-		}
+		throw error;
 	}
 }
 
@@ -1206,7 +1994,8 @@ function validateActionCoordinatesIfNeeded(params: SingleComputerParams, context
 		case "double_click":
 		case "move":
 		case "scroll":
-			validatePointerCoordinates(params.action, params.x, params.y, context);
+			if (params.x !== undefined && params.y !== undefined)
+				validatePointerCoordinates(params.action, params.x, params.y, context);
 			break;
 		case "drag":
 			validatePointerCoordinates("drag start", params.x, params.y, context);
@@ -1223,26 +2012,26 @@ function dispatchComputerAction(
 	deadline: ComputerDeadline | undefined,
 	context?: ScreenshotContext,
 	signal?: AbortSignal,
+	guard?: ComputerGuard,
 ): Promise<unknown> {
 	const expectedEpoch = expectedEpochFromContext(context);
 	return runComputerOperation(
 		() => {
 			switch (params.action) {
-				case "screenshot":
-					if (!controller.screenshot) missingNativeMethod("screenshot", "screenshot");
-					return controller.screenshot();
 				case "click":
+					if (params.x === undefined || params.y === undefined)
+						fail("COMPUTER_COORD_INVALID", "Missing coordinates.");
 					validatePointerCoordinates("click", params.x, params.y, context);
 					if (!controller.click) missingNativeMethod("click", "click");
-					return controller.click(expectedEpoch, params.x, params.y, params.button ?? "left");
+					return controller.click(expectedEpoch, params.x, params.y, params.button ?? "left", guard);
 				case "double_click":
 					validatePointerCoordinates("double_click", params.x, params.y, context);
 					if (!controller.doubleClick) missingNativeMethod("double_click", "doubleClick");
-					return controller.doubleClick(expectedEpoch, params.x, params.y, params.button ?? "left");
+					return controller.doubleClick(expectedEpoch, params.x, params.y, params.button ?? "left", guard);
 				case "move":
 					validatePointerCoordinates("move", params.x, params.y, context);
 					if (!controller.move) missingNativeMethod("move", "move");
-					return controller.move(expectedEpoch, params.x, params.y);
+					return controller.move(expectedEpoch, params.x, params.y, guard);
 				case "drag":
 					validatePointerCoordinates("drag start", params.x, params.y, context);
 					validatePointerCoordinates("drag end", params.to_x, params.to_y, context);
@@ -1254,20 +2043,18 @@ function dispatchComputerAction(
 						params.to_x,
 						params.to_y,
 						params.button ?? "left",
+						guard,
 					);
 				case "scroll":
 					validatePointerCoordinates("scroll", params.x, params.y, context);
 					if (!controller.scroll) missingNativeMethod("scroll", "scroll");
-					return controller.scroll(expectedEpoch, params.x, params.y, params.scroll_x, params.scroll_y);
+					return controller.scroll(expectedEpoch, params.x, params.y, params.scroll_x, params.scroll_y, guard);
 				case "type":
 					if (!controller.type) missingNativeMethod("type", "type");
-					return controller.type(undefined, params.text);
+					return controller.type(undefined, params.text, guard);
 				case "keypress":
 					if (!controller.keypress) missingNativeMethod("keypress", "keypress");
-					return controller.keypress(undefined, params.keys);
-				case "wait":
-					if (!controller.wait) missingNativeMethod("wait", "wait");
-					return controller.wait(undefined, capWaitMs(params.ms, remainingComputerTimeoutMs(deadline)));
+					return controller.keypress(undefined, params.keys, guard);
 				default:
 					missingNativeMethod(params.action, params.action);
 			}
@@ -1283,12 +2070,13 @@ interface BatchDispatchResult {
 	screenshotSource?: unknown;
 	textAppend?: string;
 	failedStep?: { code: string; message: string };
+	deciderCalls: number;
 }
 
 async function dispatchBatchComputerActions(
 	session: ToolSession,
 	controller: NativeController,
-	actions: readonly SingleComputerParams[],
+	actions: readonly z.infer<typeof batchStep>[],
 	batchMode: ComputerConfiguredMode,
 	timeoutMs: number | undefined,
 	hotkey?: string,
@@ -1298,20 +2086,50 @@ async function dispatchBatchComputerActions(
 	ctx?: AgentToolContext,
 	signal?: AbortSignal,
 	deadline?: ComputerDeadline,
+	lanePid?: number,
+	laneLease?: string,
 ): Promise<BatchDispatchResult> {
 	const steps: ComputerToolDetails[] = [];
 	const stepNotes: string[] = [];
 	let lastScreenshot: ComputerScreenshotDetails | undefined;
 	let lastScreenshotSource: unknown;
 	let context = initialContext;
-	for (const single of actions) {
+	const excluded = exclusions(session);
+	let decisions = 0;
+	let deciderCalls = 0;
+	const pending = [...actions];
+	while (pending.length) {
+		const step = pending.shift()!;
+		const condition = "expect_condition" in step ? step.expect_condition : undefined;
+		let single: SingleComputerParams;
+		if (condition) {
+			const {
+				expect_condition: _condition,
+				on_mismatch: _mismatch,
+				branches: _branches,
+				...action
+			} = step as z.infer<typeof guardedStep>;
+			single = singleComputerSchema.parse(action);
+		} else single = step as SingleComputerParams;
+		assertCurrent(session, excluded);
 		const stepMode = resolveEffectiveMode(session, single.mode, batchMode);
 		const stepDetails = detailsFromParams(single, stepMode);
+		stepDetails.excludedAppCount = excluded.length;
 		try {
 			throwIfAborted(signal);
 			assertComputerDeadline(deadline);
 			const stepTimeoutMs = stepTimeoutFromParams(single, timeoutMs);
 			const stepDeadline = createComputerDeadline(stepTimeoutMs, deadline);
+			if (condition) {
+				const observed = await runComputerOperation(
+					() => observe(session, controller, "app" in single ? single.app : undefined, condition, excluded),
+					stepDeadline,
+					signal,
+				);
+				assertCurrent(session, excluded);
+				if (!evaluateCondition(condition, observed, observed))
+					fail("COMPUTER_NEEDS_PLANNER", "Batch precondition did not match.");
+			}
 			const dispatched = await executeSingleComputerAction(
 				session,
 				controller,
@@ -1321,6 +2139,8 @@ async function dispatchBatchComputerActions(
 				context,
 				ctx,
 				signal,
+				lanePid,
+				laneLease,
 			);
 			applySingleResultToDetails(stepDetails, dispatched);
 			let result: unknown = dispatched.screenshotSource;
@@ -1329,7 +2149,7 @@ async function dispatchBatchComputerActions(
 				stepMode !== "dry_run" &&
 				(single.include_screenshot === true || autoScreenshot)
 			) {
-				result = await captureScreenshot(controller, stepDeadline, signal);
+				result = await captureScreenshot(session, controller, stepDeadline, signal);
 			}
 
 			const screenshot = normalizeScreenshot(result);
@@ -1347,6 +2167,57 @@ async function dispatchBatchComputerActions(
 		} catch (error) {
 			if (error instanceof ToolAbortError) throw error;
 			const mapped = mapComputerError(error, hotkey);
+			if (error instanceof ConditionWaitError) stepDetails.waitMs = error.elapsedMs;
+			if (mapped.code === "COMPUTER_APP_EXCLUDED") fail("COMPUTER_APP_EXCLUDED", "Protected application.");
+			const mismatch = mapped.code === "COMPUTER_WAIT_TIMEOUT" || mapped.code === "COMPUTER_NEEDS_PLANNER";
+			const alternatives = "on_mismatch" in step && step.on_mismatch === "decide" ? step.branches : undefined;
+			if (
+				mismatch &&
+				alternatives &&
+				stepMode !== "dry_run" &&
+				session.settings.get("computer.decider.enabled") === true &&
+				++decisions <= 8
+			) {
+				assertCurrent(session, excluded);
+				const app = "app" in single ? single.app : condition?.type === "app_running" ? condition.app : undefined;
+				const observation = await runComputerOperation(
+					() => inspect(session, controller, app, 80, excluded),
+					deadline,
+					signal,
+				);
+				assertCurrent(session, excluded, observation);
+				const selected = await runComputerOperation(
+					() => {
+						deciderCalls++;
+						return chooseBranch(session, alternatives, observation.elements, signal);
+					},
+					deadline,
+					signal,
+				);
+				assertCurrent(session, excluded, observation);
+				if (
+					selected !== undefined &&
+					alternatives[selected] &&
+					session.settings.get("computer.decider.enabled") === true
+				) {
+					const chosen = alternatives[selected];
+					pending.unshift(
+						...chosen.actions.map(action => ({
+							...action,
+							mode:
+								stepMode === "auto"
+									? action.mode
+									: (resolveEffectiveMode(session, action.mode, stepMode) as ComputerExecutionMode),
+						})),
+					);
+					stepNotes.push(`Decider: branch ${selected + 1}`);
+					continue;
+				}
+			}
+			if ((mismatch && alternatives) || mapped.code === "COMPUTER_ELEMENT_AMBIGUOUS") {
+				mapped.code = "COMPUTER_NEEDS_PLANNER";
+				mapped.message = "needs_planner";
+			}
 			stepDetails.status = mapped.code === COMPUTER_DISABLED_CODE ? "disabled" : "error";
 			stepDetails.code = mapped.code;
 			stepDetails.message = mapped.message;
@@ -1356,12 +2227,13 @@ async function dispatchBatchComputerActions(
 				screenshot: lastScreenshot,
 				screenshotSource: lastScreenshotSource,
 				failedStep: { code: mapped.code, message: mapped.message },
+				deciderCalls,
 			};
 		}
 		steps.push(stepDetails);
 	}
 	if (includeBatchScreenshot && batchMode !== "dry_run") {
-		lastScreenshotSource = await captureScreenshot(controller, deadline, signal);
+		lastScreenshotSource = await captureScreenshot(session, controller, deadline, signal);
 		lastScreenshot = normalizeScreenshot(lastScreenshotSource) ?? lastScreenshot;
 	}
 	return {
@@ -1369,6 +2241,7 @@ async function dispatchBatchComputerActions(
 		screenshot: lastScreenshot,
 		screenshotSource: lastScreenshotSource,
 		textAppend: stepNotes.length > 0 ? stepNotes.join("\n") : undefined,
+		deciderCalls,
 	};
 }
 
@@ -1395,6 +2268,7 @@ function detailsFromParams(params: ComputerParams, mode?: ComputerConfiguredMode
 	if ("element_id" in params) details.elementId = params.element_id;
 	if ("snapshot_id" in params && params.snapshot_id !== undefined) details.snapshotId = params.snapshot_id;
 	if ("target" in params) details.target = params.target;
+	if ("ref" in params && params.ref) details.ref = params.ref;
 	return details;
 }
 
@@ -1619,8 +2493,28 @@ interface ComputerAuditRecord {
 	safetyRule?: string;
 	screenshotWidthPx?: number;
 	screenshotHeightPx?: number;
+	ref?: string;
+	lane?: number;
+	waitMs?: number;
+	excludedAppCount?: number;
+	deciderCalls?: number;
 	message?: string;
 }
+
+/**
+ * Actions whose result text can embed Accessibility content (element tables, labels,
+ * titles, or aggregated step notes). Their messages never reach the audit log. Error
+ * messages are dropped too (target-mismatch and confirmation text can quote AX titles);
+ * the record's `code` and structured fields carry the outcome instead.
+ */
+const AUDIT_MESSAGE_FREE_ACTIONS: ReadonlySet<ComputerActionName> = new Set([
+	"inspect_elements",
+	"ax_press",
+	"ax_type",
+	"ax_focus",
+	"batch",
+	"parallel",
+]);
 
 function auditRecordFromDetails(details: ComputerToolDetails): ComputerAuditRecord {
 	const record: ComputerAuditRecord = {
@@ -1650,7 +2544,13 @@ function auditRecordFromDetails(details: ComputerToolDetails): ComputerAuditReco
 		record.screenshotWidthPx = details.screenshot.widthPx;
 		record.screenshotHeightPx = details.screenshot.heightPx;
 	}
-	if (details.message) record.message = details.message;
+	if (details.ref && reference.safeParse(details.ref).success) record.ref = details.ref;
+	if (details.lane !== undefined) record.lane = details.lane;
+	if (details.waitMs !== undefined) record.waitMs = details.waitMs;
+	if (details.excludedAppCount !== undefined) record.excludedAppCount = details.excludedAppCount;
+	if (details.deciderCalls !== undefined) record.deciderCalls = details.deciderCalls;
+	if (details.message && details.status !== "error" && !AUDIT_MESSAGE_FREE_ACTIONS.has(details.action))
+		record.message = details.message;
 	return record;
 }
 

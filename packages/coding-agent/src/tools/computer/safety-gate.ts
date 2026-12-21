@@ -17,14 +17,22 @@ export interface SafetyVerdict {
 	alwaysConfirm?: boolean;
 }
 
+/**
+ * Live target context resolved immediately before the gate (K3 resolve step).
+ * `id` is set for snapshot element targets, `ref` for selector refs; coordinate
+ * hit-tests may carry neither. For `drag`, callers evaluate each endpoint separately.
+ */
 export interface SafetyAxElementContext {
-	id: number;
+	id?: number;
+	ref?: string;
 	role: string;
 	subrole?: string;
 	title?: string;
 	label?: string;
 	placeholder?: string;
 	identifier?: string;
+	/** Native resolve flag for secure text fields (independent of role/subrole naming). */
+	secure?: boolean;
 	inDialog?: boolean;
 	dialogText?: string;
 }
@@ -39,6 +47,7 @@ export interface SafetyGateInput {
 
 export interface SafetyGateOptions {
 	confirmations?: boolean;
+	displayScopeActive?: boolean;
 }
 
 const LINE_BREAK_RE = /[\n\r\u0003\u000b\u000c\u001c\u001d\u001e\u0085\u2028\u2029]/;
@@ -171,8 +180,19 @@ function hasCombo(keySet: ReadonlySet<string>, combo: readonly string[]): boolea
 
 function isSecureAxElement(el: SafetyAxElementContext | undefined): boolean {
 	if (!el) return false;
+	if (el.secure === true) return true;
 	return el.role.toLowerCase() === "axsecuretextfield" || (el.subrole?.toLowerCase() ?? "") === "axsecuretextfield";
 }
+
+function describeTarget(el: SafetyAxElementContext): string {
+	if (el.id !== undefined) return `element #${el.id}`;
+	if (el.ref) return `element ${el.ref}`;
+	return "target";
+}
+
+// Actions whose live target context goes through the risky-name / dialog floor (rule 5).
+// Coordinate actions (`click`, `double_click`, `drag` per endpoint) use the K3 hit-test context.
+const TARGETED_INPUT_ACTIONS: ReadonlySet<string> = new Set(["ax_press", "ax_type", "click", "double_click", "drag"]);
 
 function isRiskyText(text: string | undefined): boolean {
 	if (!text) return false;
@@ -236,6 +256,22 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 		return { action: "allow" };
 	}
 
+	// 2b. Always-confirm actions: virtual display isolation and display scope changes.
+	if (input.action === "isolate_start") {
+		return confirmOrAllow(
+			"isolate_start",
+			"isolate_start uses macOS private CGVirtualDisplay API; cursor, focus, and clipboard remain shared with the real desktop",
+			true,
+		);
+	}
+	if (input.action === "set_display_scope") {
+		return confirmOrAllow(
+			"set_display_scope",
+			"set_display_scope changes the active single-monitor scope for observation and input",
+			true,
+		);
+	}
+
 	// 3. Typed text rules (`type` and `ax_type`).
 	if ((input.action === "type" || input.action === "ax_type") && typeof input.text === "string") {
 		const normalized = normalizeTextForDeny(input.text);
@@ -257,11 +293,35 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 		const normalizedKeys = normalizeKeyList(input.keys);
 		const keySet = new Set(normalizedKeys);
 
+		// M4: block global app/Space-switching chords while a single-monitor scope is active.
+		if (options.displayScopeActive) {
+			const isGlobalSwitch =
+				hasCombo(keySet, ["cmd", "tab"]) ||
+				hasCombo(keySet, ["cmd", "`"]) ||
+				hasCombo(keySet, ["cmd", "space"]) ||
+				hasCombo(keySet, ["ctrl", "left"]) ||
+				hasCombo(keySet, ["ctrl", "right"]) ||
+				hasCombo(keySet, ["ctrl", "up"]) ||
+				hasCombo(keySet, ["ctrl", "down"]) ||
+				keySet.has("mission_control");
+			if (isGlobalSwitch) {
+				return {
+					action: "deny",
+					rule: "display_scope_global_chord",
+					reason: `key combination (${input.keys.join("+")}) switches apps or Spaces across monitors while a display scope is active`,
+				};
+			}
+		}
+
 		// Quit / close shortcuts ask even with confirmations off to protect unsaved work.
 		if (hasCombo(keySet, ["cmd", "q"]) || hasCombo(keySet, ["cmd", "w"])) {
+			const scopeNote =
+				options.displayScopeActive && hasCombo(keySet, ["cmd", "q"])
+					? " (including windows on other monitors)"
+					: "";
 			return confirmOrAllow(
 				"close_or_quit_chord",
-				`key combination (${input.keys.join("+")}) quits an app or closes a window/tab`,
+				`key combination (${input.keys.join("+")}) quits an app or closes a window/tab${scopeNote}`,
 				true,
 			);
 		}
@@ -273,15 +333,15 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 		}
 	}
 
-	// 5. Risky AX element name & dialog floor (`ax_press` and `ax_type`).
-	if ((input.action === "ax_press" || input.action === "ax_type") && input.axElement) {
+	// 5. Risky AX element name & dialog floor: AX actions and coordinate actions with live hit-test context.
+	if (TARGETED_INPUT_ACTIONS.has(input.action) && input.axElement) {
 		const el = input.axElement;
 		const ownFields = [el.title, el.label, el.placeholder, el.identifier];
 		const matchedOwn = ownFields.find(field => isRiskyText(field));
 		if (matchedOwn) {
 			return confirmOrAllow(
 				"risky_ax_element",
-				`element #${el.id} (${el.role} "${matchedOwn}") matches an irreversible or credential action`,
+				`${describeTarget(el)} (${el.role} "${matchedOwn}") matches an irreversible or credential action`,
 			);
 		}
 		if (el.inDialog && isRiskyText(el.dialogText)) {
@@ -289,10 +349,22 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 			if (!isBackOutLabel(primaryLabel)) {
 				return confirmOrAllow(
 					"risky_ax_dialog",
-					`element #${el.id} (${el.role}${primaryLabel ? ` "${primaryLabel}"` : ""}) is inside a high-risk dialog`,
+					`${describeTarget(el)} (${el.role}${primaryLabel ? ` "${primaryLabel}"` : ""}) is inside a high-risk dialog`,
 				);
 			}
 		}
+	}
+
+	// 6. Virtual display isolation always asks, even with confirmations off.
+	// Other new actions (wait_for, claim, release, live_start/frame/stop, isolate_stop, isolate_move)
+	// post no input to a target element and fall through to allow; mode ceilings, leases and
+	// exclusion policy are enforced by the caller.
+	if (input.action === "isolate_start") {
+		return confirmOrAllow(
+			"isolate_start",
+			"starts an isolated virtual display through a private macOS API (CGVirtualDisplay); cursor, keyboard focus, and clipboard stay shared with your session",
+			true,
+		);
 	}
 
 	return { action: "allow" };

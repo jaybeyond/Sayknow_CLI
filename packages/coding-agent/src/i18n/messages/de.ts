@@ -111,4 +111,8 @@ export const de: Partial<Record<MsgKey, string>> = {
 	"branchSummary.label": "[Zweig]",
 	"branchSummary.header": "Zweig-Zusammenfassung",
 	"branchSummary.collapsed": "Zweig-Zusammenfassung (ctrl+o zum Aufklappen)",
+	"activityMap.title": "Aktivität",
+	"activityMap.idle": "Leerlauf",
+	"activityMap.narrow": "Die Aktivitätskarte braucht ein breiteres Terminal",
+	"activityMap.off": "Die Aktivitätskarte ist aus (activityMap.mode)",
 };

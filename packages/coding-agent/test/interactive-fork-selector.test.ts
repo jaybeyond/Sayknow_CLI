@@ -84,7 +84,7 @@ function harness(options: {
 		showStatus: calls.status,
 		hasActiveAside: () => false,
 		handleAsideEscape: () => false,
-		resetIrcSidebarSession: vi.fn(),
+		resetSidePaneSession: vi.fn(),
 		resetObserverRegistry: vi.fn(),
 		updateEditorTopBorder: vi.fn(),
 		updateEditorBorderColor: vi.fn(),

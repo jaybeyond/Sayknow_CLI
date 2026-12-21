@@ -12,6 +12,9 @@
 //!   input always wins.
 //! - `kCGEventTapDisabledByTimeout` / `kCGEventTapDisabledByUserInput`
 //!   re-enables the tap automatically.
+//! - A kill-switch stop only latches the supervisor and `unpark`s the
+//!   `computer-cleanup` worker; the worker (not the tap callback) releases
+//!   every lease, so cleanup runs even while the JS thread is blocked.
 
 use std::{
 	ffi::c_void,
@@ -19,12 +22,13 @@ use std::{
 		Mutex, OnceLock,
 		atomic::{AtomicBool, AtomicPtr, Ordering},
 	},
-	thread,
+	thread::{self, Thread},
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use super::{
 	arbiter::{ArbiterDecision, InputArbiter, ObservedInput, ObservedInputKind},
+	lease,
 	supervisor::Supervisor,
 };
 
@@ -216,8 +220,14 @@ extern "C" fn tap_callback(
 
 		match decision {
 			ArbiterDecision::Ignore => {},
-			ArbiterDecision::KillHotkey => sup.trigger_stop(),
-			ArbiterDecision::KillDoubleEscape => sup.trigger_double_escape(),
+			ArbiterDecision::KillHotkey => {
+				sup.trigger_stop();
+				wake_cleanup_worker();
+			},
+			ArbiterDecision::KillDoubleEscape => {
+				sup.trigger_double_escape();
+				wake_cleanup_worker();
+			},
 			ArbiterDecision::UserTakeover => sup.trigger_user_takeover(),
 		}
 	}
@@ -292,6 +302,53 @@ impl ListenerLifecycle {
 
 static LISTENER_LIFECYCLE: ListenerLifecycle = ListenerLifecycle::new();
 
+static CLEANUP_WORKER: OnceLock<Thread> = OnceLock::new();
+
+/// Wake the cleanup worker. Non-blocking; safe from the tap callback.
+fn wake_cleanup_worker() {
+	if let Some(worker) = CLEANUP_WORKER.get() {
+		worker.unpark();
+	}
+}
+
+/// Spawn the `computer-cleanup` worker once. Returns false when it cannot be
+/// spawned so [`start`] fails closed (no live listener, so no input).
+fn ensure_cleanup_worker() -> bool {
+	static SPAWN: Mutex<()> = Mutex::new(());
+	if CLEANUP_WORKER.get().is_some() {
+		return true;
+	}
+	let Ok(_spawning) = SPAWN.lock() else {
+		return false;
+	};
+	if CLEANUP_WORKER.get().is_some() {
+		return true;
+	}
+	thread::Builder::new()
+		.name("computer-cleanup".into())
+		.spawn(cleanup_loop)
+		.map(|handle| {
+			let _ = CLEANUP_WORKER.set(handle.thread().clone());
+		})
+		.is_ok()
+}
+
+/// Park until woken; on a latched kill-switch stop, run K1 cleanup steps 1–4:
+/// release every lease, stop all live capture streams, clear overlay
+/// indicators, and restore + tear down any active virtual display. Spurious
+/// wakeups are harmless.
+fn cleanup_loop() {
+	loop {
+		thread::park();
+		if Supervisor::global().is_suspended() {
+			lease::clear(None, true);
+			crate::computer::capture_stream::stop_all();
+			crate::computer::indicator::clear_for_kill_switch();
+			let _ = crate::computer::virtual_display::teardown_on_kill_switch();
+		}
+	}
+}
+
 /// Clear transient double-escape timing and pointer-motion samples in the
 /// global arbiter during a user-only supervisor reset.
 pub fn reset_arbiter() {
@@ -307,6 +364,9 @@ pub fn reset_arbiter() {
 /// successful tap creation the supervisor's stop path is marked live. Returns
 /// whether the listener is (now) live.
 pub fn start() -> bool {
+	if !ensure_cleanup_worker() {
+		return false;
+	}
 	LISTENER_LIFECYCLE.ensure_started(Supervisor::global(), Duration::from_secs(1), |guard| {
 		thread::Builder::new()
 			.name("computer-killswitch".into())

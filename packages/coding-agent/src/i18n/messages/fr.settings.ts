@@ -793,6 +793,7 @@ export const frSettings: Record<string, string> = {
 	"cmd:theme:d": "Ouvrir le sélecteur de thème",
 	"cmd:mission:d": "Activer/désactiver le mode objectif (objectif autonome persistant pour cette session)",
 	"cmd:hotkeys:d": "Afficher tous les raccourcis clavier",
+	"cmd:activity:d": "Afficher/masquer le panneau latéral de la carte d'activité",
 	"cmd:monitors:d": "Ouvrir la surcouche moniteur/tâches cron",
 	"cmd:tree:d": "Naviguer dans l'arbre des sessions (changer de branche)",
 	"cmd:login:d": "Se connecter avec un fournisseur OAuth",
@@ -850,6 +851,9 @@ export const frSettings: Record<string, string> = {
 	"set:astGrep.enabled:l": "AST Grep",
 	"set:irc.enabled:l": "IRC",
 	"set:irc.sidebar.enabled:l": "Barre latérale IRC",
+	"set:activityMap.mode:l": "Carte d'activité",
+	"set:activityMap.mode:d":
+		"Panneau latéral de la carte d'activité : off (aucune collecte), on (touche de bascule, fermé au démarrage), open (ouvert au démarrage). Les images SIXEL et iTerm2 en ligne sont remplacées par un texte tant qu'un panneau latéral est visible",
 	"set:web.insaneFallback:l": "Repli de recherche Insane (compatibilité)",
 	"set:github.enabled:l": "GitHub CLI",
 	"set:web_search.timeout:l": "Délai de recherche web",
@@ -869,6 +873,24 @@ export const frSettings: Record<string, string> = {
 	"set:computer.screenshotGc.enabled:l": "Nettoyage des captures",
 	"set:computer.screenshotGc.staleMs:l": "Âge des captures (ms)",
 	"set:computer.screenshotGc.scanIntervalMs:l": "Intervalle d'analyse des captures (ms)",
+	"set:computer.capture.excludeApps:l": "Apps exclues du contrôle de l'ordinateur",
+	"set:computer.capture.excludeApps:d":
+		"Bundle IDs masqués pour la capture, l'inspection d'accessibilité, les actions sur les éléments, l'entrée du décideur et les traces. Par défaut, les gestionnaires de mots de passe intégrés et Trousseaux d'accès ; les appels d'outils peuvent seulement compléter cette liste.",
+	"set:computer.clickVerification:l": "Vérification des clics",
+	"set:computer.clickVerification:d":
+		"Clics par coordonnées sur des surfaces sans éléments d'accessibilité : when_provided les exécute sauf si une cible expect est fournie ; required les refuse comme non vérifiables.",
+	"set:computer.virtualDisplay.enabled:l": "Écran virtuel",
+	"set:computer.virtualDisplay.enabled:d":
+		"Autorise isolate_start à créer un écran virtuel (API privée de macOS, macOS 14+). Chaque démarrage demande une approbation ; les fenêtres sont restaurées à l'arrêt. Le curseur, le focus et le presse-papiers restent partagés.",
+	"set:computer.decider.enabled:l": "Décideur",
+	"set:computer.decider.enabled:d":
+		"Laisse un petit modèle choisir l'une des branches de lot pré-écrites par le planificateur lorsqu'une vérification expect échoue. Il ne crée jamais d'actions et ne contourne pas les confirmations de sécurité.",
+	"set:computer.liveCapture.enabled:l": "Capture en direct",
+	"set:computer.liveCapture.enabled:d":
+		"Autorise les flux d'écran live_start (macOS 14+). Les images restent uniquement en mémoire et ne sont jamais écrites sur disque.",
+	"set:computer.indicator.enabled:l": "Indicateur de contrôle",
+	"set:computer.indicator.enabled:d":
+		"Affiche une bordure non bloquante autour des fenêtres Mac, des navigateurs visibles et du moniteur restreint contrôlés par SKC.",
 	"set:tasksPane.defaultVisible:l": "Afficher le volet des tâches au démarrage",
 	"set:providers.imageModel:l": "Modèle d'image",
 	"set:providers.imageCustomUrl:l": "URL d'image personnalisée",

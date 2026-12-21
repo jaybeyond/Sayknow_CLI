@@ -346,6 +346,53 @@ describe("Voyage verification boundary foundation", () => {
 					status: 1,
 					stderr: "persisted_boundary_invalid\n",
 				});
+				// Path shorthand flags must reach the runtime through CLI argument parsing.
+				const shorthandSessionId = "cli-boundary-shorthand";
+				process.env.SKC_SESSION_ID = shorthandSessionId;
+				expect(
+					await runNativeVoyageCommand(
+						[
+							"create-goals",
+							"--brief",
+							"Shorthand scoped goal",
+							"--scope-paths-json",
+							'["tracked"]',
+							"--scope-surfaces-json",
+							'["cli"]',
+							"--integration-base-ref",
+							"HEAD",
+							"--json",
+						],
+						cwd,
+					),
+				).toMatchObject({ status: 0 });
+				const shorthandGoals = await Bun.file(getVoyagePaths(cwd, shorthandSessionId).goalsPath).json();
+				expect(shorthandGoals.verificationBoundary.scope.entries).toEqual([
+					{ role: "goal_owned", goalId: "G001", paths: ["tracked"], surfaces: ["cli"] },
+				]);
+				expect(
+					await runNativeVoyageCommand(
+						[
+							"expand-scope",
+							"--goal-id",
+							"G001",
+							"--paths-json",
+							'["added"]',
+							"--surfaces-json",
+							'["runtime"]',
+							"--evidence",
+							"cli flag parsing",
+						],
+						cwd,
+					),
+				).toMatchObject({ status: 0 });
+				expect(await readVoyageLedger(cwd, shorthandSessionId)).toContainEqual(
+					expect.objectContaining({
+						event: "boundary_scope_expanded",
+						addedPaths: ["added"],
+						addedSurfaces: ["runtime"],
+					}),
+				);
 			} finally {
 				if (previousSessionId === undefined) delete process.env.SKC_SESSION_ID;
 				else process.env.SKC_SESSION_ID = previousSessionId;

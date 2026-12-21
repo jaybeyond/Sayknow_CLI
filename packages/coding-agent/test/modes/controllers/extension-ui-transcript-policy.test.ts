@@ -17,7 +17,7 @@ type Fixture = {
 	setNextSessionId: (id: string) => void;
 	rebuildInitialMessages: Mock<(policy: TranscriptRebuildPolicy) => void>;
 	rebuildChatFromMessages: Mock<(policy: TranscriptRebuildPolicy) => void>;
-	resetIrcSidebarSession: Mock<() => void>;
+	resetSidePaneSession: Mock<() => void>;
 };
 
 function createFixture(initialSessionId = "session-a"): Fixture {
@@ -27,7 +27,7 @@ function createFixture(initialSessionId = "session-a"): Fixture {
 	let nextSessionId = initialSessionId;
 	const rebuildInitialMessages = vi.fn<(policy: TranscriptRebuildPolicy) => void>();
 	const rebuildChatFromMessages = vi.fn<(policy: TranscriptRebuildPolicy) => void>();
-	const resetIrcSidebarSession = vi.fn<() => void>();
+	const resetSidePaneSession = vi.fn<() => void>();
 	const extensionRunner = {
 		initialize(
 			capturedActions: ExtensionActions,
@@ -71,7 +71,7 @@ function createFixture(initialSessionId = "session-a"): Fixture {
 		setToolsExpanded: vi.fn(),
 		rebuildInitialMessages,
 		rebuildChatFromMessages,
-		resetIrcSidebarSession,
+		resetSidePaneSession,
 		reloadTodos: vi.fn(async () => undefined),
 		showStatus: vi.fn(),
 		showError: vi.fn(),
@@ -93,7 +93,7 @@ function createFixture(initialSessionId = "session-a"): Fixture {
 		},
 		rebuildInitialMessages,
 		rebuildChatFromMessages,
-		resetIrcSidebarSession,
+		resetSidePaneSession,
 	};
 }
 
@@ -105,7 +105,7 @@ describe("ExtensionUiController transcript rebuild policy", () => {
 
 		await fixture.getCommandActions().switchSession("/tmp/project/session.jsonl");
 
-		expect(fixture.resetIrcSidebarSession).toHaveBeenCalledTimes(1);
+		expect(fixture.resetSidePaneSession).toHaveBeenCalledTimes(1);
 		expect(fixture.rebuildInitialMessages).toHaveBeenCalledWith("replace-identity");
 	});
 
@@ -115,7 +115,7 @@ describe("ExtensionUiController transcript rebuild policy", () => {
 
 		await fixture.getCommandActions().switchSession("/tmp/project/session.jsonl");
 
-		expect(fixture.resetIrcSidebarSession).not.toHaveBeenCalled();
+		expect(fixture.resetSidePaneSession).not.toHaveBeenCalled();
 		expect(fixture.rebuildInitialMessages).toHaveBeenCalledWith("reconcile-same-transcript");
 	});
 	it("resets identity when hook-runner reload replaces the logical session", async () => {
@@ -125,7 +125,7 @@ describe("ExtensionUiController transcript rebuild policy", () => {
 
 		await fixture.getCommandActions().reload();
 
-		expect(fixture.resetIrcSidebarSession).toHaveBeenCalledTimes(1);
+		expect(fixture.resetSidePaneSession).toHaveBeenCalledTimes(1);
 		expect(fixture.rebuildInitialMessages).toHaveBeenCalledWith("replace-identity");
 	});
 
@@ -135,7 +135,7 @@ describe("ExtensionUiController transcript rebuild policy", () => {
 
 		await fixture.getCommandActions().reload();
 
-		expect(fixture.resetIrcSidebarSession).not.toHaveBeenCalled();
+		expect(fixture.resetSidePaneSession).not.toHaveBeenCalled();
 		expect(fixture.rebuildInitialMessages).toHaveBeenCalledWith("reconcile-same-transcript");
 	});
 

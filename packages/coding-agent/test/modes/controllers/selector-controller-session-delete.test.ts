@@ -153,8 +153,8 @@ function createContext(currentSessionFile: string): {
 			calls.push(`showStatus:${message}`);
 		}),
 		showError: vi.fn(),
-		resetIrcSidebarSession: vi.fn(() => {
-			calls.push("resetIrcSidebarSession");
+		resetSidePaneSession: vi.fn(() => {
+			calls.push("resetSidePaneSession");
 		}),
 
 		showHookConfirm,
@@ -341,7 +341,7 @@ describe("SelectorController session deletion", () => {
 			"editorContainer.addChild",
 			"ui.requestRender",
 			"session.newSession",
-			"resetIrcSidebarSession",
+			"resetSidePaneSession",
 			"loadingAnimation.stop",
 			"statusContainer.clear",
 			"pendingMessagesContainer.clear",
@@ -417,7 +417,7 @@ describe("SelectorController session deletion", () => {
 		expect(deleteSessionWithArtifacts).toHaveBeenCalledWith(activeSessionPath);
 		expect(calls).toEqual([
 			"session.newSession",
-			"resetIrcSidebarSession",
+			"resetSidePaneSession",
 			"loadingAnimation.stop",
 			"statusContainer.clear",
 			"pendingMessagesContainer.clear",

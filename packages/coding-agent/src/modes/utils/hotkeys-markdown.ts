@@ -83,6 +83,7 @@ export function buildHotkeysMarkdown(bindings: HotkeysMarkdownBindings): string 
 		`| ${displayAppKey("app.clipboard.pasteImage")} | Paste image from clipboard |`,
 		`| ${displayAppKey("app.stt.toggle")} | Toggle speech-to-text recording |`,
 		`| ${displayAppKey("app.irc.sidebar.toggle")} | Toggle IRC sidebar |`,
+		`| ${displayAppKey("app.activityMap.toggle")} | Toggle activity map |`,
 		"| `?` | Show help / shortcuts |",
 		"| `#` | Prompt actions (command-palette style actions) |",
 		"| `/` | Slash commands (try `/help` or `/new`) |",

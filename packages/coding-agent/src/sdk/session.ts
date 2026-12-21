@@ -145,6 +145,7 @@ import { createReadonlySessionManager, SessionManager } from "../session/session
 import { formatNoModelsAvailableFallback } from "../setup/model-onboarding-guidance";
 import { createVoyageVerificationDispatch } from "../skc-runtime/voyage-runtime";
 import { isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
+import { assertWorkflowMutationRawPathsAllowed, getActivePlanningSkill } from "../skill-state/workflow-mutation-guard";
 import { closeAllConnections } from "../ssh/connection-manager";
 import { unmountAll } from "../ssh/sshfs-mount";
 import {
@@ -2777,6 +2778,22 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				: "read-only";
 		const antigravitySessionBridge: AntigravitySessionBridge = {
 			getActiveTools: () => session?.agent?.state.tools ?? [],
+			getPlanningMode: async () => {
+				if (session?.getPlanModeState()?.enabled) return "plan";
+				return (await getActivePlanningSkill(sessionManager.getCwd(), sessionManager.getSessionId()))?.skill;
+			},
+			assertNativeMutationAllowed: rawPaths =>
+				assertWorkflowMutationRawPathsAllowed({
+					cwd: sessionManager.getCwd(),
+					sessionId: sessionManager.getSessionId(),
+					rawPaths,
+				}),
+			// Planning bash rejects `cwd`, so the child always runs in the session workspace.
+			getSkcSessionBinding: () => ({
+				sessionId: sessionManager.getSessionId(),
+				worktreeRoot: sessionManager.getCwd(),
+				invocationCwd: sessionManager.getCwd(),
+			}),
 			getToolContext: tc =>
 				toolContextStore.getContext(
 					tc

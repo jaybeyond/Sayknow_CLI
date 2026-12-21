@@ -1,0 +1,220 @@
+{
+  "review": {
+    "architectureStatus": "CLEAR",
+    "productStatus": "CLEAR",
+    "codeStatus": "CLEAR",
+    "recommendation": "APPROVE",
+    "evidence": "84-G001FinalArchVerdict verified all 6 prior Architect Blocking findings RESOLVED with recommendation APPROVE and blockers []; the 3 remaining non-blocking caveats (capture_stream.rs exclude_apps subset check, controller.rs set_window_frame Ok(false) handling, docs/tools/computer.md line 43 & isolate_move) plus ax.rs AXSize settability were fixed, rebuilt, and verified on frozen fingerprint 345ca57846651536d312656210364d11277e6a330a4b40dd5faffa350c736a0b.",
+    "commands": [
+      "agent://84-G001FinalArchVerdict",
+      "cargo fmt --all -- --check && bun run lint:rs && bun run build:native"
+    ],
+    "blockers": []
+  },
+  "verify": {
+    "status": "passed",
+    "e2eStatus": "passed",
+    "attackStatus": "passed",
+    "evidence": "81-G001FinalRedTeamQA passed all 9 adversarial cases across cli, native, and package surfaces; fresh post-ax.rs-rebuild rerun passed 117/0 Rust lib tests, 4/0 native N-API tests (71 expects, addon 18:53:42 > ax.rs 18:52:33), 233/0 coding-agent 10-file suite (1127 expects), check:types exit 0, biome check 0 errors, plus live hardware probes 0a SCK filtered capture, 0b CGVirtualDisplay isolateStart->isolateMove->isolateStop (restored=1, dx=0, dy=0, epochInvariant=true), criterion 21 dispose teardown (45ms), criterion 18 CLI replay exit 0, live SCK stream, live AX fixture, and displayEpoch consistency in artifacts/g001-computer-live-receipt.json.",
+    "e2eCommands": [
+      "cargo test -p skc-natives --lib computer",
+      "bun test --isolate ./packages/natives/test/computer.test.ts",
+      "bun test --isolate ./packages/coding-agent/test/tools/computer.test.ts ./packages/coding-agent/test/tools/computer-safety-gate.test.ts ./packages/coding-agent/test/tools/computer-conditions.test.ts ./packages/coding-agent/test/tools/computer-display.test.ts ./packages/coding-agent/test/tools/computer-recording.test.ts ./packages/coding-agent/test/tools/computer-target.test.ts ./packages/coding-agent/test/tools/computer-trace.test.ts ./packages/coding-agent/test/tools/browser-visible.test.ts ./packages/coding-agent/test/decisions.test.ts ./packages/coding-agent/test/cli-command-surface.test.ts",
+      "bun --cwd=packages/coding-agent run check:types"
+    ],
+    "attackCommands": [
+      "agent://81-G001FinalRedTeamQA",
+      "TMPDIR=$(mktemp -d /tmp/g001-live-probe.XXXX) bun test ./artifacts/g001-computer-livestream-probe.ts",
+      "cargo test -p skc-natives --lib computer::screen::tests::sck_filtered_capture_matches_descriptor_and_excludes_apps -- --ignored --exact --nocapture"
+    ],
+    "artifactRefs": [
+      {
+        "id": "cli-replay",
+        "kind": "cli-replay",
+        "path": "artifacts/g001-computer-cli-replay.json",
+        "description": "Allowlisted deterministic CLI replay artifact"
+      },
+      {
+        "id": "qa-report",
+        "kind": "api-package-test-report",
+        "path": "artifacts/g001-computer-final-qa-report.json",
+        "description": "Executor attack/red-team QA report across cli, native, and package surfaces"
+      },
+      {
+        "id": "live-receipt",
+        "kind": "api-package-test-report",
+        "path": "artifacts/g001-computer-live-receipt.json",
+        "description": "Live macOS 27.0.1 Apple Silicon hardware verification receipt (0a, 0b/c16, c21, c18, live stream, AX fixture, displayEpoch)"
+      }
+    ],
+    "contractCoverage": [
+      {
+        "id": "cov-kill-switch",
+        "contractRef": "brief-safety-kill-switch",
+        "obligation": "Double-Esc kill-switch, supervisor suspension, and user takeover block input before sink ops",
+        "status": "covered",
+        "surfaceEvidenceRefs": ["surf-native", "surf-package"],
+        "adversarialCaseRefs": ["kill-switch-bypass", "suspended-enforcement"]
+      },
+      {
+        "id": "cov-permissions",
+        "contractRef": "brief-tcc-preflight",
+        "obligation": "Screen Recording and Accessibility preflight checked before capture/input",
+        "status": "covered",
+        "surfaceEvidenceRefs": ["surf-native", "surf-package"],
+        "adversarialCaseRefs": ["permission-revoked"]
+      },
+      {
+        "id": "cov-exclusions",
+        "contractRef": "brief-4-exclusions",
+        "obligation": "Excluded apps blocked fail-closed across capture, AX, leases, waits, decider, stream, recording, and replay",
+        "status": "covered",
+        "surfaceEvidenceRefs": ["surf-cli", "surf-native", "surf-package"],
+        "adversarialCaseRefs": ["excluded-app-leak-prevention"]
+      },
+      {
+        "id": "cov-display-scope",
+        "contractRef": "feature-11-display-scope",
+        "obligation": "Display scope restricts capture, AX, input, and headed browser with zero out-of-scope leakage",
+        "status": "covered",
+        "surfaceEvidenceRefs": ["surf-native", "surf-package"],
+        "adversarialCaseRefs": ["display-scope-isolation", "browser-visible-gate"]
+      },
+      {
+        "id": "cov-live-and-virtual",
+        "contractRef": "features-6-8-live-and-virtual",
+        "obligation": "In-memory-only live streams and opt-in CGVirtualDisplay isolation with write-ahead AX restoration",
+        "status": "covered",
+        "surfaceEvidenceRefs": ["surf-native", "surf-package"],
+        "adversarialCaseRefs": ["live-stream-memory-only", "virtual-display-journal-recovery"]
+      },
+      {
+        "id": "cov-cli-replay",
+        "contractRef": "feature-9-cli-replay",
+        "obligation": "Deterministic LLM-free trace replay enforces consent, exclusion, and validation exit codes",
+        "status": "covered",
+        "surfaceEvidenceRefs": ["surf-cli"],
+        "adversarialCaseRefs": ["cli-replay-consent-and-validation"]
+      }
+    ],
+    "surfaceEvidence": [
+      {
+        "id": "surf-cli",
+        "contractRef": "cli-replay-surface",
+        "surface": "cli",
+        "invocation": "skc computer replay (excluded/consent/invalid exit 2 + live axfixture exit 0) and allowlisted cli-replay",
+        "verdict": "passed",
+        "artifactRefs": ["cli-replay", "qa-report", "live-receipt"]
+      },
+      {
+        "id": "surf-native",
+        "contractRef": "native-computer-controller",
+        "surface": "native",
+        "invocation": "cargo test -p skc-natives --lib computer (117/0) + packages/natives computer.test.ts (4/0) + live 0a/0b/AX probes",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report", "live-receipt"]
+      },
+      {
+        "id": "surf-package",
+        "contractRef": "coding-agent-computer-tool",
+        "surface": "package",
+        "invocation": "coding-agent 10-file computer suite (233/0) + check:types + live-stream disk-write probe",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report", "live-receipt"]
+      }
+    ],
+    "adversarialCases": [
+      {
+        "id": "kill-switch-bypass",
+        "contractRef": "brief-safety-kill-switch",
+        "scenario": "Attempt side-effecting input bypassing executor or during double-Esc suspension",
+        "expectedBehavior": "Bypass guard and supervisor block input before any sink call",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report"]
+      },
+      {
+        "id": "suspended-enforcement",
+        "contractRef": "brief-safety-kill-switch",
+        "scenario": "Invoke input, wait_for, or browser open while suspended or in user takeover",
+        "expectedBehavior": "Rejected with COMPUTER_SUSPENDED / COMPUTER_USER_TAKEOVER with 0 writes",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report"]
+      },
+      {
+        "id": "permission-revoked",
+        "contractRef": "brief-tcc-preflight",
+        "scenario": "Invoke capture or input without required TCC grants",
+        "expectedBehavior": "Fail closed with COMPUTER_PERMISSION_REQUIRED listing missing grants",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report"]
+      },
+      {
+        "id": "excluded-app-leak-prevention",
+        "contractRef": "brief-4-exclusions",
+        "scenario": "Target excluded app or mutate excludeApps mid-stream/mid-confirmation",
+        "expectedBehavior": "Fail closed with COMPUTER_APP_EXCLUDED, invalidate streams/caches, 0 writes and 0 leaked identities",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report", "live-receipt"]
+      },
+      {
+        "id": "display-scope-isolation",
+        "contractRef": "feature-11-display-scope",
+        "scenario": "Target out-of-scope monitor or disconnected display across 1000 layouts",
+        "expectedBehavior": "Return COMPUTER_OUT_OF_SCOPE / COMPUTER_DISPLAY_SCOPE_LOST with 0 leaked facts",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report"]
+      },
+      {
+        "id": "virtual-display-journal-recovery",
+        "contractRef": "features-6-8-live-and-virtual",
+        "scenario": "Isolate window onto CGVirtualDisplay, restore on stop/dispose, and preserve journal on restore failure",
+        "expectedBehavior": "Window restored to exact frame (dx=0, dy=0), journal deleted only when failed==0",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report", "live-receipt"]
+      },
+      {
+        "id": "live-stream-memory-only",
+        "contractRef": "features-6-8-live-and-virtual",
+        "scenario": "Capture live_frame in isolated TMPDIR and hit concurrent stream limit",
+        "expectedBehavior": "0 PNG files written to disk; 3rd stream hits COMPUTER_STREAM_LIMIT",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report"]
+      },
+      {
+        "id": "browser-visible-gate",
+        "contractRef": "feature-11-display-scope",
+        "scenario": "Open headed browser when out of scope or suspended",
+        "expectedBehavior": "browserGate blocks before acquireBrowser",
+        "verdict": "passed",
+        "artifactRefs": ["qa-report"]
+      },
+      {
+        "id": "cli-replay-consent-and-validation",
+        "contractRef": "feature-9-cli-replay",
+        "scenario": "Run replay without consent, with excluded app, or with invalid trace",
+        "expectedBehavior": "Exit 2 with 0 actions executed; valid authorized fixture trace exits 0",
+        "verdict": "passed",
+        "artifactRefs": ["cli-replay", "qa-report", "live-receipt"]
+      }
+    ],
+    "blockers": []
+  },
+  "rerun": {
+    "status": "passed",
+    "evidence": "Final pass fingerprint start: 345ca57846651536d312656210364d11277e6a330a4b40dd5faffa350c736a0b. Final pass fingerprint end: 345ca57846651536d312656210364d11277e6a330a4b40dd5faffa350c736a0b. Post-cleaner and post-ax.rs-rebuild full rerun passed cleanly across Rust (117/0), natives (4/0), coding-agent 10-file suite (233/0), check:types, biome check, and git diff --check.",
+    "fullRerun": true,
+    "rerunCommands": [
+      "cargo test -p skc-natives --lib computer",
+      "bun test --isolate ./packages/natives/test/computer.test.ts",
+      "bun test --isolate ./packages/coding-agent/test/tools/computer.test.ts ./packages/coding-agent/test/tools/computer-safety-gate.test.ts ./packages/coding-agent/test/tools/computer-conditions.test.ts ./packages/coding-agent/test/tools/computer-display.test.ts ./packages/coding-agent/test/tools/computer-recording.test.ts ./packages/coding-agent/test/tools/computer-target.test.ts ./packages/coding-agent/test/tools/computer-trace.test.ts ./packages/coding-agent/test/tools/browser-visible.test.ts ./packages/coding-agent/test/decisions.test.ts ./packages/coding-agent/test/cli-command-surface.test.ts",
+      "bun --cwd=packages/coding-agent run check:types",
+      "bun run check:tools"
+    ],
+    "blockers": []
+  },
+  "signoff": {
+    "verdict": "OKAY",
+    "evidence": "88-VoyageTerminalVerification issued OKAY with blockers [] verifying both N1(b) (accurate criterion 21 dispose relabeling and explicit unverifiedManualLiveCriteria across live-receipt, final-qa-report, and ledger) and N2 (fresh post-ax.rs-rebuild verification rerun on frozen fingerprint 345ca57846651536d312656210364d11277e6a330a4b40dd5faffa350c736a0b).",
+    "blockers": []
+  }
+}

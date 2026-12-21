@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Agent, type AgentEvent, type AgentTool, type StreamFn } from "@sayknow-cli/agent-core";
@@ -16,6 +16,7 @@ import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
 import { getLatestCompactionEntry, SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import * as computer from "@sayknow-cli/coding-agent/tools/computer";
 import { getProjectAgentDir, TempDir } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
 
@@ -389,30 +390,53 @@ describe("AgentSession mid-run compaction (issue #2035)", () => {
 
 	it("runs threshold maintenance mid-loop and resumes without a provider overflow", async () => {
 		await preseed();
+		// G001 #27: record computer cleanup against public agent_end publication.
+		const lifecycle: string[] = [];
+		let cleanupCallsAtContinuation: number | undefined;
+		const computerCleanup = vi
+			.spyOn(computer, "shutdownComputerForSession")
+			.mockImplementation((_settings, dispose) => {
+				if (!dispose) lifecycle.push("computer_cleanup");
+			});
+		const unsubscribe = session.subscribe(event => {
+			if (event.type === "agent_end") lifecycle.push("agent_end");
+		});
 		// First model call crosses the threshold while still calling tools; later
 		// calls stop. Without mid-run maintenance the loop would keep growing.
-		responder = call =>
-			call === 1
-				? toolCallTurn(THRESHOLD + 80_000)
-				: assistant({ content: [{ type: "text", text: "done" }], totalTokens: 5_000, stopReason: "stop" });
+		responder = call => {
+			if (call === 1) return toolCallTurn(THRESHOLD + 80_000);
+			cleanupCallsAtContinuation = lifecycle.filter(entry => entry === "computer_cleanup").length;
+			return assistant({ content: [{ type: "text", text: "done" }], totalTokens: 5_000, stopReason: "stop" });
+		};
 
-		await session.prompt("go");
-		await session.waitForIdle();
+		try {
+			await session.prompt("go");
+			await session.waitForIdle();
 
-		// Mid-run maintenance fired (threshold reason) and a fresh compaction landed.
-		expect(compactionReasons()).toContain("threshold");
-		expect(getLatestCompactionEntry(session.sessionManager.getBranch())).not.toBeNull();
-		// The loop was interrupted for maintenance and resumed for exactly one more
-		// model call — no provider overflow, no synthetic auto-continue prompt.
-		expect(streamCallCount).toBe(2);
-		expect(assistantTurns().some(m => m.stopReason === "error")).toBe(false);
-		expect(
-			session.messages.some(m =>
-				JSON.stringify((m as { content?: unknown }).content ?? "").includes(
-					"Resume work on the user's most recent intent",
+			// Mid-run maintenance fired (threshold reason) and a fresh compaction landed.
+			expect(compactionReasons()).toContain("threshold");
+			expect(getLatestCompactionEntry(session.sessionManager.getBranch())).not.toBeNull();
+			// The loop was interrupted for maintenance and resumed for exactly one more
+			// model call — no provider overflow, no synthetic auto-continue prompt.
+			expect(streamCallCount).toBe(2);
+			expect(assistantTurns().some(m => m.stopReason === "error")).toBe(false);
+			expect(
+				session.messages.some(m =>
+					JSON.stringify((m as { content?: unknown }).content ?? "").includes(
+						"Resume work on the user's most recent intent",
+					),
 				),
-			),
-		).toBe(false);
+			).toBe(false);
+			// The private maintenance checkpoint keeps computer leases; only the final
+			// agent_end releases them, exactly once and before it is published.
+			expect(cleanupCallsAtContinuation).toBe(0);
+			expect(computerCleanup).toHaveBeenCalledTimes(1);
+			expect(computerCleanup).toHaveBeenCalledWith(session.settings, false);
+			expect(lifecycle).toEqual(["computer_cleanup", "agent_end"]);
+		} finally {
+			unsubscribe();
+			computerCleanup.mockRestore();
+		}
 	});
 
 	it("without the maintenance hook, a long tool loop grows past the threshold into provider overflow", async () => {
@@ -673,6 +697,17 @@ describe("AgentSession mid-run compaction (issue #2035)", () => {
 			responder: () =>
 				assistantFor(model, { content: [{ type: "text", text: "unused" }], totalTokens: 1, stopReason: "stop" }),
 		});
+		// G001 #27: an aborted maintenance run is terminal, so it releases computer
+		// leases exactly once before its settlement is published.
+		const lifecycle: string[] = [];
+		const computerCleanup = vi
+			.spyOn(computer, "shutdownComputerForSession")
+			.mockImplementation((_settings, dispose) => {
+				if (!dispose) lifecycle.push("computer_cleanup");
+			});
+		const unsubscribe = loop.session.subscribe(event => {
+			if (event.type === "agent_end") lifecycle.push("agent_end");
+		});
 		try {
 			loop.session.agent.emitExternalEvent({
 				type: "agent_end",
@@ -689,7 +724,12 @@ describe("AgentSession mid-run compaction (issue #2035)", () => {
 						event.maintenanceOutcome === "aborted",
 				),
 			).toHaveLength(1);
+			expect(computerCleanup).toHaveBeenCalledTimes(1);
+			expect(computerCleanup).toHaveBeenCalledWith(loop.session.settings, false);
+			expect(lifecycle).toEqual(["computer_cleanup", "agent_end"]);
 		} finally {
+			unsubscribe();
+			computerCleanup.mockRestore();
 			await loop.session.dispose();
 		}
 	});

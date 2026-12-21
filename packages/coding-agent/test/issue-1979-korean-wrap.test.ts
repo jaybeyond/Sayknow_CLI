@@ -3,8 +3,7 @@ import type { AssistantMessage } from "@sayknow-cli/ai";
 import { resetSettingsForTest, Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AssistantMessageComponent } from "@sayknow-cli/coding-agent/modes/components/assistant-message";
 import { HookSelectorComponent } from "@sayknow-cli/coding-agent/modes/components/hook-selector";
-import { IrcSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
-import { IrcObservationLedger } from "@sayknow-cli/coding-agent/modes/irc-observation-ledger";
+import { SidePaneSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { getThemeByName, setThemeInstance, theme } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import { Container, Text, TUI, visibleWidth } from "@sayknow-cli/tui";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
@@ -104,7 +103,7 @@ describe("issue #1979 Korean assistant prose wrap", () => {
 		const chatContainer = new Container();
 		const assistant = new AssistantMessageComponent(assistantMessage(prose));
 		chatContainer.addChild(assistant);
-		const splitView = new IrcSplitViewComponent(chatContainer, new IrcObservationLedger(), () => theme);
+		const splitView = new SidePaneSplitViewComponent(chatContainer, () => theme);
 		const pendingMessagesContainer = new Container();
 		const statusContainer = new Container();
 		statusContainer.addChild(new Text("widget: ready", 1, 0));

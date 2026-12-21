@@ -2056,6 +2056,22 @@
 			},
 			"additionalProperties": false
 		},
+		"activityMap": {
+			"type": "object",
+			"properties": {
+				"mode": {
+					"type": "string",
+					"enum": [
+						"off",
+						"on",
+						"open"
+					],
+					"description": "Activity map side pane: off (no collection), on (toggle key, starts closed), open (opens at start). SIXEL and iTerm2 inline images show a placeholder while a side pane is visible",
+					"default": "on"
+				}
+			},
+			"additionalProperties": false
+		},
 		"renderMermaid": {
 			"type": "object",
 			"properties": {
@@ -2457,6 +2473,84 @@
 							"type": "number",
 							"description": "Minimum interval between os.tmpdir scans for stale screenshot directories.",
 							"default": 1800000
+						}
+					},
+					"additionalProperties": false
+				},
+				"capture": {
+					"type": "object",
+					"properties": {
+						"excludeApps": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							},
+							"description": "Bundle IDs hidden from computer-use capture, accessibility inspection, element actions, decider input, and traces. Defaults to built-in password managers and Keychain Access; tool calls can only add to this list.",
+							"default": [
+								"com.apple.keychainaccess",
+								"com.apple.Passwords",
+								"com.1password.1password",
+								"com.agilebits.onepassword7",
+								"com.bitwarden.desktop",
+								"com.lastpass.LastPass",
+								"com.dashlane.dashlanephonefinal",
+								"org.keepassxc.keepassxc",
+								"in.sinew.Enpass-Desktop",
+								"me.proton.pass.electron"
+							]
+						}
+					},
+					"additionalProperties": false
+				},
+				"clickVerification": {
+					"type": "string",
+					"enum": [
+						"when_provided",
+						"required"
+					],
+					"description": "Coordinate clicks on surfaces without accessibility elements: when_provided runs them unless an expect target is given, required refuses them as unverifiable.",
+					"default": "when_provided"
+				},
+				"virtualDisplay": {
+					"type": "object",
+					"properties": {
+						"enabled": {
+							"type": "boolean",
+							"description": "Allow isolate_start to create a virtual display (private macOS API, macOS 14+). Every start asks for approval; windows are restored on stop. Cursor, focus, and clipboard stay shared.",
+							"default": false
+						}
+					},
+					"additionalProperties": false
+				},
+				"decider": {
+					"type": "object",
+					"properties": {
+						"enabled": {
+							"type": "boolean",
+							"description": "Let a small model pick one of the planner's pre-written batch branches when an expect check fails. It never creates actions or bypasses safety confirmations.",
+							"default": false
+						}
+					},
+					"additionalProperties": false
+				},
+				"liveCapture": {
+					"type": "object",
+					"properties": {
+						"enabled": {
+							"type": "boolean",
+							"description": "Allow live_start screen streams (macOS 14+). Frames stay in memory only and are never written to disk.",
+							"default": false
+						}
+					},
+					"additionalProperties": false
+				},
+				"indicator": {
+					"type": "object",
+					"properties": {
+						"enabled": {
+							"type": "boolean",
+							"description": "Draw a click-through, nonactivating highlight border around Mac apps, headed browser windows, and the scoped monitor currently controlled by SKC.",
+							"default": true
 						}
 					},
 					"additionalProperties": false

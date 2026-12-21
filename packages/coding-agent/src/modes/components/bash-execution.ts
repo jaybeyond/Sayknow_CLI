@@ -30,6 +30,7 @@ import {
 	type ExecutionStatus,
 	resolveExecutionStatus,
 } from "./execution-shared";
+import { SIXEL_FALLBACK_PLACEHOLDER } from "./side-pane-split";
 
 // Preview line limit when not expanded (matches tool execution behavior)
 const PREVIEW_LINES = 20;
@@ -185,7 +186,7 @@ export class BashExecutionComponent extends Container {
 						// or when the line itself opens a new sequence.
 						const isBlockStart = selectedIndex === 0 || !sixelLineMask[index - 1] || containsSixelSequence(line);
 						if (isBlockStart) {
-							displayLines.push(theme.fg("muted", "[SIXEL image hidden while IRC sidebar is visible]"));
+							displayLines.push(theme.fg("muted", SIXEL_FALLBACK_PLACEHOLDER));
 						}
 					} else {
 						displayLines.push(theme.fg("muted", line));

@@ -8,6 +8,36 @@ use std::{
 fn main() {
 	napi_build::setup();
 	generate_minimizer_builtin_filters();
+	compile_screen_capture_kit();
+}
+
+/// Compile the ARC Objective-C `ScreenCaptureKit` shim
+/// (`src/computer/screen.m`).
+///
+/// `ScreenCaptureKit` is weak-linked so the `.node` still loads on macOS
+/// releases without it; `screen.m` gates every SCK call on a runtime OS/class
+/// check. Verify with `otool -l` that `ScreenCaptureKit` appears only as
+/// `LC_LOAD_WEAK_DYLIB`.
+fn compile_screen_capture_kit() {
+	if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+		return;
+	}
+	let sources = [
+		"src/computer/screen.m",
+		"src/computer/virtual_display.m",
+		"src/computer/indicator_overlay.m",
+	];
+	let mut build = cc::Build::new();
+	for source in sources {
+		println!("cargo:rerun-if-changed={source}");
+		build.file(source);
+	}
+	build.flag("-fobjc-arc").flag("-Wall").compile("skc_screen");
+	println!("cargo:rustc-link-lib=objc");
+	println!("cargo:rustc-link-lib=framework=Foundation");
+	println!("cargo:rustc-link-lib=framework=CoreGraphics");
+	println!("cargo:rustc-link-arg=-Wl,-weak_framework,AppKit");
+	println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
 }
 
 fn generate_minimizer_builtin_filters() {

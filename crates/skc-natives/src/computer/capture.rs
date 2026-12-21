@@ -230,7 +230,7 @@ fn derive_scale(pixels: f64, logical: f64) -> f64 {
 	if logical > 0.0 { pixels / logical } else { 1.0 }
 }
 
-fn current_display_descriptor() -> NormalizedDisplay {
+pub(crate) fn current_display_descriptor() -> NormalizedDisplay {
 	// SAFETY: pure Core Graphics geometry queries for the active primary display;
 	// no image capture or Screen Recording permission is involved.
 	unsafe {
@@ -271,7 +271,7 @@ fn display_descriptor(width: usize, height: usize, bounds: CgRect) -> Normalized
 	)
 }
 
-fn display_epoch(display: &NormalizedDisplay) -> u64 {
+pub(crate) fn display_epoch(display: &NormalizedDisplay) -> u64 {
 	let mut hasher = DefaultHasher::new();
 	display.width_px.hash(&mut hasher);
 	display.height_px.hash(&mut hasher);
@@ -285,12 +285,12 @@ fn display_epoch(display: &NormalizedDisplay) -> u64 {
 	hasher.finish() & DISPLAY_EPOCH_MASK
 }
 
-fn next_capture_id() -> u32 {
+pub(crate) fn next_capture_id() -> u32 {
 	let id = NEXT_CAPTURE_ID.fetch_add(1, Ordering::Relaxed);
 	((id - 1) % u64::from(u32::MAX) + 1) as u32
 }
 
-fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, CaptureError> {
+pub(crate) fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, CaptureError> {
 	use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
 	let mut out = Vec::new();

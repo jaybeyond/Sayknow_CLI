@@ -2,11 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { IrcSidebarPane, type IrcSidebarTheme } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
 import {
-	computeIrcSplitWidths,
-	type IrcSidebarTheme,
-	IrcSplitViewComponent,
-} from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+	computeSidePaneSplitWidths,
+	type SidePaneHostTheme,
+	SidePaneSplitViewComponent,
+} from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { IrcObservationLedger } from "@sayknow-cli/coding-agent/modes/irc-observation-ledger";
 import { initTheme } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import type { InteractiveModeContext, IrcArrivalSnapshot } from "@sayknow-cli/coding-agent/modes/types";
@@ -43,7 +44,7 @@ const plainTheme = {
 	fg: (_color: "dim" | "accent", text: string) => text,
 	bold: (text: string) => text,
 	boxSharp: { vertical: "|" },
-} satisfies IrcSidebarTheme;
+} satisfies IrcSidebarTheme & SidePaneHostTheme;
 
 class Lines implements Component {
 	constructor(private readonly lines: string[]) {}
@@ -106,7 +107,7 @@ afterAll(async () => {
 		path.join(artifactDirectory, "g001-irc-chatroom-red-team-report.json"),
 		`${JSON.stringify({ schemaVersion: 1, kind: "tui-red-team-test-report", cases, summary }, null, 2)}\n`,
 	);
-	const widthResults = widths.map(width => ({ width, ...computeIrcSplitWidths(width) }));
+	const widthResults = widths.map(width => ({ width, ...computeSidePaneSplitWidths(width) }));
 	const widthCasePassed = cases.find(testCase => testCase.id === "width-boundaries")?.verdict === "pass";
 	await fs.writeFile(
 		path.join(artifactDirectory, "g001-irc-chatroom-boundary-report.json"),
@@ -137,7 +138,7 @@ describe("G001 IRC chat-room adversarial QA", () => {
 		const widthLedger = new IrcObservationLedger();
 		widthLedger.observe(parsed("width-hostile", "안녕 👩🏽‍💻 e\u0301 long-token-without-breaks"), false);
 		for (const width of widths) {
-			const result = computeIrcSplitWidths(width);
+			const result = computeSidePaneSplitWidths(width);
 			const normalized = Math.max(0, Math.floor(width));
 			expect(result.leftWidth).toBeGreaterThanOrEqual(0);
 			expect(result.separatorWidth).toBeGreaterThanOrEqual(0);
@@ -146,8 +147,9 @@ describe("G001 IRC chat-room adversarial QA", () => {
 			expect(result.rightWidth === 0 || result.rightWidth >= 30).toBe(true);
 			expect(result.rightWidth === 0).toBe(width < 65);
 			expect(result.leftWidth).toBeGreaterThanOrEqual(Math.floor(normalized * 0.5));
-			const split = new IrcSplitViewComponent(new Lines(["x"]), widthLedger, plainTheme);
-			split.setVisible(true);
+			const split = new SidePaneSplitViewComponent(new Lines(["x"]), plainTheme);
+			const ircPane = new IrcSidebarPane(widthLedger, plainTheme);
+			split.setPane(ircPane);
 			expect(split.render(width).every(row => visibleWidth(row) <= width)).toBe(true);
 		}
 		pass(
@@ -167,8 +169,9 @@ describe("G001 IRC chat-room adversarial QA", () => {
 			"carriage\rreturn\r\nlinefeed\n\rtabs\tbetween",
 		];
 		for (const [index, body] of hostileBodies.entries()) ledger.observe(parsed(`hostile-${index}`, body), false);
-		const split = new IrcSplitViewComponent(new Lines(["transcript stays left"]), ledger, plainTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new Lines(["transcript stays left"]), plainTheme);
+		const ircPane = new IrcSidebarPane(ledger, plainTheme);
+		split.setPane(ircPane);
 		const rendered = split.render(100);
 		expect(rendered).not.toHaveLength(0);
 		for (const row of rendered) {
@@ -177,7 +180,7 @@ describe("G001 IRC chat-room adversarial QA", () => {
 			expect(row).not.toMatch(/\x1b(?:\[|\]|P|_|\^)/);
 		}
 
-		const layout = computeIrcSplitWidths(100);
+		const layout = computeSidePaneSplitWidths(100);
 		for (const row of rendered) {
 			const plain = Bun.stripANSI(row);
 			expect(visibleWidth(plain.slice(0, layout.leftWidth))).toBeLessThanOrEqual(layout.leftWidth);
@@ -225,8 +228,9 @@ describe("G001 IRC chat-room adversarial QA", () => {
 
 		const ledger = new IrcObservationLedger();
 		ledger.observe(observation, false);
-		const split = new IrcSplitViewComponent(new Lines(["left"]), ledger, plainTheme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(new Lines(["left"]), plainTheme);
+		const ircPane = new IrcSidebarPane(ledger, plainTheme);
+		split.setPane(ircPane);
 		const sidebarRows = split.render(200).map(row => Bun.stripANSI(row));
 		const sidebar = sidebarRows.join("\n");
 		expect(sidebar).toContain(`${block.sender} → ${block.recipient} · ${block.time}`);

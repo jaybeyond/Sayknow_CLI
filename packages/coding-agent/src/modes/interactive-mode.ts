@@ -20,6 +20,7 @@ import {
 import { APP_NAME, adjustHsv, getProjectDir, logger, postmortem } from "@sayknow-cli/utils";
 import chalk from "chalk";
 import {
+	type AntigravityToolActivity,
 	disposeAntigravityAcpRuntime,
 	formatAntigravityPermissionTitle,
 	getAntigravityAcpRuntime,
@@ -61,6 +62,8 @@ import { copyToClipboard } from "../utils/clipboard";
 import type { EventBus } from "../utils/event-bus";
 import { getSessionAccentAnsi, getSessionAccentHex } from "../utils/session-color";
 import { popTerminalTitle, pushTerminalTitle, setSessionTerminalTitle } from "../utils/title-generator";
+import { ActivityLedger } from "./activity/activity-ledger";
+import { ActivityMapPane } from "./components/activity-map-pane";
 import { AntigravityToolGroupComponent } from "./components/antigravity-tool-group";
 import type { AssistantMessageComponent } from "./components/assistant-message";
 import type { BashExecutionComponent } from "./components/bash-execution";
@@ -70,7 +73,7 @@ import type { EvalExecutionComponent } from "./components/eval-execution";
 import type { HookEditorComponent } from "./components/hook-editor";
 import type { HookInputComponent } from "./components/hook-input";
 import type { HookSelectorComponent } from "./components/hook-selector";
-import { computeIrcSplitWidths, getIrcSidebarSemanticToken, IrcSplitViewComponent } from "./components/irc-sidebar";
+import { getIrcSidebarSemanticToken, IrcSidebarPane } from "./components/irc-sidebar";
 import {
 	getPetUnavailableWarning,
 	isPetAvailable,
@@ -78,6 +81,7 @@ import {
 	warnWhenPetCapabilitySettled,
 } from "./components/pet-capability";
 import { type PetMode, SayknowPetWidget } from "./components/sayknow-pet-widget";
+import { computeSidePaneSplitWidths, SidePaneSplitViewComponent } from "./components/side-pane-split";
 import { SubagentActivityStripComponent } from "./components/subagent-activity-strip";
 import type { ToolExecutionHandle } from "./components/tool-execution";
 import { StatusLineComponent } from "./components/tool-status-header";
@@ -359,6 +363,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	agent: Agent;
 	historyStorage?: HistoryStorage;
 	readonly ircLedger = new IrcObservationLedger();
+	get activityLedger(): ActivityLedger | undefined {
+		return this.#activityLedger;
+	}
 
 	ui: TUI;
 	chatContainer: Container;
@@ -481,9 +488,15 @@ export class InteractiveMode implements InteractiveModeContext {
 	#welcomeInputUnsubscribe?: () => void;
 	/** Mouse reporting was switched on for the launch card and must be restored after it. */
 	#welcomeEnabledMouse = false;
-	#ircSplitView: IrcSplitViewComponent;
+	#splitView: SidePaneSplitViewComponent;
+	#ircPane: IrcSidebarPane;
 	#ircSidebarAvailable = false;
-	#ircSidebarRequestedVisible = false;
+	/** The one side pane the user asked for; IRC and the activity map never show together. */
+	#requestedPane: "irc" | "activity" | null = null;
+	/** Exists only while `activityMap.mode` is not `off`. */
+	#activityLedger: ActivityLedger | undefined;
+	#activityPane: ActivityMapPane | undefined;
+	#activityAdapterWarned = false;
 	#activeAntigravityActivityGroup?: {
 		owner: AssistantMessageComponent | undefined;
 		group: AntigravityToolGroupComponent;
@@ -622,7 +635,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		});
 		this.ui.setClearOnShrink(settings.get("clearOnShrink"));
 		this.chatContainer = new Container();
-		this.#ircSplitView = new IrcSplitViewComponent(this.chatContainer, this.ircLedger, () => theme);
+		this.#splitView = new SidePaneSplitViewComponent(this.chatContainer, () => theme, {
+			getRowsBelow: () => this.ui.measureFrameRowsAfter(this.#splitView),
+			getTerminalRows: () => this.ui.terminal.rows,
+		});
+		this.#ircPane = new IrcSidebarPane(this.ircLedger, () => theme);
 		this.pendingMessagesContainer = new Container();
 		this.statusContainer = new Container();
 		this.todoContainer = new Container();
@@ -643,7 +660,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#syncEditorMaxHeight();
 			this.updateEditorChrome();
 			this.editor.invalidate();
-			this.#invalidateIrcSidebarRender();
+			this.#invalidateSidePaneRender();
 			this.ui.requestResizeRender();
 		};
 		process.stdout.on("resize", this.#resizeHandler);
@@ -787,8 +804,8 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#startWelcomeInteraction();
 		}
 
-		this.ui.addChild(this.#ircSplitView);
-		this.ui.setViewportAnchorComponent(this.#ircSplitView);
+		this.ui.addChild(this.#splitView);
+		this.ui.setViewportAnchorComponent(this.#splitView);
 
 		this.ui.addChild(this.pendingMessagesContainer);
 		this.ui.addChild(this.statusContainer);
@@ -884,6 +901,8 @@ export class InteractiveMode implements InteractiveModeContext {
 				}
 			},
 			onToolActivity: activity => {
+				// Runtime titles are already normalized (normalizeAntigravityToolTitle) before this hook fires.
+				this.#applyAntigravityActivityToLedger(activity);
 				const owner = this.streamingComponent;
 				const active = this.#activeAntigravityActivityGroup;
 				const canReuse =
@@ -942,6 +961,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		let activeSubagentCount = 0;
 		this.#observerRegistry.onChange(() => {
 			const count = this.#observerRegistry.getActiveSubagentCount();
+			this.#activityLedger?.setActiveSubagentCount(count);
 			const changed = this.subagentActivityStrip.update(this.ui.terminal.columns);
 			if (count === activeSubagentCount && !changed) return;
 			activeSubagentCount = count;
@@ -980,6 +1000,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.isInitialized = true;
 		if (this.settings.get("tasksPane.defaultVisible")) this.showTasksPane();
 		this.#syncIrcSidebarAvailabilityFromSettings();
+		this.applyActivityMapMode();
 		this.ui.requestRender(true);
 		if (this.#welcomeComponent) {
 			const welcomeComponent = this.#welcomeComponent;
@@ -1063,7 +1084,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		// Set up theme file watcher
 		onThemeChange(() => {
 			clearRenderCache();
-			this.#ircSplitView.invalidateTheme();
+			this.#ircPane.invalidateTheme();
+			this.#activityPane?.invalidateTheme();
 			configureDefaultComposerChrome(this.editor);
 			this.#applyComposerHints(this.editor);
 			this.ui.invalidate();
@@ -1313,7 +1335,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	#getWelcomeReservedRows(width: number): number {
-		const transcriptRows = getWelcomeTranscriptReservedRows(this.chatContainer, width);
+		const transcriptRows = getWelcomeTranscriptReservedRows(
+			this.chatContainer,
+			this.#splitView.transcriptWidth(width),
+		);
 
 		const transientRows = [
 			this.pendingMessagesContainer,
@@ -2500,8 +2525,8 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	captureIrcArrivalSnapshot(): IrcArrivalSnapshot {
 		return {
-			panelVisible: this.#ircSplitView.effectiveSidebarVisible(this.ui.terminal.columns),
-			panelRequestedVisible: this.#ircSidebarRequestedVisible,
+			panelVisible: this.#isIrcPaneEffective(),
+			panelRequestedVisible: this.#requestedPane === "irc",
 			sidebarAvailable: this.#ircSidebarAvailable,
 			resolvedToggleKey: this.#resolveEffectiveIrcSidebarToggleKey(),
 		};
@@ -2513,16 +2538,14 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.settings.get("irc.sidebar.enabled") !== true
 		)
 			return;
-		this.#ircSidebarRequestedVisible = !this.#ircSidebarRequestedVisible;
-		this.#ircSplitView.setVisible(this.#ircSidebarRequestedVisible);
-		this.#invalidateIrcSidebarRender();
+		this.#requestedPane = this.#requestedPane === "irc" ? null : "irc";
+		this.#syncSidePane();
 		this.ui.requestRender();
 	}
 
 	applyIrcSidebarAvailability(enabled: boolean): void {
 		this.#ircSidebarAvailable = enabled;
-		this.#ircSplitView.setVisible(enabled && this.#ircSidebarRequestedVisible);
-		this.#invalidateIrcSidebarRender();
+		this.#syncSidePane();
 		this.ui.requestRender();
 	}
 
@@ -2532,24 +2555,106 @@ export class InteractiveMode implements InteractiveModeContext {
 		);
 	}
 
-	resetIrcSidebarSession(): void {
-		const sidebarVisible = this.#ircSplitView.effectiveSidebarVisible(this.ui.terminal.columns);
-		const rightWidth = computeIrcSplitWidths(this.ui.terminal.columns).rightWidth;
+	#isIrcPaneEffective(): boolean {
+		return this.#splitView.pane === this.#ircPane && this.#splitView.effectivePaneVisible(this.ui.terminal.columns);
+	}
+
+	toggleActivityMap(): void {
+		if (!this.#activityPane) {
+			// `activityMap.mode = off`: no state change, but say why nothing opens.
+			this.showStatus(t("activityMap.off"));
+			return;
+		}
+		const opening = this.#requestedPane !== "activity";
+		this.#requestedPane = opening ? "activity" : null;
+		this.#syncSidePane();
+		if (opening && !this.#splitView.effectivePaneVisible(this.ui.terminal.columns)) {
+			this.showStatus(t("activityMap.narrow"));
+		}
+		this.ui.requestRender();
+	}
+
+	/** Applies `activityMap.mode`: `off` drops the ledger (no collection), `open` opens the pane. */
+	applyActivityMapMode(): void {
+		const mode = this.settings.get("activityMap.mode");
+		if (mode === "off") {
+			this.#activityLedger = undefined;
+			this.#activityPane = undefined;
+			if (this.#requestedPane === "activity") this.#requestedPane = null;
+		} else {
+			if (!this.#activityLedger) {
+				const ledger = new ActivityLedger();
+				ledger.setActiveSubagentCount(this.#observerRegistry.getActiveSubagentCount());
+				this.#activityLedger = ledger;
+				this.#activityPane = new ActivityMapPane(ledger, () => theme, {
+					getContextUsage: () => {
+						// Same source as the status line's context segment.
+						const usage = this.session.getContextUsage();
+						return {
+							percent: usage?.percent ?? null,
+							contextWindow: usage?.contextWindow ?? this.session.state.model?.contextWindow ?? 0,
+						};
+					},
+				});
+			}
+			if (mode === "open") this.#requestedPane = "activity";
+		}
+		this.#syncSidePane();
+		this.ui.requestRender();
+	}
+
+	isActivityMapEffective(): boolean {
+		return (
+			this.#activityPane !== undefined &&
+			this.#splitView.pane === this.#activityPane &&
+			this.#splitView.effectivePaneVisible(this.ui.terminal.columns)
+		);
+	}
+
+	#applyAntigravityActivityToLedger(activity: AntigravityToolActivity): void {
+		try {
+			this.#activityLedger?.applyAntigravityActivity(activity);
+		} catch (error) {
+			if (this.#activityAdapterWarned) return;
+			this.#activityAdapterWarned = true;
+			logger.warn("Activity map ledger failed to apply Antigravity activity", { error: String(error) });
+		}
+	}
+
+	resetSidePaneSession(): void {
+		const sidebarVisible = this.#isIrcPaneEffective();
+		const rightWidth = computeSidePaneSplitWidths(this.ui.terminal.columns).rightWidth;
 		const beforeToken = sidebarVisible ? getIrcSidebarSemanticToken(this.ircLedger, rightWidth) : "";
 		this.ircLedger.reset({ retireCurrentSessionIdentities: true });
-		this.#ircSplitView.resetSource();
+		this.#ircPane.resetSource();
 		const afterToken = sidebarVisible ? getIrcSidebarSemanticToken(this.ircLedger, rightWidth) : "";
 		this.#eventController.resetIrcObservations();
-		this.#ircSidebarRequestedVisible = false;
-		this.#ircSplitView.setVisible(false);
+		this.#activityLedger?.reset();
+		this.#activityAdapterWarned = false;
+		this.#eventController.resetActivityAdapterWarning();
+		// IRC closes with the old session; the activity map stays open on the empty ledger.
+		if (this.#requestedPane === "irc") this.#requestedPane = null;
 		this.#uiHelpers.resetIrcSidebarHint();
+		// Re-syncs the split and requests the frame that shows the cleared activity map.
 		this.#syncIrcSidebarAvailabilityFromSettings();
 		if (sidebarVisible && beforeToken !== afterToken) this.recordVisibleTranscriptMutation();
 	}
 
-	#invalidateIrcSidebarRender(): void {
+	/** Attaches the requested pane when it is available; otherwise none. */
+	#syncSidePane(): void {
+		const pane =
+			this.#requestedPane === "irc" && this.#ircSidebarAvailable
+				? this.#ircPane
+				: this.#requestedPane === "activity"
+					? (this.#activityPane ?? null)
+					: null;
+		this.#splitView.setPane(pane);
+		this.#invalidateSidePaneRender();
+	}
+
+	#invalidateSidePaneRender(): void {
 		clearRenderCache();
-		this.#ircSplitView.invalidate();
+		this.#splitView.invalidate();
 	}
 
 	toggleThinkingBlockVisibility(): void {

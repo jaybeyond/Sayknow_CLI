@@ -388,7 +388,8 @@ import {
 import { assertEditableFile } from "../tools/auto-generated-guard";
 import { releaseTabsForOwner } from "../tools/browser/tab-supervisor";
 import type { CheckpointState } from "../tools/checkpoint";
-import { clearComputerUserTakeoverForNewUserTurn } from "../tools/computer";
+import { clearComputerUserTakeoverForNewUserTurn, shutdownComputerForSession } from "../tools/computer";
+import { stopComputerRecordingForOwner } from "../tools/computer/recording";
 import { githubPermissionIntent } from "../tools/github-side-effect";
 import { outputMeta, wrapToolWithMetaNotice } from "../tools/output-meta";
 import { normalizeLocalScheme, resolveReadPath, resolveToCwd } from "../tools/path-utils";
@@ -3541,6 +3542,15 @@ export class AgentSession {
 
 	/** Emit an event to all listeners without letting one subscriber poison lifecycle settlement. */
 	#emit(event: AgentSessionEvent): void {
+		// Only published settlements end the run. Maintenance checkpoints and
+		// retries retain automatic leases until the final event, including abort.
+		if (event.type === "agent_end") {
+			try {
+				shutdownComputerForSession(this.settings, false);
+			} catch (error) {
+				logger.warn("agent_end: computer session cleanup failed", { error: String(error) });
+			}
+		}
 		for (const listener of this.#eventListenerSnapshot) {
 			deliverSessionEvent(listener, event, error => {
 				logger.warn("Agent session event subscriber failed", { event: event.type, error: String(error) });
@@ -5776,6 +5786,15 @@ export class AgentSession {
 		this.#unregisterRuntimeStateFinalizer = undefined;
 		await releaseTabsForOwner(this.sessionManager.getSessionId()).catch((error: unknown) =>
 			logger.warn("session dispose: releaseTabsForOwner failed", { error }),
+		);
+		// Computer: release explicit claims, restore isolation, and flush this session's trace.
+		try {
+			shutdownComputerForSession(this.settings, true);
+		} catch (error) {
+			logger.warn("session dispose: computer session cleanup failed", { error: String(error) });
+		}
+		await stopComputerRecordingForOwner(this.settings).catch((error: unknown) =>
+			logger.warn("session dispose: computer trace stop failed", { error: String(error) }),
 		);
 		const pythonExecutionsSettled = await this.#prepareEvalExecutionsForDispose();
 		if (!pythonExecutionsSettled) {

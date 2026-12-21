@@ -128,4 +128,8 @@ export const ko: Partial<Record<MsgKey, string>> = {
 	"branchSummary.label": "[브랜치 요약]",
 	"branchSummary.header": "브랜치 요약",
 	"branchSummary.collapsed": "브랜치 요약 (ctrl+o로 펼치기)",
+	"activityMap.title": "활동",
+	"activityMap.idle": "대기 중",
+	"activityMap.narrow": "활동 맵은 더 넓은 터미널이 필요합니다",
+	"activityMap.off": "활동 맵이 꺼져 있습니다 (activityMap.mode)",
 };

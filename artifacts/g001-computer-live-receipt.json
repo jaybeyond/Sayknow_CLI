@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 1,
+  "kind": "api-package-test-report",
+  "story": "G001 SKC computer-use live hardware verification receipt",
+  "generatedAt": "2026-12-21T08:19:30+07:00",
+  "frozenFingerprintSha256": "345ca57846651536d312656210364d11277e6a330a4b40dd5faffa350c736a0b",
+  "environment": {
+    "productName": "macOS",
+    "productVersion": "27.0.1",
+    "buildVersion": "26A434",
+    "arch": "arm64",
+    "physicalDisplaysConnected": 1
+  },
+  "userAuthorization": "User explicitly directed remaining execution and completion in-session ('웅 나머지도 전부 실행해줘 그러고 두가지만 더 추가해...', '남은 작업 마무리 해줘 전부 완성해줘'). All window-moving and AX actions targeted only the standalone /tmp/axfixture-01a290ae test fixture.",
+  "probes": {
+    "0a_sck_filtered_capture": {
+      "command": "cargo test -p skc-natives --lib computer::screen::tests::sck_filtered_capture_matches_descriptor_and_excludes_apps -- --ignored --exact --nocapture",
+      "status": "passed",
+      "durationSec": 1.27,
+      "observed": "1 passed; 0 failed; fixture bounds matched descriptor origin/scale, excluded apps leaked 0 pixels, display_epoch invariant"
+    },
+    "0b_virtual_display_move_and_restore_criterion16": {
+      "command": "bun -e 'ComputerController isolateStart -> isolateMove(axfixture Primary Action window) -> isolateStop -> inspectElements'",
+      "status": "passed",
+      "observed": {
+        "isoStart": { "active": true, "isolatedWindows": 0, "cleanupFailed": false, "displayId": 9, "journalId": "iso-80887-1" },
+        "isoMove": { "active": true, "isolatedWindows": 1, "cleanupFailed": false, "displayId": 9, "journalId": "iso-80887-1" },
+        "isoStop": { "restored": 1, "missing": 0, "failed": 0 },
+        "dx": 0,
+        "dy": 0,
+        "within2pt": true,
+        "epochInvariant": true,
+        "displaysRestored": true
+      }
+    },
+    "criterion21_dispose_teardown": {
+      "command": "bun -e 'ComputerController liveStart + claim + isolateStart + isolateMove -> shutdown(owner, true)'",
+      "status": "passed",
+      "scopeNote": "Exercises criterion 21 JS-invoked dispose teardown (`shutdown(owner, true)`), not hardware kill-switch `hotkey::cleanup_loop` (criterion 20).",
+      "observed": {
+        "streamId": "stream-1",
+        "leaseId": "lease-80887-2",
+        "teardownMs": 45,
+        "within1000ms": true,
+        "isoActiveAfterShutdown": false,
+        "streamAfterShutdown": "removed"
+      }
+    },
+    "criterion16_kill9_crash_recovery": {
+      "command": "bun -e 'child isolateStart + isolateMove(axfixture) -> SIGKILL -> parent recoverIsolatedWindows(journalDir)'",
+      "status": "passed",
+      "observed": {
+        "journalsBeforeKill": 1,
+        "recovered": { "restored": 1, "missing": 0, "failed": 0 },
+        "journalsAfterRecover": 0,
+        "dx": 0,
+        "dy": 0,
+        "within2pt": true
+      }
+    },
+    "criterion9_window_and_region_capture_resolve": {
+      "command": "bun -e 'ComputerController capture(window, titleContains=\"Fixture\") -> capture(region) -> resolveTarget(..., captureId)'",
+      "status": "passed",
+      "observed": {
+        "windowCaptureId": 1,
+        "windowDimensions": [1040, 1004],
+        "regionCaptureId": 2,
+        "regionDimensions": [364, 92],
+        "resolvedRole": "AXButton",
+        "matchesFixturePid": true
+      }
+    },
+    "features10_11_live_display_scope_and_indicator": {
+      "command": "bun -e 'ComputerController listDisplays -> setDisplayScope(uuid) -> inspectElements(axfixture) -> indicatorStatus -> clearDisplayScope'",
+      "status": "passed",
+      "observed": {
+        "scopedStatus": "active",
+        "inScopeElements": 20,
+        "clearedStatus": "none",
+        "indicatorState": "idle"
+      }
+    },
+    "criterion18_cli_replay_live_fixture": {
+      "commands": [
+        "bun packages/coding-agent/src/cli.ts computer replay <ok-axfixture-trace> --allow-app exe:/private/tmp/axfixture-01a290ae --report json",
+        "bun packages/coding-agent/src/cli.ts computer replay <mismatch-axfixture-trace> --allow-app exe:/private/tmp/axfixture-01a290ae --report json"
+      ],
+      "status": "passed",
+      "observed": {
+        "okRun": {
+          "exitCode": 0,
+          "ok": true,
+          "format": "skc-computer-trace/1",
+          "apps": ["exe:/private/tmp/axfixture-01a290ae"],
+          "actionsExecuted": 1,
+          "stepStatus": "success"
+        },
+        "mismatchRun": {
+          "exitCode": 1,
+          "ok": false,
+          "code": "COMPUTER_REPLAY_MISMATCH",
+          "actionsExecuted": 0,
+          "message": "Step 1: target identity changed since recording."
+        }
+      }
+    },
+    "live_sck_stream": {
+      "command": "bun -e 'ComputerController liveStart -> liveFrame -> streamStatus -> liveStop'",
+      "status": "passed",
+      "observed": {
+        "streamId": "stream-1",
+        "frameSeq": 1,
+        "active": true,
+        "hasPng": true,
+        "pngBytes": 2346269
+      }
+    },
+    "live_ax_fixture_inspect_resolve_commit": {
+      "command": "bun -e '/tmp/axfixture-01a290ae --interactive-attended -> inspectElements -> resolveTarget(ref) -> commitAx(ax_press) -> shutdown'",
+      "status": "passed",
+      "observed": {
+        "appName": "axfixture-01a290ae",
+        "elements": 28,
+        "pressedRef": "r1_odhpa2f4zu3xsj3u",
+        "label": "AXButton \"Primary Action\"",
+        "role": "AXButton"
+      }
+    },
+    "live_hotkey_and_cursor_probes": {
+      "commands": [
+        "cargo test -p skc-natives --lib synthetic_hotkey_triggers_stop -- --ignored --nocapture",
+        "cargo test -p skc-natives --lib cursor_move_lands_near_target -- --ignored --nocapture"
+      ],
+      "status": "passed",
+      "observed": {
+        "syntheticHotkeyStop": "1 passed (0.20s)",
+        "cursorMoveTarget": "1 passed (0.57s)"
+      }
+    },
+    "readonly_live_preflight_capture_epoch": {
+      "commands": [
+        "cargo test -p skc-natives --lib computer::permissions::tests::report_live_preflight -- --ignored --exact",
+        "cargo test -p skc-natives --lib computer::capture::tests::captures_non_uniform_primary_display -- --ignored --exact",
+        "bun -e 'ComputerController activeDisplay / primaryDisplay / capture(display, excluded=[keychainaccess])'"
+      ],
+      "status": "passed",
+      "observed": {
+        "preflight": "1 passed (0.08s)",
+        "primaryCapture": "1 passed (0.46s)",
+        "displayEpoch": 3584630510435347,
+        "allMatch": true,
+        "pngBytes": 2347080
+      }
+    }
+  },
+  "unverifiedManualLiveCriteria": [
+    "Criterion 20 hardware kill-switch `hotkey::cleanup_loop` live drill with active stream + lease + isolated window (physical double-Esc / kill hotkey); covered offline by unit tests (`arbiter::tests`, `supervisor::tests`, `virtual_display::tests`, `capture_stream::tests`) and live dispose path (`criterion21_dispose_teardown`)",
+    "Physical human double-Esc keypress drill (`hotkey::tests`) and real human Drive cursor takeover drill require manual physical keyboard/mouse input",
+    "Multi-monitor hotplug / straddling physical drills (criteria 47-48 for 10/11) require 2+ physical monitors attached (this Mac currently has 1 built-in Retina display; unit/integration tests cover multi-monitor geometry and hotplug transitions)"
+  ]
+}

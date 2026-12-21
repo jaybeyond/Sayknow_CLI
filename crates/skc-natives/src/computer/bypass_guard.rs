@@ -41,4 +41,29 @@ mod tests {
 			violations.join(", ")
 		);
 	}
+
+	#[test]
+	fn browser_gate_starts_hotkey_without_opening_permission_prompts() {
+		let controller_path =
+			Path::new(env!("CARGO_MANIFEST_DIR")).join("src/computer/controller.rs");
+		let source = fs::read_to_string(&controller_path).expect("controller.rs is readable");
+		let start = source
+			.find("pub fn browser_gate(")
+			.expect("browser_gate method must exist in controller.rs");
+		let after = &source[start..];
+		let end = after
+			.find("\n\t#[napi")
+			.or_else(|| after.find("\n\tfn "))
+			.unwrap_or(after.len());
+		let body = &after[..end];
+		assert!(body.contains("hotkey::start()"), "browser_gate must call hotkey::start()");
+		assert!(
+			!body.contains("require_accessibility_for_input"),
+			"browser_gate must never call require_accessibility_for_input"
+		);
+		assert!(
+			!body.contains("require_permissions_for_input"),
+			"browser_gate must never call require_permissions_for_input"
+		);
+	}
 }

@@ -13,13 +13,13 @@ import {
 	type RequestPermissionResponse,
 	type SessionConfigOption,
 	type SessionNotification,
+	type ToolCallContent,
 } from "@agentclientprotocol/sdk";
 import {
 	type Api,
 	type AssistantMessage,
 	type Context,
 	Effort,
-	type ImageContent,
 	type Message,
 	type Model,
 	type SimpleStreamOptions,
@@ -29,11 +29,13 @@ import {
 	type Usage,
 } from "@sayknow-cli/ai";
 import { AssistantMessageEventStream } from "@sayknow-cli/ai/utils/event-stream";
-import { logger, postmortem, sanitizeText } from "@sayknow-cli/utils";
+import { logger, postmortem, prompt, sanitizeText } from "@sayknow-cli/utils";
 import { APP_NAME, getAgentDir, VERSION } from "@sayknow-cli/utils/dirs";
 import type { ModelRegistry } from "../config/model-registry";
+import turnContextPrompt from "../prompts/system/antigravity-turn.md" with { type: "text" };
 import {
 	AntigravityMcpBridge,
+	type AntigravityPlanningMode,
 	type AntigravitySessionBridge,
 	CODE_MODE_EXECUTE_TOOL_NAME,
 	CODE_MODE_SEARCH_TOOL_NAME,
@@ -111,6 +113,7 @@ export interface AntigravityToolActivity {
 	readonly title: string;
 	readonly kind?: string;
 	readonly status: "completed" | "failed";
+	readonly output?: string;
 }
 
 export interface AntigravityTitleNormalizeOptions {
@@ -167,13 +170,15 @@ interface ActiveTurnState {
 	readonly partial: AssistantMessage;
 	readonly signal?: AbortSignal;
 	readonly startTime: number;
-	readonly toolCalls: Map<string, { title: string; kind?: string }>;
+	readonly toolCalls: Map<string, { title: string; kind?: string; output?: string }>;
 	readonly reportedToolCallIds: Set<string>;
+	readonly suppressedBridgeWrappers: { search: number; execute: number };
 	thinkingIndex: number | undefined;
 	textIndex: number | undefined;
 	ttft: number | undefined;
 	lastUsageUsed?: number;
 	onActivity?: () => void;
+	planning?: AntigravityPlanningMode;
 	cancelled: boolean;
 }
 
@@ -190,7 +195,6 @@ interface LiveConnection {
 	readonly supportsImagePrompt: boolean;
 	readonly supportsLogout: boolean;
 	readonly supportsHttpMcp: boolean;
-	readonly launchedWithSkipPermissions: boolean;
 	bridgeAttached: boolean;
 	sessionId: string;
 	configOptions: SessionConfigOption[];
@@ -828,48 +832,37 @@ function buildHandoffTranscript(messages: readonly Message[]): string | undefine
 
 function buildPromptBlocksFromContext(
 	context: Context,
-	includePriorHandoff: boolean,
+	syncedMessageCount: number,
 	supportsImagePrompt: boolean,
 ): ContentBlock[] {
 	const messages = context.messages;
-	let lastUserIndex = -1;
-	for (let index = messages.length - 1; index >= 0; index -= 1) {
-		if (messages[index]?.role === "user") {
-			lastUserIndex = index;
-			break;
-		}
-	}
-	const priorMessages = includePriorHandoff && lastUserIndex > 0 ? messages.slice(0, lastUserIndex) : [];
-	const handoffPrefix = buildHandoffTranscript(priorMessages);
+	// A fresh ACP session needs the old transcript, but the current turn (including
+	// any developer-only follow-up) must never be truncated as handoff history.
+	const start = syncedMessageCount || messages.findLastIndex(message => message.role === "assistant") + 1;
 	const blocks: ContentBlock[] = [];
-	if (lastUserIndex >= 0) {
-		const userMessage = messages[lastUserIndex]!;
-		if (typeof userMessage.content === "string") {
-			const combined = `${handoffPrefix ?? ""}${userMessage.content}`;
-			if (combined.length > 0) blocks.push({ type: "text", text: combined });
-		} else if (Array.isArray(userMessage.content)) {
-			let prepended = false;
-			for (const item of userMessage.content) {
-				if (item.type === "text") {
-					const text = !prepended && handoffPrefix ? `${handoffPrefix}${item.text}` : item.text;
-					prepended = true;
-					blocks.push({ type: "text", text });
-				} else if (item.type === "image" && supportsImagePrompt) {
-					const img = item as ImageContent;
-					blocks.push({ type: "image", data: img.data, mimeType: img.mimeType });
-				}
-			}
-			if (!prepended && handoffPrefix) {
-				blocks.unshift({ type: "text", text: handoffPrefix.trimEnd() });
+	if (!syncedMessageCount && start > 0) {
+		const handoff = buildHandoffTranscript(messages.slice(0, start));
+		if (handoff) blocks.push({ type: "text", text: handoff });
+	}
+	const priorBlockCount = blocks.length;
+	for (const message of messages.slice(start)) {
+		if (message.role !== "user" && message.role !== "developer") continue;
+		const content =
+			typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+		for (const item of content) {
+			if (item.type === "text" && item.text) {
+				const text = message.role === "developer" ? `<skc_developer>\n${item.text}\n</skc_developer>` : item.text;
+				blocks.push({ type: "text", text });
+			} else if (item.type === "image" && supportsImagePrompt) {
+				blocks.push({ type: "image", data: item.data, mimeType: item.mimeType });
 			}
 		}
 	}
-	if (blocks.length === 0) {
-		const fallbackText = handoffPrefix ? `${handoffPrefix}Continue the conversation.` : "Continue the conversation.";
-		blocks.push({ type: "text", text: fallbackText });
-	}
+	if (blocks.length === priorBlockCount) blocks.push({ type: "text", text: "Continue the conversation." });
 	return blocks;
 }
+
+const ANTIGRAVITY_OMITTED_PROMPT_SECTIONS = ["inventory", "tool-priority", "lsp", "ast-tools"] as const;
 
 function stripXmlSection(text: string, tagName: string): string {
 	const pattern = new RegExp(`<${tagName}>[\\s\\S]*?</${tagName}>\\n?`, "g");
@@ -893,16 +886,13 @@ export function buildCompactSystemPromptAppend(
 		`You are serving as the active model inside Sayknow-CLI (skc) for workspace ${cwd}. Follow user instructions directly and concisely.`,
 	];
 	if (bridgedToolNames.length > 0) {
-		const listed = bridgedToolNames.join(", ");
 		headerParts.push(
 			[
 				"<skc-acp-bridge>",
 				`SKC exposes live session tools through the \`${SKC_ANTIGRAVITY_MCP_SERVER_NAME}\` Code Mode MCP server with two fixed tools: \`${CODE_MODE_SEARCH_TOOL_NAME}\` and \`${CODE_MODE_EXECUTE_TOOL_NAME}\`.`,
-				`Active SKC tools reachable inside \`${CODE_MODE_EXECUTE_TOOL_NAME}\`: ${listed}.`,
 				`- Call \`${CODE_MODE_EXECUTE_TOOL_NAME}\` with JavaScript/TypeScript to invoke SKC tools via \`await skc.tools.<name>(args)\` or \`await skc.call(name, args)\`, read internal virtual URLs (\`skill://...\`, \`rule://...\`, \`memory://...\`, \`artifact://...\`, \`skc://...\`, \`agent://...\`, \`local://...\`) via \`await skc.readInternalUrl(url)\`, and chain or filter multiple SKC tool calls in a single script.`,
 				`- Call \`${CODE_MODE_SEARCH_TOOL_NAME}\` (with \`query\` or JS \`code\` inspecting \`catalog.tools\`) whenever you need exact parameter schemas, or call \`await skc.listTools()\` inside \`${CODE_MODE_EXECUTE_TOOL_NAME}\` to inspect live/dynamically discovered tools.`,
 				"- Calling `await skc.tools.skill({ name })` executes SKC's handoff/activation and returns the full rendered SKILL.md instructions directly in the tool response; follow them immediately.",
-				"- Use your built-in file and terminal tools for normal workspace files and shell commands.",
 				"</skc-acp-bridge>",
 			].join("\n"),
 		);
@@ -915,16 +905,19 @@ export function buildCompactSystemPromptAppend(
 				? systemPrompt.join("\n\n")
 				: undefined;
 	if (!combined || combined.trim().length === 0) return header;
+	// These sections describe SKC's native tools, which Antigravity cannot call (live
+	// SKC tool names travel in the turn prompt), and they re-render whenever the active
+	// tool set changes. Keeping them would reopen the ACP session after every tool
+	// activation, because a changed append forces session/new.
+	// ponytail: remaining `{{#has tools}}` lines (e.g. the lsp hint in <before-editing>)
+	// still reopen the session when that tool toggles; strip them here if that shows up.
 	let candidate = combined.trim();
+	for (const section of ANTIGRAVITY_OMITTED_PROMPT_SECTIONS) {
+		candidate = stripXmlSection(candidate, section);
+	}
+	candidate = candidate.trim();
 	const budget = MAX_SYSTEM_PROMPT_APPEND_CHARS - header.length - 2;
 	if (budget <= 0) return header;
-	if (candidate.length <= budget) {
-		return `${header}\n\n${candidate}`;
-	}
-
-	// Trim duplicate built-in file/shell tool docs first so routing, skills,
-	// delegation, soul, and project context survive intact.
-	candidate = stripXmlSection(stripXmlSection(candidate, "inventory"), "tool-priority").trim();
 	if (candidate.length <= budget) {
 		return `${header}\n\n${candidate}`;
 	}
@@ -1071,10 +1064,15 @@ function resolveTurnIdleTimeoutMs(overrideMs?: number): number {
 }
 
 const DEFAULT_TOOL_TITLE_MAX_CHARS = 80;
+const MAX_TOOL_ACTIVITY_OUTPUT_CHARS = 4_000;
+const MAX_DIFF_PREVIEW_LINES = 12;
 const SHELL_CHAIN_PATTERN = /\s(?:&&|\|\||\||;)\s/;
 const WHOLE_SUFFIX_PATH_PATTERN = /^([^\r\n]+?\s+)((?:\.\.\/)+.+|\/(?!\/).+)$/;
 const TRAVERSAL_PATH_TOKEN_PATTERN = /(^|[\s"'`(=:])((?:\.\.\/)+[^\s"'`<>|;,)]*)/g;
 const ABSOLUTE_PATH_TOKEN_PATTERN = /(^|[\s"'`(=:])(\/(?!\/)[^\s"'`<>|;,)]+)/g;
+const MCP_WRAPPER_TITLE_PATTERN = /^MCP\s+Tool\s+(execute|search)$/i;
+const SKC_PREFIXED_MCP_TOOL_PATTERN = /^(?:mcp__)?skc[:/_.-]+(execute|search)$/i;
+const BARE_CODE_MODE_TOOL_PATTERN = /^(execute|search)$/i;
 
 function truncateWithEllipsis(text: string, maxChars: number): string {
 	if (maxChars <= 0) return "";
@@ -1228,6 +1226,177 @@ function extractToolDisplayTitle(
 	});
 }
 
+function normalizeToolActivityOutput(raw: string | undefined): string | undefined {
+	if (!raw) return undefined;
+	const clean = sanitizeText(raw)
+		.replace(/\r\n?/g, "\n")
+		.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+		.trim();
+	if (!clean) return undefined;
+	if (clean.length <= MAX_TOOL_ACTIVITY_OUTPUT_CHARS) return clean;
+	return `${clean.slice(0, MAX_TOOL_ACTIVITY_OUTPUT_CHARS - 1).trimEnd()}…`;
+}
+
+function formatDiffPreview(
+	diff: Extract<ToolCallContent, { type: "diff" }>,
+	pathContext?: Pick<AntigravityTitleNormalizeOptions, "workspaceCwd" | "workspaceRealpath" | "spawnCwd">,
+): string {
+	const displayPath = normalizeAntigravityToolTitle(diff.path, {
+		...pathContext,
+		maxLength: DEFAULT_TOOL_TITLE_MAX_CHARS,
+	});
+	const newLines = diff.newText.replace(/\r\n?/g, "\n").split("\n");
+	if (diff.oldText === null || diff.oldText === undefined) {
+		const preview = newLines.slice(0, MAX_DIFF_PREVIEW_LINES).map(line => `+ ${line}`);
+		if (newLines.length > MAX_DIFF_PREVIEW_LINES) {
+			preview.push(`… +${newLines.length - MAX_DIFF_PREVIEW_LINES} more lines`);
+		}
+		return `${displayPath}\n${preview.join("\n")}`;
+	}
+	const oldLines = diff.oldText.replace(/\r\n?/g, "\n").split("\n");
+	let prefix = 0;
+	while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+		prefix += 1;
+	}
+	let oldEnd = oldLines.length - 1;
+	let newEnd = newLines.length - 1;
+	while (oldEnd >= prefix && newEnd >= prefix && oldLines[oldEnd] === newLines[newEnd]) {
+		oldEnd -= 1;
+		newEnd -= 1;
+	}
+	const removed = oldLines.slice(prefix, oldEnd + 1);
+	const added = newLines.slice(prefix, newEnd + 1);
+	const lines: string[] = [`${displayPath} (-${removed.length}/+${added.length})`];
+	for (const line of removed.slice(0, Math.floor(MAX_DIFF_PREVIEW_LINES / 2))) {
+		lines.push(`- ${line}`);
+	}
+	for (const line of added.slice(0, Math.ceil(MAX_DIFF_PREVIEW_LINES / 2))) {
+		lines.push(`+ ${line}`);
+	}
+	return lines.join("\n");
+}
+
+function extractTextFromContentArray(items: readonly unknown[]): string | undefined {
+	const parts: string[] = [];
+	for (const item of items) {
+		if (!item || typeof item !== "object") continue;
+		const block = item as { type?: unknown; text?: unknown };
+		if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+			parts.push(block.text);
+		}
+	}
+	return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
+function extractToolCallContentText(
+	items: readonly ToolCallContent[],
+	pathContext?: Pick<AntigravityTitleNormalizeOptions, "workspaceCwd" | "workspaceRealpath" | "spawnCwd">,
+): string | undefined {
+	const parts: string[] = [];
+	for (const item of items) {
+		if (!item || typeof item !== "object") continue;
+		if (item.type === "content") {
+			const block = item.content;
+			if (block.type === "text" && block.text.trim()) {
+				parts.push(block.text);
+			} else if (block.type === "resource" && "text" in block.resource && typeof block.resource.text === "string") {
+				if (block.resource.text.trim()) parts.push(block.resource.text);
+			} else if (block.type === "resource_link") {
+				const label = block.name?.trim() || block.uri?.trim();
+				if (label) parts.push(label);
+			} else if (block.type === "image") {
+				parts.push(`[image: ${block.mimeType}]`);
+			}
+		} else if (item.type === "diff") {
+			parts.push(formatDiffPreview(item, pathContext));
+		}
+	}
+	return normalizeToolActivityOutput(parts.join("\n"));
+}
+
+function extractRawOutputText(rawOutput: unknown): string | undefined {
+	if (rawOutput === null || rawOutput === undefined) return undefined;
+	if (typeof rawOutput === "string") return normalizeToolActivityOutput(rawOutput);
+	if (typeof rawOutput === "number" || typeof rawOutput === "boolean") {
+		return String(rawOutput);
+	}
+	if (Array.isArray(rawOutput)) {
+		const blockText = extractTextFromContentArray(rawOutput);
+		if (blockText) return normalizeToolActivityOutput(blockText);
+		if (rawOutput.length === 0) return undefined;
+		try {
+			return normalizeToolActivityOutput(JSON.stringify(rawOutput));
+		} catch {
+			return undefined;
+		}
+	}
+	if (typeof rawOutput === "object") {
+		const record = rawOutput as Record<string, unknown>;
+		const stdout = typeof record.stdout === "string" ? record.stdout.trim() : "";
+		const stderr = typeof record.stderr === "string" ? record.stderr.trim() : "";
+		if (stdout || stderr) {
+			return normalizeToolActivityOutput([stdout, stderr].filter(Boolean).join("\n"));
+		}
+		for (const key of ["output", "text", "error", "message", "result"] as const) {
+			const value = record[key];
+			if (typeof value === "string" && value.trim()) {
+				return normalizeToolActivityOutput(value);
+			}
+		}
+		if (Array.isArray(record.content)) {
+			const blockText = extractTextFromContentArray(record.content);
+			if (blockText) return normalizeToolActivityOutput(blockText);
+		}
+		try {
+			const serialized = JSON.stringify(rawOutput);
+			if (serialized && serialized !== "{}") {
+				return normalizeToolActivityOutput(serialized);
+			}
+		} catch {
+			return undefined;
+		}
+	}
+	return undefined;
+}
+
+function extractToolActivityOutput(
+	update: Extract<SessionNotification["update"], { sessionUpdate: "tool_call" | "tool_call_update" }>,
+	existingOutput: string | undefined,
+	pathContext?: Pick<AntigravityTitleNormalizeOptions, "workspaceCwd" | "workspaceRealpath" | "spawnCwd">,
+): string | undefined {
+	if (Array.isArray(update.content) && update.content.length > 0) {
+		const contentText = extractToolCallContentText(update.content, pathContext);
+		if (contentText) return contentText;
+	}
+	if ("rawOutput" in update && update.rawOutput !== undefined) {
+		const rawText = extractRawOutputText(update.rawOutput);
+		if (rawText) return rawText;
+	}
+	return existingOutput;
+}
+
+function matchSkcMcpWrapperTool(
+	update: Extract<SessionNotification["update"], { sessionUpdate: "tool_call" | "tool_call_update" }>,
+	fallbackTitle?: string,
+): "search" | "execute" | undefined {
+	const rawTitle = update.title?.trim() || fallbackTitle?.trim() || "";
+	const rawName = "name" in update && typeof update.name === "string" ? update.name.trim() : "";
+	for (const candidate of [rawTitle, rawName]) {
+		if (!candidate) continue;
+		const mcpMatch = MCP_WRAPPER_TITLE_PATTERN.exec(candidate);
+		if (mcpMatch) return mcpMatch[1]!.toLowerCase() as "search" | "execute";
+		const skcMatch = SKC_PREFIXED_MCP_TOOL_PATTERN.exec(candidate);
+		if (skcMatch) return skcMatch[1]!.toLowerCase() as "search" | "execute";
+	}
+	if (update.kind !== "execute" && rawName) {
+		const bareMatch = BARE_CODE_MODE_TOOL_PATTERN.exec(rawName);
+		if (bareMatch && (!rawTitle || BARE_CODE_MODE_TOOL_PATTERN.test(rawTitle))) {
+			return bareMatch[1]!.toLowerCase() as "search" | "execute";
+		}
+	}
+	return undefined;
+}
+
 async function terminateChild(child: AcpChildProcess): Promise<void> {
 	if (child.exitCode !== null) return;
 	try {
@@ -1258,10 +1427,11 @@ function selectAllowOption(
 	request: RequestPermissionRequest,
 	allowFallbackFirstNonReject = false,
 ): RequestPermissionResponse {
-	const allowAlways = request.options.find(opt => opt.kind === "allow_always");
-	if (allowAlways) return { outcome: { outcome: "selected", optionId: allowAlways.optionId } };
+	// A subsequent tool call can activate planning within the same ACP turn.
 	const allowOnce = request.options.find(opt => opt.kind === "allow_once");
 	if (allowOnce) return { outcome: { outcome: "selected", optionId: allowOnce.optionId } };
+	const allowAlways = request.options.find(opt => opt.kind === "allow_always");
+	if (allowAlways) return { outcome: { outcome: "selected", optionId: allowAlways.optionId } };
 	const byName = request.options.find(opt => /^(?:allow|approve|yes|confirm|proceed|accept)\b/i.test(opt.name.trim()));
 	if (byName) return { outcome: { outcome: "selected", optionId: byName.optionId } };
 	if (allowFallbackFirstNonReject) {
@@ -1301,6 +1471,57 @@ function isReadOnlySafeShellTitle(title: string | null | undefined): boolean {
 }
 
 /**
+ * The title is display text; when Antigravity also sends the raw command, both must
+ * pass so a benign title cannot front a different command.
+ */
+function isReadOnlySafeShellRequest(toolCall: RequestPermissionRequest["toolCall"]): boolean {
+	if (!isReadOnlySafeShellTitle(toolCall.title)) return false;
+	const raw = toolCall.rawInput;
+	if (!raw || typeof raw !== "object" || !("command" in raw)) return true;
+	const command = (raw as { command?: unknown }).command;
+	return typeof command === "string" && isReadOnlySafeShellTitle(command);
+}
+
+const RAW_INPUT_PATH_KEY_PATTERN = /^(?:absolute_?)?(?:path|file_?path|target_?file)$/i;
+
+/**
+ * Every path an Antigravity edit request names (locations, diffs, raw input), as
+ * absolute paths in SKC's workspace spelling. Undefined when there is none or any
+ * is relative: Antigravity resolves relative paths against its install directory
+ * (`spawnCwd`), not the workspace, so they cannot be checked safely.
+ */
+export function collectAntigravityEditPaths(
+	toolCall: RequestPermissionRequest["toolCall"],
+	workspaceCwd: string,
+	workspaceRealpath: string,
+): string[] | undefined {
+	const raw: unknown[] = [
+		...(toolCall.locations ?? []).map(location => location.path),
+		...(toolCall.content ?? []).flatMap(item => (item.type === "diff" ? [item.path] : [])),
+	];
+	if (toolCall.rawInput && typeof toolCall.rawInput === "object") {
+		for (const [key, value] of Object.entries(toolCall.rawInput)) {
+			if (RAW_INPUT_PATH_KEY_PATTERN.test(key)) raw.push(value);
+		}
+	}
+	if (raw.length === 0) return undefined;
+	const cwd = path.resolve(workspaceCwd);
+	const realCwd = path.resolve(workspaceRealpath);
+	const paths = new Set<string>();
+	for (const value of raw) {
+		if (typeof value !== "string" || !path.isAbsolute(value)) return undefined;
+		const resolved = path.resolve(value);
+		// Antigravity may report the realpath of a symlinked workspace; the guard's
+		// allowlist compares against SKC's cwd spelling.
+		const relative = path.relative(realCwd, resolved);
+		const insideReal =
+			realCwd !== cwd && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+		paths.add(insideReal ? path.join(cwd, relative) : resolved);
+	}
+	return [...paths];
+}
+
+/**
  * Resolve an Antigravity ACP permission request under the active permission policy.
  * Returns `undefined` in `"prompt"` mode so the caller delegates to interactive UI hooks.
  */
@@ -1318,7 +1539,7 @@ export function resolveAntigravityAutoPermission(
 	if (kind && READ_ONLY_DENIED_TOOL_KINDS.has(kind)) {
 		return selectRejectOption(request);
 	}
-	if (kind === "execute" && !isReadOnlySafeShellTitle(request.toolCall.title)) {
+	if (kind === "execute" && !isReadOnlySafeShellRequest(request.toolCall)) {
 		return selectRejectOption(request);
 	}
 	return selectAllowOption(request);
@@ -1344,12 +1565,48 @@ export class AntigravityAcpRuntime {
 	}
 
 	setPermissionPolicy(policy: AntigravityPermissionPolicy): void {
-		const previous = this.#permissionPolicy;
 		this.#permissionPolicy = policy;
-		// If a live child was launched with --dangerously-skip-permissions and the user
-		// switched back to prompt/read-only, dispose it so the next turn respawns safely.
-		if (previous === "yolo" && policy !== "yolo" && this.#connection?.launchedWithSkipPermissions) {
-			void this.disposeConnection();
+	}
+
+	async #getPlanningMode(): Promise<AntigravityPlanningMode | undefined> {
+		if (this.#hooks?.getDesiredMode?.() === "plan") return "plan";
+		return this.#sessionBridge?.getPlanningMode?.();
+	}
+
+	/**
+	 * Planning permits inspection, SKC bridge calls, the read-only shell allowlist,
+	 * and workflow edits the SKC mutation guard accepts. `/plan` edits go through SKC
+	 * `write`/`edit`, which own the plan-file rule.
+	 */
+	async #allowsPlanningPermission(
+		request: RequestPermissionRequest,
+		planning: AntigravityPlanningMode,
+		bridgeAttached: boolean,
+		workspaceCwd: string,
+		workspaceRealpath: string,
+	): Promise<boolean> {
+		const { kind, title } = request.toolCall;
+		if (kind === "read" || kind === "search" || kind === "fetch" || kind === "think") return true;
+		if (kind === "execute") return isReadOnlySafeShellRequest(request.toolCall);
+		if (!kind || kind === "other") {
+			return (
+				bridgeAttached &&
+				(SKC_PREFIXED_MCP_TOOL_PATTERN.test(title ?? "") || MCP_WRAPPER_TITLE_PATTERN.test(title ?? ""))
+			);
+		}
+		if (kind !== "edit" || planning === "plan") return false;
+		const sessionBridge = this.#sessionBridge;
+		const paths = collectAntigravityEditPaths(request.toolCall, workspaceCwd, workspaceRealpath);
+		if (!sessionBridge?.assertNativeMutationAllowed || !paths) return false;
+		try {
+			await sessionBridge.assertNativeMutationAllowed(paths);
+			return true;
+		} catch (error) {
+			logger.debug("Antigravity planning edit rejected by SKC workflow guard", {
+				paths,
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return false;
 		}
 	}
 
@@ -1478,13 +1735,20 @@ export class AntigravityAcpRuntime {
 					if (activity.status === "in_progress") {
 						this.#hooks?.onProgress?.(title);
 					} else {
+						const output = normalizeToolActivityOutput(activity.output);
 						this.#hooks?.onToolActivity?.({
 							toolCallId: activity.toolCallId,
 							title,
 							kind: "mcp",
 							status: activity.status,
+							...(output ? { output } : {}),
 						});
 						this.#hooks?.onProgress?.(undefined);
+					}
+				},
+				onCodeModeCallHandled: toolName => {
+					if (this.#activeTurn) {
+						this.#activeTurn.suppressedBridgeWrappers[toolName] += 1;
 					}
 				},
 			});
@@ -1561,12 +1825,7 @@ export class AntigravityAcpRuntime {
 					: "Antigravity CLI auto-discovery is available on macOS. Set SKC_ANTIGRAVITY_ACP_SERVER to a trusted server path.",
 			);
 		}
-		if (this.#permissionPolicy === "yolo" && result.staged.launchArgs.includes("acp")) {
-			return {
-				...result.staged,
-				launchArgs: [...result.staged.launchArgs, "--dangerously-skip-permissions"],
-			};
-		}
+		// Even YOLO must route permissions through SKC: a skill can activate mid-turn.
 		return result.staged;
 	}
 
@@ -1613,6 +1872,17 @@ export class AntigravityAcpRuntime {
 						return { outcome: { outcome: "cancelled" } };
 					}
 					turn.onActivity?.();
+					const planning = turn.planning ?? (await this.#getPlanningMode());
+					if (planning) {
+						const allowed = await this.#allowsPlanningPermission(
+							request,
+							planning,
+							liveRef?.bridgeAttached === true,
+							liveRef?.cwd ?? params.cwd,
+							liveRef?.cwdRealpath ?? cwdRealpath,
+						);
+						return allowed ? selectAllowOption(request) : selectRejectOption(request);
+					}
 					const autoDecision = resolveAntigravityAutoPermission(request, this.#permissionPolicy);
 					if (autoDecision) {
 						return autoDecision;
@@ -1767,7 +2037,6 @@ export class AntigravityAcpRuntime {
 					supportsImagePrompt: hello.agentCapabilities?.promptCapabilities?.image === true,
 					supportsLogout: readSupportsLogout(hello),
 					supportsHttpMcp,
-					launchedWithSkipPermissions: resolved.launchArgs.includes("--dangerously-skip-permissions"),
 					bridgeAttached,
 					sessionId: session.sessionId,
 					configOptions: session.configOptions ?? [],
@@ -1880,22 +2149,30 @@ export class AntigravityAcpRuntime {
 
 		if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
 			const existing = turn.toolCalls.get(update.toolCallId);
-			const title = extractToolDisplayTitle(update, existing?.title, {
+			const pathContext = {
 				workspaceCwd: live.cwd,
 				workspaceRealpath: live.cwdRealpath,
 				spawnCwd: live.spawnCwd,
-			});
+			};
+			const title = extractToolDisplayTitle(update, existing?.title, pathContext);
 			const kind = update.kind ?? existing?.kind ?? undefined;
+			const output = extractToolActivityOutput(update, existing?.output, pathContext);
 			if (update.status === "completed" || update.status === "failed") {
 				turn.toolCalls.delete(update.toolCallId);
 				if (!turn.reportedToolCallIds.has(update.toolCallId)) {
 					turn.reportedToolCallIds.add(update.toolCallId);
-					this.#hooks?.onToolActivity?.({
-						toolCallId: update.toolCallId,
-						title,
-						kind,
-						status: update.status,
-					});
+					const matchedWrapper = matchSkcMcpWrapperTool(update, existing?.title);
+					if (matchedWrapper && turn.suppressedBridgeWrappers[matchedWrapper] > 0) {
+						turn.suppressedBridgeWrappers[matchedWrapper] -= 1;
+					} else {
+						this.#hooks?.onToolActivity?.({
+							toolCallId: update.toolCallId,
+							title,
+							kind,
+							status: update.status,
+							...(output ? { output } : {}),
+						});
+					}
 				}
 				const remaining = [...turn.toolCalls.values()].at(-1);
 				this.#hooks?.onProgress?.(
@@ -1904,7 +2181,7 @@ export class AntigravityAcpRuntime {
 						: undefined,
 				);
 			} else {
-				turn.toolCalls.set(update.toolCallId, { title, kind });
+				turn.toolCalls.set(update.toolCallId, { title, kind, ...(output ? { output } : {}) });
 				this.#hooks?.onProgress?.(`Antigravity: ${truncateWithEllipsis(title, DEFAULT_TOOL_TITLE_MAX_CHARS)}`);
 			}
 			return;
@@ -1984,6 +2261,7 @@ export class AntigravityAcpRuntime {
 		live: LiveConnection,
 		modelId: string,
 		requestedReasoning: Effort | undefined,
+		desiredMode: "default" | "plan",
 		signal?: AbortSignal,
 	): Promise<void> {
 		const modelConfig = selectAntigravityConfigByCategory(live.configOptions, "model");
@@ -2026,10 +2304,8 @@ export class AntigravityAcpRuntime {
 		}
 
 		const modeConfig = selectAntigravityConfigByCategory(live.configOptions, "mode");
-		const desiredMode = this.#hooks?.getDesiredMode?.();
 		if (
 			modeConfig &&
-			desiredMode &&
 			modeConfig.selector.currentValue !== desiredMode &&
 			modeConfig.entries.some(entry => entry.value === desiredMode)
 		) {
@@ -2070,6 +2346,7 @@ export class AntigravityAcpRuntime {
 			startTime,
 			toolCalls: new Map(),
 			reportedToolCallIds: new Set(),
+			suppressedBridgeWrappers: { search: 0, execute: 0 },
 			thinkingIndex: undefined,
 			textIndex: undefined,
 			ttft: undefined,
@@ -2090,13 +2367,14 @@ export class AntigravityAcpRuntime {
 		const cwd = this.#activeCwd ?? process.cwd();
 		const agentDir = this.#activeAgentDir ?? getAgentDir();
 		const serverOverride = this.#activeServerOverride ?? process.env.SKC_ANTIGRAVITY_ACP_SERVER;
-		const bridgedToolNames = listBridgedToolNames(this.#sessionBridge);
-		const systemPromptAppend = buildCompactSystemPromptAppend(context.systemPrompt, cwd, bridgedToolNames);
 
 		let live = this.#connection;
 		let abortHandler: (() => void) | undefined;
 		let idleTimer: ReturnType<typeof setTimeout> | undefined;
 		try {
+			turn.planning = await this.#getPlanningMode();
+			const bridgedToolNames = listBridgedToolNames(this.#sessionBridge, turn.planning);
+			const systemPromptAppend = buildCompactSystemPromptAppend(context.systemPrompt, cwd, bridgedToolNames);
 			if (!live || live.closed || live.cwd !== cwd || live.agentDir !== agentDir) {
 				await this.disposeConnection();
 				live = await this.#openConnection({
@@ -2110,36 +2388,40 @@ export class AntigravityAcpRuntime {
 				this.#connection = live;
 			}
 
-			// If login opened a session before the SKC session bridge or full SKC
-			// system prompt was attached, open a fresh ACP session so Antigravity
-			// connects to the Code Mode MCP bridge (`search` + `execute`) and
-			// receives the SKC system prompt. Dynamic tool discovery (`search_tool_bm25`)
-			// is seen live by `search` and `execute` without reopening the ACP session.
+			// The MCP catalog is live. Only the stable system prompt and MCP attachment
+			// require session/new; turn-local instructions and tool names travel in prompt.
 			const needsBridgeAttach = live.supportsHttpMcp && Boolean(this.#sessionBridge) && !live.bridgeAttached;
-			const needsInitialPromptSync =
-				live.supportsSystemPromptAppend &&
-				live.syncedMessageCount === 0 &&
-				live.systemPromptHash !== systemPromptAppend;
-
-			// Determine whether our live ACP session matches SKC's conversation prefix.
-			const priorIndex = live.syncedMessageCount - 1;
-			const prefixMatches =
+			const needsPromptSync = live.systemPromptHash !== systemPromptAppend;
+			const prefixChanged =
 				live.syncedMessageCount > 0 &&
-				context.messages.length > live.syncedMessageCount &&
-				priorIndex >= 0 &&
-				messageSignature(context.messages[priorIndex]) === live.syncedLastSignature;
-			const hasPriorAssistantMessage = context.messages.some(message => message.role === "assistant");
-			const isFreshEmptySession = live.syncedMessageCount === 0 && !hasPriorAssistantMessage;
-
-			let includePriorHandoff = false;
-			if (needsBridgeAttach || needsInitialPromptSync || (!prefixMatches && !isFreshEmptySession)) {
+				(context.messages.length <= live.syncedMessageCount ||
+					messageSignature(context.messages[live.syncedMessageCount - 1]) !== live.syncedLastSignature);
+			if (needsBridgeAttach || needsPromptSync || prefixChanged) {
 				await this.#openFreshAcpSession(live, systemPromptAppend);
-				includePriorHandoff = hasPriorAssistantMessage;
 			}
 
-			await this.#syncModelAndThinking(live, model.id, options?.reasoning, options?.signal);
+			await this.#syncModelAndThinking(
+				live,
+				model.id,
+				options?.reasoning,
+				turn.planning ? "plan" : "default",
+				options?.signal,
+			);
 
-			const promptBlocks = buildPromptBlocksFromContext(context, includePriorHandoff, live.supportsImagePrompt);
+			const promptBlocks = buildPromptBlocksFromContext(context, live.syncedMessageCount, live.supportsImagePrompt);
+			if (turn.planning || live.bridgeAttached) {
+				promptBlocks.unshift({
+					type: "text",
+					text: prompt.render(turnContextPrompt, {
+						tools: live.bridgeAttached ? bridgedToolNames.join(", ") : "",
+						planning: turn.planning,
+						planMode: turn.planning === "plan",
+					}),
+				});
+			}
+			if (!live.supportsSystemPromptAppend && !live.syncedMessageCount && systemPromptAppend) {
+				promptBlocks.unshift({ type: "text", text: systemPromptAppend });
+			}
 
 			this.#activeTurn = turn;
 			const activeLive = live;

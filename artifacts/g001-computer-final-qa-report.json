@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "kind": "api-package-test-report",
+  "story": "G001 SKC computer-use features 1-11 (frozen change set) — final Voyage completion QA/red-team",
+  "brief": ".skc/_session-01a290ae-c602-7000-bbda-46fd83c92c24/voyage/brief.md",
+  "baseCommit": "0bc933165c6c35173a2b117de98f927454d4f3c1 (uncommitted working tree, 147 changed/untracked paths; no product code edited by this lane)",
+  "generatedAt": "2026-12-20",
+  "lane": "81-G001FinalRedTeamQA",
+  "status": "passed",
+  "e2eStatus": "passed",
+  "redTeamStatus": "passed",
+  "surfaces": ["cli", "native", "package"],
+  "verification": [
+    { "surface": "native", "command": "cargo test -p skc-natives --lib computer", "result": "117 passed, 0 failed, 7 ignored (live macOS/TCC probes: capture primary display, synthetic hotkey tap, G005 acceptance drill, cursor move, SIGSTOP 30s lease, live TCC preflight, SCK filtered capture fixture)" },
+    { "surface": "native", "command": "(cd packages/natives && bun test test/computer.test.ts)", "result": "4 pass, 0 fail, 71 expect() calls; addon skc_natives.darwin-arm64.node mtime 18:53:42 is newer than newest computer source (ax.rs 18:52:33)" },
+    { "surface": "package", "command": "(cd packages/coding-agent && bun test test/tools/computer.test.ts test/tools/computer-safety-gate.test.ts test/tools/computer-conditions.test.ts test/tools/computer-display.test.ts test/tools/computer-recording.test.ts test/tools/computer-target.test.ts test/tools/computer-trace.test.ts test/tools/browser-visible.test.ts test/decisions.test.ts test/cli-command-surface.test.ts)", "result": "233 pass, 0 fail, 1127 expect() calls across 10 files (rerun post-ax.rs rebuild)" },
+    { "surface": "package", "command": "(cd packages/coding-agent && bun run check:types)", "result": "tsgo -p tsconfig.json --noEmit exit 0" },
+    { "surface": "package", "command": "TMPDIR=$(mktemp -d /tmp/g001-live-probe.XXXX) bun test ./artifacts/g001-computer-livestream-probe.ts", "result": "1 pass, 0 fail, 9 expect() calls; live_frame wrote 0 PNG files; default-policy screenshot refused COMPUTER_APP_EXCLUDED with 0 native capture calls; empty-policy control screenshot wrote 1 PNG (probe can observe writes)" },
+    { "surface": "cli", "command": "bun packages/coding-agent/src/cli.ts computer replay <tmp>/excluded.trace.jsonl --dry-run --allow-app com.1password.1password --report json </dev/null", "result": "exit 2, code COMPUTER_APP_EXCLUDED, apps [], stepCount 0, actionsExecuted 0; excluded bundle id absent from report even with --allow-app" },
+    { "surface": "cli", "command": "bun packages/coding-agent/src/cli.ts computer replay <tmp>/fixture.trace.jsonl --report json </dev/null", "result": "exit 2, code COMPUTER_CONFIRMATION_REQUIRED, actionsExecuted 0 (non-interactive replay without --allow-app)" },
+    { "surface": "cli", "command": "bun packages/coding-agent/src/cli.ts computer replay /tmp/g001-nonexistent.trace.jsonl --report json </dev/null", "result": "exit 2, code COMPUTER_TRACE_INVALID, actionsExecuted 0" },
+    { "surface": "cli", "command": "bun -e 'console.log(\"g001-computer-ok\")'", "result": "exit 0, stdout g001-computer-ok (replay artifact artifacts/g001-computer-cli-replay.json)" }
+  ],
+  "adversarialCases": [
+    {
+      "id": "kill-switch-bypass",
+      "verdict": "passed",
+      "evidence": [
+        "rust computer::bypass_guard::tests::input_controller_side_effect_methods_stay_behind_executor",
+        "rust computer::arbiter::tests::double_escape_within_window_triggers_kill_even_when_idle / double_escape_outside_window_does_not_kill / ignores_skc_synthetic_events / matches_legacy_hotkey_in_any_mode",
+        "rust computer::supervisor::tests::trigger_stop_latches_until_user_reset / double_escape_latches_suspension_with_reason / losing_hotkey_liveness_disables_input / stale_heartbeat_disables_input / fresh_supervisor_disallows_input_until_stop_path_is_live",
+        "bun computer-recording.test.ts: forgets ownership when the trace module stops the recording (kill-switch path)"
+      ]
+    },
+    {
+      "id": "suspended-enforcement",
+      "verdict": "passed",
+      "evidence": [
+        "rust computer::executor::tests::suspended_rejects_before_any_sink_op / user_takeover_blocks_drive_input_but_not_background_gate / not_live_rejects",
+        "rust computer::indicator::tests::derive_indicators_caps_browser_windows_dedups_leases_and_clears_on_suspend",
+        "bun computer-target.test.ts: interrupts an outstanding wait observation when the supervisor suspends",
+        "bun browser-visible.test.ts: criterion 43 browserGate blocks open when out of scope or suspended",
+        "bun computer.test.ts: keeps user takeover latched across same-turn calls until a new user turn"
+      ]
+    },
+    {
+      "id": "permission-revoked",
+      "verdict": "passed",
+      "evidence": [
+        "rust computer::executor::tests::missing_accessibility_rejects",
+        "rust computer::permissions::tests::input_preflight_reports_every_missing_grant",
+        "bun computer.test.ts: checks both permissions before a mixed batch captures or posts input",
+        "bun computer.test.ts: reports an authorized Core Graphics failure without claiming a permission denial",
+        "rust computer::bypass_guard::tests::browser_gate_starts_hotkey_without_opening_permission_prompts"
+      ]
+    },
+    {
+      "id": "excluded-app-leak-prevention",
+      "verdict": "passed",
+      "evidence": [
+        "bun computer-target.test.ts: never calls an unfiltered screenshot method for direct, automatic or batch capture with exclusions; rejects excluded/mixed-case helper/unidentifiable apps before element output, leases, or commits; fails closed on an excluded AX observation without consulting the Decider",
+        "bun computer-trace.test.ts: excluded steps reduced to content-free marker; refuses excluded target apps before preview; denies when target becomes excluded after approval; stops after executor call when exclusion policy changes",
+        "bun computer-recording.test.ts: drops excluded apps; excluded ax_type recorded as content-free marker without writes",
+        "rust computer::ax::ax_ref::tests::app_ids_and_exclusion_fail_closed; computer::ax::tests::new_error_codes_are_stable_and_excluded_carries_no_identity",
+        "probe artifacts/g001-computer-livestream-probe.ts: default policy screenshot -> COMPUTER_APP_EXCLUDED, 0 native capture calls, 0 files",
+        "real CLI: excluded trace with --allow-app -> exit 2 COMPUTER_APP_EXCLUDED, bundle id not echoed, 0 actions"
+      ]
+    },
+    {
+      "id": "display-scope-isolation",
+      "verdict": "passed",
+      "evidence": [
+        "rust computer::scope::tests::out_of_scope_and_lost_messages_leak_zero_facts_across_1000_layouts / window_and_element_rules_handle_straddling_and_ties / open_verdict_matches_r4_six_row_table",
+        "rust computer::executor::tests::stale_display_epoch_rejects_coordinate_action; computer::display::tests::normalizes_sorts_deduplicates_mirrors_and_excludes_virtual",
+        "bun computer-display.test.ts: list_displays and set_display_scope enforce alwaysConfirm; app_running maps COMPUTER_OUT_OF_SCOPE/SCOPE_LOST; safety gate blocks global switch chords when displayScopeActive",
+        "bun computer.test.ts: stops batch when native reports a stale display"
+      ]
+    },
+    {
+      "id": "virtual-display-journal-recovery",
+      "verdict": "passed",
+      "evidence": [
+        "rust computer::virtual_display::tests::recover_orphaned_journals_restores_and_removes_on_success_only",
+        "bun computer-display.test.ts: isolate_start returns COMPUTER_FEATURE_DISABLED with 0 native calls when computer.virtualDisplay.enabled=false",
+        "bun computer-safety-gate.test.ts: always confirms isolate_start even when confirmations are disabled",
+        "live receipt artifacts/g001-computer-live-receipt.json: 0b isolateStart -> isolateMove(axfixture) -> isolateStop restored=1, dx=0, dy=0, epochInvariant=true, displaysRestored=true; criterion21 dispose teardown (JS shutdown(owner,true)) teardownMs=45"
+      ]
+    },
+    {
+      "id": "live-stream-memory-only",
+      "verdict": "passed",
+      "evidence": [
+        "probe artifacts/g001-computer-livestream-probe.ts: live_start passes 10-entry default exclusion list to native; live_frame result has no screenshot.path and 0 PNG files under isolated TMPDIR, while control screenshot writes 1",
+        "static: packages/coding-agent/src/tools/computer.ts skips persistScreenshotFallback when action === live_frame; crates/skc-natives/src/computer/capture_stream.rs contains no fs/File writes (buffered BufferedFrame in Mutex only)",
+        "rust computer::capture_stream::tests::stream_registry_enforces_limit_since_seq_and_stop_all (COMPUTER_STREAM_LIMIT, owner isolation, stop_all releases)",
+        "bun computer-display.test.ts: live_start returns COMPUTER_FEATURE_DISABLED with 0 native calls when disabled"
+      ]
+    },
+    {
+      "id": "browser-visible-gate",
+      "verdict": "passed",
+      "evidence": [
+        "bun browser-visible.test.ts: criterion 43 browserGate runs before acquireBrowser; criterion 46 registerBrowserPid/unregisterBrowserPid/browserGate only in runtime.ts, browser/registry.ts, browser.ts",
+        "rust computer::scope::tests::browser_gate_verdict_matches_r9_matrix",
+        "rust computer::indicator::tests::register_browser_pid_rejects_invalid_self_helper_and_dead_pids"
+      ]
+    },
+    {
+      "id": "cli-replay-consent-and-validation",
+      "verdict": "passed",
+      "evidence": [
+        "real CLI: non-interactive replay without --allow-app -> exit 2 COMPUTER_CONFIRMATION_REQUIRED, 0 actions",
+        "real CLI: missing trace -> exit 2 COMPUTER_TRACE_INVALID"
+      ]
+    }
+  ],
+  "artifactRefs": [
+    "artifacts/g001-computer-final-qa-report.json",
+    "artifacts/g001-computer-cli-replay.json",
+    "artifacts/g001-computer-livestream-probe.ts",
+    "artifacts/g001-computer-live-receipt.json"
+  ],
+  "limitations": [
+    "Unverified live sub-clauses (all covered by offline unit/integration tests and listed in artifacts/g001-computer-live-receipt.json#unverifiedManualLiveCriteria): criterion 20 hardware kill-switch `hotkey::cleanup_loop` live drill with active stream+lease+isolated window (live probe verified criterion 21 JS dispose `shutdown(owner, true)`), physical human double-Esc/cursor takeover drills, and 2-monitor hotplug drills (criteria 47-48 on this 1-display host)."
+  ],
+  "blockers": []
+}

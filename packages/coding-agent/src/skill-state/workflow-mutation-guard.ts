@@ -327,7 +327,7 @@ function modeStateMatchesContext(state: ModeState, sessionId?: string, threadId?
 }
 
 /** Canonical workflow skills whose active posture gates product-code mutation. */
-type MutationGatedSkill = "sonar" | "blueprint" | "voyage";
+export type MutationGatedSkill = "sonar" | "blueprint" | "voyage";
 
 /** Workflow skills whose active posture this guard enforces against product-code mutation. */
 function isPlanningSkill(skill: string): skill is MutationGatedSkill {
@@ -405,7 +405,7 @@ export function resolveCurrentWorkflowEntry(entries: SkillActiveEntry[], topLeve
  * and it does not open the block. A matching `content_sha256` whose context
  * also matches is the existing writer stamp and is trusted.
  */
-async function getActivePlanningSkill(
+export async function getActivePlanningSkill(
 	cwd: string,
 	sessionId?: string,
 	threadId?: string,

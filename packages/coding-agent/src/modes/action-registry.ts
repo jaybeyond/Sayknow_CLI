@@ -68,6 +68,7 @@ export const APP_ACTION_METADATA: readonly ActionMetadata[] = [
 	action("app.history.search", "Search history", "Navigation", ["composer"]),
 	action("app.stt.toggle", "Toggle speech-to-text", "Speech", ["composer"]),
 	action("app.irc.sidebar.toggle", "Toggle IRC sidebar", "IRC", ["composer"]),
+	action("app.activityMap.toggle", "Toggle activity map", "Activity", ["composer"]),
 	action("app.transcript.browse", "Browse transcript", "Transcript", ["composer"]),
 	action("app.transcript.prevTurn", "Previous transcript turn", "Transcript", ["composer"]),
 	action("app.transcript.nextTurn", "Next transcript turn", "Transcript", ["composer"]),

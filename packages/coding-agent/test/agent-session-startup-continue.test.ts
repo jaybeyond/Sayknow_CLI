@@ -11,6 +11,7 @@ import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession, type AgentSessionEvent } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import * as computer from "@sayknow-cli/coding-agent/tools/computer";
 import { TempDir } from "@sayknow-cli/utils";
 
 function testModel() {
@@ -253,10 +254,18 @@ describe("AgentSession startup continuation lifecycle", () => {
 			return attempts === 1 ? retryableFailure(model) : accepted.stream(model, context, options);
 		}, 2);
 		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
+		// G001 #27: record computer cleanup against retry and agent_end publication.
+		const lifecycle: string[] = [];
+		const computerCleanup = vi
+			.spyOn(computer, "shutdownComputerForSession")
+			.mockImplementation((_settings, dispose) => {
+				if (!dispose) lifecycle.push("computer_cleanup");
+			});
 		const order: string[] = [];
 		session!.subscribe(event => {
 			if (event.type === "auto_retry_start" || event.type === "auto_retry_end" || event.type === "agent_end") {
 				order.push(event.type);
+				lifecycle.push(event.type);
 			}
 		});
 
@@ -267,13 +276,27 @@ describe("AgentSession startup continuation lifecycle", () => {
 		// A transient 429 retries the same model; it does not switch to the fallback.
 		expect(new Set(models).size).toBe(1);
 		expect(order).toEqual(["auto_retry_start", "auto_retry_end", "agent_end"]);
+		// The retried attempt's private agent_end keeps computer leases; only the
+		// recovered terminal agent_end releases them, exactly once before publication.
+		expect(computerCleanup).toHaveBeenCalledTimes(1);
+		expect(computerCleanup).toHaveBeenCalledWith(session!.settings, false);
+		expect(lifecycle).toEqual(["auto_retry_start", "auto_retry_end", "computer_cleanup", "agent_end"]);
 	});
 
 	it("emits one terminal agent_end when the managed fallback chain is exhausted", async () => {
 		await createManagedSession(model => retryableFailure(model));
 		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
+		const lifecycle: string[] = [];
+		const computerCleanup = vi
+			.spyOn(computer, "shutdownComputerForSession")
+			.mockImplementation((_settings, dispose) => {
+				if (!dispose) lifecycle.push("computer_cleanup");
+			});
 		const events: AgentSessionEvent[] = [];
-		session!.subscribe(event => events.push(event));
+		session!.subscribe(event => {
+			events.push(event);
+			if (event.type === "agent_end") lifecycle.push("agent_end");
+		});
 
 		await session!.continuePersistedHistory();
 		await session!.waitForIdle();
@@ -282,6 +305,11 @@ describe("AgentSession startup continuation lifecycle", () => {
 		expect(agentEnds).toHaveLength(1);
 		expect(session!.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "error" });
 		expect(session!.isStreaming).toBe(false);
+		// G001 #27: automatic retry/fallback attempts keep computer leases; the
+		// exhausted chain's terminal agent_end releases them once before publication.
+		expect(computerCleanup).toHaveBeenCalledTimes(1);
+		expect(computerCleanup).toHaveBeenCalledWith(session!.settings, false);
+		expect(lifecycle).toEqual(["computer_cleanup", "agent_end"]);
 	});
 
 	it("propagates continuation-start failure without fabricating agent_end", async () => {

@@ -142,6 +142,12 @@ A visible, capped IRC sidebar contributes its semantic projection to the manual-
 
 `SKC_TUI_METRICS` structural counters are opt-in deterministic evidence. Timing and RSS samples are advisory observations, not release thresholds.
 
+### Side panes and same-frame sibling measurement
+
+The IRC sidebar and the activity map share one right-hand host, `SidePaneSplitViewComponent` (`packages/coding-agent/src/modes/components/side-pane-split.ts`); only one pane is open at a time. The IRC pane is unbounded. The activity map is bounded: the host gives it a row budget of `min(H - B - 1, L)`, where `H` is the terminal rows, `B` the rows of the children after the split view, and `L` the transcript rows on the left, and cuts any excess. That enforces three invariants: the pane stays inside the viewport (I1), it never adds rows to the split view or the frame (I2), and `B` comes from the frame being rendered (I3).
+
+`B` is read through `TUI.measureFrameRowsAfter(child)`. During a frame it renders each later direct child at most once and the child loop reuses that render, so while a bounded pane is visible the later siblings render inside the split view's render (after the transcript), before their own turn in the child loop. Outside a frame, or for a non-direct child, it returns `undefined` and the host gives the pane 0 rows. While a pane is visible, the welcome card reserves rows by measuring the transcript at the split's left width (`transcriptWidth`), not the full width.
+
 ## Resize handling
 
 Resize events are event-driven from `ProcessTerminal` to `TUI.requestResizeRender()`.

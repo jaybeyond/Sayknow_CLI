@@ -1,7 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { KeybindingsManager } from "@sayknow-cli/coding-agent/config/keybindings";
 import { resetSettingsForTest, Settings } from "@sayknow-cli/coding-agent/config/settings";
-import { type IrcSidebarTheme, IrcSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { IrcSidebarPane, type IrcSidebarTheme } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import {
+	type SidePaneHostTheme,
+	SidePaneSplitViewComponent,
+} from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { ToolExecutionComponent } from "@sayknow-cli/coding-agent/modes/components/tool-execution";
 import { IrcObservationLedger } from "@sayknow-cli/coding-agent/modes/irc-observation-ledger";
 import * as themeModule from "@sayknow-cli/coding-agent/modes/theme/theme";
@@ -20,7 +24,7 @@ const sidebarTheme = {
 	fg: (_color: "dim" | "accent", text: string) => text,
 	bold: (text: string) => text,
 	boxSharp: { vertical: "|" },
-} satisfies IrcSidebarTheme;
+} satisfies IrcSidebarTheme & SidePaneHostTheme;
 
 const originalForceProtocol = Bun.env.SKC_FORCE_IMAGE_PROTOCOL;
 const originalAllowPassthrough = Bun.env.SKC_ALLOW_SIXEL_PASSTHROUGH;
@@ -130,13 +134,14 @@ it("replaces generic SIXEL output while the IRC sidebar is visible and restores 
 	const sixel = "\x1bPqcustom-image\x1b\\";
 	const component = new ToolExecutionComponent("custom", {}, {}, undefined, uiStub);
 	component.updateResult({ content: [{ type: "text", text: `before\n${sixel}\nafter` }], isError: false }, false);
-	const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), sidebarTheme);
+	const split = new SidePaneSplitViewComponent(component, sidebarTheme);
+	const ircPane = new IrcSidebarPane(new IrcObservationLedger(), sidebarTheme);
 
 	expect(split.render(120).join("\n")).toContain(sixel);
-	split.setVisible(true);
+	split.setPane(ircPane);
 	const visible = split.render(120).join("\n");
 	expect(visible).not.toContain("\x1bP");
-	expect(Bun.stripANSI(visible).split("[SIXEL image hidden while IRC sidebar is visible]").length - 1).toBe(1);
-	split.setVisible(false);
+	expect(Bun.stripANSI(visible).split("[SIXEL image hidden while a side pane is visible]").length - 1).toBe(1);
+	split.setPane(null);
 	expect(split.render(120).join("\n")).toContain(sixel);
 });

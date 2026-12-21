@@ -36,6 +36,7 @@ import { toolRenderers } from "../../tools/renderers";
 import { renderStatusLine, sanitizeStatusLineText } from "../../tui";
 import { containsSixelSequence, getSixelLineMask, sanitizeWithOptionalSixelPassthrough } from "../../utils/sixel";
 import { renderDiff } from "./diff";
+import { SIXEL_FALLBACK_PLACEHOLDER } from "./side-pane-split";
 
 function ensureInvalidate(component: unknown): Component {
 	const c = component as { render: Component["render"]; invalidate?: () => void };
@@ -44,8 +45,6 @@ function ensureInvalidate(component: unknown): Component {
 	}
 	return c as Component;
 }
-
-const SIXEL_FALLBACK_PLACEHOLDER = "[SIXEL image hidden while IRC sidebar is visible]";
 
 function replaceSixelOutputForGraphicsFallback(text: string): string {
 	const lines = text.split("\n");

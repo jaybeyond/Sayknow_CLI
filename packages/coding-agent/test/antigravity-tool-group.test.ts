@@ -6,7 +6,7 @@ import { InputController } from "../src/modes/controllers/input-controller";
 import * as themeModule from "../src/modes/theme/theme";
 import type { InteractiveModeContext } from "../src/modes/types";
 import { insertChatChildBefore } from "../src/modes/utils/ui-helpers";
-import { formatExpandHint } from "../src/tools/render-utils";
+import { formatExpandHint, PREVIEW_LIMITS } from "../src/tools/render-utils";
 
 describe("AntigravityToolGroupComponent", () => {
 	beforeEach(async () => {
@@ -121,5 +121,96 @@ describe("AntigravityToolGroupComponent", () => {
 
 		insertChatChildBefore(ctx, group, streamingAssistant);
 		expect(chatContainer.children).toEqual([userMsg, group, streamingAssistant]);
+	});
+
+	it("keeps a single activity with output collapsed to one line and expands sanitized bounded output on ctrl+o", () => {
+		const group = new AntigravityToolGroupComponent();
+		const longOutput = Array.from({ length: PREVIEW_LIMITS.OUTPUT_EXPANDED + 4 }, (_, idx) =>
+			idx === 0 ? "line\t0\twith-tab" : `line ${idx}`,
+		).join("\n");
+		group.addActivity({
+			toolCallId: "tc-single-out",
+			title: "SKC:mission",
+			kind: "mcp",
+			status: "completed",
+			output: longOutput,
+		});
+
+		const expectedHint = Bun.stripANSI(formatExpandHint(themeModule.theme, false, true));
+		const collapsedWide = group.render(100);
+		expect(collapsedWide).toHaveLength(1);
+		const collapsedWidePlain = Bun.stripANSI(collapsedWide[0]!);
+		expect(collapsedWidePlain).toContain("SKC:mission");
+		expect(collapsedWidePlain).toContain(themeModule.theme.status.success);
+		expect(collapsedWidePlain).toContain(expectedHint);
+
+		// Narrow width drops the hint rather than losing the status icon.
+		const collapsedNarrow = group.render(34);
+		expect(collapsedNarrow).toHaveLength(1);
+		const collapsedNarrowPlain = Bun.stripANSI(collapsedNarrow[0]!);
+		expect(Bun.stringWidth(collapsedNarrowPlain)).toBeLessThanOrEqual(34);
+		expect(collapsedNarrowPlain).not.toContain(expectedHint);
+		expect(collapsedNarrowPlain.endsWith(themeModule.theme.status.success)).toBe(true);
+
+		const chatContainer = new Container();
+		chatContainer.addChild(group);
+		const ctx = {
+			chatContainer,
+			toolOutputExpanded: false,
+			ui: { requestRender: () => {} },
+		} as unknown as InteractiveModeContext;
+		const controller = new InputController(ctx);
+
+		controller.setToolsExpanded(true);
+		const expandedLines = group.render(80);
+		// 1 header + OUTPUT_EXPANDED lines + 1 "… N more lines" line
+		expect(expandedLines).toHaveLength(1 + PREVIEW_LIMITS.OUTPUT_EXPANDED + 1);
+		for (const line of expandedLines) {
+			const plain = Bun.stripANSI(line);
+			expect(Bun.stringWidth(plain)).toBeLessThanOrEqual(80);
+			expect(plain).not.toContain("\t");
+		}
+		const expandedPlain = expandedLines.map(line => Bun.stripANSI(line)).join("\n");
+		expect(expandedPlain).toContain("line");
+		expect(expandedPlain).toContain("with-tab");
+		expect(expandedPlain).toContain("… 4 more lines");
+
+		controller.setToolsExpanded(false);
+		expect(group.render(100)).toHaveLength(1);
+	});
+
+	it("renders bounded per-entry output previews when expanding a multi-tool group", () => {
+		const group = new AntigravityToolGroupComponent();
+		group.addActivity({
+			toolCallId: "tc-1",
+			title: "SKC:mission",
+			kind: "mcp",
+			status: "completed",
+			output: "status: paused\ngoal: G012\nline 3\nline 4\nline 5",
+		});
+		group.addActivity({
+			toolCallId: "tc-2",
+			title: "git status -sb",
+			kind: "execute",
+			status: "failed",
+			output: "fatal: not a git repository",
+		});
+
+		expect(group.render(100)).toHaveLength(1);
+
+		group.setManuallyExpanded(true);
+		const expanded = group.render(80);
+		// header + entry1 + 3 preview lines + "… 2 more lines" + entry2 + 1 error line
+		expect(expanded).toHaveLength(1 + 1 + PREVIEW_LIMITS.OUTPUT_COLLAPSED + 1 + 1 + 1);
+		for (const line of expanded) {
+			expect(Bun.stringWidth(Bun.stripANSI(line))).toBeLessThanOrEqual(80);
+		}
+		const plainLines = expanded.map(line => Bun.stripANSI(line));
+		// Non-last entry output carries tree vertical guide; last entry output does not.
+		expect(plainLines[2]).toContain(themeModule.theme.tree.vertical);
+		expect(plainLines[2]).toContain("status: paused");
+		expect(plainLines[5]).toContain("… 2 more lines");
+		expect(plainLines[7]).toContain("fatal: not a git repository");
+		expect(plainLines[7]).not.toContain(themeModule.theme.tree.vertical);
 	});
 });

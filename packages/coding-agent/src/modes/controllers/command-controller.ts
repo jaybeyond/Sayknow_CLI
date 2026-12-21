@@ -1268,7 +1268,7 @@ export class CommandController {
 			this.ctx.loadingAnimation = undefined;
 		}
 		this.ctx.statusContainer.clear();
-		this.ctx.resetIrcSidebarSession();
+		this.ctx.resetSidePaneSession();
 		this.ctx.resetObserverRegistry();
 		setSessionTerminalTitle(this.ctx.sessionManager.getSessionName(), this.ctx.sessionManager.getCwd());
 
@@ -1357,7 +1357,7 @@ export class CommandController {
 			this.ctx.showError("Fork failed (session not persisted or cancelled)");
 			return;
 		}
-		this.ctx.resetIrcSidebarSession();
+		this.ctx.resetSidePaneSession();
 
 		this.ctx.statusLine.invalidate();
 		this.ctx.updateEditorTopBorder();
@@ -1688,7 +1688,7 @@ export class CommandController {
 				this.ctx.showError("Handoff cancelled");
 				return;
 			}
-			this.ctx.resetIrcSidebarSession();
+			this.ctx.resetSidePaneSession();
 
 			// Rebuild chat from the new session (which now contains the handoff document)
 			this.ctx.rebuildChatFromMessages("replace-identity");

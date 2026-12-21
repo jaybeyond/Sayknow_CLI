@@ -115,4 +115,8 @@ export const zh: Partial<Record<MsgKey, string>> = {
 	"branchSummary.label": "[分支摘要]",
 	"branchSummary.header": "分支摘要",
 	"branchSummary.collapsed": "分支摘要 (ctrl+o 展开)",
+	"activityMap.title": "活动",
+	"activityMap.idle": "空闲",
+	"activityMap.narrow": "活动地图需要更宽的终端",
+	"activityMap.off": "活动地图已关闭 (activityMap.mode)",
 };

@@ -837,6 +837,9 @@ export class TUI extends Container {
 	#mouseSelectionDragged = false;
 	/** Rows each top-level child occupied in the last frame, for click hit-testing. */
 	#childRows = new Map<Component, { start: number; count: number }>();
+	/** Direct-child renders for the frame in progress; null outside the child render loop. */
+	#frameChildRenders: Map<Component, ViewportAnchorRender> | null = null;
+	#frameWidth = 0;
 	#mouseEnabled = false;
 	#viewportOutputSource: ViewportOutputSource | null = null;
 	#manualOutputNotice = false;
@@ -1470,6 +1473,30 @@ export class TUI extends Container {
 
 	get mouseEnabled(): boolean {
 		return this.#mouseEnabled;
+	}
+
+	/**
+	 * Rows the direct children after `child` occupy in the frame being rendered (before
+	 * pinned-suffix constraint, so it is an upper bound). Each later sibling is rendered at
+	 * most once per frame; the child loop reuses that render. Returns undefined outside a
+	 * frame or when `child` is not a direct child.
+	 */
+	measureFrameRowsAfter(child: Component): number | undefined {
+		const frame = this.#frameChildRenders;
+		if (frame === null) return undefined;
+		const index = this.children.indexOf(child);
+		if (index < 0) return undefined;
+		let rows = 0;
+		for (let siblingIndex = index + 1; siblingIndex < this.children.length; siblingIndex++) {
+			const sibling = this.children[siblingIndex];
+			let rendered = frame.get(sibling);
+			if (rendered === undefined) {
+				rendered = safeRenderComponentWithViewportAnchors(sibling, this.#frameWidth, "tui-child");
+				frame.set(sibling, rendered);
+			}
+			rows += rendered.lines.length;
+		}
+		return rows;
 	}
 
 	/**
@@ -3172,17 +3199,25 @@ export class TUI extends Container {
 		let anchorFrame: ViewportAnchorFrame | null = null;
 		const anchorRenderFailureCountBefore = viewportAnchorRenderFailureCount;
 		this.#childRows.clear();
-		for (const child of this.children) {
-			const rendered = safeRenderComponentWithViewportAnchors(child, width, "tui-child");
-			renderedChildren.set(child, rendered.lines);
-			// Rows are pre-layout; pinned-suffix children are realigned below once the
-			// suffix has been constrained and padded.
-			if (child.handleClick)
-				this.#childRows.set(child, { start: renderedLines.length, count: rendered.lines.length });
-			if (child === this.#viewportAnchorComponent && rendered.anchors.some(anchor => anchor !== null)) {
-				anchorFrame = { startRow: renderedLines.length, anchors: rendered.anchors };
+		const frameChildRenders = new Map<Component, ViewportAnchorRender>();
+		this.#frameChildRenders = frameChildRenders;
+		this.#frameWidth = width;
+		try {
+			for (const child of this.children) {
+				const rendered =
+					frameChildRenders.get(child) ?? safeRenderComponentWithViewportAnchors(child, width, "tui-child");
+				renderedChildren.set(child, rendered.lines);
+				// Rows are pre-layout; pinned-suffix children are realigned below once the
+				// suffix has been constrained and padded.
+				if (child.handleClick)
+					this.#childRows.set(child, { start: renderedLines.length, count: rendered.lines.length });
+				if (child === this.#viewportAnchorComponent && rendered.anchors.some(anchor => anchor !== null)) {
+					anchorFrame = { startRow: renderedLines.length, anchors: rendered.anchors };
+				}
+				for (const line of rendered.lines) renderedLines.push(line);
 			}
-			for (const line of rendered.lines) renderedLines.push(line);
+		} finally {
+			this.#frameChildRenders = null;
 		}
 		let pinnedChildIndex = -1;
 		for (let index = 0; index < this.children.length; index++) {

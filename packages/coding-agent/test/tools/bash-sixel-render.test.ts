@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { RenderResultOptions } from "@sayknow-cli/agent-core";
-import { type IrcSidebarTheme, IrcSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { IrcSidebarPane, type IrcSidebarTheme } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import {
+	type SidePaneHostTheme,
+	SidePaneSplitViewComponent,
+} from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { IrcObservationLedger } from "@sayknow-cli/coding-agent/modes/irc-observation-ledger";
 import { getThemeByName, setThemeInstance } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import { bashToolRenderer } from "@sayknow-cli/coding-agent/tools/bash";
@@ -19,7 +23,7 @@ const sidebarTheme = {
 	fg: (_color: "dim" | "accent", text: string) => text,
 	bold: (text: string) => text,
 	boxSharp: { vertical: "|" },
-} satisfies IrcSidebarTheme;
+} satisfies IrcSidebarTheme & SidePaneHostTheme;
 
 describe("bashToolRenderer", () => {
 	const originalProtocol = TERMINAL.imageProtocol;
@@ -136,14 +140,15 @@ describe("bashToolRenderer", () => {
 			theme!,
 			{ command: "echo sixel" },
 		);
-		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), sidebarTheme);
+		const split = new SidePaneSplitViewComponent(component, sidebarTheme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), sidebarTheme);
 
 		expect(split.render(160).join("\n")).toContain(sixel);
-		split.setVisible(true);
+		split.setPane(ircPane);
 		const visible = split.render(160).join("\n");
-		expect(visible.match(/\[SIXEL image hidden while IRC sidebar is visible\]/g)).toHaveLength(1);
+		expect(visible.match(/\[SIXEL image hidden while a side pane is visible\]/g)).toHaveLength(1);
 		expect(visible).not.toContain("\x1bP");
-		split.setVisible(false);
+		split.setPane(null);
 		expect(split.render(160).join("\n")).toContain(sixel);
 	});
 

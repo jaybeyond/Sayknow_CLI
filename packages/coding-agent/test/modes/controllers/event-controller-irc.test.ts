@@ -1,5 +1,9 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
-import { IrcSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { IrcSidebarPane, type IrcSidebarTheme } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import {
+	type SidePaneHostTheme,
+	SidePaneSplitViewComponent,
+} from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { EventController } from "@sayknow-cli/coding-agent/modes/controllers/event-controller";
 import { IrcObservationLedger } from "@sayknow-cli/coding-agent/modes/irc-observation-ledger";
 import { initTheme } from "@sayknow-cli/coding-agent/modes/theme/theme";
@@ -72,12 +76,14 @@ function integratedSidebarStage(historyRows: number) {
 		transcript.addChild(row);
 		transcript.setViewportAnchorSource(row, { id: `row-${index}` });
 	}
-	const split = new IrcSplitViewComponent(transcript, ledger, {
+	const sidebarTheme: IrcSidebarTheme & SidePaneHostTheme = {
 		fg: (_color, text) => text,
 		bold: text => text,
 		boxSharp: { vertical: "|" },
-	});
-	split.setVisible(true);
+	};
+	const split = new SidePaneSplitViewComponent(transcript, sidebarTheme);
+	const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+	split.setPane(ircPane);
 	const status = new Text("status: pinned", 0, 0);
 	const editor = new Text("> editor: pinned", 0, 0);
 	const terminal = new VirtualTerminal(columns, rows, { isProcessTerminal: true });

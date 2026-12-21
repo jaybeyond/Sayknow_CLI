@@ -5,15 +5,15 @@ import { resetSettingsForTest, Settings } from "@sayknow-cli/coding-agent/config
 import { initTheme } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import { TempDir } from "@sayknow-cli/utils";
 import { ModelRegistry } from "../src/config/model-registry";
-import { IrcSplitViewComponent } from "../src/modes/components/irc-sidebar";
+import { SidePaneSplitViewComponent } from "../src/modes/components/side-pane-split";
 import { InteractiveMode } from "../src/modes/interactive-mode";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionManager } from "../src/session/session-manager";
 
-function getSplitView(mode: InteractiveMode): IrcSplitViewComponent {
+function getSplitView(mode: InteractiveMode): SidePaneSplitViewComponent {
 	const split = mode.ui.children.find(
-		(child): child is IrcSplitViewComponent => child instanceof IrcSplitViewComponent,
+		(child): child is SidePaneSplitViewComponent => child instanceof SidePaneSplitViewComponent,
 	);
 	if (!split) throw new Error("IRC split view component is not registered on the TUI");
 	return split;
@@ -80,7 +80,7 @@ describe("InteractiveMode IRC sidebar startup/reset lifecycle", () => {
 		expect(split.visible).toBe(true);
 
 		// A session reset (fork / handoff / new) closes the split...
-		mode.resetIrcSidebarSession();
+		mode.resetSidePaneSession();
 		expect(split.visible).toBe(false);
 
 		// ...and its availability re-sync keeps the toggle live afterward, again with
@@ -105,9 +105,9 @@ describe("InteractiveMode IRC sidebar startup/reset lifecycle", () => {
 		mode.toggleIrcSidebar();
 		expect(split.visible).toBe(false); // still inert until a sync runs
 
-		// resetIrcSidebarSession() re-derives availability from current settings; drop
+		// resetSidePaneSession() re-derives availability from current settings; drop
 		// its sync and the toggle stays inert here.
-		mode.resetIrcSidebarSession();
+		mode.resetSidePaneSession();
 		mode.toggleIrcSidebar();
 		expect(split.visible).toBe(true);
 	});
@@ -129,7 +129,7 @@ describe("InteractiveMode IRC sidebar startup/reset lifecycle", () => {
 			expect(split.visible).toBe(false);
 
 			// A reset must not resurrect an unavailable sidebar either.
-			mode.resetIrcSidebarSession();
+			mode.resetSidePaneSession();
 			mode.toggleIrcSidebar();
 			expect(split.visible).toBe(false);
 		});

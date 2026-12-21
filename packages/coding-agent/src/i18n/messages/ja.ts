@@ -115,4 +115,8 @@ export const ja: Partial<Record<MsgKey, string>> = {
 	"branchSummary.label": "[ブランチ要約]",
 	"branchSummary.header": "ブランチ要約",
 	"branchSummary.collapsed": "ブランチ要約 (ctrl+o で展開)",
+	"activityMap.title": "アクティビティ",
+	"activityMap.idle": "待機中",
+	"activityMap.narrow": "アクティビティマップにはより広いターミナルが必要です",
+	"activityMap.off": "アクティビティマップはオフです (activityMap.mode)",
 };

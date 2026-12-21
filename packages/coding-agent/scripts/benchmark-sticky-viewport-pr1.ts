@@ -2,11 +2,8 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { Container, renderMetrics, Text, TUI } from "@sayknow-cli/tui";
 import { VirtualTerminal } from "../../tui/test/virtual-terminal";
-import {
-	__ircSidebarPerfCounters,
-	type IrcSidebarTheme,
-	IrcSplitViewComponent,
-} from "../src/modes/components/irc-sidebar";
+import { __ircSidebarPerfCounters, IrcSidebarPane, type IrcSidebarTheme } from "../src/modes/components/irc-sidebar";
+import { type SidePaneHostTheme, SidePaneSplitViewComponent } from "../src/modes/components/side-pane-split";
 import { __ircLedgerPerfCounters, IrcObservationLedger } from "../src/modes/irc-observation-ledger";
 
 const SCHEMA_VERSION = 1;
@@ -40,7 +37,7 @@ const sidebarTheme = {
 	fg: (_color: "dim" | "accent", text: string) => text,
 	bold: (text: string) => text,
 	boxSharp: { vertical: "|" },
-} satisfies IrcSidebarTheme;
+} satisfies IrcSidebarTheme & SidePaneHostTheme;
 
 type HardCounters = Readonly<Record<string, number | boolean>>;
 type WorkloadResult = Readonly<{ name: string; hard: HardCounters; advisory: Record<string, number> }>;
@@ -160,8 +157,9 @@ function sidebarCacheWorkload(): WorkloadResult {
 	__ircLedgerPerfCounters.enable();
 	const ledger = new IrcObservationLedger();
 	for (let index = 0; index < 9_999; index++) addObservation(ledger, `history-${index}`);
-	const split = new IrcSplitViewComponent(new Text("left pane", 0, 0), ledger, sidebarTheme);
-	split.setVisible(true);
+	const split = new SidePaneSplitViewComponent(new Text("left pane", 0, 0), sidebarTheme);
+	const ircPane = new IrcSidebarPane(ledger, sidebarTheme);
+	split.setPane(ircPane);
 	for (let index = 0; index < 100; index++) split.render(WIDTH);
 	const stable = __ircSidebarPerfCounters.snapshot();
 	addObservation(ledger, "mutation");

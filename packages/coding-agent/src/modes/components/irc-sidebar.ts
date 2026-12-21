@@ -1,22 +1,9 @@
 import * as crypto from "node:crypto";
-import {
-	type Component,
-	padding,
-	renderComponentWithViewportAnchors,
-	TERMINAL,
-	truncateToWidth,
-	type ViewportAnchorProvider,
-	type ViewportAnchorRender,
-	visibleWidth,
-	withTerminalGraphicsFallback,
-	wrapTextWithAnsi,
-} from "@sayknow-cli/tui";
+import { truncateToWidth, wrapTextWithAnsi } from "@sayknow-cli/tui";
 import type { IrcObservationLedger, IrcObservationRecord } from "../irc-observation-ledger";
 import { formatIrcMessageBlock, projectIrcText } from "../utils/irc-message";
+import type { SidePane, SidePaneRenderContext } from "./side-pane-split";
 
-export const IRC_SIDEBAR_WIDTH_RATIO = 0.3;
-const IRC_SIDEBAR_MIN_WIDTH = 30;
-const IRC_SEPARATOR_WIDTH = 3;
 export const IRC_SIDEBAR_MAX_RENDER_ROWS = 2_048;
 const IRC_SIDEBAR_MAX_RENDER_SOURCE_UTF8_BYTES = 64 * 1_024;
 const IRC_SIDEBAR_OLDER_MESSAGES_ELISION = "… older IRC messages elided …";
@@ -61,27 +48,6 @@ export const __ircSidebarPerfCounters = {
 		this.wrapCalls = 0;
 	},
 };
-
-/** Computes transcript/sidebar widths while preserving at least half the terminal for the transcript. */
-export function computeIrcSplitWidths(width: number): {
-	leftWidth: number;
-	separatorWidth: number;
-	rightWidth: number;
-} {
-	const normalizedWidth = Math.max(0, Math.floor(width));
-	const transcriptFloor = Math.floor(normalizedWidth * 0.5);
-	const preferredSidebar = Math.max(IRC_SIDEBAR_MIN_WIDTH, Math.floor(normalizedWidth * IRC_SIDEBAR_WIDTH_RATIO));
-	const sidebarWidth = Math.max(
-		0,
-		Math.min(preferredSidebar, normalizedWidth - IRC_SEPARATOR_WIDTH - transcriptFloor),
-	);
-	if (sidebarWidth < IRC_SIDEBAR_MIN_WIDTH) return { leftWidth: normalizedWidth, separatorWidth: 0, rightWidth: 0 };
-	return {
-		leftWidth: normalizedWidth - IRC_SEPARATOR_WIDTH - sidebarWidth,
-		separatorWidth: IRC_SEPARATOR_WIDTH,
-		rightWidth: sidebarWidth,
-	};
-}
 
 type SemanticLine = Readonly<{
 	kind: "header" | "body" | "elision" | "blank";
@@ -215,48 +181,34 @@ export function getIrcSidebarSemanticToken(ledger: IrcObservationLedger, width: 
 export interface IrcSidebarTheme {
 	fg(color: "dim" | "accent", text: string): string;
 	bold(text: string): string;
-	readonly boxSharp: { readonly vertical: string };
 }
 export type IrcSidebarThemeSource = IrcSidebarTheme | (() => IrcSidebarTheme);
 
-/** Read-only IRC history alongside the active transcript. */
-export class IrcSplitViewComponent implements ViewportAnchorProvider {
-	#visible = false;
+/** Read-only IRC history rendered in the shared side pane. */
+export class IrcSidebarPane implements SidePane {
+	readonly bounded = false;
 	#themeGeneration = 0;
 	#styledMemo:
 		| { token: string; width: number; themeGeneration: number; theme: IrcSidebarTheme; lines: string[] }
 		| undefined;
+	readonly #ledger: IrcObservationLedger;
+	readonly #componentTheme: IrcSidebarThemeSource;
 
-	constructor(
-		private readonly leftPane: Component,
-		private readonly ledger: IrcObservationLedger,
-		private readonly componentTheme: IrcSidebarThemeSource,
-	) {}
-	get visible(): boolean {
-		return this.#visible;
-	}
-	effectiveSidebarVisible(width = process.stdout.columns ?? 0): boolean {
-		return this.#visible && computeIrcSplitWidths(width).rightWidth > 0;
-	}
-	setVisible(visible: boolean): void {
-		if (this.#visible !== visible) {
-			this.#visible = visible;
-			this.invalidate();
-		}
+	constructor(ledger: IrcObservationLedger, componentTheme: IrcSidebarThemeSource) {
+		this.#ledger = ledger;
+		this.#componentTheme = componentTheme;
 	}
 	invalidateTheme(): void {
 		this.#themeGeneration++;
 		this.#styledMemo = undefined;
 	}
 	resetSource(): void {
-		projectionMemo.delete(this.ledger);
+		projectionMemo.delete(this.#ledger);
 		this.#styledMemo = undefined;
 	}
-	render(width: number): string[] {
-		return this.renderWithViewportAnchors(width).lines;
-	}
-	#renderSidebar(width: number, componentTheme: IrcSidebarTheme): string[] {
-		const projection = getIrcSidebarSemanticProjection(this.ledger, width);
+	render(width: number, _ctx: SidePaneRenderContext): string[] {
+		const componentTheme = typeof this.#componentTheme === "function" ? this.#componentTheme() : this.#componentTheme;
+		const projection = getIrcSidebarSemanticProjection(this.#ledger, width);
 		const cached = this.#styledMemo;
 		if (
 			cached?.token === projection.token &&
@@ -284,37 +236,5 @@ export class IrcSplitViewComponent implements ViewportAnchorProvider {
 			lines,
 		};
 		return lines;
-	}
-	renderWithViewportAnchors(width: number): ViewportAnchorRender {
-		if (!this.#visible) return renderComponentWithViewportAnchors(this.leftPane, width);
-		const componentTheme = typeof this.componentTheme === "function" ? this.componentTheme() : this.componentTheme;
-		const { leftWidth, separatorWidth, rightWidth } = computeIrcSplitWidths(width);
-		if (rightWidth === 0) return renderComponentWithViewportAnchors(this.leftPane, width);
-		const separator = separatorWidth > 0 ? componentTheme.fg("dim", ` ${componentTheme.boxSharp.vertical} `) : "";
-		const leftRender = withTerminalGraphicsFallback(
-			() => renderComponentWithViewportAnchors(this.leftPane, leftWidth),
-			{ allowCursorNeutralImages: true },
-		);
-		const rightLines = this.#renderSidebar(rightWidth, componentTheme);
-		const lineCount = Math.max(leftRender.lines.length, rightLines.length);
-		const lines: string[] = [];
-		const anchors: ViewportAnchorRender["anchors"] = [];
-		const leftOffset = lineCount - leftRender.lines.length;
-		const rightOffset = lineCount - rightLines.length;
-		for (let index = 0; index < lineCount; index++) {
-			const leftIndex = index - leftOffset;
-			const leftRaw = leftRender.lines[leftIndex] ?? "";
-			const right = truncateToWidth(rightLines[index - rightOffset] ?? "", rightWidth);
-			if (TERMINAL.isImageLine(leftRaw)) lines.push(leftRaw + padding(leftWidth) + separator + right);
-			else {
-				const left = truncateToWidth(leftRaw, leftWidth);
-				lines.push(left + padding(Math.max(0, leftWidth - visibleWidth(left))) + separator + right);
-			}
-			anchors.push(leftRender.anchors[leftIndex] ?? null);
-		}
-		return { lines, anchors };
-	}
-	invalidate(): void {
-		this.leftPane.invalidate?.();
 	}
 }

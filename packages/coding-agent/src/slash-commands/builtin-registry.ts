@@ -61,11 +61,24 @@ import {
 } from "../setup/provider-onboarding";
 import { carryThinkingLevelToModel, parseThinkingLevel } from "../thinking";
 import {
+	getComputerControllerIfAvailable,
 	getComputerSupervisorStatusForUser,
 	isComputerCallable,
 	isComputerSupportedPlatform,
 	resetComputerSupervisorForUser,
 } from "../tools/computer";
+import {
+	getComputerRecordingForOwner,
+	startComputerRecording,
+	stopComputerRecordingForOwner,
+} from "../tools/computer/recording";
+import { resolveDisplaySelector } from "../tools/computer/runtime";
+import {
+	deleteComputerTrace,
+	getActiveComputerTraceRecorder,
+	getComputerTracePath,
+	listComputerTraces,
+} from "../tools/computer/trace";
 import { getDisplayChangelogEntries } from "../utils/changelog";
 import {
 	beginSessionTitleGeneration,
@@ -97,6 +110,75 @@ export type BuiltinSlashCommandRuntime = TuiSlashCommandRuntime & {
 
 function canClearComposer(runtime: BuiltinSlashCommandRuntime): boolean {
 	return canApplyComposerSubmission(runtime.composer, runtime.ctx.editor);
+}
+
+const COMPUTER_RECORD_USAGE =
+	"Usage: /computer record start <name> [--include-text] | record stop | record list | record delete <name>";
+
+/** `/computer record …`: recording is owned by this session's settings object. */
+async function handleComputerRecordCommand(args: string[], runtime: BuiltinSlashCommandRuntime): Promise<void> {
+	const [action = "", ...rest] = args;
+	const settings = runtime.ctx.settings;
+	switch (action.toLowerCase()) {
+		case "start": {
+			const names = rest.filter(arg => !arg.startsWith("--"));
+			const flags = rest.filter(arg => arg.startsWith("--"));
+			if (names.length !== 1 || flags.some(flag => flag !== "--include-text")) {
+				runtime.ctx.showError(COMPUTER_RECORD_USAGE);
+				return;
+			}
+			const recorder = await startComputerRecording(settings, {
+				name: names[0],
+				includeText: flags.includes("--include-text"),
+				onLimit: reason =>
+					runtime.ctx.showWarning(
+						`Computer recording stopped capturing steps (${reason === "max_steps" ? "5,000 step" : "5MB"} limit). Run /computer record stop to save it.`,
+					),
+			});
+			runtime.ctx.showStatus(
+				`Recording computer actions to ${recorder.path}${recorder.includeText ? " (typed text included except secure fields)" : " (typed text replaced by parameters)"}.`,
+			);
+			return;
+		}
+		case "stop": {
+			const result = await stopComputerRecordingForOwner(settings);
+			if (!result) {
+				runtime.ctx.showStatus("No computer recording is active in this session.");
+				return;
+			}
+			runtime.ctx.showStatus(
+				`Saved computer trace ${result.path} (${result.steps} steps${result.truncated ? ", truncated at limit" : ""}).`,
+			);
+			return;
+		}
+		case "list": {
+			const traces = await listComputerTraces();
+			runtime.ctx.showStatus(
+				traces.length === 0
+					? "No computer traces recorded."
+					: ["Computer traces:", ...traces.map(entry => `  ${entry.name}  ${entry.path}`)].join("\n"),
+			);
+			return;
+		}
+		case "delete": {
+			if (rest.length !== 1) {
+				runtime.ctx.showError(COMPUTER_RECORD_USAGE);
+				return;
+			}
+			if (getActiveComputerTraceRecorder()?.path === getComputerTracePath(rest[0])) {
+				runtime.ctx.showError("Stop the active recording before deleting it.");
+				return;
+			}
+			runtime.ctx.showStatus(
+				(await deleteComputerTrace(rest[0]))
+					? `Deleted computer trace ${rest[0]}.`
+					: `No computer trace named ${rest[0]}.`,
+			);
+			return;
+		}
+		default:
+			runtime.ctx.showError(COMPUTER_RECORD_USAGE);
+	}
 }
 
 const PET_COMMAND_OPTIONS: ReadonlyArray<{ name: string; mode: PetMode; description: string }> = [
@@ -1450,6 +1532,14 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 		},
 	},
 	{
+		name: "activity",
+		description: "Toggle the activity map side pane",
+		handleTui: (_command, runtime) => {
+			runtime.ctx.toggleActivityMap();
+			runtime.ctx.editor.setText("");
+		},
+	},
+	{
 		name: "tools",
 		description: "Show tools currently visible to the agent",
 		acpDescription: "Show available tools",
@@ -2158,20 +2248,117 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 	},
 	{
 		name: "computer",
-		description: "Inspect macOS computer-use status or resume after a kill-switch stop",
+		description: "Inspect macOS computer-use status, resume after a kill-switch stop, or record traces",
 		acp: false,
-		inlineHint: "[status|resume]",
+		inlineHint:
+			"[status|resume|display [list|<selector>|off]|isolate [start|stop|status|restore]|record start|stop|list|delete]",
 		allowArgs: true,
 		subcommands: [
-			{ name: "status", description: "Show computer-use mode, availability, and supervisor state" },
+			{
+				name: "status",
+				description: "Show computer-use mode, availability, scope, indicator, and supervisor state",
+			},
 			{ name: "resume", description: "Clear kill-switch suspension and resume computer control" },
+			{
+				name: "display",
+				description: "List monitors or restrict computer control to one monitor (list, <selector>, off)",
+			},
+			{
+				name: "isolate",
+				description: "Manage opt-in virtual display isolation (start, stop, status, restore)",
+			},
+			{
+				name: "record",
+				description:
+					"Record computer actions to a replayable trace (start <name> [--include-text], stop, list, delete <name>)",
+			},
 		],
 		handleTui: async (command, runtime) => {
-			const sub = command.args.trim().toLowerCase() || "status";
+			const words = command.args.trim().split(/\s+/).filter(Boolean);
+			const sub = words[0]?.toLowerCase() || "status";
 			if (canClearComposer(runtime)) {
 				runtime.ctx.editor.setText("");
 			}
 			try {
+				if (sub === "record") {
+					await handleComputerRecordCommand(words.slice(1), runtime);
+					return;
+				}
+				if (sub === "display") {
+					if (!isComputerSupportedPlatform()) {
+						runtime.ctx.showStatus("Computer control is only supported on Apple Silicon macOS.");
+						return;
+					}
+					const ctrl = getComputerControllerIfAvailable();
+					if (!ctrl?.listDisplays || !ctrl.setDisplayScope) {
+						runtime.ctx.showError("Native display scoping is unavailable.");
+						return;
+					}
+					const arg = words.slice(1).join(" ").trim();
+					if (!arg || arg.toLowerCase() === "list") {
+						const displays = ctrl.listDisplays();
+						const scope = ctrl.displayScopeStatus?.() ?? { status: "none", generation: 0 };
+						const lines = displays.map(
+							d =>
+								`  #${d.index} ${d.position}${d.main ? " (main)" : ""}${d.builtin ? " [builtin]" : ""} ${d.widthPt}x${d.heightPt}pt @ (${d.originX},${d.originY}) uuid=${d.uuid}`,
+						);
+						lines.unshift(`Display scope: ${scope.status}${scope.uuid ? ` (${scope.uuid})` : ""}`);
+						runtime.ctx.showStatus(lines.join("\n"));
+						return;
+					}
+					if (arg.toLowerCase() === "off") {
+						ctrl.setDisplayScope(null, "slash-display");
+						runtime.ctx.showStatus("Display scope cleared.");
+						return;
+					}
+					const target = resolveDisplaySelector(ctrl.listDisplays(), arg);
+					ctrl.setDisplayScope(target.uuid, "slash-display");
+					runtime.ctx.showStatus(`Display scope set to #${target.index} (${target.position}, ${target.uuid}).`);
+					return;
+				}
+				if (sub === "isolate") {
+					if (!isComputerSupportedPlatform()) {
+						runtime.ctx.showStatus("Computer control is only supported on Apple Silicon macOS.");
+						return;
+					}
+					const ctrl = getComputerControllerIfAvailable();
+					const action = words[1]?.toLowerCase() || "status";
+					if (action === "status") {
+						const st = ctrl?.isolateStatus?.();
+						runtime.ctx.showStatus(
+							st
+								? `Virtual display: active=${st.active}, displayId=${st.displayId ?? "none"}, windows=${st.isolatedWindows}, cleanupFailed=${st.cleanupFailed}`
+								: "Virtual display status unavailable.",
+						);
+						return;
+					}
+					if (action === "stop" || action === "restore") {
+						const rep = action === "restore" ? ctrl?.recoverIsolatedWindows?.() : ctrl?.isolateStop?.();
+						runtime.ctx.showStatus(
+							rep
+								? `Virtual display ${action}: restored=${rep.restored}, missing=${rep.missing}, failed=${rep.failed}`
+								: "Virtual display unavailable.",
+						);
+						return;
+					}
+					if (action === "start") {
+						if (!runtime.ctx.settings.get("computer.virtualDisplay.enabled")) {
+							runtime.ctx.showError(
+								"Virtual display is disabled (enable computer.virtualDisplay.enabled first).",
+							);
+							return;
+						}
+						const st = ctrl?.isolateStart?.("slash-isolate");
+						runtime.ctx.showStatus(
+							st
+								? `Virtual display started (displayId=${st.displayId}, journal=${st.journalId}).`
+								: "Failed to start.",
+						);
+						return;
+					}
+					runtime.ctx.showError("Usage: /computer isolate [start | stop | status | restore]");
+					return;
+				}
 				if (sub === "resume" || sub === "reset") {
 					if (!isComputerSupportedPlatform()) {
 						runtime.ctx.showStatus("Computer control is only supported on Apple Silicon macOS.");
@@ -2205,10 +2392,35 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 							lines.push("  Run /computer resume to clear kill-switch suspension.");
 						}
 					}
+					const recorder = getComputerRecordingForOwner(runtime.ctx.settings);
+					if (recorder) {
+						lines.push(
+							`  Recording: ${recorder.path} (${recorder.stepCount} steps${recorder.truncated ? ", limit reached" : ""}${recorder.includeText ? ", includes text" : ""})`,
+						);
+					}
+					const ctrl = getComputerControllerIfAvailable();
+					const scope = ctrl?.displayScopeStatus?.();
+					if (scope) {
+						lines.push(
+							`  Display scope: ${scope.status}${scope.index ? ` (#${scope.index})` : ""}${scope.uuid ? ` ${scope.uuid}` : ""}`,
+						);
+					}
+					const ind = ctrl?.indicatorStatus?.();
+					if (ind) {
+						lines.push(
+							`  Indicator: ${ind.state} (active=${ind.activeCount}, browserPids=${ind.browserPidCount})`,
+						);
+					}
+					const iso = ctrl?.isolateStatus?.();
+					if (iso && (iso.active || iso.cleanupFailed)) {
+						lines.push(
+							`  Virtual display: active=${iso.active}, windows=${iso.isolatedWindows}, cleanupFailed=${iso.cleanupFailed}`,
+						);
+					}
 					runtime.ctx.showStatus(lines.join("\n"));
 					return;
 				}
-				runtime.ctx.showError("Usage: /computer [status | resume]");
+				runtime.ctx.showError("Usage: /computer [status | resume | record start|stop|list|delete]");
 			} catch (err) {
 				runtime.ctx.showError(`Computer command failed: ${errorMessage(err)}`);
 			}

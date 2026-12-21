@@ -66,6 +66,7 @@ export const commands: CommandEntry[] = [
 	{ name: "completion", load: () => import("./commands/completion").then(m => m.default) },
 	{ name: "launch", load: () => import("./commands/launch").then(m => m.default) },
 	{ name: "telegram", load: () => import("./commands/telegram").then(m => m.default) },
+	{ name: "computer", load: () => import("./commands/computer").then(m => m.default) },
 ];
 
 async function showHelp(config: CliConfig): Promise<void> {

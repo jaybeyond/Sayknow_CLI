@@ -25,7 +25,8 @@ import { type CustomMessage, isSilentAbort, readPendingDisplayTag } from "../../
 import { transferSessionMessageIdentity } from "../../session/session-manager";
 import type { ResolveToolDetails } from "../../tools/resolve";
 import { sanitizeStatusLineText } from "../../tui";
-import { computeIrcSplitWidths, getIrcSidebarSemanticToken } from "../components/irc-sidebar";
+import { getIrcSidebarSemanticToken } from "../components/irc-sidebar";
+import { computeSidePaneSplitWidths } from "../components/side-pane-split";
 import type { IrcObservationRecord } from "../irc-observation-ledger";
 import { interruptHint } from "../shared";
 import { buildAbortDisplayMessage } from "../utils/abort-message";
@@ -131,6 +132,7 @@ export class EventController {
 	#handlers: AgentSessionEventHandlers;
 	#visibleTranscriptChanged = false;
 	#handlingEvent = false;
+	#activityAdapterWarned = false;
 	#eventQueue: Promise<void> = Promise.resolve();
 	readonly #interruptedContinue: InterruptedStepContinueController;
 
@@ -316,10 +318,28 @@ export class EventController {
 		this.#visibleTranscriptChanged = false;
 		this.#handlingEvent = true;
 		try {
+			// Ledger first so a render the handler requests already carries the change.
+			const ledger = this.ctx.activityLedger;
+			const epochBefore = ledger?.mutationEpoch;
+			try {
+				ledger?.applySessionEvent(event);
+			} catch (error) {
+				if (!this.#activityAdapterWarned) {
+					this.#activityAdapterWarned = true;
+					logger.warn("Activity map ledger failed to apply session event", {
+						type: event.type,
+						error: String(error),
+					});
+				}
+			}
 			this.ctx.statusLine.invalidate();
 			this.ctx.updateEditorTopBorder();
 			const run = this.#handlers[event.type] as (e: AgentSessionEvent) => Promise<void>;
 			await run(event);
+			// Some handlers skip rendering (pending tool start, end without component); the pane still must reach the screen.
+			if (ledger && ledger.mutationEpoch !== epochBefore && this.ctx.isActivityMapEffective?.()) {
+				this.ctx.ui.requestRender();
+			}
 			if (this.#visibleTranscriptChanged) this.ctx.recordVisibleTranscriptMutation?.();
 			if (this.ctx.isTranscriptViewerOpen?.()) this.ctx.refreshTranscriptViewer?.();
 		} finally {
@@ -356,7 +376,7 @@ export class EventController {
 		if (!parsed) return;
 		const arrival = this.ctx.captureIrcArrivalSnapshot();
 		const rightWidth = arrival.panelVisible
-			? computeIrcSplitWidths(this.ctx.ui.terminal?.columns ?? 0).rightWidth
+			? computeSidePaneSplitWidths(this.ctx.ui.terminal?.columns ?? 0).rightWidth
 			: 0;
 		const beforeToken = rightWidth > 0 ? getIrcSidebarSemanticToken(this.ctx.ircLedger, rightWidth) : "";
 		const record = this.ctx.ircLedger.observe(parsed, arrival.panelVisible);
@@ -506,6 +526,11 @@ export class EventController {
 			clearTimeout(timer);
 		}
 		this.#ircExpiryTimers.clear();
+	}
+
+	/** A new session gets its own one-time warning if the activity ledger fails (AC22 ii). */
+	resetActivityAdapterWarning(): void {
+		this.#activityAdapterWarned = false;
 	}
 
 	resetIrcObservations(): void {
@@ -1036,7 +1061,7 @@ export class EventController {
 		} else if (isHandoffAction) {
 			// Reset BEFORE rebuild so the new session's transcript is not replayed
 			// from the old ledger and then cleared out from under its timers.
-			this.ctx.resetIrcSidebarSession();
+			this.ctx.resetSidePaneSession();
 			this.ctx.rebuildChatFromMessages("replace-identity");
 			this.ctx.statusLine.invalidate();
 			this.ctx.updateEditorTopBorder();

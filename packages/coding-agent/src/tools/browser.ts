@@ -8,6 +8,8 @@ import { assertLoopbackCdpUrl } from "./browser/cdp-url";
 import { acquireBrowser, type BrowserHandle, type BrowserKind, type BrowserKindTag } from "./browser/registry";
 import type { Observation, RunResultOk, ScreenshotResult } from "./browser/tab-protocol";
 import { acquireTab, dropHeadlessTabs, getTab, releaseAllTabs, releaseTab, runInTab } from "./browser/tab-supervisor";
+import { getComputerControllerIfAvailable } from "./computer";
+import { type BrowserComputerAdapter, getBrowserComputerAdapter } from "./computer/runtime";
 import { wrapUntrustedContent } from "./fetch";
 import type { OutputMeta } from "./output-meta";
 import { resolveToCwd } from "./path-utils";
@@ -177,6 +179,51 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 		await dropHeadlessTabs();
 	}
 
+	#computerAdapter(): BrowserComputerAdapter | undefined {
+		return getBrowserComputerAdapter(this.session, getComputerControllerIfAvailable);
+	}
+
+	#isGatedKind(kind: BrowserKind): boolean {
+		return kind.kind !== "headless" || !kind.headless;
+	}
+
+	async #runWithSuspendGuard<T>(
+		adapter: BrowserComputerAdapter | undefined,
+		handle: BrowserHandle | undefined,
+		signal: AbortSignal | undefined,
+		run: (guardedSignal: AbortSignal) => Promise<T>,
+	): Promise<T> {
+		if (!adapter) return await run(signal ?? new AbortController().signal);
+		const ac = new AbortController();
+		const onAbort = () => ac.abort();
+		signal?.addEventListener("abort", onAbort, { once: true });
+		let suspended = false;
+		const timer = setInterval(() => {
+			if (adapter.isSuspended()) {
+				suspended = true;
+				ac.abort();
+			}
+		}, 100);
+		try {
+			return await run(ac.signal);
+		} catch (err) {
+			if (suspended) {
+				if (handle?.browserPidRegId) {
+					const regId = handle.browserPidRegId;
+					handle.browserPidRegId = undefined;
+					adapter.unregisterBrowserPid(regId);
+				}
+				throw new ToolError("COMPUTER_SUSPENDED: Supervisor stopped; headed browser action aborted.", {
+					code: "COMPUTER_SUSPENDED",
+				});
+			}
+			throw err;
+		} finally {
+			clearInterval(timer);
+			signal?.removeEventListener("abort", onAbort);
+		}
+	}
+
 	async execute(
 		_toolCallId: string,
 		params: BrowserParams,
@@ -230,6 +277,12 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 			);
 		}
 
+		const adapter = this.#isGatedKind(kind) ? this.#computerAdapter() : undefined;
+		if (adapter && kind.kind === "connected") {
+			// R8: connected actions pass browserGate(undefined) before acquireBrowser.
+			adapter.browserGate(undefined);
+		}
+
 		const browser = await untilAborted(signal, () =>
 			acquireBrowser(kind, {
 				cwd: this.session.cwd,
@@ -247,27 +300,33 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 					timezone: this.session.settings.get("browser.geo.timezone") as string | undefined,
 					locale: this.session.settings.get("browser.geo.locale") as string | undefined,
 				},
+				computerAdapter: adapter,
 				signal,
 			}),
 		);
+		if (adapter && kind.kind !== "connected") {
+			adapter.browserGate(browser.browserPidRegId);
+		}
 
-		const result = await untilAborted(signal, () =>
-			acquireTab(name, browser, {
-				ownerId: this.session.getSessionId?.() ?? undefined,
-				url: params.url,
-				waitUntil: params.wait_until,
-				viewport: params.viewport
-					? {
-							width: params.viewport.width,
-							height: params.viewport.height,
-							deviceScaleFactor: params.viewport.scale,
-						}
-					: undefined,
-				target: params.app?.target,
-				timeoutMs,
-				dialogs: params.dialogs,
-				signal,
-			}),
+		const result = await this.#runWithSuspendGuard(adapter, browser, signal, guardedSignal =>
+			untilAborted(guardedSignal, () =>
+				acquireTab(name, browser, {
+					ownerId: this.session.getSessionId?.() ?? undefined,
+					url: params.url,
+					waitUntil: params.wait_until,
+					viewport: params.viewport
+						? {
+								width: params.viewport.width,
+								height: params.viewport.height,
+								deviceScaleFactor: params.viewport.scale,
+							}
+						: undefined,
+					target: params.app?.target,
+					timeoutMs,
+					dialogs: params.dialogs,
+					signal: guardedSignal,
+				}),
+			),
 		);
 		const tab = result.tab;
 		const url = tab.info.url;
@@ -279,6 +338,9 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 			`${verb} tab ${JSON.stringify(name)} on ${describeBrowser(browser)}`,
 			`URL: ${frameBrowserPageText(url)}`,
 			title ? `Title: ${frameBrowserPageText(title)}` : null,
+			adapter && kind.kind === "connected"
+				? "Note: Connected browser cannot be highlighted; display scope is not enforced without a PID."
+				: null,
 		].filter((l): l is string => typeof l === "string");
 		details.result = lines.join("\n");
 		return toolResult(details).text(lines.join("\n")).done();
@@ -321,13 +383,23 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 			details.browser = tab.browser.kind.kind;
 			details.url = tab.info.url;
 		}
+		const adapter = tab && this.#isGatedKind(tab.browser.kind) ? this.#computerAdapter() : undefined;
+		if (adapter && tab) {
+			adapter.browserGate(tab.browser.kind.kind === "connected" ? undefined : tab.browser.browserPidRegId);
+		}
 
-		const { displays, returnValue, screenshots } = await runInTab(name, {
-			code: params.code,
-			timeoutMs,
+		const { displays, returnValue, screenshots } = await this.#runWithSuspendGuard(
+			adapter,
+			tab?.browser,
 			signal,
-			session: this.session,
-		});
+			guardedSignal =>
+				runInTab(name, {
+					code: params.code!,
+					timeoutMs,
+					signal: guardedSignal,
+					session: this.session,
+				}),
+		);
 
 		if (screenshots.length) details.screenshots = screenshots;
 
@@ -373,12 +445,23 @@ export class BrowserTool implements AgentTool<typeof browserSchema, BrowserToolD
 			throw new ToolError(error instanceof Error ? error.message : String(error));
 		}
 
-		const { displays, returnValue, screenshots } = await runInTab(name, {
-			code,
-			timeoutMs,
+		const adapter = this.#isGatedKind(tab.browser.kind) ? this.#computerAdapter() : undefined;
+		if (adapter) {
+			adapter.browserGate(tab.browser.kind.kind === "connected" ? undefined : tab.browser.browserPidRegId);
+		}
+
+		const { displays, returnValue, screenshots } = await this.#runWithSuspendGuard(
+			adapter,
+			tab.browser,
 			signal,
-			session: this.session,
-		});
+			guardedSignal =>
+				runInTab(name, {
+					code,
+					timeoutMs,
+					signal: guardedSignal,
+					session: this.session,
+				}),
+		);
 
 		if (screenshots.length) details.screenshots = screenshots;
 		const content = frameBrowserPageDisplays(displays);

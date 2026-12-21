@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "bun:test";
 
-import { IrcSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { IrcSidebarPane } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { SidePaneSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { CommandController } from "@sayknow-cli/coding-agent/modes/controllers/command-controller";
 import { EventController } from "@sayknow-cli/coding-agent/modes/controllers/event-controller";
 import { getWelcomeTranscriptReservedRows } from "@sayknow-cli/coding-agent/modes/interactive-mode";
@@ -56,7 +57,7 @@ function createForkContext(fork: () => Promise<boolean>) {
 	ctx.removeRenderedIrcInlineComponents = observationId => helpers.removeRenderedIrcInlineComponents(observationId);
 	ctx.resetRenderedIrcInlineComponents = () => helpers.resetRenderedIrcInlineComponents();
 	let controller: EventController;
-	ctx.resetIrcSidebarSession = () => {
+	ctx.resetSidePaneSession = () => {
 		ledger.reset({ retireCurrentSessionIdentities: true });
 		controller.resetIrcObservations();
 		sidebarRequestedVisible = false;
@@ -474,8 +475,9 @@ describe("IRC lifecycle resets", () => {
 				false,
 			);
 		}
-		const split = new IrcSplitViewComponent(transcript, ledger, () => theme);
-		split.setVisible(true);
+		const split = new SidePaneSplitViewComponent(transcript, () => theme);
+		const ircPane = new IrcSidebarPane(ledger, () => theme);
+		split.setPane(ircPane);
 
 		expect(split.render(80).length).toBeGreaterThan(transcriptReservation);
 		expect(getWelcomeTranscriptReservedRows(transcript, 80)).toBe(transcriptReservation);

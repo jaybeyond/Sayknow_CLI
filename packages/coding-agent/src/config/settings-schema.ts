@@ -229,6 +229,19 @@ const MODEL_SELECTOR_VALUE_SCHEMA = { type: "model-selector-value" } as const;
 const DEFAULT_CYCLE_ORDER: string[] = ["default"];
 const EMPTY_MODEL_TAGS_RECORD: ModelTagsSettings = {};
 const SKC_RECALL_RECALL_TYPES_DEFAULT: string[] = ["world", "experience"];
+/** Built-in sensitive apps excluded from computer-use capture, AX access, decider input, and traces (K6). */
+export const DEFAULT_COMPUTER_CAPTURE_EXCLUDE_APPS: string[] = [
+	"com.apple.keychainaccess",
+	"com.apple.Passwords",
+	"com.1password.1password",
+	"com.agilebits.onepassword7",
+	"com.bitwarden.desktop",
+	"com.lastpass.LastPass",
+	"com.dashlane.dashlanephonefinal",
+	"org.keepassxc.keepassxc",
+	"in.sinew.Enpass-Desktop",
+	"me.proton.pass.electron",
+];
 export const DEFAULT_BASH_INTERCEPTOR_RULES: BashInterceptorRule[] = [
 	{
 		pattern: "^\\s*(cat|head|tail|less|more)\\s+",
@@ -2712,6 +2725,18 @@ export const SETTINGS_SCHEMA = {
 		},
 	},
 
+	"activityMap.mode": {
+		type: "enum",
+		values: ["off", "on", "open"] as const,
+		default: "on",
+		ui: {
+			tab: "tools",
+			label: "Activity Map",
+			description:
+				"Activity map side pane: off (no collection), on (toggle key, starts closed), open (opens at start). SIXEL and iTerm2 inline images show a placeholder while a side pane is visible",
+		},
+	},
+
 	// Optional tools
 
 	"renderMermaid.enabled": {
@@ -3156,6 +3181,68 @@ export const SETTINGS_SCHEMA = {
 			tab: "tools",
 			label: "Computer Screenshot GC Scan Interval (ms)",
 			description: "Minimum interval between os.tmpdir scans for stale screenshot directories.",
+		},
+	},
+
+	"computer.capture.excludeApps": {
+		type: "array",
+		default: DEFAULT_COMPUTER_CAPTURE_EXCLUDE_APPS,
+		ui: {
+			tab: "tools",
+			label: "Computer Excluded Apps",
+			description:
+				"Bundle IDs hidden from computer-use capture, accessibility inspection, element actions, decider input, and traces. Defaults to built-in password managers and Keychain Access; tool calls can only add to this list.",
+		},
+	},
+	"computer.clickVerification": {
+		type: "enum",
+		values: ["when_provided", "required"] as const,
+		default: "when_provided",
+		ui: {
+			tab: "tools",
+			label: "Computer Click Verification",
+			description:
+				"Coordinate clicks on surfaces without accessibility elements: when_provided runs them unless an expect target is given, required refuses them as unverifiable.",
+		},
+	},
+	"computer.virtualDisplay.enabled": {
+		type: "boolean",
+		default: false,
+		ui: {
+			tab: "tools",
+			label: "Computer Virtual Display",
+			description:
+				"Allow isolate_start to create a virtual display (private macOS API, macOS 14+). Every start asks for approval; windows are restored on stop. Cursor, focus, and clipboard stay shared.",
+		},
+	},
+	"computer.decider.enabled": {
+		type: "boolean",
+		default: false,
+		ui: {
+			tab: "tools",
+			label: "Computer Decider",
+			description:
+				"Let a small model pick one of the planner's pre-written batch branches when an expect check fails. It never creates actions or bypasses safety confirmations.",
+		},
+	},
+	"computer.liveCapture.enabled": {
+		type: "boolean",
+		default: false,
+		ui: {
+			tab: "tools",
+			label: "Computer Live Capture",
+			description:
+				"Allow live_start screen streams (macOS 14+). Frames stay in memory only and are never written to disk.",
+		},
+	},
+	"computer.indicator.enabled": {
+		type: "boolean",
+		default: true,
+		ui: {
+			tab: "tools",
+			label: "Computer Control Indicator",
+			description:
+				"Draw a click-through, nonactivating highlight border around Mac apps, headed browser windows, and the scoped monitor currently controlled by SKC.",
 		},
 	},
 

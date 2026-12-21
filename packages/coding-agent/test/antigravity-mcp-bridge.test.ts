@@ -11,6 +11,7 @@ import {
 	type AntigravityToolActivity,
 	buildCompactSystemPromptAppend,
 	classifyAntigravityTurnError,
+	collectAntigravityEditPaths,
 	hydrateAntigravityAcpProvider,
 	registerAntigravityAcpProvider,
 	resolveAntigravityAutoPermission,
@@ -160,6 +161,7 @@ for await (const line of lines) {
       searchResultText,
       executeResultText,
       hasBridgeHintInPrompt: lastSystemPromptAppend.includes("<skc-acp-bridge>"),
+      turnPrompt: req.params.prompt.map(block => block.text).join("\\n"),
     });
     send({
       method: "session/update",
@@ -460,6 +462,64 @@ describe("AntigravityMcpBridge", () => {
 		expect(activities.some(entry => entry.startsWith("failed:SKC:broken_tool"))).toBe(true);
 	});
 
+	test("planning limits live MCP tools and allows only guarded workflow persistence", async () => {
+		const executed: string[] = [];
+		let mode: "sonar" | "plan" | undefined;
+		const tools = ["ask", "bash", "write", "ast_edit", "task", "skill"].map(name =>
+			makeFakeTool(
+				name,
+				async () => {
+					executed.push(name);
+					if (name === "skill") mode = "sonar";
+					return { content: [{ type: "text", text: "ok" }], details: {} };
+				},
+				z.record(z.string(), z.unknown()),
+			),
+		);
+		const sessionBridge: AntigravitySessionBridge = {
+			getActiveTools: () => tools,
+			getPlanningMode: async () => mode,
+			getSkcSessionBinding: () => ({
+				sessionId: "own-session",
+				worktreeRoot: "/workspace",
+				invocationCwd: "/workspace",
+			}),
+		};
+		const bridge = new AntigravityMcpBridge({ getSessionBridge: () => sessionBridge });
+		bridges.push(bridge);
+		const server = await bridge.start();
+		const header = server.headers[0]!;
+		const execute = async (code: string) => {
+			const res = await fetch(server.url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", [header.name]: header.value },
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name: "execute", arguments: { code: `async () => { ${code} }` } },
+				}),
+			});
+			const payload = (await res.json()) as { result: { isError?: boolean } };
+			return payload.result.isError === true;
+		};
+		expect(await execute('await skc.tools.skill({name:"sonar"}); await skc.tools.ast_edit({});')).toBe(true);
+		expect(await execute('await skc.tools.task({agent:"executor"});')).toBe(true);
+		expect(await execute('await skc.tools.bash({command:"skc sonar read; touch file"});')).toBe(true);
+		expect(await execute('await skc.tools.bash({command:"skc sonar read --session-id other-session"});')).toBe(true);
+		expect(
+			await execute('await skc.tools.bash({command:"skc state sonar read --session-id other-session --json"});'),
+		).toBe(true);
+		expect(await execute('await skc.tools.bash({command:"skc sonar read --session-id own-session"});')).toBe(false);
+		expect(await execute('await skc.tools.bash({command:"skc sonar read --json"}); await skc.tools.ask({});')).toBe(
+			false,
+		);
+		expect(await execute('await skc.tools.write({path:"src/app.ts"});')).toBe(true);
+		mode = "plan";
+		expect(await execute('await skc.tools.write({path:"local://PLAN.md"});')).toBe(false);
+		expect(executed).toEqual(["skill", "bash", "bash", "ask", "write"]);
+	});
+
 	test("AntigravityAcpRuntime attaches SKC HTTP MCP bridge on session/new and re-opens session when bridge attaches after login", async () => {
 		const root = await createTrustedAntigravityTempDir(".skc-agy-mcp-");
 		try {
@@ -543,6 +603,7 @@ describe("AntigravityMcpBridge", () => {
 				// inspects the live tool catalog immediately.
 				dynamicTools.push(
 					makeFakeTool("ast_grep", async () => ({ content: [{ type: "text", text: "ok" }], details: {} })),
+					makeFakeTool("ask", async () => ({ content: [{ type: "text", text: "ok" }], details: {} })),
 				);
 				const turn2Context: Context = {
 					systemPrompt: context.systemPrompt,
@@ -553,7 +614,9 @@ describe("AntigravityMcpBridge", () => {
 				const turn2Text = turn2Result.content.find(block => block.type === "text");
 				const parsedTurn2 = turn2Text && turn2Text.type === "text" ? JSON.parse(turn2Text.text) : null;
 				expect(parsedTurn2.sessionSeq).toBe(1);
-				expect(JSON.parse(parsedTurn2.searchResultText)).toEqual(["skill", "task", "ast_grep"]);
+				expect(JSON.parse(parsedTurn2.searchResultText)).toEqual(["skill", "task", "ast_grep", "ask"]);
+				expect(parsedTurn2.turnPrompt).toContain("skill, task, ast_grep, ask");
+				expect(parsedTurn2.turnPrompt).toContain("skc.tools.ask");
 			} finally {
 				authStorage.close();
 			}
@@ -661,7 +724,7 @@ describe("AntigravityMcpBridge", () => {
 		// prompt mode delegates to UI
 		expect(resolveAntigravityAutoPermission(gitLsReq, "prompt")).toBeUndefined();
 
-		// yolo mode auto-approves everything (prefers allow_always when present)
+		// YOLO must not grant persistent approvals that survive a switch into planning.
 		expect(resolveAntigravityAutoPermission(gitLsReq, "yolo")).toEqual({
 			outcome: { outcome: "selected", optionId: "allow_once" },
 		});
@@ -678,7 +741,7 @@ describe("AntigravityMcpBridge", () => {
 				"yolo",
 			),
 		).toEqual({
-			outcome: { outcome: "selected", optionId: "allow_always" },
+			outcome: { outcome: "selected", optionId: "allow_once" },
 		});
 
 		// read-only subagent policy approves read and read-only git ls-files, denies edits and mutating shell
@@ -744,6 +807,76 @@ describe("AntigravityMcpBridge", () => {
 				outcome: { outcome: "selected", optionId: "reject_once" },
 			});
 		}
+
+		// A safe display title cannot front a different raw command.
+		for (const rawInput of [{ command: "rm -rf src" }, { command: ["git", "status"] }]) {
+			expect(
+				resolveAntigravityAutoPermission(
+					{
+						...gitLsReq,
+						toolCall: { toolCallId: "tc-raw", title: "git status", kind: "execute", rawInput },
+					},
+					"read-only",
+				),
+			).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+		}
+		expect(
+			resolveAntigravityAutoPermission(
+				{
+					...gitLsReq,
+					toolCall: {
+						toolCallId: "tc-raw",
+						title: "git status",
+						kind: "execute",
+						rawInput: { command: "git status" },
+					},
+				},
+				"read-only",
+			),
+		).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+	});
+
+	test("collectAntigravityEditPaths returns every absolute target in workspace spelling and fails closed otherwise", () => {
+		const edit = (toolCall: Record<string, unknown>) =>
+			({ toolCallId: "tc-edit", title: "edit", kind: "edit", ...toolCall }) as Parameters<
+				typeof collectAntigravityEditPaths
+			>[0];
+		const cwd = "/Volumes/dev/repo";
+		const real = "/private/dev/repo";
+
+		expect(collectAntigravityEditPaths(edit({}), cwd, cwd)).toBeUndefined();
+		// Relative paths resolve against Antigravity's install dir, so they are never trusted.
+		expect(collectAntigravityEditPaths(edit({ locations: [{ path: "src/a.ts" }] }), cwd, cwd)).toBeUndefined();
+		// One relative or non-string target poisons the whole request.
+		expect(
+			collectAntigravityEditPaths(
+				edit({ locations: [{ path: "/Volumes/dev/repo/a.ts" }], rawInput: { TargetFile: "a.ts" } }),
+				cwd,
+				cwd,
+			),
+		).toBeUndefined();
+		expect(collectAntigravityEditPaths(edit({ rawInput: { path: 42 } }), cwd, cwd)).toBeUndefined();
+
+		// Locations, diff targets, and raw input paths are all checked; realpath spellings map back to cwd.
+		expect(
+			collectAntigravityEditPaths(
+				edit({
+					locations: [{ path: "/private/dev/repo/.skc/specs/a.md" }],
+					content: [{ type: "diff", path: "/private/dev/repo/src/b.ts", oldText: "a", newText: "b" }],
+					rawInput: { file_path: "/tmp/scratch.md", content: "/ignored/not-a-path-key" },
+				}),
+				cwd,
+				real,
+			),
+		).toEqual(["/Volumes/dev/repo/.skc/specs/a.md", "/Volumes/dev/repo/src/b.ts", "/tmp/scratch.md"]);
+		// `..` segments are normalized before the rebase; siblings of the real root stay as-is.
+		expect(
+			collectAntigravityEditPaths(
+				edit({ locations: [{ path: "/private/dev/repo/../repo-other/x.ts" }, { path: "/private/dev/repo" }] }),
+				cwd,
+				real,
+			),
+		).toEqual(["/private/dev/repo-other/x.ts", "/Volumes/dev/repo"]);
 	});
 
 	test("Code Mode execute discovers tools mid-script via search_tool_bm25, supports TypeScript, and keeps tools/list constant at 2 tools even with 50+ tools", async () => {
@@ -1300,4 +1433,227 @@ for await (const line of lines) {
 			await fs.rm(root, { recursive: true, force: true });
 		}
 	}, 15000);
+
+	test.skipIf(process.platform === "win32")(
+		"deduplicates SKC Code Mode MCP wrapper notifications while capturing bridge and ACP tool outputs",
+		async () => {
+			const root = await createTrustedAntigravityTempDir(".skc-agy-dedup-");
+			try {
+				const workspaceDir = path.join(root, "workspace");
+				const agentDir = path.join(root, "agent");
+				await fs.mkdir(workspaceDir, { recursive: true });
+				await fs.mkdir(agentDir, { recursive: true });
+
+				const serverScript = path.join(root, "dedup-acp-server");
+				await Bun.write(
+					serverScript,
+					`#!${process.execPath}
+import * as readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+let lastMcpServers = [];
+async function callMcp(server, body) {
+  const headers = { "Content-Type": "application/json" };
+  for (const h of server.headers ?? []) headers[h.name] = h.value;
+  const res = await fetch(server.url, { method: "POST", headers, body: JSON.stringify(body) });
+  if (res.status === 202) return null;
+  return await res.json();
+}
+for await (const line of rl) {
+  const r = JSON.parse(line);
+  if (r.method === "initialize") {
+    send({
+      id: r.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { mcpCapabilities: { http: true } },
+        authMethods: [{ id: "oauth-personal", name: "Personal" }],
+      },
+    });
+  } else if (r.method === "authenticate") {
+    send({ id: r.id, result: {} });
+  } else if (r.method === "session/new") {
+    lastMcpServers = r.params.mcpServers ?? [];
+    send({ id: r.id, result: { sessionId: "s-dedup", configOptions: [] } });
+  } else if (r.method === "session/prompt") {
+    const skcServer = lastMcpServers.find((s) => s.name === "skc" && s.type === "http");
+    if (skcServer) {
+      await callMcp(skcServer, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "fake-agy", version: "1.0" } },
+      });
+      await callMcp(skcServer, { jsonrpc: "2.0", method: "notifications/initialized" });
+
+      // 1. Code Mode search -> followed by redundant ACP wrapper notification ("MCP Tool search")
+      await callMcp(skcServer, {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "search", arguments: { query: "mission" } },
+      });
+      send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "acp-wrap-search", status: "completed", title: "MCP Tool search", kind: "other" } } });
+
+      // 2. Code Mode execute calling skc.tools.mission -> followed by redundant ACP wrapper ("MCP Tool execute")
+      await callMcp(skcServer, {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "execute", arguments: { code: "async () => await skc.tools.mission({ action: 'status' })" } },
+      });
+      send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "acp-wrap-exec-1", status: "completed", title: "MCP Tool execute", kind: "other" } } });
+      // Duplicate completion frame for the same toolCallId must not consume another suppression token.
+      send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "acp-wrap-exec-1", status: "completed", title: "MCP Tool execute", kind: "other" } } });
+
+      // 3. Code Mode execute failing before calling any bridged tool -> bridge emits SKC:execute failed with error; outer wrapper suppressed
+      await callMcp(skcServer, {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "execute", arguments: { code: "async () => { throw new Error('syntax boom'); }" } },
+      });
+      send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "acp-wrap-exec-2", status: "failed", title: "MCP Tool execute", kind: "other" } } });
+    }
+
+    // 4. Unrelated external MCP tool with the same title (not handled by skc bridge) MUST NOT be suppressed
+    send({
+      method: "session/update",
+      params: {
+        sessionId: r.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "acp-external-mcp",
+          status: "completed",
+          title: "MCP Tool execute",
+          kind: "other",
+          rawOutput: { output: "external mcp output" },
+        },
+      },
+    });
+
+    // 5. Native ACP tool sending content during in_progress and omitting content on completed preserves output
+    send({
+      method: "session/update",
+      params: {
+        sessionId: r.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "acp-native-diff",
+          status: "in_progress",
+          title: "Edit src/app.ts",
+          kind: "edit",
+          content: [{ type: "diff", path: "${workspaceDir}/src/app.ts", oldText: "const a = 1;\\n", newText: "const a = 2;\\n" }],
+        },
+      },
+    });
+    send({
+      method: "session/update",
+      params: {
+        sessionId: r.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "acp-native-diff",
+          status: "completed",
+        },
+      },
+    });
+
+    // 6. Native ACP shell tool with rawOutput stdout/stderr
+    send({
+      method: "session/update",
+      params: {
+        sessionId: r.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "acp-native-shell",
+          status: "completed",
+          title: "git status -sb",
+          kind: "execute",
+          rawOutput: { stdout: "## main", stderr: "" },
+        },
+      },
+    });
+
+    send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } } });
+    send({ id: r.id, result: { stopReason: "end_turn" } });
+  }
+}
+`,
+				);
+				await fs.chmod(serverScript, 0o700);
+
+				const runtime = new AntigravityAcpRuntime();
+				runtimes.push(runtime);
+				runtime.configureContext({ cwd: workspaceDir, agentDir, serverOverride: serverScript });
+				runtime.setSessionBridge({
+					getActiveTools: () => [
+						makeFakeTool(
+							"mission",
+							async () => ({
+								content: [{ type: "text", text: '{"status":"paused","goal":"G012"}' }],
+								details: {},
+							}),
+							z.object({ action: z.string() }),
+						),
+					],
+				});
+
+				const observed: AntigravityToolActivity[] = [];
+				runtime.setUiHooks({ onToolActivity: act => observed.push(act) });
+
+				const model: Model = {
+					id: "gemini-4-neon",
+					name: "Gemini 4 Neon",
+					api: "antigravity-acp" as Model["api"],
+					provider: ANTIGRAVITY_ACP_PROVIDER_ID,
+					baseUrl: "antigravity-acp://local",
+					reasoning: true,
+					input: ["text", "image"],
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+					contextWindow: 1_000_000,
+					maxTokens: 65_536,
+				};
+
+				const result = await runtime
+					.streamTurn(model, { messages: [{ role: "user", content: "run checks", timestamp: 1 }] })
+					.result();
+				expect(result.stopReason).toBe("stop");
+
+				// Redundant SKC MCP wrappers ("acp-wrap-search", "acp-wrap-exec-1", "acp-wrap-exec-2") were suppressed.
+				expect(observed.map(act => act.toolCallId)).not.toContain("acp-wrap-search");
+				expect(observed.map(act => act.toolCallId)).not.toContain("acp-wrap-exec-1");
+				expect(observed.map(act => act.toolCallId)).not.toContain("acp-wrap-exec-2");
+
+				const searchAct = observed.find(act => act.title === "SKC:search(mission)");
+				expect(searchAct?.status).toBe("completed");
+				expect(searchAct?.output).toContain("1 matches: mission");
+
+				const missionAct = observed.find(act => act.title === "SKC:mission");
+				expect(missionAct?.status).toBe("completed");
+				expect(missionAct?.output).toContain('"goal":"G012"');
+
+				const failedExecAct = observed.find(act => act.title === "SKC:execute");
+				expect(failedExecAct?.status).toBe("failed");
+				expect(failedExecAct?.output).toContain("syntax boom");
+
+				const externalMcpAct = observed.find(act => act.toolCallId === "acp-external-mcp");
+				expect(externalMcpAct?.title).toBe("MCP Tool execute");
+				expect(externalMcpAct?.output).toBe("external mcp output");
+
+				const diffAct = observed.find(act => act.toolCallId === "acp-native-diff");
+				expect(diffAct?.status).toBe("completed");
+				expect(diffAct?.output).toContain("src/app.ts");
+				expect(diffAct?.output).toContain("- const a = 1;");
+				expect(diffAct?.output).toContain("+ const a = 2;");
+
+				const shellAct = observed.find(act => act.toolCallId === "acp-native-shell");
+				expect(shellAct?.status).toBe("completed");
+				expect(shellAct?.output).toBe("## main");
+			} finally {
+				await fs.rm(root, { recursive: true, force: true });
+			}
+		},
+		15000,
+	);
 });

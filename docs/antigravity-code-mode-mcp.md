@@ -62,7 +62,11 @@ flowchart LR
 ### 핵심 설계 원칙
 
 1. **단일 코드 모드 브리지(전면 전환)**: 기존 다중 도구 노출과 병존하는 옵션이 아니라, `AntigravityMcpBridge`의 유일한 프로토콜 표면으로 전환합니다.
-2. **네이티브 중복 도구 제외 유지**: Antigravity가 자체 파일/터미널 도구를 제공하므로 `ANTIGRAVITY_EXCLUDED_BRIDGE_TOOLS` (`read`, `write`, `edit`, `bash`, `find`, `search`, `grep`, `yield`)는 카탈로그와 `execute` 대상에서 계속 제외합니다.
+2. **네이티브 중복 도구 제외와 단일 권한 게이트**: 일반 턴에서는 `read`, `write`, `edit`, `bash`, `find`, `search`, `grep`, `yield`를 제외합니다. 스킬이 턴 도중 계획을 시작할 수 있으므로 YOLO 정책에서도 `--dangerously-skip-permissions`를 쓰지 않고 모든 네이티브 권한 요청이 SKC를 거칩니다(YOLO는 사용자 확인 없이 자동 허용). 계획 중 네이티브 권한은 다음만 허용합니다.
+   - 조회(`read`·`search`·`fetch`·`think`)와 SKC MCP 호출
+   - read-only 셸 허용 목록(`git status` 등, `skc state`, `skc blueprint --write`). `rawInput.command`가 있으면 제목과 함께 검사합니다.
+   - `sonar`·`blueprint`·`voyage`의 편집 중 SKC 워크플로 가드(`assertWorkflowMutationRawPathsAllowed`)가 허용한 것. 대상 경로(`locations`, diff, `rawInput`)가 모두 절대경로여야 합니다. Antigravity는 상대경로를 설치 디렉터리 기준으로 해석하므로 상대경로·경로 없음은 거절합니다. 워크스페이스 realpath 표기는 SKC cwd 표기로 바꿔 검사합니다.
+   - `/plan`의 네이티브 편집은 거절하고 계획 파일은 SKC `write`·`edit`로 씁니다. 목표 계획 단계의 SKC `bash`는 허용된 상태·산출물 명령에 한하며, 역할 에이전트 bash와 같이 현재 세션·워크스페이스에 바인딩됩니다(다른 `--session-id`·`--worktree-root` 거절).
 3. **로컬 루프백 + 상수 시간 토큰 인증**: `127.0.0.1:0` 임시 포트에 바인딩하며, 세션마다 256-bit 랜덤 Bearer 토큰을 생성해 `crypto.timingSafeEqual`로 검증합니다. `GET`은 `405 Method Not Allowed`, 미인증 요청은 `401 Unauthorized`를 반환합니다.
 
 ---
@@ -210,13 +214,14 @@ flowchart LR
 `packages/coding-agent/src/antigravity/acp-runtime.ts`에서의 변경 사항:
 
 1. **시스템 프롬프트 브리지 가이드 (`buildCompactSystemPromptAppend`)**
-   - `<skc-acp-bridge>` 블록에 `skc` Code Mode MCP 서버의 2개 고정 도구(`search`, `execute`)와 현재 활성화된 SKC 도구명 목록을 한 줄로 제공합니다.
+   - `<skc-acp-bridge>` 블록에 `skc` Code Mode MCP 서버의 2개 고정 도구(`search`, `execute`) 사용법을 제공합니다. 현재 활성화된 SKC 도구명 목록은 시스템 프롬프트가 아니라 매 턴 프롬프트(`antigravity-turn.md`)로 전송합니다.
+   - SKC 네이티브 도구 설명 섹션(`<inventory>`, `<tool-priority>`, `<lsp>`, `<ast-tools>`)은 항상 제거합니다. Antigravity는 이 도구들을 직접 호출할 수 없고, 활성 도구가 바뀔 때마다 이 섹션이 다시 렌더링되어 시스템 프롬프트 변경으로 인한 세션 재시작을 일으키기 때문입니다.
    - `await skc.tools.<name>(args)`, `await skc.call(name, args)`, `await skc.readInternalUrl(url)`, `await skc.listTools()`, 그리고 `await skc.tools.skill({ name })` 사용 패턴을 명시합니다.
-   - 프롬프트 예산 압박 시에도 `<skc-acp-bridge>` 헤더와 `<skc-runtime>`, `<delegation>`, `<soul>`, `[PROJECT]` 우선 블록은 보존됩니다.
+   - 프롬프트 예산 압박 시에도 `<skc-acp-bridge>` 헤더와 `<skc-runtime>`, `<delegation>`, `<detached-subagents>`, `<soul>`, `[PROJECT]` 우선 블록은 보존됩니다.
 2. **동적 도구 발견 시 ACP 세션 유지**
    - 기존 `bridgedToolsSignature` 비교 및 `needsToolsRefresh` 분기를 제거했습니다.
-   - `tools/list`가 변하지 않으므로 `search_tool_bm25`로 새 도구가 활성화되어도 `session/new`를 다시 열지 않고 기존 ACP 세션과 캐시를 그대로 유지합니다.
-   - 로그인 직후 브리지가 아직 연결되지 않았던 경우에만 `needsBridgeAttach`로 세션을 한 번 새로 열어 HTTP MCP 서버를 붙입니다.
+   - `tools/list`가 변하지 않고 도구 목록 섹션도 시스템 프롬프트에서 제거되므로, `search_tool_bm25`로 새 도구가 활성화되어도 `session/new`를 다시 열지 않고 기존 ACP 세션과 캐시를 그대로 유지합니다.
+   - 로그인 후 브리지 연결, (도구 목록 외) 시스템 프롬프트 변경, 대화 이력 불일치 시에만 새 세션으로 전환합니다. 현재 턴의 도구 목록·계획 상태·개발자 지시는 이전 대화 요약과 분리해 전송합니다.
 3. **유휴 워치독 연동**
    - `AntigravityMcpBridge.activeCallCount`가 `search` 및 `execute` 호출 동안 증가하므로, 장시간 실행되는 `execute` 스크립트(예: `ask` 사용자 응답 대기, `task` 서브에이전트 실행) 중에도 ACP 스트림 유휴 워치독이 오탐 타임아웃을 일으키지 않습니다.
 

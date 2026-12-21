@@ -7,6 +7,7 @@ import { getBundledModel } from "@sayknow-cli/ai";
 import { createMockModel } from "@sayknow-cli/ai/providers/mock";
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
+import { DEFAULT_COMPUTER_CAPTURE_EXCLUDE_APPS } from "@sayknow-cli/coding-agent/config/settings-schema";
 import type { InteractiveModeContext } from "@sayknow-cli/coding-agent/modes/types";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
@@ -30,7 +31,8 @@ import {
 	setComputerPlatformForTests,
 	type ToolSession,
 } from "@sayknow-cli/coding-agent/tools";
-import { summarizeComputerDetails } from "@sayknow-cli/coding-agent/tools/computer/render";
+import type { NativeAxSnapshot, NativeController } from "@sayknow-cli/coding-agent/tools/computer";
+import { summarizeArgs, summarizeComputerDetails } from "@sayknow-cli/coding-agent/tools/computer/render";
 import { toolRenderers } from "@sayknow-cli/coding-agent/tools/renderers";
 import { TempDir } from "@sayknow-cli/utils";
 import { zlibSync } from "fflate";
@@ -51,6 +53,99 @@ function textOf(result: { content: Array<{ type: string; text?: string }> }): st
 
 function sleep(ms: number): Promise<void> {
 	return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+type NativeGuard = Parameters<NonNullable<NativeController["commitAx"]>>[5];
+
+/** Normalized default exclusion policy the tool passes to every native guard call. */
+const DEFAULT_EXCLUDED = [...new Set(DEFAULT_COMPUTER_CAPTURE_EXCLUDE_APPS.map(id => id.trim().toLowerCase()))].sort();
+/** Options every filtered native capture must receive under the default policy. */
+const DEFAULT_CAPTURE_OPTIONS = { excluded: DEFAULT_EXCLUDED };
+
+interface GuardLog {
+	claims: unknown[][];
+	releases: unknown[][];
+	resolves: unknown[][];
+	commits: unknown[][];
+	snapshots: Map<number, NativeAxSnapshot>;
+}
+
+/**
+ * Test-only wrapper: supplies deterministic native `claim`/`release`/`resolveTarget`
+ * and maps `commitAx` onto the fake's legacy `axPress`/`axFocus`/`axType` methods.
+ * Drive/AX methods stay exactly as the fake defines them, so missing-method checks
+ * still fail closed. Every guard call is recorded for assertions.
+ */
+function useGuardedController(base: NativeController): GuardLog {
+	const log: GuardLog = { claims: [], releases: [], resolves: [], commits: [], snapshots: new Map() };
+	const inspectElements = base.inspectElements;
+	const controller: NativeController = {
+		...base,
+		claim: (...args) => {
+			log.claims.push(args);
+			return `lease-${log.claims.length}`;
+		},
+		reserve: (...args) => {
+			log.claims.push(args);
+			const id = `lease-${log.claims.length}`;
+			return { leases: [id], acquired: [id] };
+		},
+		release: (...args) => {
+			log.releases.push(args);
+			return true;
+		},
+		resolveTarget: async (snapshotId, elementId, ref, x, y, excluded) => {
+			log.resolves.push([snapshotId, elementId, ref, x, y, excluded]);
+			const cached = snapshotId === undefined ? undefined : log.snapshots.get(snapshotId);
+			const element = cached?.elements.find(candidate => candidate.id === elementId);
+			if (cached && element) {
+				return { ...cached, elements: [{ ...element, token: `tok-${cached.snapshotId}-${element.id}` }] };
+			}
+			if (x === undefined || y === undefined) throw new Error("COMPUTER_ELEMENT_STALE: fake has no such target");
+			return {
+				snapshotId: 900,
+				appName: "Fake",
+				bundleId: "com.example.fake",
+				pid: 900,
+				truncated: false,
+				elements: [
+					{
+						id: 1,
+						role: "AXGroup",
+						token: `tok-${x}-${y}`,
+						enabled: true,
+						actionable: true,
+						inDialog: false,
+						x,
+						y,
+						width: 1,
+						height: 1,
+					},
+				],
+			};
+		},
+		commitAx: async (action, snapshotId, elementId, text, replace, guard) => {
+			log.commits.push([action, snapshotId, elementId, text, replace, guard]);
+			if (action === "ax_press" && base.axPress) return base.axPress(snapshotId, elementId);
+			if (action === "ax_focus" && base.axFocus) return base.axFocus(snapshotId, elementId);
+			if (action === "ax_type" && base.axType) return base.axType(snapshotId, elementId, text ?? "", replace);
+			throw new Error(`COMPUTER_UNAVAILABLE: fake has no ${action} method`);
+		},
+	};
+	if (inspectElements) {
+		controller.inspectElements = async (app, limit, excluded) => {
+			const snapshot = await inspectElements(app, limit, excluded);
+			log.snapshots.set(snapshot.snapshotId, snapshot);
+			return snapshot;
+		};
+	}
+	setComputerControllerFactoryForTests(() => controller);
+	return log;
+}
+
+/** Allowed inputs acquire inside native commit, without a pre-prompt reservation. */
+function autoGuard(tokens: string[]): NativeGuard {
+	return { owner: expect.any(String), tokens, excluded: DEFAULT_EXCLUDED };
 }
 
 function crc32(bytes: Uint8Array): number {
@@ -302,7 +397,7 @@ describe("computer tool dispatch", () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => {
+			capture: () => {
 				throw new Error("screen capture failed: Core Graphics returned no usable image");
 			},
 		}));
@@ -328,8 +423,9 @@ describe("computer tool dispatch", () => {
 					"COMPUTER_PERMISSION_REQUIRED: Screen Recording and Accessibility permissions are required.",
 				);
 			},
-			screenshot: () => {
-				calls.push("screenshot");
+			capture: options => {
+				calls.push("capture");
+				expect(options).toEqual(DEFAULT_CAPTURE_OPTIONS);
 				return { widthPx: 20, heightPx: 10 };
 			},
 			click: () => {
@@ -349,16 +445,16 @@ describe("computer tool dispatch", () => {
 
 		calls.length = 0;
 		const captureOnly = await tool.execute("capture-only", { action: "batch", actions: [{ action: "screenshot" }] });
-		expect(calls).toEqual(["screenshot"]);
+		expect(calls).toEqual(["capture"]);
 		expect(captureOnly.details?.status).toBe("success");
 	});
 	it("maps snake_case model actions to native controller methods positionally", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: Array<{ method: string; args: unknown[] }> = [];
-		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => {
-				calls.push({ method: "screenshot", args: [] });
+		const guards = useGuardedController({
+			capture: (...args) => {
+				calls.push({ method: "capture", args });
 				return { widthPx: 20, heightPx: 10, png: new Uint8Array([1, 2, 3]), displayEpoch: 42, captureId: "cap-1" };
 			},
 			doubleClick: (...args) => {
@@ -370,7 +466,7 @@ describe("computer tool dispatch", () => {
 			scroll: (...args) => {
 				calls.push({ method: "scroll", args });
 			},
-		}));
+		});
 		const tool = new ComputerTool(
 			createSession(Settings.isolated({ "computer.enabled": true, "computer.screenshotMaxBytes": 500 * 1024 })),
 		);
@@ -391,33 +487,46 @@ describe("computer tool dispatch", () => {
 		expect(image).toMatchObject({ type: "image", mimeType: "image/png", data: "AQID" });
 		expect(shot.details?.screenshot?.path).toBeTruthy();
 		expect(await fs.stat(shot.details?.screenshot?.path ?? "")).toMatchObject({ size: 3 });
-		expect(calls.map(call => call.method)).toEqual(["screenshot", "doubleClick", "drag", "scroll"]);
-		// Positional native ABI: (expectedEpoch, x, y, ...rest)
-		expect(calls[1].args).toEqual([42, 1, 2, "right"]);
-		expect(calls[2].args).toEqual([42, 1, 2, 3, 4, "left"]);
-		expect(calls[3].args).toEqual([42, 1, 2, 5, -6]);
+		expect(calls.map(call => call.method)).toEqual(["capture", "doubleClick", "drag", "scroll"]);
+		// Direct screenshot: the sensitive-app defaults reach native as capture options.
+		expect(DEFAULT_EXCLUDED.length).toBeGreaterThan(0);
+		expect(calls[0].args).toEqual([DEFAULT_CAPTURE_OPTIONS]);
+		// Each pointer action hit-tests its live target(s) before claiming a drive lease.
+		expect(guards.resolves).toEqual([
+			[undefined, undefined, undefined, 1, 2, DEFAULT_EXCLUDED],
+			[undefined, undefined, undefined, 1, 2, DEFAULT_EXCLUDED],
+			[undefined, undefined, undefined, 3, 4, DEFAULT_EXCLUDED],
+			[undefined, undefined, undefined, 1, 2, DEFAULT_EXCLUDED],
+		]);
+		expect(guards.claims).toEqual([]);
+		expect(guards.releases).toEqual([]);
+		// Positional native ABI: (expectedEpoch, x, y, ...rest, guard)
+		expect(calls[1].args).toEqual([42, 1, 2, "right", autoGuard(["tok-1-2"])]);
+		expect(calls[2].args).toEqual([42, 1, 2, 3, 4, "left", autoGuard(["tok-1-2", "tok-3-4"])]);
+		expect(calls[3].args).toEqual([42, 1, 2, 5, -6, autoGuard(["tok-1-2"])]);
 	});
 
 	it("does not invent a display epoch before any screenshot context exists", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: Array<{ method: string; args: unknown[] }> = [];
-		setComputerControllerFactoryForTests(() => ({
+		const guards = useGuardedController({
 			click: (...args) => {
 				calls.push({ method: "click", args });
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
 		const result = await tool.execute("click", { action: "click", x: 1, y: 2 });
 
 		expect(result.isError).not.toBe(true);
-		expect(calls).toEqual([{ method: "click", args: [undefined, 1, 2, "left"] }]);
+		expect(calls).toEqual([{ method: "click", args: [undefined, 1, 2, "left", autoGuard(["tok-1-2"])] }]);
+		expect(guards.claims).toEqual([]);
 	});
 
 	it("fails closed when native controller methods are missing", async () => {
 		const cases: Array<{ name: string; params: Parameters<ComputerTool["execute"]>[1]; method: string }> = [
-			{ name: "screenshot", params: { action: "screenshot" }, method: "screenshot" },
+			{ name: "screenshot", params: { action: "screenshot" }, method: "capture" },
 			{ name: "click", params: { action: "click", x: 1, y: 2 }, method: "click" },
 			{ name: "double-click", params: { action: "double_click", x: 1, y: 2 }, method: "doubleClick" },
 			{ name: "move", params: { action: "move", x: 1, y: 2 }, method: "move" },
@@ -431,7 +540,9 @@ describe("computer tool dispatch", () => {
 		for (const testCase of cases) {
 			setComputerPlatformForTests("darwin");
 			setComputerArchForTests("arm64");
-			setComputerControllerFactoryForTests(() => ({}));
+			// Guards are present, so each case reaches dispatch and must fail on the missing input method.
+			if (testCase.method === "capture") setComputerControllerFactoryForTests(() => ({}));
+			else useGuardedController({});
 			const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
 			const result = await tool.execute(`missing-${testCase.name}`, testCase.params);
@@ -442,15 +553,83 @@ describe("computer tool dispatch", () => {
 		}
 	});
 
+	it("fails closed without posting input when native guard methods are missing", async () => {
+		setComputerPlatformForTests("darwin");
+		setComputerArchForTests("arm64");
+		const calls: string[] = [];
+		const record = (name: string) => () => {
+			calls.push(name);
+		};
+		const session = () => createSession(Settings.isolated({ "computer.enabled": true }));
+
+		// No live hit-test resolver: coordinate input must not be posted.
+		setComputerControllerFactoryForTests(() => ({ click: record("click"), claim: () => "lease" }));
+		const noResolver = await new ComputerTool(session()).execute("no-resolver", { action: "click", x: 1, y: 2 });
+		expect(noResolver.isError).toBe(true);
+		expect(noResolver.details?.code).toBe("COMPUTER_UNAVAILABLE");
+		expect(textOf(noResolver)).toContain("native target resolver");
+
+		// No lease primitive: drive input without a target must not be posted.
+		setComputerControllerFactoryForTests(() => ({ type: record("type"), keypress: record("keypress") }));
+		const noLeaseType = await new ComputerTool(session()).execute("no-lease-type", { action: "type", text: "hi" });
+		expect(noLeaseType.details?.code).toBe("COMPUTER_LEASE_UNAVAILABLE");
+		const noLeaseKeys = await new ComputerTool(session()).execute("no-lease-keys", {
+			action: "keypress",
+			keys: ["Meta", "K"],
+		});
+		expect(noLeaseKeys.details?.code).toBe("COMPUTER_LEASE_UNAVAILABLE");
+
+		// No guarded AX commit: the legacy unguarded axPress must never be used as a fallback.
+		setComputerControllerFactoryForTests(() => ({
+			claim: () => "lease",
+			release: () => true,
+			resolveTarget: async () => ({
+				snapshotId: 3,
+				appName: "Notes",
+				bundleId: "com.apple.Notes",
+				pid: 77,
+				truncated: false,
+				elements: [
+					{
+						id: 4,
+						role: "AXButton",
+						title: "New Note",
+						token: "tok-4",
+						enabled: true,
+						actionable: true,
+						inDialog: false,
+						x: 0,
+						y: 0,
+						width: 10,
+						height: 10,
+					},
+				],
+			}),
+			axPress: () => {
+				calls.push("axPress");
+				return { snapshotId: 3, elementId: 4, role: "AXButton", label: "New Note", appName: "Notes", pid: 77 };
+			},
+		}));
+		const noCommit = await new ComputerTool(session()).execute("no-commit", {
+			action: "ax_press",
+			ref: "r1_aaaaaaaaaaaaaaaa",
+		});
+		expect(noCommit.isError).toBe(true);
+		expect(noCommit.details?.code).toBe("COMPUTER_ELEMENT_STALE");
+		expect(textOf(noCommit)).toContain("Missing verified target");
+
+		expect(calls).toEqual([]);
+	});
+
 	it("fails closed when a requested post-action screenshot method is missing", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: string[] = [];
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			click: () => {
 				calls.push("click");
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
 		const result = await tool.execute("missing-post-action-shot", {
@@ -462,7 +641,7 @@ describe("computer tool dispatch", () => {
 
 		expect(result.isError).toBe(true);
 		expect(result.details?.code).toBe("COMPUTER_UNAVAILABLE");
-		expect(textOf(result)).toContain("ComputerController.screenshot is unavailable");
+		expect(textOf(result)).toContain("ComputerController.capture is unavailable");
 		expect(calls).toEqual(["click"]);
 	});
 
@@ -470,11 +649,11 @@ describe("computer tool dispatch", () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: string[] = [];
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			click: () => {
 				calls.push("click");
 			},
-		}));
+		});
 		const tool = new ComputerTool(
 			createSession(Settings.isolated({ "computer.enabled": true, "computer.autoScreenshot": true })),
 		);
@@ -488,7 +667,7 @@ describe("computer tool dispatch", () => {
 		expect(result.details?.code).toBe("COMPUTER_UNAVAILABLE");
 		expect(result.details?.steps).toHaveLength(1);
 		expect(result.details?.steps?.[0]?.code).toBe("COMPUTER_UNAVAILABLE");
-		expect(textOf(result)).toContain("ComputerController.screenshot is unavailable");
+		expect(textOf(result)).toContain("ComputerController.capture is unavailable");
 		expect(calls).toEqual(["click"]);
 	});
 
@@ -498,7 +677,7 @@ describe("computer tool dispatch", () => {
 		const png = makeNoisePng(1024, 1024);
 		expect(png.length).toBeGreaterThan(500 * 1024);
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => ({ widthPx: 1024, heightPx: 1024, png }),
+			capture: () => ({ widthPx: 1024, heightPx: 1024, png }),
 		}));
 		const tool = new ComputerTool(
 			createSession(Settings.isolated({ "computer.enabled": true, "computer.screenshotMaxBytes": 500 * 1024 })),
@@ -523,7 +702,7 @@ describe("computer tool dispatch", () => {
 		setComputerArchForTests("arm64");
 		const png = makeNoisePng(1024, 1024);
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => ({ widthPx: 1024, heightPx: 1024, png }),
+			capture: () => ({ widthPx: 1024, heightPx: 1024, png }),
 		}));
 		const tool = new ComputerTool(
 			createSession(Settings.isolated({ "computer.enabled": true, "computer.screenshotMaxBytes": 300 * 1024 })),
@@ -543,7 +722,7 @@ describe("computer tool dispatch", () => {
 		setComputerArchForTests("arm64");
 		const invalidPngBase64 = Buffer.alloc(600 * 1024, 0xff).toString("base64");
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => ({ widthPx: 10, heightPx: 10, png: invalidPngBase64 }),
+			capture: () => ({ widthPx: 10, heightPx: 10, png: invalidPngBase64 }),
 		}));
 		const tool = new ComputerTool(
 			createSession(Settings.isolated({ "computer.enabled": true, "computer.screenshotMaxBytes": 500 * 1024 })),
@@ -566,7 +745,7 @@ describe("computer tool dispatch", () => {
 		const png = makeFlatPng(2400, 1600);
 		expect(png.length).toBeLessThan(5 * 1024 * 1024);
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => ({ widthPx: 2400, heightPx: 1600, png }),
+			capture: () => ({ widthPx: 2400, heightPx: 1600, png }),
 		}));
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
@@ -590,7 +769,7 @@ describe("computer tool dispatch", () => {
 		setComputerArchForTests("arm64");
 		const png = makeFlatPng(2400, 1600);
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => ({ widthPx: 2400, heightPx: 1600, png }),
+			capture: () => ({ widthPx: 2400, heightPx: 1600, png }),
 		}));
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
@@ -606,7 +785,7 @@ describe("computer tool dispatch", () => {
 		setComputerArchForTests("arm64");
 		const png = makeFlatPng(800, 600);
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => ({ widthPx: 800, heightPx: 600, png }),
+			capture: () => ({ widthPx: 800, heightPx: 600, png }),
 		}));
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
@@ -628,7 +807,7 @@ describe("computer tool dispatch", () => {
 		expect(png.length).toBeGreaterThan((5 * 1024 * 1024) / 4);
 		expect(png.length).toBeLessThan(5 * 1024 * 1024);
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => ({ widthPx: 1024, heightPx: 1024, png }),
+			capture: () => ({ widthPx: 1024, heightPx: 1024, png }),
 		}));
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
@@ -646,7 +825,7 @@ describe("computer tool dispatch", () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => ({ widthPx: 20, heightPx: 10, png: new Uint8Array([1, 2, 3]) }),
+			capture: () => ({ widthPx: 20, heightPx: 10, png: new Uint8Array([1, 2, 3]) }),
 		}));
 		const firstTool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 		const secondTool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
@@ -676,21 +855,23 @@ describe("computer tool dispatch", () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: string[] = [];
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			click: () => {
 				calls.push("click");
 			},
-			screenshot: () => {
-				calls.push("screenshot");
+			capture: options => {
+				calls.push("capture");
+				// Automatic post-action capture still carries the sensitive-app defaults.
+				expect(options).toEqual(DEFAULT_CAPTURE_OPTIONS);
 				return { widthPx: 40, heightPx: 30, png: new Uint8Array([4, 5, 6]) };
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
 		const result = await tool.execute("click-shot", { action: "click", x: 1, y: 2, include_screenshot: true });
 
 		expect(result.isError).not.toBe(true);
-		expect(calls).toEqual(["click", "screenshot"]);
+		expect(calls).toEqual(["click", "capture"]);
 		expect(result.details?.screenshot).toMatchObject({ widthPx: 40, heightPx: 30, pngBytes: 3 });
 		expect(result.content.find(block => block.type === "image")).toMatchObject({
 			type: "image",
@@ -703,15 +884,16 @@ describe("computer tool dispatch", () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: string[] = [];
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			type: () => {
 				calls.push("type");
 			},
-			screenshot: () => {
-				calls.push("screenshot");
+			capture: options => {
+				calls.push("capture");
+				expect(options).toEqual(DEFAULT_CAPTURE_OPTIONS);
 				return { widthPx: 80, heightPx: 60, png: new Uint8Array([7, 8, 9]) };
 			},
-		}));
+		});
 		const tool = new ComputerTool(
 			createSession(Settings.isolated({ "computer.enabled": true, "computer.autoScreenshot": true })),
 		);
@@ -719,7 +901,7 @@ describe("computer tool dispatch", () => {
 		const result = await tool.execute("auto-shot", { action: "type", text: "hello" });
 
 		expect(result.isError).not.toBe(true);
-		expect(calls).toEqual(["type", "screenshot"]);
+		expect(calls).toEqual(["type", "capture"]);
 		expect(result.details?.screenshot).toMatchObject({ widthPx: 80, heightPx: 60, pngBytes: 3 });
 		expect(result.content.find(block => block.type === "image")).toMatchObject({ data: "BwgJ" });
 	});
@@ -729,19 +911,20 @@ describe("computer tool dispatch", () => {
 		setComputerArchForTests("arm64");
 		let capture = 0;
 		const calls: string[] = [];
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			click: () => {
 				calls.push("click");
 			},
 			type: () => {
 				calls.push("type");
 			},
-			screenshot: () => {
+			capture: options => {
 				capture += 1;
-				calls.push(`screenshot-${capture}`);
+				calls.push(`capture-${capture}`);
+				expect(options).toEqual(DEFAULT_CAPTURE_OPTIONS);
 				return { widthPx: 100 + capture, heightPx: 50 + capture, png: new Uint8Array([capture]) };
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
 		const result = await tool.execute("batch-shot", {
@@ -754,7 +937,7 @@ describe("computer tool dispatch", () => {
 		});
 
 		expect(result.isError).not.toBe(true);
-		expect(calls).toEqual(["click", "screenshot-1", "type", "screenshot-2"]);
+		expect(calls).toEqual(["click", "capture-1", "type", "capture-2"]);
 		expect(result.details?.steps?.[0]?.screenshot).toMatchObject({ widthPx: 101, heightPx: 51 });
 		expect(result.details?.steps?.[1]?.screenshot).toBeUndefined();
 		expect(result.details?.screenshot).toMatchObject({ widthPx: 102, heightPx: 52 });
@@ -765,11 +948,11 @@ describe("computer tool dispatch", () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const waits: number[] = [];
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			wait: (_expectedEpoch, ms) => {
 				waits.push(ms);
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
 		const result = await tool.execute("batch-timeouts", {
@@ -790,10 +973,10 @@ describe("computer tool dispatch", () => {
 		setComputerArchForTests("arm64");
 		const calls: string[] = [];
 		setComputerControllerFactoryForTests(() => ({
-			screenshot: async () => {
-				calls.push("screenshot-start");
+			capture: async () => {
+				calls.push("capture-start");
 				await sleep(1_100);
-				calls.push("screenshot-end");
+				calls.push("capture-end");
 				return { widthPx: 10, heightPx: 10, png: new Uint8Array([1, 2, 3]) };
 			},
 		}));
@@ -805,14 +988,14 @@ describe("computer tool dispatch", () => {
 		expect(Date.now() - started).toBeLessThan(1_090);
 		expect(result.isError).toBe(true);
 		expect(result.details?.code).toBe("COMPUTER_CANCELLED");
-		expect(calls).toEqual(["screenshot-start"]);
+		expect(calls).toEqual(["capture-start"]);
 	});
 
 	it("honors abort signals between batch steps", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: string[] = [];
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			click: async () => {
 				calls.push("click-start");
 				await sleep(80);
@@ -821,7 +1004,7 @@ describe("computer tool dispatch", () => {
 			type: () => {
 				calls.push("type");
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 		const controller = new AbortController();
 		setTimeout(() => controller.abort(), 20);
@@ -846,10 +1029,18 @@ describe("computer tool dispatch", () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: Array<{ method: string; args: unknown[] }> = [];
-		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => {
-				calls.push({ method: "screenshot", args: [] });
-				return { widthPx: 100, heightPx: 50, png: new Uint8Array([1, 2, 3]), displayEpoch: 99 };
+		const guards = useGuardedController({
+			capture: (...args) => {
+				calls.push({ method: "capture", args });
+				// Pointer arguments stay frame-relative even with a nonzero logical origin.
+				return {
+					widthPx: 100,
+					heightPx: 50,
+					originX: 300,
+					originY: -80,
+					png: new Uint8Array([1, 2, 3]),
+					displayEpoch: 99,
+				};
 			},
 			click: (...args) => {
 				calls.push({ method: "click", args });
@@ -857,7 +1048,7 @@ describe("computer tool dispatch", () => {
 			type: (...args) => {
 				calls.push({ method: "type", args });
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 		const result = await tool.execute("batch", {
 			action: "batch",
@@ -875,18 +1066,21 @@ describe("computer tool dispatch", () => {
 		expect(image).toMatchObject({ type: "image", mimeType: "image/png", data: "AQID" });
 		expect(result.details?.screenshot?.path).toBeTruthy();
 		expect(await fs.stat(result.details?.screenshot?.path ?? "")).toMatchObject({ size: 3 });
-		expect(calls.map(call => call.method)).toEqual(["screenshot", "click", "type"]);
-		expect(calls[1].args).toEqual([99, 10, 20, "left"]);
-		expect(calls[2].args).toEqual([undefined, "hello"]);
+		expect(calls.map(call => call.method)).toEqual(["capture", "click", "type"]);
+		expect(calls[0].args).toEqual([DEFAULT_CAPTURE_OPTIONS]);
+		expect(calls[1].args).toEqual([99, 10, 20, "left", autoGuard(["tok-10-20"])]);
+		// Keyboard input reserves the frontmost app and Drive inside native commit.
+		expect(calls[2].args).toEqual([undefined, "hello", autoGuard([])]);
+		expect(guards.releases).toEqual([]);
 	});
 
 	it("stops batch when native reports a stale display", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: Array<{ method: string; args: unknown[] }> = [];
-		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => {
-				calls.push({ method: "screenshot", args: [] });
+		const guards = useGuardedController({
+			capture: (...args) => {
+				calls.push({ method: "capture", args });
 				return { widthPx: 100, heightPx: 50, png: new Uint8Array([1, 2, 3]), displayEpoch: 123 };
 			},
 			click: (...args) => {
@@ -900,7 +1094,7 @@ describe("computer tool dispatch", () => {
 			type: (...args) => {
 				calls.push({ method: "type", args });
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
 		const result = await tool.execute("batch", {
@@ -913,20 +1107,21 @@ describe("computer tool dispatch", () => {
 		expect(result.details?.steps?.[0]?.status).toBe("success");
 		expect(result.details?.steps?.[1]?.code).toBe("COMPUTER_DISPLAY_STALE");
 		expect(result.details?.code).toBe("COMPUTER_DISPLAY_STALE");
-		expect(calls.map(call => call.method)).toEqual(["screenshot", "click"]);
-		expect(calls[1].args).toEqual([123, 10, 20, "left"]);
+		expect(calls.map(call => call.method)).toEqual(["capture", "click"]);
+		expect(calls[1].args).toEqual([123, 10, 20, "left", autoGuard(["tok-10-20"])]);
+		expect(guards.claims).toEqual([]);
 	});
 
 	it("stops batch execution on first failure and reports the failing step", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			click: () => {
 				const error = new Error("COMPUTER_COORD_INVALID: coordinates out of bounds") as Error & { code: string };
 				error.code = "GenericFailure";
 				throw error;
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 		const result = await tool.execute("batch", {
 			action: "batch",
@@ -948,19 +1143,20 @@ describe("computer tool dispatch", () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: Array<{ method: string; args: unknown[] }> = [];
-		setComputerControllerFactoryForTests(() => ({
-			screenshot: () => {
-				calls.push({ method: "screenshot", args: [] });
-				return { widthPx: 100, heightPx: 50, png: new Uint8Array([1, 2, 3]) };
+		const guards = useGuardedController({
+			capture: (...args) => {
+				calls.push({ method: "capture", args });
+				return { widthPx: 100, heightPx: 50, originX: 80, originY: 10, png: new Uint8Array([1, 2, 3]) };
 			},
 			click: (...args) => {
 				calls.push({ method: "click", args });
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 		const result = await tool.execute("batch", {
 			action: "batch",
-			actions: [{ action: "screenshot" }, { action: "click", x: 150, y: 60 }],
+			// Inside the shifted desktop rectangle, but exactly outside the frame's right edge.
+			actions: [{ action: "screenshot" }, { action: "click", x: 100, y: 20 }],
 		});
 
 		expect(result.isError).toBe(true);
@@ -972,7 +1168,10 @@ describe("computer tool dispatch", () => {
 		expect(result.details?.code).toBe("COMPUTER_COORD_INVALID");
 		expect(result.details?.screenshot?.path).toBeTruthy();
 		expect(await fs.stat(result.details?.screenshot?.path ?? "")).toMatchObject({ size: 3 });
-		expect(calls.map(call => call.method)).toEqual(["screenshot"]);
+		expect(calls.map(call => call.method)).toEqual(["capture"]);
+		// Out-of-frame coordinates are rejected before any live hit-test or lease.
+		expect(guards.resolves).toEqual([]);
+		expect(guards.claims).toEqual([]);
 	});
 
 	it("writes an audit log record when computer.auditLog.enabled is true", async () => {
@@ -982,10 +1181,10 @@ describe("computer tool dispatch", () => {
 		const sessionFile = path.join(tmpDir, "session.jsonl");
 		const auditPath = path.join(tmpDir, ".computer-audit.jsonl");
 		try {
-			setComputerControllerFactoryForTests(() => ({
-				screenshot: () => ({ widthPx: 10, heightPx: 10, png: new Uint8Array([1, 2, 3]) }),
+			useGuardedController({
+				capture: () => ({ widthPx: 10, heightPx: 10, png: new Uint8Array([1, 2, 3]) }),
 				click: () => undefined,
-			}));
+			});
 			const tool = new ComputerTool(
 				createSession(
 					Settings.isolated({ "computer.enabled": true, "computer.auditLog.enabled": true }),
@@ -1007,10 +1206,149 @@ describe("computer tool dispatch", () => {
 		}
 	});
 
+	it("audits ref, lane, waitMs, excludedAppCount and deciderCalls without AX content", async () => {
+		setComputerPlatformForTests("darwin");
+		setComputerArchForTests("arm64");
+		const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "computer-audit-metrics-"));
+		const sessionFile = path.join(tmpDir, "session.jsonl");
+		const auditPath = path.join(tmpDir, ".computer-audit.jsonl");
+		const ref = "r1_abcdefghijklmnop";
+		const secret = (snapshotId: number, bundleId: string): NativeAxSnapshot => ({
+			snapshotId,
+			appName: "Notes",
+			bundleId,
+			pid: 4242,
+			truncated: false,
+			windowTitles: ["Private Window Title"],
+			elements: [
+				{
+					id: 1,
+					ref,
+					selector: "AXWindow/AXButton[Top Secret Ledger]",
+					role: "AXButton",
+					title: "Top Secret Ledger",
+					valuePreview: "hunter2",
+					enabled: true,
+					actionable: true,
+					inDialog: false,
+					x: 0,
+					y: 0,
+					width: 1,
+					height: 1,
+				},
+			],
+		});
+		try {
+			const base: NativeController = {
+				inspectElements: app => {
+					if (app === "Mail") throw new Error("COMPUTER_APP_NOT_FOUND: Mail");
+					return secret(31, "com.example.notes");
+				},
+			};
+			useGuardedController(base);
+			// Decider on, but no model registry: chooseBranch is invoked for real and returns no branch offline.
+			const tool = new ComputerTool(
+				createSession(
+					Settings.isolated({
+						"computer.enabled": true,
+						"computer.auditLog.enabled": true,
+						"computer.decider.enabled": true,
+					}),
+					sessionFile,
+				),
+			);
+			const batch = await tool.execute("audit-batch", {
+				action: "batch",
+				timeout: 5,
+				actions: [
+					{ action: "inspect_elements", app: "Notes" },
+					{
+						action: "wait_for",
+						condition: { type: "app_running", app: "Mail" },
+						on_mismatch: "decide",
+						timeout: 1,
+						branches: [
+							{ label: "cleanup", when: "A Delete button is visible", actions: [{ action: "wait", ms: 1 }] },
+						],
+					},
+				],
+			} as never);
+			expect(batch.details?.code).toBe("COMPUTER_NEEDS_PLANNER");
+
+			const parallel = await tool.execute("audit-parallel", {
+				action: "parallel",
+				mode: "dry_run",
+				lanes: [
+					{ app: "Notes", actions: [{ action: "inspect_elements" }] },
+					{ app: "Notes", actions: [{ action: "inspect_elements" }] },
+				],
+			});
+			expect(parallel.isError).not.toBe(true);
+
+			// Unresolvable ref: the canonical ref is audited, the native error text is not.
+			const stale = await tool.execute("audit-ref", { action: "ax_focus", ref });
+			expect(stale.details?.code).toBe("COMPUTER_ELEMENT_STALE");
+
+			// A ref that resolves into a protected app records no target identifiers.
+			setComputerControllerFactoryForTests(() => ({
+				...base,
+				resolveTarget: async () => secret(32, "com.1password.1password"),
+			}));
+			const excluded = await tool.execute("audit-excluded", { action: "ax_focus", ref });
+			expect(excluded.details?.code).toBe("COMPUTER_APP_EXCLUDED");
+
+			const raw = await fs.readFile(auditPath, "utf8");
+			for (const leaked of [
+				"Top Secret",
+				"Ledger",
+				"hunter2",
+				"Private Window",
+				"AXWindow/",
+				"1password",
+				"fake has no such target",
+			]) {
+				expect(raw).not.toContain(leaked);
+			}
+			const records = raw
+				.trim()
+				.split("\n")
+				.map(line => JSON.parse(line) as Record<string, unknown>);
+			const [inspectStep, waitStep, batchRecord, lane0, lane1, parallelRecord, refRecord, excludedRecord] = records;
+			expect(records).toHaveLength(8);
+
+			expect(inspectStep).toMatchObject({ action: "inspect_elements", excludedAppCount: DEFAULT_EXCLUDED.length });
+			expect(inspectStep).not.toHaveProperty("message");
+			expect(waitStep).toMatchObject({ action: "wait_for", status: "error", code: "COMPUTER_NEEDS_PLANNER" });
+			expect(waitStep?.waitMs).toBeGreaterThan(0);
+			expect(waitStep?.waitMs).toBeLessThan(5000);
+			expect(waitStep).not.toHaveProperty("message");
+			expect(batchRecord).toMatchObject({
+				action: "batch",
+				deciderCalls: 1,
+				excludedAppCount: DEFAULT_EXCLUDED.length,
+			});
+			expect(batchRecord).not.toHaveProperty("message");
+
+			expect(lane0).toMatchObject({ action: "inspect_elements", lane: 0 });
+			expect(lane1).toMatchObject({ action: "inspect_elements", lane: 1 });
+			expect(parallelRecord).toMatchObject({ action: "parallel", deciderCalls: 0 });
+			expect(parallelRecord).not.toHaveProperty("message");
+
+			expect(refRecord).toMatchObject({ action: "ax_focus", ref, code: "COMPUTER_ELEMENT_STALE" });
+			expect(refRecord).not.toHaveProperty("message");
+			expect(excludedRecord).toMatchObject({ action: "ax_focus", code: "COMPUTER_APP_EXCLUDED" });
+			for (const key of ["ref", "app", "target", "message", "snapshotId"]) {
+				expect(excludedRecord).not.toHaveProperty(key);
+			}
+		} finally {
+			await fs.rm(tmpDir, { recursive: true, force: true });
+		}
+	}, 10_000);
+
 	it("maps native COMPUTER_* errors carried in the message into bounded tool errors", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			click: () => {
 				// Mirror the real NAPI error: stable code in the message, generic .code.
 				const error = new Error("COMPUTER_SUPERVISOR_NOT_LIVE: supervisor is not live") as Error & {
@@ -1019,7 +1357,7 @@ describe("computer tool dispatch", () => {
 				error.code = "GenericFailure";
 				throw error;
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 		const result = await tool.execute("click", { action: "click", x: 1, y: 2 });
 		expect(result.isError).toBe(true);
@@ -1111,6 +1449,74 @@ describe("computer renderer", () => {
 		expect(dry).toContain("[dry-run]");
 		expect(dry).toContain("/System/Applications/Notes.app");
 	});
+
+	it("summarizes ref, wait_for, parallel and lease calls without content", () => {
+		const ref = "r1_abcdefghijklmnop";
+		expect(summarizeArgs({ action: "click", ref })).toBe(`click ref ${ref}`);
+		const typed = summarizeArgs({ action: "ax_type", ref, text: "hunter2 secret" });
+		expect(typed).toBe(`ax_type ref ${ref}`);
+		expect(summarizeArgs({ action: "ax_press", ref: `${ref}\x1b[31m\nx` })).not.toMatch(/[\x1b\n]/);
+
+		const waitFor = summarizeArgs({
+			action: "wait_for",
+			condition: {
+				type: "all",
+				conditions: [
+					{ type: "value_contains", target: { role: "AXTextField", name: "Password" }, text: "hunter2" },
+					{ type: "screen_stable", stream_id: "stream-9", quiet_ms: 500 },
+				],
+			},
+		});
+		expect(waitFor).toBe("wait_for until all(2)");
+		expect(summarizeArgs({ action: "wait_for", condition: { type: "element_gone", target: { ref } } })).toBe(
+			"wait_for until element_gone",
+		);
+
+		const parallel = summarizeArgs({
+			action: "parallel",
+			mode: "background",
+			lanes: [
+				{ app: "Secret App", actions: [{ action: "ax_type", ref, text: "hunter2" }] },
+				{ app: "Notes", actions: [{ action: "inspect_elements" }, { action: "ax_press", ref }] },
+			],
+		});
+		expect(parallel).toBe("[background] parallel 2 lanes 3 steps");
+
+		expect(summarizeArgs({ action: "claim", app: "Notes", window: 3 })).toBe("claim Notes window 3");
+		expect(summarizeArgs({ action: "release", lease: "lease-capability-token" })).toBe("release lease");
+	});
+
+	it("summarizes parallel and wait_for results", () => {
+		const fakeTheme = { fg: (_name: string, text: string) => text } as never;
+		const parallel = summarizeComputerDetails(
+			{
+				action: "parallel",
+				status: "error",
+				code: "COMPUTER_ELEMENT_STALE",
+				steps: [
+					{ action: "ax_press", status: "success" },
+					{ action: "ax_type", status: "error" },
+				],
+			},
+			true,
+			fakeTheme,
+		);
+		expect(parallel).toBe("parallel 1/2 COMPUTER_ELEMENT_STALE");
+		expect(
+			summarizeComputerDetails(
+				{ action: "wait_for", status: "success", app: "Notes", snapshotId: 4 },
+				false,
+				fakeTheme,
+			),
+		).toBe("wait_for Notes #snap:4");
+		expect(
+			summarizeComputerDetails(
+				{ action: "release", status: "success", mode: "dry_run", dryRun: true },
+				false,
+				fakeTheme,
+			),
+		).toBe("[dry-run] release");
+	});
 });
 
 describe("computer Freefall-inspired extensions", () => {
@@ -1137,11 +1543,56 @@ describe("computer Freefall-inspired extensions", () => {
 		expect(() => computerSchema.parse({ action: "open", target: "" })).toThrow();
 	});
 
+	it("diffs the requested inspection, rejecting a same-app snapshot with a different id", async () => {
+		setComputerPlatformForTests("darwin");
+		setComputerArchForTests("arm64");
+		const requested: number[] = [];
+		let next = 7;
+		const snapshot = (snapshotId: number): NativeAxSnapshot => ({
+			snapshotId,
+			appName: "Notes",
+			bundleId: "com.apple.Notes",
+			pid: 4242,
+			truncated: false,
+			elements: [
+				{
+					id: 1,
+					ref: "r1_aaaaaaaaaaaaaaaa",
+					role: "AXButton",
+					title: snapshotId === 7 ? "New" : "Save",
+					enabled: true,
+					actionable: true,
+					inDialog: false,
+					x: 0,
+					y: 0,
+					width: 20,
+					height: 20,
+				},
+			],
+		});
+		useGuardedController({
+			inspectElements: () => snapshot(next++),
+			previousSnapshot: id => {
+				requested.push(id);
+				return snapshot(requested.length === 3 ? id - 1 : id);
+			},
+		});
+		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
+		const inspect = { action: "inspect_elements", app: "Notes" } as const;
+		await tool.execute("base", inspect);
+		const last = await tool.execute("last", { ...inspect, diff_from: "last" });
+		expect(textOf(last)).toContain('"name"');
+		const explicit = await tool.execute("explicit", { ...inspect, diff_from: 7 });
+		expect(textOf(explicit)).toContain('"name"');
+		const wrong = await tool.execute("wrong", { ...inspect, diff_from: "last" });
+		expect(wrong.details?.code).toBe("COMPUTER_ELEMENT_STALE");
+		expect(requested).toEqual([7, 7, 9]);
+	});
 	it("inspects AX elements and runs background ax_press/ax_type/ax_focus using latest snapshot", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: Array<{ method: string; args: unknown[] }> = [];
-		setComputerControllerFactoryForTests(() => ({
+		const guards = useGuardedController({
 			inspectElements: (app, limit) => {
 				calls.push({ method: "inspectElements", args: [app, limit] });
 				return {
@@ -1211,7 +1662,7 @@ describe("computer Freefall-inspired extensions", () => {
 					pid: 4242,
 				};
 			},
-		}));
+		});
 		const tool = new ComputerTool(
 			createSession(Settings.isolated({ "computer.enabled": true, "computer.mode": "background" })),
 		);
@@ -1238,17 +1689,30 @@ describe("computer Freefall-inspired extensions", () => {
 			{ method: "axPress", args: [7, 2] },
 			{ method: "axFocus", args: [7, 1] },
 		]);
+		// Every AX write re-resolves the cached element live and commits through the guarded path.
+		expect(guards.resolves).toEqual([
+			[7, 1, undefined, undefined, undefined, DEFAULT_EXCLUDED],
+			[7, 2, undefined, undefined, undefined, DEFAULT_EXCLUDED],
+			[7, 1, undefined, undefined, undefined, DEFAULT_EXCLUDED],
+		]);
+		expect(guards.claims).toEqual([]);
+		expect(guards.commits).toEqual([
+			["ax_type", 7, 1, "roadmap", true, autoGuard(["tok-7-1"])],
+			["ax_press", 7, 2, undefined, true, autoGuard(["tok-7-2"])],
+			["ax_focus", 7, 1, undefined, true, autoGuard(["tok-7-1"])],
+		]);
+		expect(guards.releases).toEqual([]);
 	});
 
 	it("enforces computer.mode ceiling so per-call drive cannot override background or dry_run", async () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: string[] = [];
-		setComputerControllerFactoryForTests(() => ({
+		const guards = useGuardedController({
 			click: () => {
 				calls.push("click");
 			},
-		}));
+		});
 
 		// Background ceiling blocks real pointer click even when call asks for mode: "drive".
 		const bgTool = new ComputerTool(
@@ -1258,6 +1722,7 @@ describe("computer Freefall-inspired extensions", () => {
 		expect(bgRes.isError).toBe(true);
 		expect(bgRes.details?.code).toBe("COMPUTER_MODE_RESTRICTED");
 		expect(calls).toEqual([]);
+		expect(guards.resolves).toEqual([]);
 
 		// Dry-run ceiling previews without posting input even when call asks for mode: "drive".
 		const dryTool = new ComputerTool(
@@ -1268,6 +1733,9 @@ describe("computer Freefall-inspired extensions", () => {
 		expect(dryRes.details?.dryRun).toBe(true);
 		expect(textOf(dryRes)).toContain("Dry-run (no input posted)");
 		expect(calls).toEqual([]);
+		// Dry-run still verifies the live target but never claims a lease.
+		expect(guards.resolves).toEqual([[undefined, undefined, undefined, 10, 10, DEFAULT_EXCLUDED]]);
+		expect(guards.claims).toEqual([]);
 	});
 
 	it("opens targets in background by default and foreground in drive mode, and previews in dry_run", async () => {
@@ -1304,14 +1772,14 @@ describe("computer Freefall-inspired extensions", () => {
 		setComputerPlatformForTests("darwin");
 		setComputerArchForTests("arm64");
 		const calls: string[] = [];
-		setComputerControllerFactoryForTests(() => ({
+		const guards = useGuardedController({
 			type: () => {
 				calls.push("type");
 			},
 			keypress: () => {
 				calls.push("keypress");
 			},
-		}));
+		});
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));
 
 		// Hard deny dangerous shell command.
@@ -1331,6 +1799,7 @@ describe("computer Freefall-inspired extensions", () => {
 		expect(headlessConfirm.isError).toBe(true);
 		expect(headlessConfirm.details?.code).toBe("COMPUTER_CONFIRMATION_REQUIRED");
 		expect(calls).toEqual([]);
+		expect(guards.claims).toEqual([]);
 
 		// Interactive decline blocks execution with COMPUTER_CONFIRMATION_DENIED.
 		const declined = await tool.execute(
@@ -1346,6 +1815,9 @@ describe("computer Freefall-inspired extensions", () => {
 		expect(declined.isError).toBe(true);
 		expect(declined.details?.code).toBe("COMPUTER_CONFIRMATION_DENIED");
 		expect(calls).toEqual([]);
+		// Only the interactive prompt reserved the frontmost app and Drive.
+		expect(guards.claims).toEqual([[expect.any(String), [], true, DEFAULT_EXCLUDED]]);
+		expect(guards.releases).toEqual([[guards.claims[0][0], "lease-1"]]);
 
 		// Interactive approval permits execution.
 		const approved = await tool.execute(
@@ -1360,6 +1832,8 @@ describe("computer Freefall-inspired extensions", () => {
 		);
 		expect(approved.isError).not.toBe(true);
 		expect(calls).toEqual(["keypress"]);
+		expect(guards.claims).toHaveLength(2);
+		expect(guards.releases).toHaveLength(1);
 	});
 
 	it("syncs pointer tolerance and keeps user takeover latched across same-turn calls until a new user turn", async () => {
@@ -1367,7 +1841,7 @@ describe("computer Freefall-inspired extensions", () => {
 		setComputerArchForTests("arm64");
 		const events: string[] = [];
 		let takeoverLatched = false;
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			setPointerTolerance: tol => {
 				events.push(`tol:${tol}`);
 			},
@@ -1383,7 +1857,7 @@ describe("computer Freefall-inspired extensions", () => {
 				takeoverLatched = true;
 				throw new Error("COMPUTER_USER_TAKEOVER: human mouse movement detected");
 			},
-		}));
+		});
 		const tool = new ComputerTool(
 			createSession(Settings.isolated({ "computer.enabled": true, "computer.pointerTolerance": "assistive" })),
 		);
@@ -1421,7 +1895,7 @@ describe("computer Freefall-inspired extensions", () => {
 
 		// Local-only slash command is registered in TUI and excluded from ACP.
 		const def = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "computer");
-		expect(def?.subcommands?.map(sub => sub.name)).toEqual(["status", "resume"]);
+		expect(def?.subcommands?.map(sub => sub.name)).toEqual(["status", "resume", "display", "isolate", "record"]);
 		expect(ACP_BUILTIN_SLASH_COMMANDS.some(command => command.name === "computer")).toBe(false);
 
 		let suspended = true;
@@ -1482,7 +1956,7 @@ describe("computer Freefall-inspired extensions", () => {
 		setComputerArchForTests("arm64");
 		let clearCalls = 0;
 		let resetCalls = 0;
-		setComputerControllerFactoryForTests(() => ({
+		useGuardedController({
 			click: () => {
 				throw new Error("COMPUTER_USER_TAKEOVER: human mouse movement detected");
 			},
@@ -1499,7 +1973,7 @@ describe("computer Freefall-inspired extensions", () => {
 					stopReason: "none",
 				};
 			},
-		}));
+		});
 
 		// Activate computer controller via one live tool call.
 		const tool = new ComputerTool(createSession(Settings.isolated({ "computer.enabled": true })));

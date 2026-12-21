@@ -3,7 +3,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { BashExecutionComponent } from "@sayknow-cli/coding-agent/modes/components/bash-execution";
-import { IrcSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { IrcSidebarPane } from "@sayknow-cli/coding-agent/modes/components/irc-sidebar";
+import { SidePaneSplitViewComponent } from "@sayknow-cli/coding-agent/modes/components/side-pane-split";
 import { EventController } from "@sayknow-cli/coding-agent/modes/controllers/event-controller";
 import { IrcObservationLedger } from "@sayknow-cli/coding-agent/modes/irc-observation-ledger";
 import { getThemeByName, initTheme, setThemeInstance, theme } from "@sayknow-cli/coding-agent/modes/theme/theme";
@@ -14,7 +15,7 @@ import { Container, ImageProtocol, TERMINAL, type TUI } from "@sayknow-cli/tui";
 
 const SIXEL_START = "\x1bPq";
 const SIXEL_END = "\x1b\\";
-const SIXEL_PLACEHOLDER = "[SIXEL image hidden while IRC sidebar is visible]";
+const SIXEL_PLACEHOLDER = "[SIXEL image hidden while a side pane is visible]";
 const artifactDir = path.join(os.tmpdir(), `skc-irc-red-team-artifacts-${process.pid}`);
 await fs.mkdir(artifactDir, { recursive: true });
 const terminal = TERMINAL as unknown as { imageProtocol: ImageProtocol | null };
@@ -81,9 +82,10 @@ function eventContext(setting: { enabled: boolean }) {
 	return { ctx, chatContainer, ledger, addMessageToChat, addLiveIrcObservationToChat };
 }
 
-function visibleSplit(component: BashExecutionComponent): IrcSplitViewComponent {
-	const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
-	split.setVisible(true);
+function visibleSplit(component: BashExecutionComponent): SidePaneSplitViewComponent {
+	const split = new SidePaneSplitViewComponent(component, theme);
+	const ircPane = new IrcSidebarPane(new IrcObservationLedger(), theme);
+	split.setPane(ircPane);
 	return split;
 }
 
@@ -108,18 +110,19 @@ describe("IRC visualization red-team", () => {
 		const setting = { enabled: false };
 		const { ctx, chatContainer, ledger } = eventContext(setting);
 		const controller = new EventController(ctx);
-		const split = new IrcSplitViewComponent(chatContainer, ledger, theme);
-		split.setVisible(true);
-		const resetIrcSidebarSession = () => {
+		const split = new SidePaneSplitViewComponent(chatContainer, theme);
+		const ircPane = new IrcSidebarPane(ledger, theme);
+		split.setPane(ircPane);
+		const resetSidePaneSession = () => {
 			ledger.reset();
 			controller.resetIrcObservations();
-			split.setVisible(false);
+			split.setPane(null);
 		};
 
 		await controller.handleEvent({ type: "irc_message", message: ircMessage("before-reset", 1, "before reset") });
 		expect(chatContainer.children).toHaveLength(2);
 
-		resetIrcSidebarSession();
+		resetSidePaneSession();
 		expect(chatContainer.children).toHaveLength(0);
 		expect(ledger.getSidebarRecords()).toEqual([]);
 
@@ -173,12 +176,13 @@ describe("IRC visualization red-team", () => {
 		const ui = { requestRender: () => {} } as unknown as TUI;
 		const component = new BashExecutionComponent("emit sixel", ui, false);
 		component.setComplete(0, false, { output: `${SIXEL_START}cached${SIXEL_END}` });
-		const split = new IrcSplitViewComponent(component, new IrcObservationLedger(), theme);
+		const split = new SidePaneSplitViewComponent(component, theme);
+		const ircPane = new IrcSidebarPane(new IrcObservationLedger(), theme);
 		const frames: string[] = [];
 		for (let index = 0; index < 20; index++) {
-			split.setVisible(true);
+			split.setPane(ircPane);
 			frames.push(split.render(100).join("\n"));
-			split.setVisible(false);
+			split.setPane(null);
 			frames.push(split.render(100).join("\n"));
 		}
 		await fs.writeFile(path.join(artifactDir, "toggle-spam.ansi"), frames.join("\n---FRAME---\n"));
