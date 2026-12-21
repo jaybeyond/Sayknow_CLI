@@ -2923,7 +2923,7 @@ checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
 
 [[package]]
 name = "skc-ast"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "anyhow",
  "ast-grep-core",
@@ -2991,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "skc-cli"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -2999,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "skc-iso"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "async-trait",
  "libc",
@@ -3011,7 +3011,7 @@ dependencies = [
 
 [[package]]
 name = "skc-natives"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3060,7 +3060,7 @@ dependencies = [
 
 [[package]]
 name = "skc-notifications"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "futures-util",
  "hmac",
@@ -3076,7 +3076,7 @@ dependencies = [
 
 [[package]]
 name = "skc-shell"
-version = "0.9.11"
+version = "0.9.12"
 dependencies = [
  "anyhow",
  "brush-builtins",

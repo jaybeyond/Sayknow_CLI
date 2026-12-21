@@ -179,6 +179,7 @@ SKC embeds five on-demand engineering craft & research skills (`wish`, `text-deb
 ## Commands and verification
 
 - Never commit unless explicitly asked.
+- Never remove or alter the `<soul>` block in `packages/coding-agent/src/prompts/system/system-prompt.md` (including `Absolute obedience to the boss` and `Scope of Freedom`) or change the `tools.maxInlineResultBytes` default without an explicit request from the user.
 - Never run `tsc` or `npx tsc`; use `bun check` / `bun run check:ts`.
 - For focused package changes, prefer targeted tests first, then type/lint/build checks as appropriate.
 - Required rebrand/default-surface gates after workflow-definition changes:

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.12] - 2026-12-21
+
 ### Changed
 
 - System prompt, `executor`, `planner`, `critic`, and Blueprint now forbid building a parallel screen or module for integration work: wiring a backend or real data changes the data path behind the existing surface. Blueprint plans must name preserved surfaces and include one end-to-end acceptance criterion on that surface, and per-component passes no longer count as an outcome claim.
@@ -20,8 +22,6 @@
 - Classified Bedrock Claude Sonnet 4.6+ as `anthropic-adaptive`, emitted `output_config.effort` for `anthropic-budget-effort`, omitted sampling params when thinking/restrictions apply, mapped streamed Bedrock exception types to HTTP status codes, and preserved non-success `messageStop` reasons.
 - Preserved Gemini/Cloud Code Assist `finishReason` and `promptFeedback.blockReason` error messages, cleared `errorKind` on retry resets, defaulted empty `functionCall.args` to `{}`, and surfaced bounded sanitized `stderr` tails on Antigravity ACP errors.
 - Added idle/first-event/abort timeouts, `fallbackManaged` retry gating, error-body diagnostics, and indexed `tool_calls` accumulation to `ollama`; added HTTP/2 error handling, abort-listener cleanup, and JSON-first argument parsing (avoiding `"None"`/`"True"`/`"False"` string corruption) to `cursor`; preserved `content_filter` details in Codex `handleResponseCompleted`.
-
-## [0.9.11] - 2026-12-21
 
 ## [0.9.10] - 2026-12-21
 
