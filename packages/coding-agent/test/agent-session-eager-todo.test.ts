@@ -344,8 +344,8 @@ describe("AgentSession eager todo enforcement", () => {
 		expect(volatilePromptContexts).toHaveLength(2);
 		// First request has 1 volatile context
 		expect(volatilePromptContexts[0]).toHaveLength(1);
-		// Second request has 2 volatile contexts (prefix extension: old + new)
-		expect(volatilePromptContexts[1]).toHaveLength(2);
+		// Unchanged context within the tree TTL is not appended again
+		expect(volatilePromptContexts[1]).toHaveLength(1);
 		// But volatile contexts are NOT persisted to durable storage
 		expect(sessionManager.getBranch()).not.toContainEqual(
 			expect.objectContaining({ type: "custom_message", customType: "volatile-project-context" }),
@@ -355,7 +355,7 @@ describe("AgentSession eager todo enforcement", () => {
 			session.agent.state.messages.filter(
 				msg => msg.role === "custom" && msg.customType === "volatile-project-context",
 			),
-		).toHaveLength(2);
+		).toHaveLength(1);
 	});
 
 	it("does not append another copy of unchanged MCP instructions", async () => {

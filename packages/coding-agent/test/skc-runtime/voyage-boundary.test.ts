@@ -337,7 +337,7 @@ describe("Voyage verification boundary foundation", () => {
 				);
 				expect(await runNativeVoyageCommand(["validate-boundary", "--repair"], cwd)).toMatchObject({
 					status: 1,
-					stderr: "validate-boundary accepts only --json (received --repair)\n",
+					stderr: "validate-boundary accepts only --json and --session-id (received --repair)\n",
 				});
 				const persisted = await Bun.file(cliPaths.goalsPath).json();
 				persisted.verificationBoundary.scope.entries[0].paths = "tracked";

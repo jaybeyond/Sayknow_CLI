@@ -965,7 +965,11 @@ describe("computer tool dispatch", () => {
 		});
 
 		expect(result.isError).not.toBe(true);
-		expect(waits).toEqual([5_000, 1_000]);
+		// First wait is clamped to the remaining 5s batch budget (minus elapsed ms).
+		expect(waits).toHaveLength(2);
+		expect(waits[0]).toBeGreaterThan(4_900);
+		expect(waits[0]).toBeLessThanOrEqual(5_000);
+		expect(waits[1]).toBe(1_000);
 	});
 
 	it("times out slow native promises instead of reporting success", async () => {
