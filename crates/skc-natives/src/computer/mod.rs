@@ -354,6 +354,7 @@ pub struct ComputerRestoreReport {
 /// Run the blocking `AppKit` indicator overlay helper loop (macOS only).
 /// Invoked exclusively by the hidden `skc computer __indicator` subprocess.
 #[napi(js_name = "runComputerIndicatorHelper")]
+#[cfg_attr(not(target_os = "macos"), allow(clippy::missing_const_for_fn))]
 pub fn run_computer_indicator_helper() -> i32 {
 	#[cfg(target_os = "macos")]
 	{
