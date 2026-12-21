@@ -204,6 +204,7 @@ interface LiveConnection {
 	syncedMessageCount: number;
 	syncedLastSignature?: string;
 	systemPromptHash?: string;
+	getStderrTail?: () => string;
 	closed: boolean;
 }
 
@@ -862,7 +863,18 @@ function buildPromptBlocksFromContext(
 	return blocks;
 }
 
-const ANTIGRAVITY_OMITTED_PROMPT_SECTIONS = ["inventory", "tool-priority", "lsp", "ast-tools"] as const;
+const ANTIGRAVITY_OMITTED_PROMPT_SECTIONS = [
+	"inventory",
+	"tool-priority",
+	"lsp",
+	"ast-tools",
+	"images",
+	"exploration",
+] as const;
+
+const ANTIGRAVITY_TOOL_DEPENDENT_LINE_PATTERNS = [
+	/^- Run `[^`\n]*lsp[^`\n]* references` before modifying exported symbols\.\r?\n?/gm,
+] as const;
 
 function stripXmlSection(text: string, tagName: string): string {
 	const pattern = new RegExp(`<${tagName}>[\\s\\S]*?</${tagName}>\\n?`, "g");
@@ -905,15 +917,16 @@ export function buildCompactSystemPromptAppend(
 				? systemPrompt.join("\n\n")
 				: undefined;
 	if (!combined || combined.trim().length === 0) return header;
-	// These sections describe SKC's native tools, which Antigravity cannot call (live
-	// SKC tool names travel in the turn prompt), and they re-render whenever the active
-	// tool set changes. Keeping them would reopen the ACP session after every tool
-	// activation, because a changed append forces session/new.
-	// ponytail: remaining `{{#has tools}}` lines (e.g. the lsp hint in <before-editing>)
-	// still reopen the session when that tool toggles; strip them here if that shows up.
+	// These sections and conditional lines describe SKC's native tools, which Antigravity
+	// cannot call (live SKC tool names travel in the turn prompt), and they re-render
+	// whenever the active tool set changes. Keeping them would reopen the ACP session
+	// after every tool activation, because a changed append forces session/new.
 	let candidate = combined.trim();
 	for (const section of ANTIGRAVITY_OMITTED_PROMPT_SECTIONS) {
 		candidate = stripXmlSection(candidate, section);
+	}
+	for (const pattern of ANTIGRAVITY_TOOL_DEPENDENT_LINE_PATTERNS) {
+		candidate = candidate.replace(pattern, "");
 	}
 	candidate = candidate.trim();
 	const budget = MAX_SYSTEM_PROMPT_APPEND_CHARS - header.length - 2;
@@ -1859,9 +1872,31 @@ export class AntigravityAcpRuntime {
 				env,
 				stdin: "pipe",
 				stdout: "pipe",
-				stderr: "ignore",
+				stderr: "pipe",
 			},
 		);
+		let stderrTail = "";
+		if (child.stderr) {
+			const stderrReader = child.stderr.getReader();
+			const stderrDecoder = new TextDecoder();
+			void (async () => {
+				try {
+					while (true) {
+						const { value, done } = await stderrReader.read();
+						if (done) break;
+						if (!value) continue;
+						stderrTail += stderrDecoder.decode(value, { stream: true });
+						if (stderrTail.length > 4_000) {
+							stderrTail = stderrTail.slice(-4_000);
+						}
+					}
+				} catch {
+					// Best-effort diagnostics only.
+				} finally {
+					stderrReader.releaseLock();
+				}
+			})();
+		}
 
 		let liveRef: LiveConnection | undefined;
 		const connection = new ClientSideConnection(
@@ -2044,6 +2079,7 @@ export class AntigravityAcpRuntime {
 					contextWindow: DEFAULT_CONTEXT_WINDOW,
 					syncedMessageCount: 0,
 					systemPromptHash: params.systemPromptAppend,
+					getStderrTail: () => stderrTail,
 					closed: false,
 				};
 				liveRef = live;
@@ -2522,11 +2558,13 @@ export class AntigravityAcpRuntime {
 				return;
 			}
 			const classified = classifyAntigravityTurnError(error);
+			const rawStderr = live?.getStderrTail?.().trim();
+			const stderrSuffix = rawStderr ? ` (stderr: ${displaySanitized(rawStderr).slice(-400)})` : "";
 			if (classified.shouldDisposeConnection) {
 				await this.disposeConnection();
 			}
 			partial.stopReason = "error";
-			partial.errorMessage = classified.message;
+			partial.errorMessage = `${classified.message}${stderrSuffix}`;
 			if (classified.status !== undefined) {
 				partial.errorStatus = classified.status;
 			}

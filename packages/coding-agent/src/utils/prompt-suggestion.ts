@@ -172,7 +172,7 @@ function getSuggestionModel(
 ): Model<Api> | undefined {
 	const availableModels = registry.getAvailable();
 	if (availableModels.length === 0) return undefined;
-	const model = resolveRoleSelection(["default"], settings, availableModels, registry)?.model;
+	const model = resolveRoleSelection(["smol", "default"], settings, availableModels, registry)?.model;
 	if (model) return model;
 	return currentModel;
 }

@@ -237,7 +237,7 @@ function forwardStream<TApi extends Api>(
 				limits?.defaultFirstEventTimeoutMs,
 			);
 			const watchedSource =
-				model.api === "openai-codex-responses"
+				model.api === "openai-codex-responses" || model.api === "anthropic-messages"
 					? source
 					: iterateWithIdleTimeout(source, {
 							idleTimeoutMs,

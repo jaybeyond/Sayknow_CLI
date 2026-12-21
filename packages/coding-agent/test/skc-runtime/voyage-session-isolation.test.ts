@@ -9,6 +9,7 @@ import {
 	readVoyageLedger,
 	readVoyagePlan,
 	recordVoyageBlockerClassification,
+	runNativeVoyageCommand,
 	startNextVoyageGoal,
 } from "../../src/skc-runtime/voyage-runtime";
 
@@ -101,5 +102,44 @@ describe("voyage explicit sessionId forwarding", () => {
 		expect(ledgerB.some(event => event.event === "goal_checkpointed")).toBe(false);
 		expect(ledgerB.some(event => event.event === "steering_accepted")).toBe(false);
 		expect(ledgerB.some(event => event.event === "blocker_classified")).toBe(false);
+	});
+
+	it("honors explicit --session-id on skc voyage status even when SKC_SESSION_ID points elsewhere", async () => {
+		const cwd = await makeTempDir();
+		const sessionA = "session-alpha";
+		const sessionB = "session-beta";
+
+		await createVoyagePlan({
+			cwd,
+			brief: "Goal A1: Alpha work",
+			skcGoalMode: "per-story",
+			sessionId: sessionA,
+		});
+		await createVoyagePlan({
+			cwd,
+			brief: "Goal B1: Beta work",
+			skcGoalMode: "per-story",
+			sessionId: sessionB,
+		});
+
+		process.env.SKC_SESSION_ID = sessionB;
+
+		const statusA = await runNativeVoyageCommand(["status", "--session-id", sessionA, "--json"], cwd);
+		expect(statusA.status).toBe(0);
+		const parsedA = JSON.parse(statusA.stdout ?? "{}") as { goals?: Array<{ title: string }> };
+		expect(parsedA.goals?.[0]?.title).toContain("Alpha work");
+
+		const statusEq = await runNativeVoyageCommand([`--session-id=${sessionA}`, "status", "--json"], cwd);
+		expect(statusEq.status).toBe(0);
+		const parsedEq = JSON.parse(statusEq.stdout ?? "{}") as { goals?: Array<{ title: string }> };
+		expect(parsedEq.goals?.[0]?.title).toContain("Alpha work");
+
+		const blankFlag = await runNativeVoyageCommand(["status", "--session-id", ""], cwd);
+		expect(blankFlag.status).toBe(1);
+		expect(blankFlag.stderr).toContain("--session-id");
+
+		const missingValue = await runNativeVoyageCommand(["status", "--session-id", "--json"], cwd);
+		expect(missingValue.status).toBe(1);
+		expect(missingValue.stderr).toContain("--session-id");
 	});
 });

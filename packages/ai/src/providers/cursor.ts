@@ -391,6 +391,11 @@ export const streamCursor: StreamFunction<"cursor-agent"> = (
 			options?.onUpstreamRequest?.("inference");
 			options?.onUncertainUpstream?.("Cursor agent run has unobserved remote requests and effects");
 			h2Client = http2.connect(baseUrl);
+			let h2ClientError: Error | undefined;
+			h2Client.on("error", err => {
+				h2ClientError = err instanceof Error ? err : new Error(String(err));
+				log("HTTP/2 client error:", h2ClientError.message);
+			});
 
 			h2Request = h2Client.request({
 				":method": "POST",
@@ -538,13 +543,44 @@ export const streamCursor: StreamFunction<"cursor-agent"> = (
 				});
 
 				h2Request!.on("error", reject);
-
-				if (options?.signal) {
-					options.signal.addEventListener("abort", () => {
-						h2Request?.close();
-						reject(new Error("Request was aborted"));
-					});
+				if (h2ClientError) {
+					reject(h2ClientError);
+					return;
 				}
+				const onClientError = (err: Error) => reject(err);
+				h2Client?.once("error", onClientError);
+
+				const cleanup = () => {
+					h2Client?.off("error", onClientError);
+					if (options?.signal && onAbort) {
+						options.signal.removeEventListener("abort", onAbort);
+					}
+				};
+				const origResolve = resolve;
+				const origReject = reject;
+				const settleResolve = () => {
+					cleanup();
+					origResolve();
+				};
+				const settleReject = (err: unknown) => {
+					cleanup();
+					origReject(err);
+				};
+				let onAbort: (() => void) | undefined;
+				h2Request!.off("error", reject);
+				h2Request!.on("error", settleReject);
+				if (options?.signal) {
+					onAbort = () => {
+						h2Request?.close();
+						settleReject(new Error("Request was aborted"));
+					};
+					if (options.signal.aborted) {
+						onAbort();
+						return;
+					}
+					options.signal.addEventListener("abort", onAbort, { once: true });
+				}
+				h2Request!.once("close", settleResolve);
 			});
 
 			if (state.currentTextBlock) {
@@ -1793,6 +1829,9 @@ function parseToolArgsJson(text: string): unknown {
 	if (!trimmed) {
 		return text;
 	}
+	try {
+		return Bun.JSON5.parse(trimmed);
+	} catch {}
 	try {
 		const normalized = trimmed
 			.replace(/\bNone\b/g, "null")

@@ -106,7 +106,7 @@ function getTitleModel(registry: ModelRegistry, settings: Settings, currentModel
 	const availableModels = registry.getAvailable().filter(model => model.api !== ANTIGRAVITY_ACP_API);
 	if (availableModels.length === 0) return undefined;
 
-	const titleModel = resolveRoleSelection(["default"], settings, availableModels, registry)?.model;
+	const titleModel = resolveRoleSelection(["smol", "default"], settings, availableModels, registry)?.model;
 	if (titleModel && titleModel.api !== ANTIGRAVITY_ACP_API) return titleModel;
 
 	if (currentModel && currentModel.api !== ANTIGRAVITY_ACP_API) return currentModel;

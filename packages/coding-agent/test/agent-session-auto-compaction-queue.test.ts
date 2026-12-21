@@ -682,4 +682,98 @@ describe("AgentSession auto-compaction queue resume", () => {
 		await withTimeout(session.waitForIdle(), 1000, "Todo reminder continuation did not become idle");
 		expect(continueSpy).toHaveBeenCalledTimes(1);
 	});
+
+	it("suppresses repeated todo reminders when the model stops without tool calls and resumes only after todos change", async () => {
+		vi.useRealTimers();
+		const continueSpy = vi.spyOn(session.agent, "continue").mockResolvedValue();
+
+		session.setTodoPhases([
+			{
+				name: "Verification",
+				tasks: [{ content: "Await physical confirmation", status: "pending" }],
+			},
+		]);
+
+		const reminders: Array<{ attempt: number; maxAttempts: number }> = [];
+		session.subscribe(event => {
+			if (event.type === "todo_reminder") {
+				reminders.push({ attempt: event.attempt, maxAttempts: event.maxAttempts });
+			}
+		});
+
+		const makeStopMessage = () => ({
+			role: "assistant" as const,
+			content: [{ type: "text" as const, text: "Waiting for user confirmation." }],
+			api: "anthropic-messages" as const,
+			provider: "anthropic" as const,
+			model: "claude-sonnet-4-5",
+			stopReason: "stop" as const,
+			usage: {
+				input: 100,
+				output: 20,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 120,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			timestamp: Date.now(),
+		});
+
+		// Turn 1: agent stops with incomplete todo -> reminder 1/3 fires.
+		const msg1 = makeStopMessage();
+		session.agent.emitExternalEvent({ type: "message_end", message: msg1 });
+		session.agent.emitExternalEvent({ type: "agent_end", messages: [msg1] });
+		await withTimeout(
+			(async () => {
+				while (continueSpy.mock.calls.length < 1) await Bun.sleep(5);
+			})(),
+			1000,
+			"First todo reminder did not fire",
+		);
+		await withTimeout(session.waitForIdle(), 1000, "Session did not become idle after first reminder");
+		expect(reminders).toEqual([{ attempt: 1, maxAttempts: 3 }]);
+
+		// Turn 2: agent responds to reminder 1/3 with text only (no tool calls) -> must NOT spam 2/3 or 3/3.
+		const msg2 = makeStopMessage();
+		session.agent.emitExternalEvent({ type: "message_end", message: msg2 });
+		session.agent.emitExternalEvent({ type: "agent_end", messages: [msg2] });
+		await Bun.sleep(50);
+		await withTimeout(session.waitForIdle(), 1000, "Session did not become idle after no-tool stop");
+		expect(reminders).toEqual([{ attempt: 1, maxAttempts: 3 }]);
+		expect(continueSpy).toHaveBeenCalledTimes(1);
+
+		// Turn 3: another stop with the same unchanged todos -> still suppressed.
+		const msg3 = makeStopMessage();
+		session.agent.emitExternalEvent({ type: "message_end", message: msg3 });
+		session.agent.emitExternalEvent({ type: "agent_end", messages: [msg3] });
+		await Bun.sleep(50);
+		expect(reminders).toEqual([{ attempt: 1, maxAttempts: 3 }]);
+		expect(continueSpy).toHaveBeenCalledTimes(1);
+
+		// Turn 4: todo list changes -> suppression clears and reminder fires again.
+		session.setTodoPhases([
+			{
+				name: "Verification",
+				tasks: [
+					{ content: "Await physical confirmation", status: "pending" },
+					{ content: "Run newly added check", status: "in_progress" },
+				],
+			},
+		]);
+		const msg4 = makeStopMessage();
+		session.agent.emitExternalEvent({ type: "message_end", message: msg4 });
+		session.agent.emitExternalEvent({ type: "agent_end", messages: [msg4] });
+		await withTimeout(
+			(async () => {
+				while (continueSpy.mock.calls.length < 2) await Bun.sleep(5);
+			})(),
+			1000,
+			"Todo reminder did not resume after todos changed",
+		);
+		await withTimeout(session.waitForIdle(), 1000, "Session did not become idle after changed-todo reminder");
+		expect(reminders).toEqual([
+			{ attempt: 1, maxAttempts: 3 },
+			{ attempt: 2, maxAttempts: 3 },
+		]);
+	});
 });

@@ -2883,7 +2883,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			presencePenalty: settings.get("presencePenalty") >= 0 ? settings.get("presencePenalty") : undefined,
 			repetitionPenalty: settings.get("repetitionPenalty") >= 0 ? settings.get("repetitionPenalty") : undefined,
 			serviceTier: initialServiceTier,
-			hideThinkingSummary: settings.get("hideThinkingBlock"),
+			// Do not derive wire-level `hideThinkingSummary` from the UI `hideThinkingBlock`
+			// preference: omitting reasoning deltas turns long thinking into keepalive-only
+			// streams that idle watchdogs abort as stalled (see packages/ai/src/types.ts).
+			hideThinkingSummary: false,
 			maxRetryDelayMs: retrySettings.maxDelayMs,
 			requestMaxRetries: retrySettings.requestMaxRetries,
 			streamMaxRetries: retrySettings.streamMaxRetries,

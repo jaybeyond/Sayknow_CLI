@@ -1636,6 +1636,8 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 			let client: Anthropic;
 			let isOAuthToken: boolean;
 
+			const providerSessionState = getAnthropicProviderSessionState(options?.providerSessionState);
+			let dropFastMode = providerSessionState?.fastModeDisabled ?? false;
 			if (options?.client) {
 				client = options.client;
 				isOAuthToken = false;
@@ -1643,7 +1645,8 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 				const apiKey = options?.apiKey ?? getEnvApiKey(model.provider) ?? "";
 
 				const extraBetas = normalizeExtraBetas(options?.betas);
-				const wantsAnthropicPriority = resolveServiceTier(options?.serviceTier, model.provider) === "priority";
+				const wantsAnthropicPriority =
+					!dropFastMode && resolveServiceTier(options?.serviceTier, model.provider) === "priority";
 				if (wantsAnthropicPriority && !extraBetas.includes(fastModeBeta)) {
 					extraBetas.push(fastModeBeta);
 				}
@@ -1671,11 +1674,9 @@ export const streamAnthropic: StreamFunction<"anthropic-messages"> = (
 			const baseUrl =
 				resolveAnthropicBaseUrl(model, options?.apiKey ?? getEnvApiKey(model.provider) ?? "") ??
 				"https://api.anthropic.com";
-			const providerSessionState = getAnthropicProviderSessionState(options?.providerSessionState);
 			let disableStrictTools =
 				(providerSessionState?.strictToolsDisabled ?? false) || (model.compat?.disableStrictTools ?? false);
 			let strictFallbackErrorMessage: string | undefined;
-			let dropFastMode = providerSessionState?.fastModeDisabled ?? false;
 			let droppedForcedToolChoice = false;
 			let repairLatestAssistantThinking = false;
 			let repairAllAssistantThinking = false;

@@ -734,8 +734,17 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 			]);
 
 			// Developer-only follow-up on the live session: only the new block is sent. A tool
-			// activation re-renders only <inventory>, which must not reopen the session.
-			context.systemPrompt = ["Rules v1.\n\n<inventory>\n- `read`\n- `browser`\n</inventory>"];
+			// activation re-renders <inventory>, <images>, <exploration>, or the lsp hint in
+			// <before-editing>, none of which must reopen the session.
+			context.systemPrompt = [
+				[
+					"Rules v1.",
+					"<inventory>\n- `read`\n- `browser`\n- `lsp`\n</inventory>",
+					"<images>\nUse read for images.\n</images>",
+					"<exploration>\n- Use `search` for content search.\n</exploration>",
+					"- Run `lsp references` before modifying exported symbols.",
+				].join("\n\n"),
+			];
 			context.messages.push({ role: "developer", content: "TRIGGER_ECHO dev-only", timestamp: 5 });
 			const second = JSON.parse(await runTurn(runtime, context));
 			expect(second.sessionId).toBe("sess-1");

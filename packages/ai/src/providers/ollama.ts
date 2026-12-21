@@ -18,6 +18,7 @@ import { normalizeSystemPrompts } from "../utils";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { transportFailureFacts } from "../utils/fallback-transport";
 import { finalizeErrorMessage, type RawHttpRequestDump } from "../utils/http-inspector";
+import { getStreamFirstEventTimeoutMs, getStreamIdleTimeoutMs, iterateWithIdleTimeout } from "../utils/idle-iterator";
 import { parseStreamingJson } from "../utils/json-parse";
 import { resolveRetryBudget } from "../utils/retry-budget";
 import { flattenToolRootCombinators, toolWireSchema } from "../utils/schema";
@@ -433,7 +434,7 @@ export const streamOllama: StreamFunction<"ollama-chat"> = (
 				},
 				body: JSON.stringify(body),
 				signal: options.signal,
-				maxAttempts: resolveRetryBudget(options.requestMaxRetries, 4) + 1,
+				maxAttempts: options.fallbackManaged ? 1 : resolveRetryBudget(options.requestMaxRetries, 4) + 1,
 				defaultDelayMs: OLLAMA_RETRY_DELAYS_MS,
 				fetch: options.fetch,
 			});
@@ -480,13 +481,27 @@ export const streamOllama: StreamFunction<"ollama-chat"> = (
 				}
 			}
 			if (!response.ok) {
-				throw new Error(`HTTP ${response.status} from ${baseUrl}/api/chat`);
+				const errBody = await response.text().catch(() => "");
+				const error = new Error(
+					`HTTP ${response.status} from ${baseUrl}/api/chat${errBody ? `: ${errBody.slice(0, 1000)}` : ""}`,
+				);
+				(error as Error & { status?: number }).status = response.status;
+				throw error;
 			}
 			if (!response.body) {
 				throw new Error("Ollama returned an empty response body");
 			}
+			const idleTimeoutMs = options.streamIdleTimeoutMs ?? getStreamIdleTimeoutMs();
+			const firstEventTimeoutMs = options.streamFirstEventTimeoutMs ?? getStreamFirstEventTimeoutMs(idleTimeoutMs);
+			const activeToolIndicesByWireIndex = new Map<number, number>();
 			stream.push({ type: "start", partial: output });
-			for await (const chunk of iterateNdjson(response.body)) {
+			for await (const chunk of iterateWithIdleTimeout(iterateNdjson(response.body), {
+				idleTimeoutMs,
+				firstItemTimeoutMs: firstEventTimeoutMs,
+				abortSignal: options.signal,
+				errorMessage: "Ollama stream stalled while waiting for the next event",
+				firstItemErrorMessage: "Ollama stream timed out while waiting for the first event",
+			})) {
 				if (chunk.message?.thinking) {
 					if (activeTextIndex !== undefined) {
 						endTextBlock(stream, output, activeTextIndex);
@@ -544,28 +559,51 @@ export const streamOllama: StreamFunction<"ollama-chat"> = (
 						endTextBlock(stream, output, activeTextIndex);
 						activeTextIndex = undefined;
 					}
-					for (const call of chunk.message.tool_calls) {
+					for (let wirePos = 0; wirePos < chunk.message.tool_calls.length; wirePos++) {
+						const call = chunk.message.tool_calls[wirePos]!;
+						const wireIndex =
+							typeof (call as { index?: unknown }).index === "number"
+								? (call as { index: number }).index
+								: undefined;
 						const name = call.function?.name ?? "unknown_tool";
 						const rawArgs = call.function?.arguments;
-						const partialJson = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {});
-						const toolCall: InternalToolCallBlock = {
-							type: "toolCall",
-							// Unique per call: an identity reused across steps would read as tool re-entry.
-							id: `ollama:${crypto.randomUUID()}:${name}`,
-							name,
-							arguments: parseStreamingJson<Record<string, unknown>>(partialJson),
-							partialJson,
-						};
-						output.content.push(toolCall);
-						const index = output.content.length - 1;
-						activeToolIndices.add(index);
-						stream.push({ type: "toolcall_start", contentIndex: index, partial: output });
-						stream.push({
-							type: "toolcall_delta",
-							contentIndex: index,
-							delta: partialJson,
-							partial: output,
-						});
+						const chunkArgs = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {});
+						const existingContentIndex =
+							wireIndex !== undefined ? activeToolIndicesByWireIndex.get(wireIndex) : undefined;
+						const existingBlock =
+							existingContentIndex !== undefined ? output.content[existingContentIndex] : undefined;
+						if (existingContentIndex !== undefined && existingBlock?.type === "toolCall") {
+							const internal = existingBlock as InternalToolCallBlock;
+							internal.partialJson += chunkArgs;
+							internal.arguments = parseStreamingJson<Record<string, unknown>>(internal.partialJson);
+							if (name !== "unknown_tool" && internal.name === "unknown_tool") internal.name = name;
+							stream.push({
+								type: "toolcall_delta",
+								contentIndex: existingContentIndex,
+								delta: chunkArgs,
+								partial: output,
+							});
+						} else {
+							const toolCall: InternalToolCallBlock = {
+								type: "toolCall",
+								// Unique per call: an identity reused across steps would read as tool re-entry.
+								id: `ollama:${crypto.randomUUID()}:${name}`,
+								name,
+								arguments: parseStreamingJson<Record<string, unknown>>(chunkArgs),
+								partialJson: chunkArgs,
+							};
+							output.content.push(toolCall);
+							const index = output.content.length - 1;
+							if (wireIndex !== undefined) activeToolIndicesByWireIndex.set(wireIndex, index);
+							activeToolIndices.add(index);
+							stream.push({ type: "toolcall_start", contentIndex: index, partial: output });
+							stream.push({
+								type: "toolcall_delta",
+								contentIndex: index,
+								delta: chunkArgs,
+								partial: output,
+							});
+						}
 						if (!firstTokenTime) {
 							firstTokenTime = Date.now();
 						}

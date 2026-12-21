@@ -748,7 +748,7 @@ export async function processResponsesStream<TApi extends Api>(
 				dropEntry(item.id, event.output_index);
 				stream.push({ type: "toolcall_end", contentIndex, toolCall, partial: output });
 			}
-		} else if (event.type === "response.completed") {
+		} else if (event.type === "response.completed" || event.type === "response.incomplete") {
 			const response = event.response;
 			if (response?.id) {
 				output.responseId = response.id;

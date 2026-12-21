@@ -283,29 +283,33 @@ const parallelSchema = z.strictObject({
 	lanes: z.array(laneSchema).min(1).max(4),
 	...shared,
 });
+// Validate nested branch/batch actions strictly via safeParse so the wire JSON
+// schema embeds the full `singleActionSchemas` grammar only once (at the root
+// `computerSchema`) instead of repeating it inside `branch` and `batchStep`.
+const nestedActionNames = z.enum(singleActionSchemas.map(schema => schema.shape.action.value));
+const nestedActionSchema = z
+	.looseObject({ action: nestedActionNames })
+	.refine(action => singleComputerSchema.safeParse(action).success, "Invalid nested computer action");
 const branch = z.strictObject({
 	label: z.string().min(1).max(80),
 	when: z.string().min(1).max(200),
-	actions: z.array(singleComputerSchema).min(1).max(100),
+	actions: z.array(nestedActionSchema).min(1).max(100),
 });
 const branches = z.array(branch).min(1).max(4);
-// Validate the action separately so the model schema only embeds the branch grammar once.
 const guardedStep = z
 	.looseObject({
-		action: z.enum(singleActionSchemas.map(schema => schema.shape.action.value)),
-		expect_condition: conditionSchema,
+		action: nestedActionNames,
+		expect_condition: conditionSchema.optional(),
 		on_mismatch: z.enum(["stop", "decide"]).optional(),
 		branches: branches.optional(),
 	})
-	.refine(
-		({ expect_condition: _condition, on_mismatch, branches, ...action }) =>
-			(on_mismatch === "decide") === (branches !== undefined) && singleComputerSchema.safeParse(action).success,
-	);
-const batchStep = z.union([
-	singleComputerSchema,
-	waitForSchema.safeExtend({ on_mismatch: z.literal("decide"), branches }),
-	guardedStep,
-]);
+	.refine(({ expect_condition, on_mismatch, branches, ...action }) => {
+		if (on_mismatch === "decide" && branches === undefined) return false;
+		if (on_mismatch !== "decide" && branches !== undefined) return false;
+		if (on_mismatch === "decide" && expect_condition === undefined && action.action !== "wait_for") return false;
+		return singleComputerSchema.safeParse(action).success;
+	});
+const batchStep = guardedStep;
 const batchSchema = z
 	.object({
 		action: z.literal("batch"),
@@ -2202,13 +2206,16 @@ async function dispatchBatchComputerActions(
 				) {
 					const chosen = alternatives[selected];
 					pending.unshift(
-						...chosen.actions.map(action => ({
-							...action,
-							mode:
-								stepMode === "auto"
-									? action.mode
-									: (resolveEffectiveMode(session, action.mode, stepMode) as ComputerExecutionMode),
-						})),
+						...chosen.actions.map((rawAction: unknown) => {
+							const action = rawAction as SingleComputerParams;
+							return {
+								...action,
+								mode:
+									stepMode === "auto"
+										? action.mode
+										: (resolveEffectiveMode(session, action.mode, stepMode) as ComputerExecutionMode),
+							};
+						}),
 					);
 					stepNotes.push(`Decider: branch ${selected + 1}`);
 					continue;

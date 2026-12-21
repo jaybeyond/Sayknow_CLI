@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Changed
+
+- System prompt, `executor`, `planner`, `critic`, and Blueprint now forbid building a parallel screen or module for integration work: wiring a backend or real data changes the data path behind the existing surface. Blueprint plans must name preserved surfaces and include one end-to-end acceptance criterion on that surface, and per-component passes no longer count as an outcome claim.
+- Decoupled UI `hideThinkingBlock` from wire-level `hideThinkingSummary` on session creation so hiding thinking in the UI no longer emits `display: "omitted"` or exposes long thinking turns to idle-timeout aborts.
+- Updated `title-generator` and `prompt-suggestion` to resolve `["smol", "default"]` instead of always invoking the primary `default` model.
+- Deduplicated `singleActionSchemas` inside `computer`'s nested `batch`/`branch` definitions so the wire JSON schema stays compact while preserving full runtime validation.
+
+### Fixed
+
+- Stopped `todo_reminder` from spamming reminders 2/3 and 3/3 after a no-tool stop or re-triggering on unchanged incomplete todo lists across turns.
+- Stopped `volatile-project-context` from oscillating between tree-bearing and tree-less copies every `< 30s` turn and leaking duplicates into live history.
+- Re-enabled `yield` in the Antigravity Code Mode MCP bridge (including planning mode), stripped remaining tool-dependent system-prompt sections (`<images>`, `<exploration>`, and the `lsp references` bullet) to avoid unnecessary ACP session reopens, rejected credential-shaped model IDs (`u:p@host`, `https://u:p@host`) in `toModelName`, and honored explicit `--session-id` in `skc voyage`.
+- Switched Codex WebSocket sessions to SSE on transport failure during `handleCodexStreamFailure` and cleared stale buffered WebSocket frames before starting a reused-socket request.
+- Skipped the duplicate outer lazy-stream idle watchdog on `anthropic-messages` (so inner `ANTHROPIC_SILENT_THINKING_IDLE_WINDOWS` stays intact), avoided attaching `fast-mode-2026-02-01` after `fastModeDisabled`, and restricted `mustPreserveLatestAnthropicThinking` to matching providers (preserving same-provider Anthropic model switches while dropping cross-provider thinking blocks).
+- Handled `response.incomplete` in `openai-responses-shared`, retained text `thoughtSignature` in `streamGoogle`, recognized `gemini-4-*` for skip-thought-signature replay, tracked interleaved OpenAI-compat streaming `tool_calls` by `index`, fixed the `requiresThinkingAsText` string-`.unshift()` crash, and prevented `compat.extraBody` from overwriting explicit `disableReasoning`.
+- Classified Bedrock Claude Sonnet 4.6+ as `anthropic-adaptive`, emitted `output_config.effort` for `anthropic-budget-effort`, omitted sampling params when thinking/restrictions apply, mapped streamed Bedrock exception types to HTTP status codes, and preserved non-success `messageStop` reasons.
+- Preserved Gemini/Cloud Code Assist `finishReason` and `promptFeedback.blockReason` error messages, cleared `errorKind` on retry resets, defaulted empty `functionCall.args` to `{}`, and surfaced bounded sanitized `stderr` tails on Antigravity ACP errors.
+- Added idle/first-event/abort timeouts, `fallbackManaged` retry gating, error-body diagnostics, and indexed `tool_calls` accumulation to `ollama`; added HTTP/2 error handling, abort-listener cleanup, and JSON-first argument parsing (avoiding `"None"`/`"True"`/`"False"` string corruption) to `cursor`; preserved `content_filter` details in Codex `handleResponseCompleted`.
+
 ## [0.9.11] - 2026-12-21
 
 ## [0.9.10] - 2026-12-21

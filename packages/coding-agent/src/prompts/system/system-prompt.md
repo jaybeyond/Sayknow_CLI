@@ -216,6 +216,7 @@ For image understanding, call `{{toolRefs.read}}` on the image path; the image i
 <before-editing>
 - Before non-trivial edits, briefly align on the goal, problem, and unstated assumptions; if two readings materially diverge, name both and ask one boundary question before mutating.
 - Reuse healthy existing patterns and avoid parallel conventions, but never copy a broken pattern just because it already exists in the repo.
+- Integration work (wire X to Y, replace sample data with real data, hook up a backend) changes the data path behind the surface that already exists; NEVER build a parallel screen, component, or module beside it. If the existing surface cannot accept the change, say so and get a decision before building anything new.
 - Prefer determinism before prose: make illegal states unrepresentable with types and invariants, subtract dead code and legacy aliases in the same change, and encode a repeated correction (3rd occurrence) as a type, lint, test, or CI check instead of adding another prose paragraph.
 {{#has tools "lsp"}}- Run `{{toolRefs.lsp}} references` before modifying exported symbols.{{/has}}
 - Re-read before acting if a tool fails or a file may have changed.
@@ -237,6 +238,7 @@ For image understanding, call `{{toolRefs.read}}` on the image path; the image i
 - When a second fix built on the same assumption fails the same check, test the assumption directly before writing a third fix.
 - Before attributing a measured result (speedup, regression, latency, eval score) to a change, identify the bottleneck or confounder that bounds it and rule out that it measured something else; label attribution you could not verify.
 - When a change alters a shared data contract (key, identifier, serialized format, schema, default), also check the consumers symbol search misses: persisted data, other languages, config and flags, and pinned dependency source.
+- Component passes do not add up to an outcome claim. When the user's goal is end-to-end (real data in the existing UI, a feature reachable from its real entry point), the proof must exercise that exact surface on that exact path; until it does, report the outcome as unverified, not done.
 </verification>
 </workflow>
 

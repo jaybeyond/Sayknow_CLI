@@ -183,7 +183,7 @@ function supportsMultimodalFunctionResponse(modelId: string): boolean {
 }
 
 function isGemini3Model(modelId: string): boolean {
-	return modelId.includes("gemini-3");
+	return modelId.includes("gemini-3") || modelId.includes("gemini-4");
 }
 
 /**
@@ -649,8 +649,12 @@ export async function consumeGoogleStream<T extends GoogleApiType>(args: {
 			if (isGoogleCandidateSafetyStopReason(candidate.finishReason)) {
 				output.errorKind = PROVIDER_SAFETY_STOP;
 				output.stopReason = "error";
+				output.errorMessage = `Google generation stopped with safety reason: ${candidate.finishReason}`;
 			} else if (output.errorKind !== PROVIDER_SAFETY_STOP) {
 				output.stopReason = mapStopReason(candidate.finishReason);
+				if (output.stopReason === "error") {
+					output.errorMessage = `Google generation stopped with reason: ${candidate.finishReason}`;
+				}
 				if (output.stopReason === "stop" && output.content.some(b => b.type === "toolCall")) {
 					output.stopReason = "toolUse";
 				}
@@ -662,8 +666,10 @@ export async function consumeGoogleStream<T extends GoogleApiType>(args: {
 			if (isGooglePromptSafetyStopReason(blockReason)) {
 				output.errorKind = PROVIDER_SAFETY_STOP;
 				output.stopReason = "error";
+				output.errorMessage = `Google prompt blocked: ${blockReason}`;
 			} else if (output.errorKind !== PROVIDER_SAFETY_STOP) {
 				output.stopReason = "error";
+				output.errorMessage = `Google prompt blocked: ${blockReason}`;
 			}
 		}
 

@@ -420,8 +420,11 @@ export interface JsonObject {
 	[key: string]: unknown;
 }
 
-export function currentVoyageSessionId(cwd: string): string {
-	return resolveSkcSessionForWrite(cwd, { envSessionId: process.env.SKC_SESSION_ID }).skcSessionId;
+export function currentVoyageSessionId(cwd: string, flagSessionId?: string): string {
+	return resolveSkcSessionForWrite(cwd, {
+		flagValue: flagSessionId,
+		envSessionId: process.env.SKC_SESSION_ID,
+	}).skcSessionId;
 }
 
 const TERMINAL_OR_SKIPPED_STATUSES = new Set<VoyageMissionStatus>(["complete", "superseded"]);
@@ -5434,9 +5437,33 @@ function hasFlag(args: readonly string[], flag: string): boolean {
 	return args.includes(flag);
 }
 
+function explicitSessionIdFlag(args: readonly string[]): string | undefined {
+	for (let i = 0; i < args.length; i++) {
+		const token = args[i]!;
+		if (token === "--session-id") {
+			const next = args[i + 1];
+			const nextFlag = next?.split("=", 1)[0];
+			if (
+				next === undefined ||
+				next === "--json" ||
+				next === "--from-stdin" ||
+				(nextFlag !== undefined && FLAGS_WITH_VALUES.has(nextFlag))
+			) {
+				return "";
+			}
+			return next;
+		}
+		if (token.startsWith("--session-id=")) {
+			return token.slice("--session-id=".length);
+		}
+	}
+	return undefined;
+}
+
 const HELP_FLAGS = new Set(["--help", "-h"]);
 
 const FLAGS_WITH_VALUES = new Set([
+	"--session-id",
 	"--brief",
 	"--brief-file",
 	"--skc-goal-mode",
@@ -5724,13 +5751,14 @@ function renderCompleteHandoff(
 	},
 	json: boolean,
 	cwd: string,
+	sessionId?: string,
 ): string {
 	const nextAction =
 		result.nextAction ??
 		resolveVoyageCompleteNextAction(result.plan, {
 			selectedGoal: result.goal,
 		});
-	const goalsPath = getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath;
+	const goalsPath = getVoyagePaths(cwd, sessionId ?? currentVoyageSessionId(cwd)).goalsPath;
 
 	if (json) {
 		const receipt: Record<string, unknown> = {
@@ -5819,13 +5847,14 @@ function renderCheckpointContinuation(
 	status: VoyageMissionStatus,
 	json: boolean,
 	cwd: string,
+	sessionId?: string,
 ): string {
 	if (json)
 		return renderCliWriteReceipt({
 			ok: true,
 			goal_id: result.checkpointedGoal.id,
 			status,
-			goals_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath,
+			goals_path: getVoyagePaths(cwd, sessionId ?? currentVoyageSessionId(cwd)).goalsPath,
 			completion_receipt_kind: result.checkpointedGoal.completionVerification?.receiptKind,
 			quality_gate_hash: result.checkpointedGoal.completionVerification?.qualityGateHash,
 			all_complete: result.allComplete,
@@ -6015,7 +6044,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 	if (help) return { status: 0, stdout: help };
 	let sessionId: string;
 	try {
-		sessionId = currentVoyageSessionId(cwd);
+		sessionId = currentVoyageSessionId(cwd, explicitSessionIdFlag(args));
 	} catch (error) {
 		// A missing/ambiguous session is an operator input error, not a crash:
 		// surface the guidance on stderr instead of an uncaught-exception dump.
@@ -6045,6 +6074,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 					scopePathsJson: flagValue(args, "--scope-paths-json"),
 					scopeSurfacesJson: flagValue(args, "--scope-surfaces-json"),
 					integrationBaseRef: flagValue(args, "--integration-base-ref"),
+					sessionId,
 				});
 				return {
 					status: 0,
@@ -6057,15 +6087,26 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 								ok: true,
 								goals_count: plan.goals.length,
 								goal_ids: plan.goals.map(goal => goal.id),
-								goals_path: getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath,
+								goals_path: getVoyagePaths(cwd, sessionId).goalsPath,
 							})
-						: `Created Voyage plan with ${plan.goals.length} goal${plan.goals.length === 1 ? "" : "s"} at ${getVoyagePaths(cwd, currentVoyageSessionId(cwd)).goalsPath}.\n`,
+						: `Created Voyage plan with ${plan.goals.length} goal${plan.goals.length === 1 ? "" : "s"} at ${getVoyagePaths(cwd, sessionId).goalsPath}.\n`,
 				};
 			}
 			case "validate-boundary": {
-				const unsupported = args.filter(arg => arg !== "validate-boundary" && arg !== "--json");
+				const unsupported: string[] = [];
+				for (let i = 0; i < args.length; i++) {
+					const arg = args[i]!;
+					if (arg === "validate-boundary" || arg === "--json" || arg.startsWith("--session-id=")) continue;
+					if (arg === "--session-id") {
+						i++;
+						continue;
+					}
+					unsupported.push(arg);
+				}
 				if (unsupported.length > 0)
-					throw new Error(`validate-boundary accepts only --json (received ${unsupported.join(", ")})`);
+					throw new Error(
+						`validate-boundary accepts only --json and --session-id (received ${unsupported.join(", ")})`,
+					);
 				const report = await inspectVoyageVerificationBoundary(cwd, sessionId);
 				return {
 					status: 0,
@@ -6114,9 +6155,10 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 				return {
 					status: 0,
 					stdout: renderCompleteHandoff(
-						await startNextVoyageGoal({ cwd, retryFailed: hasFlag(args, "--retry-failed") }),
+						await startNextVoyageGoal({ cwd, retryFailed: hasFlag(args, "--retry-failed"), sessionId }),
 						json,
 						cwd,
+						sessionId,
 					),
 				};
 			case "checkpoint": {
@@ -6134,7 +6176,7 @@ async function dispatchVoyageCommand(args: string[], cwd: string): Promise<Voyag
 				});
 				return {
 					status: 0,
-					stdout: renderCheckpointContinuation(result, status, json, cwd),
+					stdout: renderCheckpointContinuation(result, status, json, cwd, sessionId),
 					stderr: renderLegacyGateWarning(result.legacyKeysNormalized),
 				};
 			}
@@ -6338,8 +6380,8 @@ const RECONCILE_COMMANDS = new Set([
  * therefore a read PLUS a derived repair; it never mutates goals.json/ledger.jsonl
  * beyond that reconcile-failure audit event.
  */
-async function reconcileVoyageState(cwd: string): Promise<void> {
-	const sessionId = currentVoyageSessionId(cwd);
+async function reconcileVoyageState(cwd: string, flagSessionId?: string): Promise<void> {
+	const sessionId = currentVoyageSessionId(cwd, flagSessionId);
 	try {
 		const summary = await getVoyageStatus(cwd, sessionId);
 		const status = summary.status;
@@ -6420,7 +6462,7 @@ export async function runNativeVoyageCommand(args: string[], cwd = process.cwd()
 	const result = await dispatchVoyageCommand(args, cwd);
 	const isHelp = args.some(isHelpArg) || args[0] === "help";
 	if (!isHelp && result.status === 0 && RECONCILE_COMMANDS.has(command)) {
-		await reconcileVoyageState(cwd);
+		await reconcileVoyageState(cwd, explicitSessionIdFlag(args));
 	}
 	return result;
 }

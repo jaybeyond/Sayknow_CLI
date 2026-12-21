@@ -895,7 +895,10 @@ function inferThinkingControlMode<TApi extends Api>(
 			if (parsedModel.family === "anthropic") {
 				if (
 					semverGte(parsedModel.version, "4.6") &&
-					(parsedModel.kind === "opus" || parsedModel.kind === "fable" || parsedModel.kind === "haiku")
+					(parsedModel.kind === "opus" ||
+						parsedModel.kind === "sonnet" ||
+						parsedModel.kind === "fable" ||
+						parsedModel.kind === "haiku")
 				) {
 					return "anthropic-adaptive";
 				}

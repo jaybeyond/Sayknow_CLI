@@ -651,14 +651,17 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				/deepseek/i.test(model.id) && (model.provider === "nvidia" || model.provider === "deepseek");
 			type OpenAIStreamBlock = TextContent | ThinkingContent | (ToolCall & { partialArgs: string });
 			let currentBlock: OpenAIStreamBlock | undefined;
+			const toolCallsByIndex = new Map<number, ToolCall & { partialArgs: string }>();
+			const finishedBlocks = new WeakSet<OpenAIStreamBlock>();
 			const blockIndex = (block: OpenAIStreamBlock | undefined): number => {
 				if (!block) return Math.max(0, output.content.length - 1);
 				return output.content.indexOf(block);
 			};
 			const finishCurrentBlock = (block: OpenAIStreamBlock | undefined): void => {
-				if (!block) return;
+				if (!block || finishedBlocks.has(block)) return;
 				const contentIndex = blockIndex(block);
 				if (contentIndex < 0) return;
+				finishedBlocks.add(block);
 				if (block.type === "text") {
 					stream.push({ type: "text_end", contentIndex, content: block.text, partial: output });
 					return;
@@ -1018,39 +1021,56 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 
 					if (choice?.delta?.tool_calls && choice.delta.tool_calls.length > 0) {
 						for (const toolCall of choice.delta.tool_calls) {
-							if (currentBlock?.type !== "toolCall" || (toolCall.id && currentBlock.id !== toolCall.id)) {
-								finishCurrentBlock(currentBlock);
-								currentBlock = {
-									type: "toolCall",
-									id: toolCall.id || "",
-									name: toolCall.function?.name || "",
-									arguments: {},
-									partialArgs: "",
-								};
-								output.content.push(currentBlock);
-								stream.push({
-									type: "toolcall_start",
-									contentIndex: blockIndex(currentBlock),
-									partial: output,
-								});
+							const hasIndex = typeof toolCall.index === "number" && Number.isInteger(toolCall.index);
+							let targetBlock = hasIndex ? toolCallsByIndex.get(toolCall.index) : undefined;
+							if (!targetBlock) {
+								const reuseCurrent =
+									!hasIndex &&
+									currentBlock?.type === "toolCall" &&
+									(!toolCall.id || currentBlock.id === toolCall.id);
+								if (reuseCurrent && currentBlock?.type === "toolCall") {
+									targetBlock = currentBlock;
+								} else {
+									if (currentBlock && currentBlock.type !== "toolCall") {
+										finishCurrentBlock(currentBlock);
+									} else if (!hasIndex) {
+										finishCurrentBlock(currentBlock);
+									}
+									targetBlock = {
+										type: "toolCall",
+										id: toolCall.id || "",
+										name: toolCall.function?.name || "",
+										arguments: {},
+										partialArgs: "",
+									};
+									if (hasIndex) {
+										toolCallsByIndex.set(toolCall.index, targetBlock);
+									}
+									output.content.push(targetBlock);
+									currentBlock = targetBlock;
+									stream.push({
+										type: "toolcall_start",
+										contentIndex: blockIndex(targetBlock),
+										partial: output,
+									});
+								}
 							}
 
-							if (currentBlock.type === "toolCall") {
-								if (toolCall.id) currentBlock.id = toolCall.id;
-								if (toolCall.function?.name) currentBlock.name = toolCall.function.name;
-								let delta = "";
-								if (toolCall.function?.arguments) {
-									delta = toolCall.function.arguments;
-									currentBlock.partialArgs += toolCall.function.arguments;
-									currentBlock.arguments = parseStreamingJson(currentBlock.partialArgs);
-								}
-								stream.push({
-									type: "toolcall_delta",
-									contentIndex: blockIndex(currentBlock),
-									delta,
-									partial: output,
-								});
+							currentBlock = targetBlock;
+							if (toolCall.id) targetBlock.id = toolCall.id;
+							if (toolCall.function?.name) targetBlock.name = toolCall.function.name;
+							let delta = "";
+							if (toolCall.function?.arguments) {
+								delta = toolCall.function.arguments;
+								targetBlock.partialArgs += toolCall.function.arguments;
+								targetBlock.arguments = parseStreamingJson(targetBlock.partialArgs);
 							}
+							stream.push({
+								type: "toolcall_delta",
+								contentIndex: blockIndex(targetBlock),
+								delta,
+								partial: output,
+							});
 						}
 					}
 
@@ -1146,14 +1166,24 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 			// block's `partialArgs` would otherwise be repaired into a plausible-
 			// but-wrong object by `finishCurrentBlock`; flag it first so the agent
 			// loop rejects the truncated call instead of executing it.
-			if (output.stopReason === "length" && currentBlock?.type === "toolCall") {
-				const partial = (currentBlock as { partialArgs?: string }).partialArgs;
-				if (partial !== undefined && !isCompleteJson(partial)) {
-					currentBlock.incompleteArguments = true;
+			if (output.stopReason === "length") {
+				const blocksToCheck = toolCallsByIndex.size > 0 ? Array.from(toolCallsByIndex.values()) : [];
+				if (currentBlock?.type === "toolCall" && !blocksToCheck.includes(currentBlock)) {
+					blocksToCheck.push(currentBlock);
+				}
+				for (const block of blocksToCheck) {
+					if (finishedBlocks.has(block)) continue;
+					const partial = (block as { partialArgs?: string }).partialArgs;
+					if (partial !== undefined && !isCompleteJson(partial)) {
+						block.incompleteArguments = true;
+					}
 				}
 			}
 
 			finishCurrentBlock(currentBlock);
+			for (const block of toolCallsByIndex.values()) {
+				finishCurrentBlock(block);
+			}
 
 			// A repetition abort usually surfaces as a throw from the stream
 			// iterator, but a host that had already buffered the rest of the
@@ -1630,8 +1660,18 @@ function buildParams(
 		}
 	}
 
+	const reasoningExplicitlyDisabled =
+		(compat.thinkingFormat === "zai" &&
+			typeof params.thinking === "object" &&
+			params.thinking !== null &&
+			(params.thinking as { type?: string }).type === "disabled") ||
+		(compat.thinkingFormat === "qwen" && params.enable_thinking === false);
 	if (compat.extraBody) {
 		Object.assign(params, compat.extraBody);
+		if (reasoningExplicitlyDisabled) {
+			if (compat.thinkingFormat === "zai") params.thinking = { type: "disabled" };
+			if (compat.thinkingFormat === "qwen") params.enable_thinking = false;
+		}
 	}
 	applyOpenAIRequestTransformBody(params, model.requestTransform);
 
@@ -1898,14 +1938,13 @@ export function convertMessages(
 			const nonEmptyThinkingBlocks = thinkingBlocks.filter(b => b.thinking && b.thinking.trim().length > 0);
 			if (nonEmptyThinkingBlocks.length > 0) {
 				if (compat.requiresThinkingAsText) {
-					// Convert thinking blocks to plain text (no tags to avoid model mimicking them)
+					// Convert thinking blocks to plain text (no tags to avoid model mimicking them).
+					// `assistantMsg.content` is always a string here when populated.
 					const thinkingText = nonEmptyThinkingBlocks.map(b => b.thinking).join("\n\n");
-					const textContent = assistantMsg.content as Array<{ type: "text"; text: string }> | null;
-					if (textContent) {
-						textContent.unshift({ type: "text", text: thinkingText });
-					} else {
-						assistantMsg.content = [{ type: "text", text: thinkingText }];
-					}
+					assistantMsg.content =
+						typeof assistantMsg.content === "string" && assistantMsg.content.length > 0
+							? `${thinkingText}\n\n${assistantMsg.content}`
+							: thinkingText;
 				} else if (compat.requiresReasoningContentForToolCalls) {
 					// Use the signature from the first thinking block if available, but only for
 					// recognized OpenAI-compat reasoning field names. Opaque signatures from other

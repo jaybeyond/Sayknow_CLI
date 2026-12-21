@@ -21,6 +21,7 @@ export const streamGoogle: StreamFunction<"google-generative-ai"> = (
 		model,
 		options,
 		api: "google-generative-ai",
+		retainTextSignature: true,
 		prepare: (): GoogleGenAIRequestPlan => {
 			const apiKey = options?.apiKey || getEnvApiKey(model.provider);
 			if (!apiKey) {

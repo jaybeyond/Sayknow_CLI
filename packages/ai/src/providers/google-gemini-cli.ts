@@ -468,6 +468,7 @@ export const streamGoogleGeminiCli: StreamFunction<"google-gemini-cli"> = (
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 				};
 				output.stopReason = "stop";
+				output.errorKind = undefined;
 				output.errorMessage = undefined;
 				output.timestamp = Date.now();
 				started = false;
@@ -550,7 +551,7 @@ export const streamGoogleGeminiCli: StreamFunction<"google-gemini-cli"> = (
 									type: "toolCall",
 									id: toolCallId,
 									name: part.functionCall.name || "",
-									arguments: part.functionCall.args as Record<string, unknown>,
+									arguments: (part.functionCall.args ?? {}) as Record<string, unknown>,
 									...(part.thoughtSignature && { thoughtSignature: part.thoughtSignature }),
 								};
 
@@ -566,8 +567,12 @@ export const streamGoogleGeminiCli: StreamFunction<"google-gemini-cli"> = (
 							hasContent = true;
 							output.errorKind = PROVIDER_SAFETY_STOP;
 							output.stopReason = "error";
+							output.errorMessage = `Google generation stopped with safety reason: ${candidate.finishReason}`;
 						} else if (output.errorKind !== PROVIDER_SAFETY_STOP) {
 							output.stopReason = mapStopReasonString(candidate.finishReason);
+							if (output.stopReason === "error") {
+								output.errorMessage = `Google generation stopped with reason: ${candidate.finishReason}`;
+							}
 							if (output.stopReason === "stop" && output.content.some(b => b.type === "toolCall")) {
 								output.stopReason = "toolUse";
 							}
@@ -580,8 +585,10 @@ export const streamGoogleGeminiCli: StreamFunction<"google-gemini-cli"> = (
 						if (isGooglePromptSafetyStopReason(blockReason)) {
 							output.errorKind = PROVIDER_SAFETY_STOP;
 							output.stopReason = "error";
+							output.errorMessage = `Google prompt blocked: ${blockReason}`;
 						} else if (output.errorKind !== PROVIDER_SAFETY_STOP) {
 							output.stopReason = "error";
+							output.errorMessage = `Google prompt blocked: ${blockReason}`;
 						}
 					}
 

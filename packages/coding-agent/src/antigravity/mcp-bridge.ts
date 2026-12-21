@@ -36,11 +36,10 @@ const MAX_MCP_TOOL_NAME_LENGTH = 64;
 const MAX_ACTIVITY_OUTPUT_CHARS = 4_000;
 
 /**
- * Pure filesystem/shell tools already provided natively by Antigravity ACP, plus
- * loop-internal tools that have no meaning inside an ACP turn. All other active
- * SKC tools (skill, skill_discovery, ask, task, subagent, todo_write, monitor,
- * job, ast_grep, ast_edit, lsp, extensions, and connected user MCP tools) are
- * exposed through Code Mode MCP (`search` + `execute`).
+ * Pure filesystem/shell tools already provided natively by Antigravity ACP.
+ * All other active SKC tools (skill, skill_discovery, ask, task, subagent,
+ * yield, todo_write, monitor, job, ast_grep, ast_edit, lsp, extensions, and
+ * connected user MCP tools) are exposed through Code Mode MCP (`search` + `execute`).
  */
 export const ANTIGRAVITY_EXCLUDED_BRIDGE_TOOLS: ReadonlySet<string> = new Set([
 	"read",
@@ -50,7 +49,6 @@ export const ANTIGRAVITY_EXCLUDED_BRIDGE_TOOLS: ReadonlySet<string> = new Set([
 	"find",
 	"search",
 	"grep",
-	"yield",
 ]);
 
 export interface AntigravityBridgedToolActivity {
@@ -296,6 +294,7 @@ const PLANNING_TOOLS = new Set([
 	"ast_grep",
 	"task",
 	"subagent",
+	"yield",
 ]);
 const WORKFLOW_COMMANDS = {
 	sonar: [

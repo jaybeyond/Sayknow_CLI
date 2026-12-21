@@ -4,6 +4,7 @@ import {
 	classifyBashCommand,
 	classifyToolCall,
 	STATION_LABELS,
+	toModelName,
 } from "@sayknow-cli/coding-agent/modes/activity/station-classifier";
 import { imageGenTool } from "@sayknow-cli/coding-agent/tools/image-gen";
 import { BUILTIN_TOOLS, HIDDEN_TOOLS } from "@sayknow-cli/coding-agent/tools/index";
@@ -375,5 +376,32 @@ describe("classifyAntigravityActivity", () => {
 				status: "completed",
 			}),
 		).toEqual({ status: "completed", station: "files", name: "read" } as never);
+	});
+});
+
+describe("toModelName", () => {
+	test.each([
+		["gpt-5.1", "gpt-5.1"],
+		["openai/gpt-4o:free", "gpt-4o:free"],
+		["us.anthropic.claude-sonnet-4-20250514-v1:0", "us.anthropic.claude-sonnet-4-20250514-v1:0"],
+		["anthropic/claude-3-5-sonnet@20241022", "claude-3-5-sonnet@20241022"],
+		["vertex/claude-3-5-sonnet@20241022:thinking", "claude-3-5-sonnet@20241022:thinking"],
+		["https://u:p@host/v1/gpt-4o", "gpt-4o"],
+		["\u001b[31mprovider/\u001b[32mgpt-4o", "gpt-4o"],
+	])("accepts legitimate model ID %s -> %s", (raw, expected) => {
+		expect(toModelName(raw)).toBe(expected as never);
+	});
+
+	test.each([
+		"https://u:p@host",
+		"https://token@host",
+		"http://example.com",
+		"u:p@host",
+		"provider/u:p@host",
+		"provider\\user:secret@internal.host",
+		"bad name with spaces",
+		"",
+	])("rejects credential-shaped or invalid model ID %s -> model", raw => {
+		expect(toModelName(raw)).toBe("model" as never);
 	});
 });

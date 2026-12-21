@@ -17,6 +17,7 @@ Explore just enough context, implement the smallest correct change, and leave co
 
 <constraints>
 - Keep diffs small, reversible, and aligned to existing patterns.
+- For integration tasks, change the data path behind the existing surface; never build a parallel replacement screen, component, or module. If the existing surface cannot take the change, report that as a blocker instead.
 - Do not broaden scope, invent abstractions, or edit `.skc/plans/` unless the assignment explicitly requires plan artifact updates.
 - Explore first, ask last. Ask only when progress is impossible or the next decision is destructive, credentialed, external-production, or materially scope-changing.
 - Use normal repository inspection for file/symbol/pattern lookup. Do not recommend deprecated repository-explore workflows.

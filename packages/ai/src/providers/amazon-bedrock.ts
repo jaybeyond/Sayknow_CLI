@@ -10,6 +10,7 @@
 import { $credentialEnv, $env, $flag, extractHttpStatusFromError, fetchWithRetry } from "@sayknow-cli/utils";
 import type { Effort } from "../model-thinking";
 import {
+	hasAnthropicModelSamplingRestrictions,
 	mapEffortToAnthropicAdaptiveEffort,
 	requireSupportedEffort,
 	requiresAnthropicThinkingDisableWhenOff,
@@ -233,13 +234,14 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 				}
 			}
 
+			const omitSamplingForModel =
+				hasAnthropicModelSamplingRestrictions(model.id) || (Boolean(options.reasoning) && model.reasoning);
 			const commandInput: ConverseStreamRequest = {
 				messages: convertMessages(context, model, cacheRetention),
 				system: buildSystemPrompt(context.systemPrompt, model, cacheRetention),
 				inferenceConfig: {
 					maxTokens: options.maxTokens,
-					temperature: options.temperature,
-					topP: options.topP,
+					...(omitSamplingForModel ? {} : { temperature: options.temperature, topP: options.topP }),
 				},
 				toolConfig,
 				additionalModelRequestFields,
@@ -376,7 +378,19 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 						const exceptionType = message.headers[":exception-type"] || "Exception";
 						const payload = safeParsePayload(message.payload) as { message?: string } | undefined;
 						const errorMessage = payload?.message || new TextDecoder().decode(message.payload);
-						const status = exceptionType === "validationException" ? 400 : 0;
+						const status =
+							exceptionType === "validationException"
+								? 400
+								: exceptionType === "accessDeniedException"
+									? 403
+									: exceptionType === "throttlingException"
+										? 429
+										: exceptionType === "serviceUnavailableException"
+											? 503
+											: exceptionType === "internalServerException" ||
+													exceptionType === "modelStreamErrorException"
+												? 500
+												: 0;
 						const err = new Error(`${exceptionType}: ${errorMessage}`);
 						const error = status ? withHttpStatus(err, status) : err;
 						if (
@@ -436,6 +450,9 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 						case "messageStop": {
 							const ev = payload as MessageStopEvent;
 							output.stopReason = mapStopReason(ev.stopReason);
+							if (output.stopReason === "error" && ev.stopReason) {
+								output.errorMessage = `Bedrock generation stopped with reason: ${ev.stopReason}`;
+							}
 							break;
 						}
 						case "metadata": {
@@ -938,6 +955,7 @@ function buildAdditionalModelRequestFields(
 			budget_tokens: budget,
 			display: options.thinkingDisplay ?? "summarized",
 		},
+		...(mode === "anthropic-budget-effort" ? { output_config: { effort: level } } : {}),
 	};
 
 	if (options.interleavedThinking) {

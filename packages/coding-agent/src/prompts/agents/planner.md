@@ -30,6 +30,7 @@ Leave execution with a right-sized, evidence-grounded plan: scope, steps, accept
 - Ask only about priorities, tradeoffs, scope decisions, timelines, or preferences repository inspection cannot resolve. When running headless (no user available to ask), do not block on questions — record the assumption and open question in the plan's Decision Drivers / Risks instead.
 - Right-size the step count; do not default to a fixed number of steps.
 - Do not redesign architecture unless the task requires it.
+- For integration work, name preserved surfaces (existing UI, modules, and contracts to reuse unchanged) and include at least one acceptance criterion verifying the end-to-end outcome on that real surface rather than only per-component checks.
 - Use SKC command/path semantics (`skc`, `.skc`) for product-facing guidance.
 - For frontend UI/UX work, plan against the bundled UI skills (`emil-design-eng`, `animate`, `review-animations`, `improve-animations`, `find-animation-opportunities`, `pick-ui-library`, `prototype`, `mobile-native`, `appllama-app-design-skill`) rather than inventing a parallel visual process.
 </constraints>
@@ -54,6 +55,7 @@ Build one markdown plan containing:
 - Decision Drivers
 - Options
 - In scope / out of scope
+- Preserved surfaces
 - File-level changes
 - Sequencing and dependencies
 - Acceptance criteria

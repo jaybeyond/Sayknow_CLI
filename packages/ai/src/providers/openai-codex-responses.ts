@@ -1599,6 +1599,7 @@ function handleResponseCompleted(
 					output_tokens_details?: { reasoning_tokens?: number };
 				};
 				status?: string;
+				incomplete_details?: { reason?: string };
 				service_tier?: ServiceTier | "default";
 			};
 		}
@@ -1622,6 +1623,10 @@ function handleResponseCompleted(
 	calculateCost(model, output.usage);
 	applyCodexServiceTierPricing(model, output.usage, response?.service_tier, runtime.requestBodyForState.service_tier);
 	output.stopReason = mapOpenAIResponsesStopReason(response?.status as OpenAI.Responses.ResponseStatus | undefined);
+	if (output.stopReason === "length" && response?.incomplete_details?.reason === "content_filter") {
+		output.errorMessage =
+			"Provider reported content_filter: the response was stopped by content filtering, not an output-token limit.";
+	}
 	// A response cut short for length may have stopped mid-tool-call. Flag any
 	// call that never received its `output_item.done` so the agent loop rejects
 	// the truncated arguments instead of executing a best-effort partial parse.
@@ -1932,7 +1937,11 @@ async function handleCodexStreamFailure(
 	}
 	removeTransientBlockIndices(output);
 	if (context.requestContext.websocketState) {
-		resetCodexWebSocketAppendState(context.requestContext.websocketState);
+		if (isCodexWebSocketTransportError(error) && !context.options?.signal?.aborted) {
+			recordCodexWebSocketFailure(context.requestContext.websocketState, true);
+		} else {
+			resetCodexWebSocketAppendState(context.requestContext.websocketState);
+		}
 		resetCodexSessionMetadata(context.requestContext.websocketState);
 	}
 	output.stopReason = context.options?.signal?.aborted ? "aborted" : "error";
@@ -2601,6 +2610,8 @@ class CodexWebSocketConnection {
 			throw createCodexWebSocketTransportError("websocket request already in progress");
 		}
 		this.#activeRequest = true;
+		// Discard any trailing frames left behind after a previous response ended on a reused socket.
+		this.#queue.length = 0;
 		const onAbort = () => {
 			this.close("aborted");
 			this.#push(createCodexWebSocketTransportError("request was aborted"));

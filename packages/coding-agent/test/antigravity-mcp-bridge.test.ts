@@ -264,12 +264,14 @@ describe("AntigravityMcpBridge", () => {
 		};
 
 		expect(listBridgedToolNames(sessionBridge)).toEqual([
+			"yield",
 			"skill",
 			"ask",
 			"github_list_issues",
 			"broken_tool",
 			"chart_render",
 		]);
+		expect(listBridgedToolNames(sessionBridge, "plan")).toContain("yield");
 
 		const bridge = new AntigravityMcpBridge({
 			getSessionBridge: () => sessionBridge,
@@ -343,7 +345,7 @@ describe("AntigravityMcpBridge", () => {
 		const names = (listRes.json?.result?.tools ?? []).map(t => t.name);
 		expect(names).toEqual([CODE_MODE_SEARCH_TOOL_NAME, CODE_MODE_EXECUTE_TOOL_NAME]);
 
-		// search with no arguments returns compact summary excluding native read/bash/yield
+		// search with no arguments returns compact summary excluding native read/bash (yield is bridged for subagents)
 		const summarySearch = await rpc({
 			jsonrpc: "2.0",
 			id: 3,
@@ -352,9 +354,10 @@ describe("AntigravityMcpBridge", () => {
 		});
 		expect(summarySearch.json?.result?.isError).toBeUndefined();
 		const summaryPayload = JSON.parse(summarySearch.json?.result?.content?.[0]?.text ?? "{}");
-		expect(summaryPayload.toolCount).toBe(5);
+		expect(summaryPayload.toolCount).toBe(6);
 		expect(summaryPayload.hasInternalUrls).toBe(true);
 		expect(summaryPayload.tools.map((t: { exposedName: string }) => t.exposedName)).toEqual([
+			"yield",
 			"skill",
 			"ask",
 			"github_list_issues",

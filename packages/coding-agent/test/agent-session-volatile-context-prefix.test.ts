@@ -327,4 +327,19 @@ describe("AgentSession volatile context cache prefix extension", () => {
 		expect(JSON.stringify(sideRequest)).toContain("second question?");
 		expect(JSON.stringify(sideRequest)).not.toContain(marker);
 	});
+
+	it("does not oscillate or append duplicate volatile-project-context copies within the tree TTL", async () => {
+		scriptedResponses = [
+			createTextAssistantMessage("first response"),
+			createTextAssistantMessage("second response"),
+			createTextAssistantMessage("third response"),
+		];
+		await session.prompt("turn 1");
+		await session.prompt("turn 2");
+		await session.prompt("turn 3");
+		const copies = session.agent.state.messages.filter(
+			msg => msg.role === "custom" && msg.customType === "volatile-project-context",
+		);
+		expect(copies).toHaveLength(1);
+	});
 });

@@ -89,8 +89,12 @@ export function transformMessages<TApi extends Api>(
 				assistantMsg.api === model.api &&
 				assistantMsg.model === model.id;
 
+			// Same-provider Anthropic model switches must keep the latest assistant thinking
+			// blocks for replay (`anthropic-prefill.test.ts`), while cross-provider switches
+			// (e.g. anthropic -> zai/gitlab-duo/kimi-code) must drop foreign blocks.
 			const mustPreserveLatestAnthropicThinking =
 				index === latestAssistantIndex &&
+				assistantMsg.provider === model.provider &&
 				model.api === "anthropic-messages" &&
 				assistantMsg.api === "anthropic-messages";
 			// Aborted/errored messages may contain partially-streamed thinking blocks.

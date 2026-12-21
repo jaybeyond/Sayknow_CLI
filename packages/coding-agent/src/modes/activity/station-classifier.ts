@@ -59,17 +59,28 @@ export function toActivityName(raw: string | undefined, fallback: string): Activ
 
 // Same character set as names, longer limit: Bedrock IDs reach 50 characters.
 const MODEL_NAME_PATTERN = /^[A-Za-z0-9_.+:@-]{1,64}$/;
+// Reject credential-shaped userinfo (`user:pass@host`) which otherwise matches `MODEL_NAME_PATTERN`.
+const MODEL_USERINFO_PATTERN = /:[^@]*@/;
 
 /**
  * Normalize a model ID for `◆` rows: the part after the last `/` or `\` of the
  * raw ID, or `model` when that part falls outside the pattern (fail-closed like
  * names). Split before any sanitizing: stripping an escape sequence first could
- * swallow a separator and join the previous segment into the name. The pattern
- * already rejects every control character.
+ * swallow a separator and join the previous segment into the name. URL
+ * authorities without a path (`https://u:p@host`) and userinfo strings
+ * (`u:p@host`) are rejected so credentials never reach the display.
  */
 export function toModelName(raw: string): ActivityName {
-	const last = raw.slice(Math.max(raw.lastIndexOf("/"), raw.lastIndexOf("\\")) + 1).trim();
-	return (MODEL_NAME_PATTERN.test(last) ? last : "model") as ActivityName;
+	const sep = Math.max(raw.lastIndexOf("/"), raw.lastIndexOf("\\"));
+	const schemeIdx = raw.indexOf("://");
+	if (schemeIdx !== -1 && sep <= schemeIdx + 2) {
+		return "model" as ActivityName;
+	}
+	const last = sanitizeText(raw.slice(sep + 1)).trim();
+	if (!MODEL_NAME_PATTERN.test(last) || MODEL_USERINFO_PATTERN.test(last)) {
+		return "model" as ActivityName;
+	}
+	return last as ActivityName;
 }
 
 export interface StationActivity {

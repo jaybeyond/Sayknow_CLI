@@ -2073,6 +2073,8 @@ export class AgentSession {
 	#fallbackSuppressedSelectors = new Set<string>();
 	// Todo completion reminder state
 	#todoReminderCount = 0;
+	#todoReminderAwaitingAction = false;
+	#suppressedTodoReminderSignature: string | undefined;
 	#todoWriteFailureCount = 0;
 	#sonarUserIntentEpoch = 0;
 	#sonarTurnOwnerEpoch = 0;
@@ -4379,6 +4381,7 @@ export class AgentSession {
 			// Check for incomplete todos only after a final assistant stop, not intermediate tool-use turns.
 			const hasToolCalls = msg.content.some(content => content.type === "toolCall");
 			if (hasToolCalls) {
+				this.#todoReminderAwaitingAction = false;
 				return;
 			}
 			if (msg.stopReason !== "error" && msg.stopReason !== "aborted") {
@@ -5517,6 +5520,7 @@ export class AgentSession {
 			};
 			await this.#extensionRunner.emit(extensionEvent);
 		} else if (event.type === "tool_execution_start") {
+			this.#todoReminderAwaitingAction = false;
 			const extensionEvent: ToolExecutionStartEvent = {
 				type: "tool_execution_start",
 				toolCallId: event.toolCallId,
@@ -8171,6 +8175,11 @@ export class AgentSession {
 			}
 			this.#cachedWorkspaceTreeAt = Date.now();
 			includeTree = this.#cachedWorkspaceTree;
+		} else {
+			// Reuse the cached tree between refreshes so the rendered text stays
+			// byte-identical to the retained copy and `#isLatestRetainedEphemeralCopy`
+			// skips appending instead of oscillating between tree-bearing and tree-less copies.
+			includeTree = this.#cachedWorkspaceTree;
 		}
 		return {
 			role: "custom",
@@ -8718,8 +8727,11 @@ export class AgentSession {
 			this.#flushPendingPythonMessages();
 			this.#flushPendingBackgroundExchanges();
 
-			// Reset todo reminder count on new user prompt
+			// Reset per-turn todo reminder count on new user prompt, but keep
+			// #suppressedTodoReminderSignature so unchanged stale todos do not
+			// spam reminders on every subsequent unrelated user turn.
 			this.#todoReminderCount = 0;
+			this.#todoReminderAwaitingAction = false;
 
 			// Validate model
 			if (!this.model) {
@@ -10403,6 +10415,8 @@ export class AgentSession {
 			}
 		}
 		this.#todoReminderCount = 0;
+		this.#todoReminderAwaitingAction = false;
+		this.#suppressedTodoReminderSignature = undefined;
 		this.#planReferenceSent = false;
 		this.#planReferencePath = "local://PLAN.md";
 		this.#reconnectToAgent();
@@ -10449,6 +10463,8 @@ export class AgentSession {
 			}
 			this.sessionManager.appendServiceTierChange(this.serviceTier ?? null);
 			this.#todoReminderCount = 0;
+			this.#todoReminderAwaitingAction = false;
+			this.#suppressedTodoReminderSignature = undefined;
 			this.#planReferenceSent = false;
 			this.#planReferencePath = "local://PLAN.md";
 			this.#reconnectToAgent();
@@ -12145,6 +12161,8 @@ export class AgentSession {
 			const rollbackPendingNextTurnMessages = [...this.#pendingNextTurnMessages];
 			const rollbackScheduledHiddenNextTurnGeneration = this.#scheduledHiddenNextTurnGeneration;
 			const rollbackTodoReminderCount = this.#todoReminderCount;
+			const rollbackTodoReminderAwaitingAction = this.#todoReminderAwaitingAction;
+			const rollbackSuppressedTodoReminderSignature = this.#suppressedTodoReminderSignature;
 			// Snapshot the agent's executable queues so a rollback restores queued
 			// user work that agent.reset() would otherwise clear.
 			const rollbackAgentSteeringQueue = this.agent.snapshotSteering();
@@ -12188,6 +12206,8 @@ export class AgentSession {
 				this.#pendingNextTurnMessages = [];
 				this.#scheduledHiddenNextTurnGeneration = undefined;
 				this.#todoReminderCount = 0;
+				this.#todoReminderAwaitingAction = false;
+				this.#suppressedTodoReminderSignature = undefined;
 				this.agent.replaceMessages(sessionContext.messages);
 				this.#syncTodoPhasesFromBranch();
 				if (options?.autoTriggered && this.settings.get("compaction.handoffSaveToDisk")) {
@@ -12263,6 +12283,8 @@ export class AgentSession {
 				this.#pendingNextTurnMessages = rollbackPendingNextTurnMessages;
 				this.#scheduledHiddenNextTurnGeneration = rollbackScheduledHiddenNextTurnGeneration;
 				this.#todoReminderCount = rollbackTodoReminderCount;
+				this.#todoReminderAwaitingAction = rollbackTodoReminderAwaitingAction;
+				this.#suppressedTodoReminderSignature = rollbackSuppressedTodoReminderSignature;
 				this.#syncTodoPhasesFromBranch();
 				// Exact-discard only the staged successor; predecessor state was never adopted.
 				const rollbackError = prepared
@@ -13164,18 +13186,16 @@ export class AgentSession {
 		const todosEnabled = this.settings.get("todo.enabled");
 		if (!remindersEnabled || !todosEnabled) {
 			this.#todoReminderCount = 0;
-			return;
-		}
-
-		const remindersMax = this.settings.get("todo.reminders.max");
-		if (this.#todoReminderCount >= remindersMax) {
-			logger.debug("Todo completion: max reminders reached", { count: this.#todoReminderCount });
+			this.#todoReminderAwaitingAction = false;
+			this.#suppressedTodoReminderSignature = undefined;
 			return;
 		}
 
 		const phases = this.getTodoPhases();
 		if (phases.length === 0) {
 			this.#todoReminderCount = 0;
+			this.#todoReminderAwaitingAction = false;
+			this.#suppressedTodoReminderSignature = undefined;
 			return;
 		}
 
@@ -13193,10 +13213,45 @@ export class AgentSession {
 		const incomplete = incompleteByPhase.flatMap(phase => phase.tasks);
 		if (incomplete.length === 0) {
 			this.#todoReminderCount = 0;
+			this.#todoReminderAwaitingAction = false;
+			this.#suppressedTodoReminderSignature = undefined;
+			return;
+		}
+
+		const incompleteSignature = incompleteByPhase
+			.map(phase => `${phase.name}:${phase.tasks.map(task => `${task.status}:${task.content}`).join("|")}`)
+			.join("||");
+
+		if (this.#suppressedTodoReminderSignature === incompleteSignature) {
+			logger.debug("Todo completion: skipping already-acknowledged incomplete todos", {
+				incomplete: incomplete.length,
+			});
+			return;
+		}
+
+		if (this.#todoReminderAwaitingAction) {
+			// The model already responded to a reminder without invoking any tool (e.g., paused or
+			// awaiting user confirmation). Suppress further nags for this unchanged todo snapshot
+			// instead of firing 2/3, 3/3 back-to-back.
+			this.#todoReminderAwaitingAction = false;
+			this.#suppressedTodoReminderSignature = incompleteSignature;
+			logger.debug("Todo completion: suppressing further reminders after no-tool stop", {
+				incomplete: incomplete.length,
+				count: this.#todoReminderCount,
+			});
+			return;
+		}
+
+		const remindersMax = this.settings.get("todo.reminders.max");
+		if (this.#todoReminderCount >= remindersMax) {
+			this.#suppressedTodoReminderSignature = incompleteSignature;
+			logger.debug("Todo completion: max reminders reached", { count: this.#todoReminderCount });
 			return;
 		}
 
 		// Build reminder message
+		this.#suppressedTodoReminderSignature = undefined;
+		this.#todoReminderAwaitingAction = true;
 		this.#todoReminderCount++;
 		const todoList = incompleteByPhase
 			.map(phase => `- ${phase.name}\n${phase.tasks.map(task => `  - ${task.content}`).join("\n")}`)
