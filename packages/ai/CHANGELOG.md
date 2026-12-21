@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.10] - 2026-12-21
+
 ### Fixed
 
 - Fixed `google-antigravity` model discovery and requests failing because the bundled catalog pinned the retired `daily-cloudcode-pa.sandbox.googleapis.com` host (HTTP 403); bundled models now use `daily-cloudcode-pa.googleapis.com`, and discovery falls back to the default Antigravity endpoints when the configured one is rejected

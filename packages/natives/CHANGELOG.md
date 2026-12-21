@@ -2,13 +2,13 @@
 
 ## [Unreleased]
 
+## [0.9.10] - 2026-12-21
+
 ### Changed
 
 - `ComputerController` now exposes macOS 14+ `ScreenCaptureKit` filtered `capture` (`display`/`window`/`region` with LRU `capture_id` validation), bounded in-memory live streams (`liveStart`/`liveFrame`/`liveStop`/`streamStatus`), opt-in `CGVirtualDisplay` isolation with AX window frame restoration (`isolateStart`/`isolateStop`/`isolateStatus`/`recoverIsolatedWindows`), multi-display scoping (`listDisplays`/`setDisplayScope`/`displayScopeStatus`), and fact-derived click-through indicator overlays (`runComputerIndicatorHelper`).
 - `ComputerController` now resolves AX targets and commits through `commitAx` instead of exposing unguarded AX writes. Drive inputs and AX commits acquire cross-process leases natively or validate reservations from `reserve` or an existing lane. Rebuild the native addon with the CLI.
 - Pointer input uses display geometry without capturing pixels. AX hit-test replies at or beyond the 500 ms deadline no longer count as verified hits.
-## [0.9.9] - 2026-12-19
-
 ## [0.9.8] - 2026-12-17
 
 ### Added

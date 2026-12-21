@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.10] - 2026-12-21
+
 ### Added
 
 - Antigravity tool activity rows in the TUI now carry a bounded output preview (command output, diff summary, or error), shown under grouped rows and on expanding a single row.
