@@ -628,42 +628,50 @@ test("production ACP preserves lifecycle, turn, replay, and connection ownership
 		expect.objectContaining({ sessionUpdate: "tool_call_update", toolCallId: "tool-read-1", status: "in_progress" }),
 		expect.objectContaining({ sessionUpdate: "tool_call_update", toolCallId: "tool-read-1", status: "completed" }),
 	]);
+	const sendAssistant = (timestamp: number, text: string, delta?: Record<string, unknown>) => {
+		const type = delta ? "message_update" : "message_end";
+		const message = { role: "assistant", timestamp, content: [{ type: "text", text }] };
+		const event = { type, message, ...(delta ? { assistantMessageEvent: delta } : {}) };
+		promptSocket!.send(JSON.stringify({ type: "event", payload: { event_type: type, event } }));
+	};
+	const delta = (text: string) => ({ type: "text_delta", delta: text });
+	sendAssistant(1, "first", delta("first"));
+	sendAssistant(1, "first");
+	// Never streamed: its text can only come from the end.
+	sendAssistant(2, "second");
+	// The host queues updates but not the end, so a short reply ends, and may even start
+	// a tool, before its own text arrives.
+	sendAssistant(3, "", { type: "text_start" });
+	sendAssistant(3, "third");
 	promptSocket!.send(
 		JSON.stringify({
 			type: "event",
 			payload: {
-				event_type: "message_update",
-				event: {
-					type: "message_update",
-					message: { role: "assistant", content: [{ type: "text", text: "first" }] },
-					assistantMessageEvent: { type: "text_delta", delta: "first" },
-				},
+				event_type: "tool_execution_start",
+				event: { type: "tool_execution_start", toolCallId: "tool-late", toolName: "read", args: {} },
 			},
 		}),
 	);
-	for (const text of ["first", "second"]) {
-		promptSocket!.send(
-			JSON.stringify({
-				type: "event",
-				payload: {
-					event_type: "message_end",
-					event: {
-						type: "message_end",
-						message: { role: "assistant", content: [{ type: "text", text }] },
-					},
-				},
-			}),
-		);
-	}
+	sendAssistant(3, "third", delta("third"));
+	// Only the tail is late: nothing was sent for it when the message ended.
+	sendAssistant(4, "fo", delta("fo"));
+	sendAssistant(4, "four");
+	sendAssistant(4, "four", delta("ur"));
+	// That tail must not count as this never streamed message's text.
+	sendAssistant(5, "five");
+	// An aborted reply ends under a new timestamp.
+	sendAssistant(7, "sixth");
+	sendAssistant(6, "sixth", delta("sixth"));
+	sendAssistant(8, "seventh", delta("seventh"));
 	await waitFor(
-		() => updates.filter(update => update.update.sessionUpdate === "agent_message_chunk").length === 2,
+		() => updates.filter(update => update.update.sessionUpdate === "agent_message_chunk").length >= 8,
 		"per-message ACP chunks",
 	);
 	expect(
 		updates
 			.filter(update => update.update.sessionUpdate === "agent_message_chunk")
 			.map(update => (update.update as { content: { text: string } }).content.text),
-	).toEqual(["first", "second"]);
+	).toEqual(["first", "second", "third", "fo", "ur", "five", "sixth", "seventh"]);
 	promptSocket!.send(JSON.stringify({ type: "activity", sessionId: created.sessionId, state: "busy" }));
 	promptSocket!.send(JSON.stringify({ type: "activity", sessionId: created.sessionId, state: "idle" }));
 	expect(await bounded(firstPrompt, "first prompt completion")).toEqual({ stopReason: "end_turn" });

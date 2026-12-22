@@ -329,6 +329,9 @@ export const esSettings: Record<string, string> = {
 	"set:compaction.strategy:l": "Estrategia de compactación",
 	"set:compaction.strategy:d":
 		"Elige mantenimiento del contexto completo in situ, transferencia automática o desactivar el mantenimiento automático (apagado)",
+	"set:compaction.strategy:o:context-mode:l": "Modo de contexto",
+	"set:compaction.strategy:o:context-mode:d":
+		"Conserva la conversación tal cual y mueve la salida de herramientas a archivos consultables, sin llamar a un modelo",
 	"set:compaction.strategy:o:context-full:l": "Contexto completo",
 	"set:compaction.strategy:o:context-full:d": "Resumir in situ y conservar la sesión actual",
 	"set:compaction.strategy:o:handoff:l": "Transferencia",

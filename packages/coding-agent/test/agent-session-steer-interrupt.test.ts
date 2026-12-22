@@ -7,8 +7,8 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 function userMessage(text: string) {
 	return { role: "user" as const, content: text, timestamp: Date.now() };
@@ -53,7 +53,7 @@ describe("AgentSession steer-on-interrupt", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false });
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		return new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		return new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 	}
 
 	function assistantCount(s: AgentSession): number {

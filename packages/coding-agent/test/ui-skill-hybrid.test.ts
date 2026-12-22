@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
+import { getEmbeddedSkcSecuritySkills } from "@sayknow-cli/coding-agent/defaults/skc-security-skills";
 import { getEmbeddedSkcUiSkills } from "@sayknow-cli/coding-agent/defaults/skc-ui-skills";
 import {
 	parseHybridSkillContent,
@@ -119,6 +120,77 @@ describe("hybrid UI skill architecture and stylegallery bundle", () => {
 		await expect(handler.resolve(parseInternalUrl("skill://stylegallery/does-not-exist.md"))).rejects.toThrow(
 			/CATALOG\.md/,
 		);
+	});
+
+	it("references a skill already in live context and re-sends it once it is gone", async () => {
+		const stageshow = getEmbeddedSkcUiSkills().find(skill => skill.name === "stageshow")!;
+		const first = await buildSkillPromptMessage(stageshow, "first");
+		const live = [
+			{
+				role: "custom" as const,
+				customType: SKILL_PROMPT_MESSAGE_TYPE,
+				content: `<!-- batch -->\n${first.message}`,
+				display: true,
+				timestamp: 1,
+			},
+		];
+
+		const again = await buildSkillPromptMessage(stageshow, "second task", { liveMessages: live });
+		expect(again.message).toContain("already loaded earlier in this conversation");
+		expect(again.message).toContain("User: second task");
+		expect(again.message).toContain("skill://stageshow?mode=core");
+		expect(again.message.length).toBeLessThan(1_000);
+
+		// A section that was not part of the loaded core is still delivered.
+		const section = await buildSkillPromptMessage(stageshow, "", { liveMessages: live, section: "craft.md" });
+		expect(section.message).toContain("## Appendix: craft.md");
+
+		// Changed skill text, or a compacted context, sends the full body again.
+		const edited = { ...stageshow, content: `${stageshow.content!.replace("## SKC", "## Edited SKC")}` };
+		const changed = await buildSkillPromptMessage(edited, "", { liveMessages: live });
+		expect(changed.message).toContain("## Edited SKC");
+		const compacted = await buildSkillPromptMessage(stageshow, "first", { liveMessages: [] });
+		expect(compacted.message).toBe(first.message);
+	});
+
+	it("always re-sends workflow skills so post-compaction restore stays valid", async () => {
+		const voyage = { name: "voyage", filePath: "embedded:voyage", content: "# Voyage\n\nStep one." };
+		const first = await buildSkillPromptMessage(voyage, "");
+		const again = await buildSkillPromptMessage(voyage, "", {
+			liveMessages: [
+				{
+					role: "custom",
+					customType: SKILL_PROMPT_MESSAGE_TYPE,
+					content: first.message,
+					display: true,
+					timestamp: 1,
+				},
+			],
+		});
+		expect(again.message).toBe(first.message);
+	});
+
+	it("splits security-review and requires each appendix at its workflow step", async () => {
+		const review = getEmbeddedSkcSecuritySkills().find(skill => skill.name === "security-review")!;
+		const built = await buildSkillPromptMessage(review, "");
+		expect(built.message).toContain("Never send test input to a system you were not told to test");
+		expect(built.message).not.toContain("## Appendix: counterevidence.md");
+		expect(built.message).toContain("load that appendix");
+		expect(built.message).not.toContain("Read only the 1–2 sections");
+		expect(built.message.length).toBeLessThan(review.content!.length * 0.45);
+
+		setActiveSkills([review]);
+		const handler = new SkillProtocolHandler();
+		for (const name of [
+			"source_aware_discovery",
+			"counterevidence",
+			"severity_calibration",
+			"fix_verification",
+			"diff",
+		]) {
+			const appendix = await handler.resolve(parseInternalUrl(`skill://security-review/${name}.md`));
+			expect(appendix.content).toContain(`## Appendix: ${name}.md`);
+		}
 	});
 
 	it("supports single-turn batch loading and section reads in SkillTool", async () => {

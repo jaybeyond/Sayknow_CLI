@@ -348,6 +348,8 @@ export const zhSettings: Record<string, string> = {
 	"set:compaction.enabled:d": "上下文过大时自动压缩",
 	"set:compaction.strategy:l": "压缩策略",
 	"set:compaction.strategy:d": "选择原地满上下文维护、自动交接，或禁用自动维护（关闭）",
+	"set:compaction.strategy:o:context-mode:l": "上下文模式",
+	"set:compaction.strategy:o:context-mode:d": "保留对话原文，将工具输出移至可搜索的文件，不调用模型",
 	"set:compaction.strategy:o:context-full:l": "满上下文",
 	"set:compaction.strategy:o:context-full:d": "原地总结并保留当前会话",
 	"set:compaction.strategy:o:handoff:l": "交接",

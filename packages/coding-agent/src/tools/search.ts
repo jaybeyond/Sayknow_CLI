@@ -277,8 +277,17 @@ export class SearchTool implements AgentTool<typeof searchSchema, SearchToolDeta
 							`or pass a UTF-8 text member.`,
 					);
 				}
-				const normalizedContextBefore = this.session.settings.get("search.contextBefore");
-				const normalizedContextAfter = this.session.settings.get("search.contextAfter");
+				const configuredContextBefore = this.session.settings.get("search.contextBefore");
+				const configuredContextAfter = this.session.settings.get("search.contextAfter");
+				const isArtifactOnlySearch = paths.every(entry => entry.startsWith("artifact://"));
+				// Artifacts are immutable, so the line number is enough to `read` more around a match.
+				const normalizedContextBefore = isArtifactOnlySearch
+					? Math.min(configuredContextBefore, 1)
+					: configuredContextBefore;
+				const normalizedContextAfter = isArtifactOnlySearch
+					? Math.min(configuredContextAfter, 1)
+					: configuredContextAfter;
+				const effectiveMaxColumns = isArtifactOnlySearch ? 320 : DEFAULT_MAX_COLUMN;
 				const ignoreCase = i ?? false;
 				const useGitignore = gitignore ?? true;
 				const patternHasNewline = normalizedPattern.includes("\n") || normalizedPattern.includes("\\n");
@@ -346,7 +355,7 @@ export class SearchTool implements AgentTool<typeof searchSchema, SearchToolDeta
 									maxCount: INTERNAL_TOTAL_CAP,
 									contextBefore: normalizedContextBefore,
 									contextAfter: normalizedContextAfter,
-									maxColumns: DEFAULT_MAX_COLUMN,
+									maxColumns: effectiveMaxColumns,
 									mode: effectiveOutputMode,
 								},
 								undefined,
@@ -381,7 +390,7 @@ export class SearchTool implements AgentTool<typeof searchSchema, SearchToolDeta
 								maxCount: INTERNAL_TOTAL_CAP,
 								contextBefore: normalizedContextBefore,
 								contextAfter: normalizedContextAfter,
-								maxColumns: DEFAULT_MAX_COLUMN,
+								maxColumns: effectiveMaxColumns,
 								mode: effectiveOutputMode,
 							},
 							undefined,
@@ -597,7 +606,7 @@ export class SearchTool implements AgentTool<typeof searchSchema, SearchToolDeta
 				if (linesTruncated) details.linesTruncated = true;
 				const resultBuilder = toolResult(details)
 					.text(wrapUntrustedContent(output))
-					.limits({ columnMax: linesTruncated ? DEFAULT_MAX_COLUMN : undefined });
+					.limits({ columnMax: linesTruncated ? effectiveMaxColumns : undefined });
 				if (truncation.truncated) {
 					resultBuilder.truncation(truncation, { direction: "head" });
 				}

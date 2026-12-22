@@ -305,6 +305,25 @@ async function runTurn(runtime: AntigravityAcpRuntime, context: Context): Promis
 }
 
 describe("AntigravityAcpRuntime SKC provider integration", () => {
+	test("one-shot summaries refuse tools and finish while a live turn is still running", async () => {
+		const runtime = await createFakeRuntime();
+		runtime.setPermissionPolicy("yolo");
+		const abort = new AbortController();
+		const liveTurn = runtime.streamTurn(
+			carbonModel,
+			{ messages: [{ role: "user", content: "TRIGGER_CANCEL", timestamp: 1 }] },
+			{ signal: abort.signal },
+		);
+		const summary = await runtime
+			.streamOneShot(carbonModel, {
+				messages: [{ role: "user", content: "TRIGGER_PERMISSION_EXECUTE", timestamp: 2 }],
+			})
+			.result();
+		expect(summary.content).toContainEqual(expect.objectContaining({ text: "decision:reject_once" }));
+		abort.abort();
+		expect((await liveTurn.result()).stopReason).toBe("aborted");
+	});
+
 	test("normalizes staged-cwd traversal paths, workspace/home paths, and truncates long commands with ellipsis", () => {
 		const workspaceCwd = "/Volumes/jmin-G/Dev/SayKnowAI";
 		const spawnCwd = "/Users/jay/.skc/agent/antigravity-cli/en5p22";

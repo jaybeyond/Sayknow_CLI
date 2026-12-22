@@ -1351,6 +1351,17 @@ for await (const line of lines) {
       // Deliberately stay silent so the idle watchdog must fire.
       continue;
     }
+    if (text.includes("WAIT_ON_TOOL")) {
+      const update = u => send({ method: "session/update", params: { sessionId: r.params.sessionId, update: u } });
+      update({ sessionUpdate: "tool_call", toolCallId: "tc-wait", status: "in_progress", title: "Run schedule", kind: "other" });
+      if (text.includes("FOREVER")) continue;
+      setTimeout(() => {
+        update({ sessionUpdate: "tool_call_update", toolCallId: "tc-wait", status: "completed", title: "Run schedule", kind: "other" });
+        update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "timer fired" } });
+        send({ id: r.id, result: { stopReason: "end_turn" } });
+      }, 600);
+      continue;
+    }
     if (text.includes("MULTI_STEP_USAGE")) {
       send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "tool_call", toolCallId: "tc-dup", status: "in_progress", title: "echo \\"line1\\"\\nrg foo", kind: "execute" } } });
       send({ method: "session/update", params: { sessionId: r.params.sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-dup", status: "completed", title: "echo \\"line1\\"\\nrg foo", kind: "execute" } } });
@@ -1418,6 +1429,28 @@ for await (const line of lines) {
 				expect(classifyContextOverflow(multiMsg, undefined, model.contextWindow)).toBe(false);
 				expect(observedActivities.filter(act => act.toolCallId === "tc-dup")).toHaveLength(1);
 				expect(observedActivities.find(act => act.toolCallId === "tc-dup")?.title).toBe('echo "line1" rg foo');
+
+				// A silent wait on an open native tool call outlives the idle timeout...
+				const waited = await runtime
+					.streamTurn(
+						model,
+						{ messages: [{ role: "user", content: "WAIT_ON_TOOL", timestamp: 3 }] },
+						{ streamIdleTimeoutMs: 150 },
+					)
+					.result();
+				expect(waited.errorMessage).toBeUndefined();
+				expect(waited.content.find(b => b.type === "text")).toMatchObject({ text: "timer fired" });
+
+				// ...but a tool call that never reports back still ends the turn.
+				const abandoned = await runtime
+					.streamTurn(
+						model,
+						{ messages: [{ role: "user", content: "WAIT_ON_TOOL FOREVER", timestamp: 4 }] },
+						{ streamIdleTimeoutMs: 50 },
+					)
+					.result();
+				expect(abandoned.stopReason).toBe("error");
+				expect(abandoned.errorMessage).toContain("stalled");
 
 				// 3. Idle watchdog terminates a stalled turn instead of spinning forever
 				const stalledMsg = await runtime

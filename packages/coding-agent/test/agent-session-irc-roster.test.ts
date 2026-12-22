@@ -10,6 +10,7 @@ import { AgentRegistry } from "@sayknow-cli/coding-agent/registry/agent-registry
 import { AgentSession, type EphemeralTurnPurpose } from "@sayknow-cli/coding-agent/session/agent-session";
 import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
 import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 registerMockApi();
 
@@ -43,7 +44,7 @@ function createHarness(
 	const model = options.model ?? createMockModel({ handler: () => ({ content: ["ok"] }) });
 	const snapshots: Harness["snapshots"] = [];
 	const registry = new AgentRegistry();
-	const sessionManager = options.sessionManager ?? SessionManager.inMemory();
+	const sessionManager = options.sessionManager ?? inMemorySessionManager();
 	const agent = new Agent({
 		getApiKey: () => "test-key",
 		initialState: { model, systemPrompt: ["system prompt"], messages: [], tools: [] },

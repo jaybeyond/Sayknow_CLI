@@ -7,8 +7,8 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession, type AgentSessionEvent } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 type AutoRetryEndEvent = Extract<AgentSessionEvent, { type: "auto_retry_end" }>;
 
@@ -81,7 +81,7 @@ describe("AgentSession auto-retry busy recovery", () => {
 
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});
@@ -143,7 +143,7 @@ describe("AgentSession auto-retry busy recovery", () => {
 			"retry.maxDelayMs": 5_000,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 
 		await session.prompt("first message");
 		await session.waitForIdle();
@@ -193,7 +193,7 @@ describe("AgentSession auto-retry busy recovery", () => {
 			"retry.maxDelayMs": 5_000,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 
 		const busyErrors: string[] = [];
 		const tryPrompt = async (text: string) => {
@@ -281,7 +281,7 @@ describe("AgentSession auto-retry busy recovery", () => {
 			"retry.maxDelayMs": 5_000,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 
 		const retryEndEvents: AutoRetryEndEvent[] = [];
 		session.subscribe(event => {

@@ -3,6 +3,7 @@
  */
 
 export * from "./adaptive";
+export * from "./archive";
 export * from "./branch-summarization";
 export * from "./compaction";
 export * from "./entries";

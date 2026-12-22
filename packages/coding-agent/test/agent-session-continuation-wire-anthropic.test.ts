@@ -9,8 +9,8 @@ import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 /** Outbound Anthropic Messages JSON exactly as the production serializer wrote it. */
 interface WireBlock {
@@ -232,7 +232,7 @@ describe("AgentSession visible continuation over the real anthropic-messages wir
 		});
 		// Thinking off: a plain-text prefix is the only replay-safe projection under test.
 		settings.setModelRole("default", `${model.provider}/${model.id}:off`);
-		const built = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		const built = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		built.setThinkingLevel(ThinkingLevel.Off);
 		return built;
 	}

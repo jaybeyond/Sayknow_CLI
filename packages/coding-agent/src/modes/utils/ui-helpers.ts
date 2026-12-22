@@ -17,7 +17,6 @@ import { t, tMessage } from "../../i18n";
 import { AssistantMessageComponent } from "../../modes/components/assistant-message";
 import { BashExecutionComponent } from "../../modes/components/bash-execution";
 import { BranchSummaryMessageComponent } from "../../modes/components/branch-summary-message";
-import { CompactionSummaryMessageComponent } from "../../modes/components/compaction-summary-message";
 import { CustomMessageComponent } from "../../modes/components/custom-message";
 import { EvalExecutionComponent } from "../../modes/components/eval-execution";
 import {
@@ -629,10 +628,8 @@ export class UiHelpers {
 				break;
 			}
 			case "compactionSummary": {
-				addChatChild(this.ctx, new Spacer(1));
-				const component = new CompactionSummaryMessageComponent(message);
-				component.setExpanded(this.ctx.toolOutputExpanded);
-				addChatChild(this.ctx, component);
+				// Compaction records remain in LLM context, but are not rendered as
+				// chat transcript cards in the TUI.
 				break;
 			}
 			case "branchSummary": {
@@ -723,15 +720,12 @@ export class UiHelpers {
 		let readGroup: ReadToolGroupComponent | null = null;
 		const readToolCallArgs = new Map<string, Record<string, unknown>>();
 		const readToolCallAssistantComponents = new Map<string, AssistantMessageComponent>();
-		const deferredMessages: AgentMessage[] = [];
 		const persistedIrcObservationIds = new Set<string>();
 		const now = Date.now();
 		this.#resetViewportAnchorOccurrencePass();
 		this.#renderedIrcInlineComponents.clear();
 		for (const message of sessionContext.messages) {
-			// Defer compaction summaries so they render at the bottom (visible after scroll)
 			if (message.role === "compactionSummary") {
-				deferredMessages.push(message);
 				continue;
 			}
 			if (message.role === "custom" && isIrcCustomType(message.customType)) {
@@ -899,10 +893,6 @@ export class UiHelpers {
 			}
 		}
 
-		// Render deferred messages (compaction summaries) at the bottom so they're visible
-		for (const message of deferredMessages) {
-			this.ctx.addMessageToChat(message, options);
-		}
 		for (const record of this.ctx.ircLedger.getInlineProjection(now)) {
 			if (
 				persistedIrcObservationIds.has(record.observationId) ||
@@ -1085,6 +1075,7 @@ export class UiHelpers {
 				subskillActivationSet: activationResult.activeSubskillsToPersist,
 				cwd: this.ctx.sessionManager.getCwd(),
 				sessionId: this.ctx.session.sessionId,
+				liveMessages: this.ctx.session.messages,
 			});
 			const details: SkillPromptDetails = built.details;
 			const displayText = `/${invocation.commandName}${activationResult.cleanedArgs ? ` ${activationResult.cleanedArgs}` : ""}`;

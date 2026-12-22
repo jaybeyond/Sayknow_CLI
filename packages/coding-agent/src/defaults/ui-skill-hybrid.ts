@@ -264,15 +264,21 @@ export function renderHybridSkillOutline(parsed: ParsedHybridSkill): string {
 }
 
 /**
- * Render the hybrid core payload for bundled UI skills that carry large appendices.
+ * Render the hybrid core payload for bundled UI and security skills that carry large appendices.
  * Mandatory core rules stay verbatim; appendices are replaced by a compact index pointing at
  * `skill://<name>/<appendix>` and `skill({ name, section })`.
  */
-export function renderHybridSkillCore(parsed: ParsedHybridSkill): string {
+export function renderHybridSkillCore(parsed: ParsedHybridSkill, source?: string): string {
 	if (parsed.appendices.length === 0) {
 		return parsed.core;
 	}
 	const savedBytes = parsed.fullByteLength - parsed.coreByteLength;
+	const loadCall = `\`read("skill://${parsed.name}/<appendix>")\` or \`skill({ name: "${parsed.name}", section: "<appendix>" })\``;
+	// Security appendices are workflow steps, not optional reference: skipping one skips a gate.
+	const loadRule =
+		source === "bundled:security"
+			? `They are not inline in this copy. When a workflow step says to follow \`<name>.md\`, load that appendix via ${loadCall} before doing the step; never do the step from memory.`
+			: `Read only the 1–2 sections you need via ${loadCall} (or search all UI skills via \`read("skill://ui-skills/search?q=<keywords>")\`).`;
 	const rows = parsed.appendices.map(
 		appendix =>
 			`| \`${appendix.id}\` | ${formatKb(appendix.byteLength)} | \`skill://${parsed.name}/${appendix.id}\` | ${appendix.summary.replace(/\|/g, "\\|")} |`,
@@ -281,7 +287,7 @@ export function renderHybridSkillCore(parsed: ParsedHybridSkill): string {
 		"## SKC Hybrid Appendices (On-Demand)",
 		"",
 		`${parsed.appendices.length} reference appendices (${formatKb(savedBytes)}) are omitted from initial load to save context and latency.`,
-		`Read only the 1–2 sections you need via \`read("skill://${parsed.name}/<appendix>")\` or \`skill({ name: "${parsed.name}", section: "<appendix>" })\` (or search all UI skills via \`read("skill://ui-skills/search?q=<keywords>")\`).`,
+		loadRule,
 		"",
 		"| Appendix | Size | URI | Summary |",
 		"| --- | --- | --- | --- |",
@@ -296,7 +302,7 @@ export interface ResolveHybridSkillRenderOptions {
 	section?: string;
 	/** Force full content (including all appendices). */
 	full?: boolean;
-	/** Whether hybrid progressive disclosure is active for this skill (defaults to `skill.source === "bundled:ui"`). */
+	/** Whether hybrid progressive disclosure is active for this skill (defaults to bundled UI and security skills). */
 	hybrid?: boolean;
 }
 
@@ -360,10 +366,10 @@ export function resolveHybridSkillBody(
 		};
 	}
 
-	const useHybrid = options?.hybrid ?? skill.source === "bundled:ui";
+	const useHybrid = options?.hybrid ?? (skill.source === "bundled:ui" || skill.source === "bundled:security");
 	if (useHybrid && parsed.appendices.length > 0) {
 		return {
-			body: renderHybridSkillCore(parsed),
+			body: renderHybridSkillCore(parsed, skill.source),
 			mode: "hybrid-core",
 		};
 	}

@@ -136,7 +136,7 @@ export interface CompactionResult<T = unknown> {
 
 export interface CompactionSettings {
 	enabled: boolean;
-	strategy?: "context-full" | "handoff" | "off";
+	strategy?: "context-mode" | "context-full" | "handoff" | "off";
 	thresholdPercent?: number;
 	thresholdTokens?: number;
 	/**
@@ -945,6 +945,10 @@ export interface SummaryOptions {
 	preferWebsockets?: boolean;
 	/** Preferred language name for summary prose (e.g. "Korean"), inferred from user messages or UI locale. */
 	summaryLanguage?: string;
+	/** Reasoning effort for compaction summary generation. Defaults to `Effort.Low`. */
+	reasoning?: Effort;
+	/** Set to `"none"` for transports that own native tools (ACP agents), so a summary can never act. */
+	toolChoice?: "none";
 	/** Session-owned health sink for remote-compaction fallback transition logging. */
 	remoteCompactionFallbackHealth?: RemoteCompactionFallbackHealthHooks;
 }
@@ -1062,17 +1066,16 @@ export async function generateSummary(
 	}
 
 	// Serialize conversation to text so model doesn't try to continue it
+	const convert = options?.convertToLlm ?? convertToLlm;
 	// Convert to LLM messages first (handles custom app messages when caller provides a transformer).
-	const llmMessages = (options?.convertToLlm ?? convertToLlm)(currentMessages);
+	const llmMessages = convert(currentMessages);
+
 	const conversationText = boundConversationTextForSummary(serializeConversation(llmMessages), model, maxTokens);
 
 	// Build the prompt with conversation wrapped in tags
 	let promptText = `<conversation>\n${conversationText}\n</conversation>\n\n`;
 	if (previousSummary) {
-		const outboundPreviousSummary = outboundSummaryText(
-			redactProviderRefusalExplanations(previousSummary),
-			options?.convertToLlm ?? convertToLlm,
-		);
+		const outboundPreviousSummary = outboundSummaryText(redactProviderRefusalExplanations(previousSummary), convert);
 		promptText += `<previous-summary>\n${outboundPreviousSummary}\n</previous-summary>\n\n`;
 	}
 	promptText += formatAdditionalContext(options?.extraContext);
@@ -1105,7 +1108,8 @@ export async function generateSummary(
 			maxTokens,
 			signal,
 			apiKey,
-			reasoning: Effort.High,
+			reasoning: options?.reasoning ?? Effort.Low,
+			...(options?.toolChoice ? { toolChoice: options.toolChoice } : {}),
 			initiatorOverride: options?.initiatorOverride,
 			metadata: options?.metadata,
 			sessionId: options?.sessionId,
@@ -1123,6 +1127,10 @@ export async function generateSummary(
 		.filter((c): c is { type: "text"; text: string } => c.type === "text")
 		.map(c => c.text)
 		.join("\n");
+	// An empty summary would silently replace the history it was meant to preserve.
+	if (!textContent.trim() && response.stopReason !== "aborted") {
+		throw new Error("Summarization failed: the model returned an empty summary");
+	}
 
 	return textContent;
 }
@@ -1161,6 +1169,8 @@ export interface HandoffOptions {
 	providerSessionState?: Map<string, ProviderSessionState>;
 	/** Preferred language name for handoff prose (e.g. "Korean"), inferred from user messages or UI locale. */
 	summaryLanguage?: string;
+	/** Reasoning effort for handoff document generation. Defaults to `Effort.High`. */
+	reasoning?: Effort;
 	/** Hint that websocket transport should be preferred when supported by the provider implementation. */
 	preferWebsockets?: boolean;
 }
@@ -1212,7 +1222,7 @@ export async function generateHandoff(
 		{
 			apiKey,
 			signal,
-			reasoning: Effort.High,
+			reasoning: options.reasoning ?? Effort.High,
 			toolChoice: "none",
 			initiatorOverride: options.initiatorOverride,
 			metadata: options.metadata,
@@ -1520,6 +1530,8 @@ export async function compact(
 		providerSessionState: options?.providerSessionState,
 		preferWebsockets: options?.preferWebsockets,
 		summaryLanguage: options?.summaryLanguage,
+		reasoning: options?.reasoning,
+		toolChoice: options?.toolChoice,
 		remoteCompactionFallbackHealth: options?.remoteCompactionFallbackHealth,
 	};
 
@@ -1692,7 +1704,8 @@ async function generateTurnPrefixSummary(
 			maxTokens,
 			signal,
 			apiKey,
-			reasoning: Effort.High,
+			reasoning: options?.reasoning ?? Effort.Low,
+			...(options?.toolChoice ? { toolChoice: options.toolChoice } : {}),
 			initiatorOverride: options?.initiatorOverride,
 			metadata: options?.metadata,
 			sessionId: options?.sessionId,

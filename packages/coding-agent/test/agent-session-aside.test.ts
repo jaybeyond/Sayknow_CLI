@@ -16,7 +16,8 @@ import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { ASIDE_STREAM_IDLE_TIMEOUT_MS } from "@sayknow-cli/coding-agent/session/aside-contract";
 import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import type { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 registerMockApi();
 const CONTROLLED_ASIDE_API = "controlled-aside-test";
@@ -152,7 +153,7 @@ function createHarness(options: HarnessOptions = {}): {
 		stopReason: "stop",
 		timestamp: Date.now(),
 	};
-	const sessionManager = SessionManager.inMemory();
+	const sessionManager = inMemorySessionManager();
 	sessionManager.appendMessage(committed);
 	const agent = new Agent({
 		getApiKey: () => "test-key",

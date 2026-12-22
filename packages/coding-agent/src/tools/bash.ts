@@ -6,11 +6,13 @@ import { getProjectDir, isEnoent, logger, prompt } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
 import { AsyncJobManager } from "../async";
 import { type BashResult, executeBash } from "../exec/bash-executor";
+import { NON_INTERACTIVE_ENV } from "../exec/non-interactive-env";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { InternalUrlRouter } from "../internal-urls";
 import { truncateToVisualLines } from "../modes/components/visual-truncate";
 import { highlightCode, type Theme } from "../modes/theme/theme";
 import bashDescription from "../prompts/tools/bash.md" with { type: "text" };
+import { BROKER_SCOPE_ENV_NAMES } from "../sdk/broker/scope";
 import type { ClientBridgeTerminalExitStatus, ClientBridgeTerminalOutput } from "../session/client-bridge";
 import { DEFAULT_MAX_BYTES, streamTailUpdates, TailBuffer } from "../session/streaming-output";
 import { SKC_TMUX_LAUNCHED_ENV } from "../skc-runtime/launch-tmux";
@@ -101,6 +103,7 @@ const COORDINATOR_ONLY_BASH_ENV = [
 	SKC_COORDINATOR_SESSION_LAUNCH_ID_ENV,
 	SKC_COORDINATOR_SESSION_READINESS_FILE_ENV,
 	...MANAGED_OWNER_BASH_ENV,
+	...BROKER_SCOPE_ENV_NAMES,
 ] as const;
 const DEFAULT_AUTO_BACKGROUND_THRESHOLD_MS = 60_000;
 const READ_ONLY_BASH_ENV: Record<string, string> = {
@@ -382,6 +385,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			hasFind: this.session.settings.get("find.enabled"),
 			restrictedAllowedPrefixes: this.session.bashAllowedPrefixes,
 			restrictionProfile: this.session.bashRestrictionProfile,
+			appleScript: process.platform === "darwin" && !this.#isolateRestrictedShell(),
 		});
 	}
 
@@ -1180,9 +1184,10 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			const handle = await clientBridge.createTerminal({
 				command,
 				cwd: commandCwd,
-				env: resolvedEnv
-					? Object.entries(resolvedEnv).map(([name, value]) => ({ name, value: value as string }))
-					: undefined,
+				env: Object.entries({ ...NON_INTERACTIVE_ENV, ...resolvedEnv }).map(([name, value]) => ({
+					name,
+					value: value as string,
+				})),
 				outputByteLimit: DEFAULT_MAX_BYTES,
 			});
 

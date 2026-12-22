@@ -187,6 +187,7 @@ export class SkillTool implements AgentTool<typeof skillSchema, SkillToolDetails
 							cwd: this.#session.cwd,
 							sessionId: this.#session.getSessionId?.() ?? activeState?.session_id?.trim() ?? undefined,
 							section,
+							liveMessages: this.#session.getLiveMessages?.(),
 						});
 					} catch (error) {
 						throw new ToolError(error instanceof Error ? error.message : String(error));
@@ -300,6 +301,7 @@ export class SkillTool implements AgentTool<typeof skillSchema, SkillToolDetails
 					cwd: this.#session.cwd,
 					sessionId: this.#session.getSessionId?.() ?? activeState?.session_id?.trim() ?? undefined,
 					section,
+					liveMessages: this.#session.getLiveMessages?.(),
 				});
 			} catch (error) {
 				throw new ToolError(error instanceof Error ? error.message : String(error));

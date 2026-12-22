@@ -56,6 +56,7 @@ import {
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import type {
+	ClientBridge,
 	ClientBridgePermissionOption,
 	ClientBridgePermissionOutcome,
 	ClientBridgePermissionToolCall,
@@ -2619,6 +2620,8 @@ test("SDK host routes pure ACP permission prompts through a live reverse provide
 	);
 	await waitFor(() => frames.some(frame => frame.type === "reverse_request"), "reverse permission request");
 	const request = frames.find(frame => frame.type === "reverse_request")!;
+	// The ACP side maps "permission.request" to requestPermission; a bare "request" never reaches the client.
+	expect((request.payload as { method?: unknown }).method).toBe("permission.request");
 	socket.send(
 		JSON.stringify({
 			type: "reverse_response",
@@ -2632,6 +2635,63 @@ test("SDK host routes pure ACP permission prompts through a live reverse provide
 	expect(await requested).toEqual({ outcome: "selected", optionId: "allow_once", kind: "allow_once" });
 	socket.close();
 	await waitFor(() => permissionProvider === undefined, "permission provider removal after disconnect");
+});
+
+test("SDK host runs shell commands in the client while its terminal lease is live", async () => {
+	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-sdk-terminal-provider-"));
+	dirs.push(cwd);
+	const sessionId = `sdk-terminal-provider-${Date.now()}`;
+	let createTerminal: ClientBridge["createTerminal"];
+	process.env.SKC_NOTIFICATIONS = "1";
+	start({
+		...context(cwd, sessionId),
+		setSdkTerminalProvider: (provider: ClientBridge["createTerminal"]) => {
+			createTerminal = provider;
+		},
+	});
+	const endpointFile = path.join(cwd, ".skc", "state", "sdk", `${sessionId}.json`);
+	await waitFor(() => fs.existsSync(endpointFile), "SDK endpoint");
+	const endpoint = JSON.parse(fs.readFileSync(endpointFile, "utf8")) as { url: string; token: string };
+	const socket = new WebSocket(`${endpoint.url}/?token=${encodeURIComponent(endpoint.token)}`);
+	sockets.push(socket);
+	const results: Record<string, unknown> = {
+		"terminal.create": { terminalId: "t1" },
+		"terminal.wait_for_exit": { exitCode: 0, signal: null },
+		"terminal.output": { output: "ok", truncated: false },
+		"terminal.release": {},
+	};
+	const seen: unknown[] = [];
+	socket.addEventListener("message", event => {
+		const frame = JSON.parse(String(event.data));
+		if (frame.type === "hello")
+			socket.send(
+				JSON.stringify({
+					type: "register_provider",
+					id: "terminal-provider",
+					connectionId: frame.connectionId,
+					capability: "terminal",
+					definitions: [],
+				}),
+			);
+		if (frame.type !== "reverse_request") return;
+		seen.push(frame.payload);
+		const { id, connectionId, leaseId } = frame;
+		const result = results[frame.payload.method];
+		socket.send(JSON.stringify({ type: "reverse_response", id, connectionId, leaseId, ok: true, result }));
+	});
+	await waitFor(() => createTerminal !== undefined, "terminal provider installation");
+	const handle = await createTerminal!({ command: "echo ok" });
+	expect(await handle.waitForExit()).toEqual({ exitCode: 0, signal: null });
+	expect(await handle.currentOutput()).toEqual({ output: "ok", truncated: false });
+	await handle.release();
+	expect(seen).toEqual([
+		{ method: "terminal.create", payload: { command: "echo ok" } },
+		{ method: "terminal.wait_for_exit", payload: { terminalId: "t1" } },
+		{ method: "terminal.output", payload: { terminalId: "t1" } },
+		{ method: "terminal.release", payload: { terminalId: "t1" } },
+	]);
+	socket.close();
+	await waitFor(() => createTerminal === undefined, "terminal provider removal after disconnect");
 });
 
 test("rejects malformed provider definitions without replacing a valid tools registry", async () => {
@@ -2765,7 +2825,7 @@ test("Q17 returns an empty observation without an assistant and reads a complete
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-sdk-last-assistant-"));
 	dirs.push(cwd);
 	const original = SessionManager.create(cwd, cwd);
-	await original.flush();
+	await original.ensureOnDisk();
 	const sessionFile = original.getSessionFile();
 	if (!sessionFile) throw new Error("Expected persisted session file");
 	await original.close();

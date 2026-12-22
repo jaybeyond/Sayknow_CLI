@@ -1576,6 +1576,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			isManagedSessionDestination: () => sessionManager.isManagedDestination(),
 			getActiveSkillState: () => session?.getActiveSkillState(),
 			getActiveSkillPhase: () => session?.getActiveSkillPhase(),
+			getLiveMessages: () => session?.agent.state.messages ?? [],
 			getSonarAskStage: () => session?.getSonarAskStage(),
 			getRecallSessionState: () => session?.getRecallSessionState(),
 			getResponseLanguage: () => session?.getResponseLanguage(),

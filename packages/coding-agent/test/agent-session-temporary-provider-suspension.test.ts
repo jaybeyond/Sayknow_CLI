@@ -4,7 +4,7 @@ import type { Model, ProviderSessionState } from "@sayknow-cli/ai";
 import { createMockModel } from "@sayknow-cli/ai/providers/mock";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 const model = { provider: "test", id: "model", api: "openai-responses", name: "model" } as Model;
 
@@ -12,7 +12,7 @@ function createSession(streamFn?: AgentOptions["streamFn"], models: readonly Mod
 	const agent = new Agent({ initialState: { model, systemPrompt: [], tools: [], messages: [] }, streamFn });
 	return new AgentSession({
 		agent,
-		sessionManager: SessionManager.inMemory(),
+		sessionManager: inMemorySessionManager(),
 		settings: Settings.isolated(),
 		modelRegistry: { getAvailable: () => models, getApiKey: async () => "key" } as never,
 	});

@@ -13,7 +13,7 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 const provider = "openai-codex";
 function identityConverter(messages: AgentMessage[]): Message[] {
@@ -129,7 +129,7 @@ async function run(opts: { accounts: string[]; quotaKeys: string[]; pinA?: boole
 		});
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry: registry,
 		});

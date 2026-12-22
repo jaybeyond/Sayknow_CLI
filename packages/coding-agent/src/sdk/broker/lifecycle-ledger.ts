@@ -4,6 +4,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import type { SdkStartupFailure, SdkStartupRollbackResult } from "../startup-capability";
 import { parseLifecycleJson } from "./lifecycle-codec";
+import { brokerRoot } from "./scope";
 import { assertSupportedStateVersion, SDK_STATE_VERSION } from "./state-version";
 
 export type LifecycleState =
@@ -185,7 +186,7 @@ export class LifecycleLedger {
 	}
 
 	constructor(agentDir: string, limits: LifecycleLedgerLimits = {}) {
-		this.#file = path.join(agentDir, "sdk", "lifecycle-ledger.jsonl");
+		this.#file = path.join(brokerRoot(agentDir), "sdk", "lifecycle-ledger.jsonl");
 		this.#corruptFile = `${this.#file}.corrupt`;
 		this.#limits = {
 			maxBytes: limits.maxBytes ?? DEFAULT_LIFECYCLE_LEDGER_LIMITS.maxBytes,

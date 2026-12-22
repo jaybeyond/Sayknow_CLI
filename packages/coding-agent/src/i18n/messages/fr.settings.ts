@@ -328,6 +328,9 @@ export const frSettings: Record<string, string> = {
 	"set:compaction.strategy:l": "Stratégie de compactage",
 	"set:compaction.strategy:d":
 		"Choisir la maintenance du contexte plein sur place, le transfert automatique ou désactiver la maintenance auto (désactivé)",
+	"set:compaction.strategy:o:context-mode:l": "Mode contexte",
+	"set:compaction.strategy:o:context-mode:d":
+		"Conserve la conversation telle quelle et déplace les sorties d'outils vers des fichiers consultables, sans appel de modèle",
 	"set:compaction.strategy:o:context-full:l": "Contexte plein",
 	"set:compaction.strategy:o:context-full:d": "Résumer sur place et conserver la session actuelle",
 	"set:compaction.strategy:o:handoff:l": "Transfert",

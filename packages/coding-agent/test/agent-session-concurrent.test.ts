@@ -23,6 +23,7 @@ import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manage
 import { Snowflake } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 // Mock stream that mimics AssistantMessageEventStream
 
@@ -81,7 +82,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			},
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth.db"));
 		authStorages.push(authStorage);
@@ -232,7 +233,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			},
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth.db"));
 		authStorages.push(authStorage);
@@ -294,7 +295,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			streamFn: mock.stream,
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth.db"));
 		authStorages.push(authStorage);
@@ -330,7 +331,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			streamFn: mock.stream,
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth-idle-followup.db"));
 		authStorages.push(authStorage);
@@ -414,7 +415,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			streamFn: mock.stream,
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth.db"));
 		authStorages.push(authStorage);
@@ -460,7 +461,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			streamFn: mock.stream,
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth-acp-idle.db"));
 		authStorages.push(authStorage);
@@ -526,7 +527,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			streamFn: mock.stream,
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth-acp-async.db"));
 		authStorages.push(authStorage);
@@ -638,14 +639,14 @@ describe("AgentSession concurrent prompt guard", () => {
 		});
 		const sessionB = new AgentSession({
 			agent: agentB,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 			agentId: "acp-session-b",
 		});
 		session = new AgentSession({
 			agent: agentA,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 			agentId: "acp-session-a",
@@ -802,7 +803,7 @@ describe("AgentSession Stream Rules resume gate", () => {
 			},
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth-int.db"));
 		authStorages.push(authStorage);
@@ -877,7 +878,7 @@ describe("AgentSession Stream Rules resume gate", () => {
 			},
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth-def.db"));
 		authStorages.push(authStorage);
@@ -948,7 +949,7 @@ describe("AgentSession Stream Rules resume gate", () => {
 			},
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth-abt.db"));
 		authStorages.push(authStorage);
@@ -1059,7 +1060,7 @@ describe("AgentSession Stream Rules resume gate", () => {
 			},
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth-tool.db"));
 		authStorages.push(authStorage);
@@ -1168,7 +1169,7 @@ describe("AgentSession Stream Rules resume gate", () => {
 			},
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth-never-tool.db"));
 		authStorages.push(authStorage);
@@ -1304,7 +1305,7 @@ describe("AgentSession Stream Rules resume gate", () => {
 			},
 		});
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const settings = Settings.isolated();
 		const authStorage = await AuthStorage.create(path.join(tempDir, "testauth-dup.db"));
 		authStorages.push(authStorage);
@@ -1412,7 +1413,7 @@ describe("AgentSession Stream Rules resume gate", () => {
 
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false, "contextPromotion.enabled": true }),
 			modelRegistry,
 		});

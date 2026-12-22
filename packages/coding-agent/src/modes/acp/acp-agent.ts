@@ -34,6 +34,7 @@ import {
 	type SetSessionConfigOptionResponse,
 	type SetSessionModeRequest,
 	type SetSessionModeResponse,
+	type TerminalHandle,
 } from "@agentclientprotocol/sdk";
 import { getAgentDir, logger } from "@sayknow-cli/utils";
 import packageJson from "../../../package.json" with { type: "json" };
@@ -42,6 +43,7 @@ import {
 	type AcpReverseConnection,
 	AcpSdkAdapter,
 	AcpSdkAdapterError,
+	callConnectionMethod,
 } from "../../sdk/acp";
 import { resolveAcpFinalText } from "../../sdk/acp/final-text";
 import { ACP_MCP_LIFECYCLE_TIMEOUT_MS, type SessionLifecycleMcpServer } from "../../sdk/acp/mcp";
@@ -85,6 +87,11 @@ interface PromptWaiter {
 	correlation: PromptCorrelation;
 	messageProgress?: { textEmitted: boolean; thoughtEmitted: boolean };
 	emittedAssistantText: string;
+	/**
+	 * The assistant message that ended last, and whether its whole text was sent only then. The host
+	 * queues streaming updates but not the end, so updates of that message can still follow.
+	 */
+	endedMessage?: { timestamp: number; sentWhole: boolean };
 	pendingTerminal?: PromptCorrelation;
 	resolve: (response: PromptResponse) => void;
 	reject: (error: Error) => void;
@@ -142,6 +149,63 @@ function parseAcpStartupOptions(value: unknown): AcpStartupOptions | undefined {
 
 function object(value: unknown): JsonObject | undefined {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : undefined;
+}
+
+const REVERSE_METHODS: Readonly<Record<string, string>> = {
+	"fs.readTextFile": "readTextFile",
+	"fs.writeTextFile": "writeTextFile",
+	"permission.request": "requestPermission",
+	// Session hosts outlive upgrades, and hosts up to 0.9.13 send permission prompts as "request".
+	request: "requestPermission",
+	"ui.elicit": "unstable_createElicitation",
+};
+
+/** Maps a session host's reverse requests onto the ACP client. Unlisted methods are refused, never called by name. */
+export function createReverseConnection(connection: object, sessionId: string): AcpReverseConnection {
+	// The SDK answers terminal/create with a live handle; the session host only holds its id.
+	const terminals = new Map<string, TerminalHandle>();
+	return {
+		request: async (method: string, params: JsonObject): Promise<unknown> => {
+			if (method === "terminal.create") {
+				const created = callConnectionMethod(connection, "createTerminal", { ...params, sessionId });
+				if (!created)
+					throw new AcpSdkAdapterError("acp_reverse_unavailable", `ACP reverse method is unavailable: ${method}`);
+				const handle = (await created) as TerminalHandle;
+				terminals.set(handle.id, handle);
+				return { terminalId: handle.id };
+			}
+			if (method.startsWith("terminal.")) {
+				const id = String(params.terminalId);
+				const handle = terminals.get(id);
+				if (!handle) throw new AcpSdkAdapterError("not_found", `Unknown terminal: ${id}`);
+				switch (method) {
+					case "terminal.output":
+						return await handle.currentOutput();
+					case "terminal.wait_for_exit":
+						return await handle.waitForExit();
+					case "terminal.kill":
+						return await handle.kill();
+					case "terminal.release":
+						terminals.delete(id);
+						return await handle.release();
+				}
+			}
+			const name = Object.hasOwn(REVERSE_METHODS, method) ? REVERSE_METHODS[method] : undefined;
+			const permission = name === "requestPermission";
+			const call =
+				name &&
+				callConnectionMethod(
+					connection,
+					name,
+					permission ? { sessionId, toolCall: params.toolCall, options: params.options } : params,
+				);
+			if (!call)
+				throw new AcpSdkAdapterError("acp_reverse_unavailable", `ACP reverse method is unavailable: ${method}`);
+			const response = await call;
+			// ACP answers { outcome: { outcome, optionId } }; the SDK permission provider wants the inner outcome.
+			return permission ? (response as { outcome?: unknown } | null)?.outcome : response;
+		},
+	};
 }
 
 function aggregateAcpFailure(code: string, message: string, failures: unknown[]): AcpSdkAdapterError {
@@ -1259,7 +1323,7 @@ export class AcpAgent implements Agent {
 			adapter = await AcpSdkAdapter.connect({
 				url: discovered.url,
 				token: discovered.token,
-				connection: this.#reverseConnection(id),
+				connection: createReverseConnection(this.#connection, id),
 				providers: this.#providers(),
 			});
 			this.#assertSessionEpoch(id, epoch);
@@ -1466,26 +1530,6 @@ export class AcpAgent implements Agent {
 		return acpProviderRegistrations(this.#clientCapabilities);
 	}
 
-	#reverseConnection(sessionId: string): AcpReverseConnection {
-		const methods: Record<string, string> = {
-			"fs.readTextFile": "readTextFile",
-			"fs.writeTextFile": "writeTextFile",
-			"terminal.create": "createTerminal",
-			"permission.request": "requestPermission",
-			"ui.elicit": "unstable_createElicitation",
-		};
-		return {
-			request: async (method: string, params: JsonObject): Promise<unknown> => {
-				const name = methods[method] ?? method;
-				const target = (this.#connection as unknown as Record<string, unknown>)[name];
-				if (typeof target !== "function")
-					throw new AcpSdkAdapterError("acp_reverse_unavailable", `ACP reverse method is unavailable: ${method}`);
-				const request = method === "permission.request" ? { ...params, sessionId } : params;
-				return await (target as (input: JsonObject) => Promise<unknown>)(request);
-			},
-		};
-	}
-
 	#observeSessionActivity(record: SessionRecord, frame: JsonObject): void {
 		const event = receivedSdkEvent(frame)?.event;
 		if (event?.type === "agent_start") record.busy = true;
@@ -1550,12 +1594,19 @@ export class AcpAgent implements Agent {
 					activePrompt.pendingTerminal = correlation;
 			}
 		}
-		if (wirePayload) {
+		const message = object(event.message);
+		const timestamp = typeof message?.timestamp === "number" ? message.timestamp : undefined;
+		const ended = activePrompt?.endedMessage;
+		// `<=`: an aborted reply ends under a newer timestamp than its updates carry.
+		const late = event.type === "message_update" && ended && timestamp !== undefined && timestamp <= ended.timestamp;
+		const alreadySent = late && ended.sentWhole && object(event.assistantMessageEvent)?.type === "text_delta";
+		let sentText = false;
+		if (wirePayload && !alreadySent) {
 			for (const notification of mapAgentWireEventPayloadToAcpSessionUpdates(wirePayload as never, id, {
 				cwd: record.cwd,
 				getToolArgs: id => record.toolArgs.get(id),
 				getMessageProgress: message => {
-					if (!activePrompt || !object(message)) return undefined;
+					if (!activePrompt || late || !object(message)) return undefined;
 					activePrompt.messageProgress ??= { textEmitted: false, thoughtEmitted: false };
 					return activePrompt.messageProgress;
 				},
@@ -1564,8 +1615,10 @@ export class AcpAgent implements Agent {
 					activePrompt &&
 					notification.update.sessionUpdate === "agent_message_chunk" &&
 					notification.update.content.type === "text"
-				)
+				) {
 					activePrompt.emittedAssistantText += notification.update.content.text;
+					sentText = true;
+				}
 				await this.#publishSessionUpdate(id, notification, adapter);
 			}
 		}
@@ -1584,8 +1637,10 @@ export class AcpAgent implements Agent {
 				adapter,
 			);
 		}
-		if (event.type === "message_end" && object(event.message)?.role === "assistant" && activePrompt)
+		if (event.type === "message_end" && message?.role === "assistant" && activePrompt) {
 			activePrompt.messageProgress = undefined;
+			if (timestamp !== undefined) activePrompt.endedMessage = { timestamp, sentWhole: sentText };
+		}
 		if (event.type === "agent_end") {
 			const finalText = typeof event.finalText === "string" ? event.finalText : "";
 			if (activePrompt && finalText) {

@@ -21,8 +21,9 @@ import {
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import type { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { StatusLineComponent } from "../src/modes/components/tool-status-header";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 const contextWindow = 200_000;
 const sessions: AgentSession[] = [];
@@ -81,7 +82,7 @@ async function createSession(
 	authStorage.setRuntimeApiKey("anthropic", "test-key");
 	authStorages.push(authStorage);
 
-	const sessionManager = SessionManager.inMemory();
+	const sessionManager = inMemorySessionManager();
 	const agent = new Agent({
 		initialState: {
 			model: { ...bundledModel, contextWindow },

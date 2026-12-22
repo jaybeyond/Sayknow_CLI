@@ -356,6 +356,9 @@ export const koSettings: Record<string, string> = {
 	"set:compaction.enabled:d": "컨텍스트가 너무 커지면 자동으로 압축",
 	"set:compaction.strategy:l": "압축 전략",
 	"set:compaction.strategy:d": "인플레이스 컨텍스트 풀 유지, 자동 핸드오프, 또는 자동 유지 비활성화(꺼짐) 중 선택",
+	"set:compaction.strategy:o:context-mode:l": "컨텍스트 모드",
+	"set:compaction.strategy:o:context-mode:d":
+		"대화는 원문 그대로 두고 도구 출력은 검색 가능한 파일로 옮김 (모델 호출 없음)",
 	"set:compaction.strategy:o:context-full:l": "컨텍스트 풀",
 	"set:compaction.strategy:o:context-full:d": "인플레이스로 요약하고 현재 세션 유지",
 	"set:compaction.strategy:o:handoff:l": "핸드오프",

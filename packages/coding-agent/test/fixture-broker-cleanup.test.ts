@@ -231,8 +231,8 @@ describe("fixture broker root cleanup", () => {
 		expect(events).toEqual(["lease", "lease"]);
 	});
 
-	it("builds an allowlisted fixture child environment without SDK opt-out state", () => {
-		const root = path.resolve("fixture-root");
+	it("builds an allowlisted fixture child environment without SDK opt-out state", async () => {
+		const root = await temp();
 		const agentDir = path.join(root, "agent");
 		const environment = createFixtureBrokerEnvironment(root, agentDir);
 		expect(environment).toMatchObject({
@@ -242,9 +242,10 @@ describe("fixture broker root cleanup", () => {
 			SKC_CODING_AGENT_DIR: agentDir,
 		});
 		expect(environment.SKC_SDK_DISABLE).toBeUndefined();
+		await fs.rm(root, { recursive: true, force: true });
 	});
 
-	it("replaces hostile Windows profile variables with fixture-owned paths", () => {
+	it("replaces hostile Windows profile variables with fixture-owned paths", async () => {
 		const profileKeys = ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH"] as const;
 		const prior = new Map(profileKeys.map(key => [key, process.env[key]]));
 		try {
@@ -265,6 +266,8 @@ describe("fixture broker root cleanup", () => {
 				HOMEPATH: "\\fixture-root",
 			});
 		} finally {
+			// createFixtureBrokerEnvironment mkdirs <root>/tmp; on POSIX this literal root is cwd-relative.
+			await fs.rm(path.resolve("C:\\fixture-root"), { recursive: true, force: true });
 			for (const key of profileKeys) {
 				const value = prior.get(key);
 				if (value === undefined) delete process.env[key];

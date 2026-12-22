@@ -92,7 +92,13 @@ import {
 } from "./openai-request-transform";
 import { createInitialResponsesAssistantMessage } from "./openai-responses-shared";
 import { transformMessages } from "./transform-messages";
-import { joinTextWithImagePlaceholder, NON_VISION_IMAGE_PLACEHOLDER } from "./vision-guard";
+import {
+	degradeInvalidImageDataToText,
+	isValidBase64ImageData,
+	joinTextWithImagePlaceholder,
+	NON_VISION_IMAGE_PLACEHOLDER,
+	partitionVisionContent,
+} from "./vision-guard";
 
 const OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1";
 const OPENAI_DEFAULT_BASE_URL_HOST = "api.openai.com";
@@ -1892,6 +1898,14 @@ export function convertMessages(
 							type: "text",
 							text,
 						} satisfies ChatCompletionContentPartText);
+					} else if (!isValidBase64ImageData(item.data)) {
+						const degraded = degradeInvalidImageDataToText(item.data);
+						if (degraded.length > 0) {
+							content.push({
+								type: "text",
+								text: degraded,
+							} satisfies ChatCompletionContentPartText);
+						}
 					} else if (supportsImages) {
 						content.push({
 							type: "image_url",
@@ -2106,13 +2120,14 @@ export function convertMessages(
 				const toolMsg = transformedMessages[j] as ToolResultMessage;
 
 				// Extract text and image content
-				const textResult = toolMsg.content
-					.filter(c => c.type === "text")
-					.map(c => (c as TextContent).text)
-					.join("\n");
 				const supportsImages = model.input.includes("image");
-				const hasImages = toolMsg.content.some(c => c.type === "image");
-				const omittedImages = hasImages && !supportsImages;
+				const {
+					textBlocks,
+					imageBlocks: validImages,
+					omittedImages,
+				} = partitionVisionContent(toolMsg.content, supportsImages);
+				const textResult = textBlocks.map(c => c.text).join("\n");
+				const hasImages = validImages.length > 0;
 
 				// Always send tool result with text (or placeholder if only images)
 				const hasText = textResult.length > 0;
@@ -2137,15 +2152,13 @@ export function convertMessages(
 				params.push(toolResultMsg);
 
 				if (hasImages && supportsImages) {
-					for (const block of toolMsg.content) {
-						if (block.type === "image") {
-							imageBlocks.push({
-								type: "image_url",
-								image_url: {
-									url: `data:${block.mimeType};base64,${block.data}`,
-								},
-							});
-						}
+					for (const block of validImages) {
+						imageBlocks.push({
+							type: "image_url",
+							image_url: {
+								url: `data:${block.mimeType};base64,${block.data}`,
+							},
+						});
 					}
 				}
 			}

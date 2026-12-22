@@ -8,8 +8,8 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 function isRetryableRemoveError(error: unknown): boolean {
 	if (typeof error !== "object" || error === null) return false;
@@ -75,7 +75,7 @@ describe("AgentSession queued prompts (issue #434)", () => {
 			streamFn: mock.stream,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		return new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		return new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 	}
 
 	function messageText(m: Extract<AgentMessage, { role: "user" }>): string {

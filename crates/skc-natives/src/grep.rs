@@ -223,7 +223,8 @@ impl TypeFilter {
 // Internal match collection
 // ---------------------------------------------------------------------------
 
-struct MatchCollector {
+struct MatchCollector<'a> {
+	matcher:         &'a grep_regex::RegexMatcher,
 	matches:         Vec<CollectedMatch>,
 	match_count:     u64,
 	collected_count: u64,
@@ -277,14 +278,16 @@ impl FileBytes {
 	}
 }
 
-impl MatchCollector {
+impl<'a> MatchCollector<'a> {
 	fn new(
+		matcher: &'a grep_regex::RegexMatcher,
 		max_count: Option<u64>,
 		offset: u64,
 		max_columns: Option<usize>,
 		collect_matches: bool,
 	) -> Self {
 		Self {
+			matcher,
 			matches: Vec::new(),
 			match_count: 0,
 			collected_count: 0,
@@ -304,8 +307,40 @@ impl MatchCollector {
 // ---------------------------------------------------------------------------
 
 fn truncate_line(line: String, max_columns: Option<usize>) -> (String, bool) {
+	truncate_line_around_match(line, max_columns, None)
+}
+
+fn truncate_line_around_match(
+	line: String,
+	max_columns: Option<usize>,
+	match_range: Option<(usize, usize)>,
+) -> (String, bool) {
 	match max_columns {
 		Some(max) if line.len() > max => {
+			if let Some((m_start, m_end)) = match_range
+				&& m_end > max.saturating_sub(3)
+				&& max > 6
+			{
+				let budget = max.saturating_sub(6);
+				let match_len = m_end.saturating_sub(m_start);
+				let raw_start = if match_len >= budget {
+					m_start
+				} else {
+					let center = m_start.saturating_add(match_len / 2);
+					center.saturating_sub(budget / 2)
+				};
+				let raw_end = raw_start.saturating_add(budget).min(line.len());
+				let raw_start = if raw_end == line.len() {
+					line.len().saturating_sub(budget)
+				} else {
+					raw_start
+				};
+				let start = line.ceil_char_boundary(raw_start);
+				let end = line.floor_char_boundary(raw_end).max(start);
+				let prefix = if start > 0 { "..." } else { "" };
+				let suffix = if end < line.len() { "..." } else { "" };
+				return (format!("{prefix}{}{suffix}", &line[start..end]), true);
+			}
 			let cut = max.saturating_sub(3);
 			let boundary = line.floor_char_boundary(cut);
 			(format!("{}...", &line[..boundary]), true)
@@ -325,7 +360,7 @@ fn bytes_to_trimmed_string(bytes: &[u8]) -> String {
 // Sink implementation for grep-searcher
 // ---------------------------------------------------------------------------
 
-impl Sink for MatchCollector {
+impl Sink for MatchCollector<'_> {
 	type Error = io::Error;
 
 	fn matched(
@@ -347,7 +382,13 @@ impl Sink for MatchCollector {
 
 		if self.collect_matches {
 			let raw_line = bytes_to_trimmed_string(mat.bytes());
-			let (line, truncated) = truncate_line(raw_line, self.max_columns);
+			let match_range = self
+				.max_columns
+				.filter(|&max| raw_line.len() > max)
+				.and_then(|_| self.matcher.find(raw_line.as_bytes()).ok().flatten())
+				.map(|m| (m.start(), m.end()));
+			let (line, truncated) =
+				truncate_line_around_match(raw_line, self.max_columns, match_range);
 			let line_number = mat.line_number().unwrap_or(0);
 
 			self.matches.push(CollectedMatch {
@@ -526,6 +567,7 @@ fn run_search_slice(
 	params: SearchParams,
 ) -> io::Result<SearchResultInternal> {
 	let mut collector = MatchCollector::new(
+		matcher,
 		params.max_count,
 		params.offset,
 		params.max_columns.map(|v| v as usize),
@@ -1904,4 +1946,78 @@ pub fn grep(
 	};
 	let ct = task::CancelToken::new(timeout_ms, signal);
 	task::blocking("grep", ct, move |ct| grep_sync(config, on_match.as_ref(), ct))
+}
+
+#[cfg(test)]
+mod truncate_line_tests {
+	use super::*;
+
+	#[test]
+	fn truncate_line_centers_around_deep_match() {
+		let prefix = "a".repeat(5000);
+		let needle = "TARGET_SYMBOL_NAME";
+		let suffix = "b".repeat(5000);
+		let content = format!("{prefix}{needle}{suffix}");
+		let matcher = RegexMatcherBuilder::new().build(needle).unwrap();
+		let res = run_search(&matcher, content.as_bytes(), SearchParams {
+			context_before: 0,
+			context_after:  0,
+			max_columns:    Some(120),
+			mode:           OutputMode::Content,
+			max_count:      None,
+			offset:         0,
+		})
+		.unwrap();
+		assert_eq!(res.matches.len(), 1);
+		let matched = &res.matches[0];
+		assert!(matched.truncated);
+		assert!(matched.line.contains(needle), "expected needle in {:?}", matched.line);
+		assert!(matched.line.starts_with("..."));
+		assert!(matched.line.ends_with("..."));
+		assert!(matched.line.len() <= 120);
+	}
+
+	#[test]
+	fn truncate_line_handles_multibyte_utf8_boundaries() {
+		let prefix = "가".repeat(400);
+		let needle = "핵심키워드";
+		let suffix = "나".repeat(400);
+		let content = format!("{prefix}{needle}{suffix}");
+		let matcher = RegexMatcherBuilder::new().build(needle).unwrap();
+		let res = run_search(&matcher, content.as_bytes(), SearchParams {
+			context_before: 0,
+			context_after:  0,
+			max_columns:    Some(80),
+			mode:           OutputMode::Content,
+			max_count:      None,
+			offset:         0,
+		})
+		.unwrap();
+		assert_eq!(res.matches.len(), 1);
+		let matched = &res.matches[0];
+		assert!(matched.truncated);
+		assert!(matched.line.contains(needle));
+		assert!(matched.line.len() <= 80);
+	}
+
+	#[test]
+	fn truncate_line_keeps_prefix_cut_for_early_match() {
+		let content = format!("EARLY_MATCH {}", "x".repeat(500));
+		let matcher = RegexMatcherBuilder::new().build("EARLY_MATCH").unwrap();
+		let res = run_search(&matcher, content.as_bytes(), SearchParams {
+			context_before: 0,
+			context_after:  0,
+			max_columns:    Some(60),
+			mode:           OutputMode::Content,
+			max_count:      None,
+			offset:         0,
+		})
+		.unwrap();
+		assert_eq!(res.matches.len(), 1);
+		let matched = &res.matches[0];
+		assert!(matched.truncated);
+		assert!(matched.line.starts_with("EARLY_MATCH "));
+		assert!(matched.line.ends_with("..."));
+		assert!(matched.line.len() <= 60);
+	}
 }

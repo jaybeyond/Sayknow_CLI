@@ -45,6 +45,9 @@ const coordinatorEnvNames = [
 	"SKC_COORDINATOR_SESSION_BRANCH",
 	"SKC_COORDINATOR_SESSION_LAUNCH_ID",
 	"SKC_COORDINATOR_SESSION_READINESS_FILE",
+	// A tmux server started here would keep pointing at the broker of an app that has since quit.
+	"SKC_BROKER_SCOPE",
+	"SKC_BROKER_OWNER_PID",
 ];
 
 describe("issue #6140: managed-owner env scrub at the bash boundary", () => {

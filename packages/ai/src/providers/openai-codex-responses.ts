@@ -107,6 +107,11 @@ const CODEX_WEBSOCKET_IDLE_TIMEOUT_MS = 300000;
 /** Longest delay setTimeout honors; larger delays fire after 1 ms, so waits are capped here. */
 const CODEX_MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 const CODEX_WEBSOCKET_FIRST_EVENT_TIMEOUT_MS = 15000;
+/**
+ * Replace a socket unused for this long instead of sending on it. Finding out that it died
+ * costs about 3s, and past 15 minutes roughly 3 in 10 have; a fresh handshake is cheaper.
+ */
+const CODEX_WEBSOCKET_MAX_REUSE_IDLE_MS = 15 * 60 * 1000;
 const CODEX_WEBSOCKET_RETRY_BUDGET = CODEX_MAX_RETRIES;
 const CODEX_WEBSOCKET_TRANSPORT_ERROR_PREFIX = "Codex websocket transport error";
 const CODEX_SALVAGED_STREAM_CLOSE_ERROR_CODE = "codex_stream_closed_after_finalized_tool_calls";
@@ -442,6 +447,9 @@ function getCodexProviderSessionState(
 function createCodexWebSocketTransportError(message: string): Error {
 	return new Error(`${CODEX_WEBSOCKET_TRANSPORT_ERROR_PREFIX}: ${message}`);
 }
+
+/** The server dropped a kept-alive socket while it sat idle; the request sent on it got no frame back. */
+class CodexIdleSocketClosedError extends Error {}
 
 function isCodexWebSocketFatalError(error: Error): boolean {
 	const msg = error.message.toLowerCase();
@@ -829,6 +837,8 @@ async function openInitialCodexEventStream(
 					websocketRetries,
 				);
 			} catch (error) {
+				// A cancelled request says nothing about the socket; do not turn websockets off for it.
+				if (requestSetup.requestSignal.aborted) throw error;
 				const websocketError = error instanceof Error ? error : new Error(String(error));
 				const isFatal = isCodexWebSocketFatalError(websocketError);
 				const activateFallback = isFatal || websocketRetries >= websocketRetryBudget;
@@ -865,7 +875,6 @@ async function openCodexWebSocketTransport(
 	transport: CodexTransport;
 }> {
 	requestContext.sentPreviousResponseId = undefined;
-	const websocketRequest = buildCodexWebSocketRequest(requestContext.transformedBody, websocketState);
 	const websocketHeaders = createCodexHeaders(
 		requestContext.requestHeaders,
 		requestContext.accountId,
@@ -874,6 +883,11 @@ async function openCodexWebSocketTransport(
 		"websocket",
 		websocketState,
 	);
+	// A continuation anchor only resolves on the socket that produced it, so a new socket gets the full context.
+	const { connection } = websocketState;
+	if (!connection?.isReusable() || !connection.matchesAuth(headersToRecord(websocketHeaders)))
+		resetCodexWebSocketAppendState(websocketState);
+	const websocketRequest = buildCodexWebSocketRequest(requestContext.transformedBody, websocketState);
 	const requestBodyForState = structuredCloneJSON(requestContext.transformedBody);
 	logCodexDebug("codex websocket request", {
 		url: toWebSocketUrl(requestContext.url),
@@ -1649,6 +1663,9 @@ async function recoverCodexStreamError(
 	) {
 		return tryRecoverCodexWebSocketState(context, runtime, error);
 	}
+	if (error instanceof CodexIdleSocketClosedError && (await tryRecoverCodexWebSocketState(context, runtime, error))) {
+		return true;
+	}
 	if (context.options?.fallbackManaged) return false;
 	if (await tryRetryWithoutForcedToolChoice(context, runtime, error)) {
 		return true;
@@ -1736,6 +1753,7 @@ async function tryRecoverCodexWebSocketState(
 	if (!websocketState || runtime.transport !== "websocket") return false;
 	const connectionLimit =
 		error instanceof CodexProviderStreamError && error.code === "websocket_connection_limit_reached";
+	const idleSocketClosed = error instanceof CodexIdleSocketClosedError;
 	if (connectionLimit) {
 		// A spent socket must not survive into the next turn, even if this partial response cannot be replayed.
 		websocketState.connection?.close("connection_limit");
@@ -1751,7 +1769,7 @@ async function tryRecoverCodexWebSocketState(
 		context.requestSetup.requestSignal.aborted ||
 		(!context.options?.fallbackManaged &&
 			resolveRetryBudget(context.options?.streamMaxRetries, CODEX_MAX_RETRIES) === 0) ||
-		(!connectionLimit && !context.requestContext.sentPreviousResponseId)
+		(!connectionLimit && !idleSocketClosed && !context.requestContext.sentPreviousResponseId)
 	) {
 		return false;
 	}
@@ -1767,7 +1785,7 @@ async function tryRecoverCodexWebSocketState(
 	runtime.currentBlock = null;
 	runtime.nativeOutputItems.length = 0;
 	logCodexDebug("codex websocket state recovery", {
-		reason: connectionLimit ? "connection_limit" : "previous_response_id",
+		reason: connectionLimit ? "connection_limit" : idleSocketClosed ? "idle_socket_closed" : "previous_response_id",
 		attempt: 1,
 	});
 	await reopenCodexWebSocketRuntimeStream(context, runtime, websocketState);
@@ -2460,6 +2478,9 @@ class CodexWebSocketConnection {
 	#connectPromise?: Promise<void>;
 	#activeRequest = false;
 	#localCloseReason?: string;
+	#lastUsedAt = Date.now();
+	/** Set once the open socket is handed out again instead of being freshly connected. */
+	reused = false;
 
 	constructor(url: string, headers: Record<string, string>, options: CodexWebSocketConnectionOptions) {
 		this.#url = url;
@@ -2471,6 +2492,12 @@ class CodexWebSocketConnection {
 
 	isOpen(): boolean {
 		return this.#socket?.readyState === WebSocket.OPEN;
+	}
+
+	isReusable(): boolean {
+		return (
+			this.isOpen() && (this.#activeRequest || Date.now() - this.#lastUsedAt <= CODEX_WEBSOCKET_MAX_REUSE_IDLE_MS)
+		);
 	}
 
 	matchesAuth(headers: Record<string, string>): boolean {
@@ -2648,7 +2675,9 @@ class CodexWebSocketConnection {
 					sawFirstEvent ? "idle timeout waiting for websocket" : "timeout waiting for first websocket event",
 				);
 				if (next instanceof Error) {
-					throw next;
+					// `error` can arrive before `close`, so go by the socket's state rather than the close handler.
+					const droppedWhileIdle = this.reused && !sawFirstEvent && !this.isOpen() && !this.wasClosedLocally();
+					throw droppedWhileIdle ? new CodexIdleSocketClosedError(next.message) : next;
 				}
 				if (next === null) {
 					throw createCodexWebSocketTransportError("websocket closed before response completion");
@@ -2671,6 +2700,7 @@ class CodexWebSocketConnection {
 			}
 		} finally {
 			this.#activeRequest = false;
+			this.#lastUsedAt = Date.now();
 			if (signal) {
 				signal.removeEventListener("abort", onAbort);
 			}
@@ -2727,15 +2757,16 @@ async function getOrCreateCodexWebSocketConnection(
 	options?: Pick<OpenAICodexResponsesOptions, "streamFirstEventTimeoutMs" | "streamIdleTimeoutMs">,
 ): Promise<CodexWebSocketConnection> {
 	const headerRecord = headersToRecord(headers);
-	if (state.connection?.isOpen()) {
-		if (state.connection.matchesAuth(headerRecord)) {
+	if (state.connection?.isReusable()) {
+		if (!state.connection.matchesAuth(headerRecord)) {
+			state.connection.close("token-refresh");
+		} else {
 			// Reusing an open socket skips `connect(signal)`, so honor a pre-aborted caller here.
 			signal?.throwIfAborted();
 			logger.time("codexWs:reuseOpenSocket");
+			state.connection.reused = true;
 			return state.connection;
 		}
-		state.connection.close("token-refresh");
-		resetCodexWebSocketAppendState(state);
 	}
 	state.connection?.close("reconnect");
 	resetCodexWebSocketAppendState(state);

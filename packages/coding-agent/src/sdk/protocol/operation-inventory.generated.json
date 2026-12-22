@@ -5065,5 +5065,49 @@
 			"adapterMappings": "not_applicable",
 			"testIds": "not_applicable"
 		}
+	},
+	{
+		"sourceId": "acp:terminal.output",
+		"sourceFile": "packages/coding-agent/src/modes/acp/acp-agent.ts",
+		"sourceKind": "acp",
+		"decision": "exclude",
+		"rationale": "follow-up on a terminal the ACP client already created; covered by the terminal.create reverse operation",
+		"exclusionMetadata": {
+			"adapterMappings": "not_applicable",
+			"testIds": "not_applicable"
+		}
+	},
+	{
+		"sourceId": "acp:terminal.wait_for_exit",
+		"sourceFile": "packages/coding-agent/src/modes/acp/acp-agent.ts",
+		"sourceKind": "acp",
+		"decision": "exclude",
+		"rationale": "follow-up on a terminal the ACP client already created; covered by the terminal.create reverse operation",
+		"exclusionMetadata": {
+			"adapterMappings": "not_applicable",
+			"testIds": "not_applicable"
+		}
+	},
+	{
+		"sourceId": "acp:terminal.kill",
+		"sourceFile": "packages/coding-agent/src/modes/acp/acp-agent.ts",
+		"sourceKind": "acp",
+		"decision": "exclude",
+		"rationale": "follow-up on a terminal the ACP client already created; covered by the terminal.create reverse operation",
+		"exclusionMetadata": {
+			"adapterMappings": "not_applicable",
+			"testIds": "not_applicable"
+		}
+	},
+	{
+		"sourceId": "acp:terminal.release",
+		"sourceFile": "packages/coding-agent/src/modes/acp/acp-agent.ts",
+		"sourceKind": "acp",
+		"decision": "exclude",
+		"rationale": "follow-up on a terminal the ACP client already created; covered by the terminal.create reverse operation",
+		"exclusionMetadata": {
+			"adapterMappings": "not_applicable",
+			"testIds": "not_applicable"
+		}
 	}
 ]

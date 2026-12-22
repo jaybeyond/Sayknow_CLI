@@ -1,4 +1,4 @@
-import type { AgentTelemetryConfig, AgentTool } from "@sayknow-cli/agent-core";
+import type { AgentMessage, AgentTelemetryConfig, AgentTool } from "@sayknow-cli/agent-core";
 import type { Model, ServiceTier, ToolChoice } from "@sayknow-cli/ai";
 import { $env, logger } from "@sayknow-cli/utils";
 import type { PromptTemplate } from "../config/prompt-templates";
@@ -246,6 +246,8 @@ export interface ToolSession {
 	 *  its terminal-phase chain guard. Returns the raw phase string or undefined
 	 *  when no active skill (or accessor) is available. */
 	getActiveSkillPhase?: () => string | undefined;
+	/** Messages currently in model context, so the skill tool can skip re-sending a loaded skill. */
+	getLiveMessages?: () => readonly AgentMessage[];
 	/** Restrict provider-facing sonar ask metadata to the active workflow stage. */
 	getSonarAskStage?: () => "topology" | "post-topology" | undefined;
 	/** Pre-loaded prompt templates */

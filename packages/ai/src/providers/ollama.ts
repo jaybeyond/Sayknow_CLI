@@ -28,7 +28,7 @@ import {
 	resolveToolChoice,
 } from "../utils/tool-choice-capability";
 import { transformMessages } from "./transform-messages";
-import { joinTextWithImagePlaceholder } from "./vision-guard";
+import { degradeInvalidImageDataToText, isValidBase64ImageData, joinTextWithImagePlaceholder } from "./vision-guard";
 
 export interface OllamaChatOptions extends StreamOptions {
 	reasoning?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -167,10 +167,17 @@ function toPlainContent(
 			textParts.push(block.text);
 		}
 		if (block.type === "image") {
-			if (supportsImages && typeof block.data === "string") {
-				images.push(block.data);
-			} else if (!supportsImages) {
-				omittedImages = true;
+			if (typeof block.data === "string" && isValidBase64ImageData(block.data)) {
+				if (supportsImages) {
+					images.push(block.data);
+				} else {
+					omittedImages = true;
+				}
+			} else if (typeof block.data === "string") {
+				const degraded = degradeInvalidImageDataToText(block.data);
+				if (degraded.length > 0) {
+					textParts.push(degraded);
+				}
 			}
 		}
 	}

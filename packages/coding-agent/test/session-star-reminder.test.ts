@@ -15,8 +15,8 @@ import {
 } from "@sayknow-cli/coding-agent/reminders/star-reminder";
 import { AgentSession, type BeforeAgentStartContributor } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 const notFound = (): GhResult => ({ exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" });
 const starred = (): GhResult => ({ exitCode: 0, stdout: "", stderr: "" });
@@ -60,7 +60,7 @@ describe("AgentSession before-agent-start contributor seam", () => {
 		});
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry,
 		});

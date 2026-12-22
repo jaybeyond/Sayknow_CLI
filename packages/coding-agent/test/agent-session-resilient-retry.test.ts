@@ -15,6 +15,7 @@ import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
 import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 type AutoRetryStartEvent = Extract<AgentSessionEvent, { type: "auto_retry_start" }>;
 type AutoRetryEndEvent = Extract<AgentSessionEvent, { type: "auto_retry_end" }>;
@@ -112,7 +113,7 @@ describe("AgentSession resilient retry", () => {
 			...options.settingsOverrides,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		return new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		return new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 	}
 
 	function buildStatusErrorSession(options: {
@@ -199,7 +200,7 @@ describe("AgentSession resilient retry", () => {
 			...options.settingsOverrides,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		return new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		return new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 	}
 
 	// Builds a session pinned to an explicit model (e.g. ollama-cloud) so
@@ -240,7 +241,7 @@ describe("AgentSession resilient retry", () => {
 			...options.settingsOverrides,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		return new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		return new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 	}
 	// Builds a single-model session with a BARE default retry configuration:
 	// no explicit retry.* keys are set, so `legacyRetryConfigured` is false.
@@ -258,7 +259,7 @@ describe("AgentSession resilient retry", () => {
 		const mock = createMockModel({ responses: options.responses });
 		const extensionRunner = options.extensionRunner;
 		const requestedModels = options.requestedModels ?? [];
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const agent = new Agent({
 			getApiKey: provider => `${provider}-test-key`,
 			initialState: { model, systemPrompt: ["Test"], tools: [], messages: [] },
@@ -316,7 +317,7 @@ describe("AgentSession resilient retry", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		return new AgentSession({
 			agent,
-			sessionManager: options.sessionManager ?? SessionManager.inMemory(),
+			sessionManager: options.sessionManager ?? inMemorySessionManager(),
 			settings,
 			modelRegistry,
 			extensionRunner: options.extensionRunner,
@@ -337,7 +338,7 @@ describe("AgentSession resilient retry", () => {
 			handlers.size === 0 ? [] : [extension],
 			{ flagValues: new Map(), pendingProviderRegistrations: [] } as never,
 			tempDir.path(),
-			SessionManager.inMemory(),
+			inMemorySessionManager(),
 			modelRegistry,
 		);
 	}
@@ -2012,7 +2013,7 @@ describe("AgentSession resilient retry", () => {
 
 	it("lets a new prompt run a full tool loop after hydrating an interrupted checkpoint", async () => {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5")!;
-		const manager = SessionManager.inMemory();
+		const manager = inMemorySessionManager();
 		manager.appendCustomEntry("recovery_checkpoint", { version: 1, state: "in_flight", stepId: "lost-step" });
 		const toolCall: ToolCall = { type: "toolCall", id: "hydrated-tool-call", name: "counted", arguments: {} };
 		let toolRuns = 0;

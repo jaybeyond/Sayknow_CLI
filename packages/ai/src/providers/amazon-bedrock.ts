@@ -52,7 +52,7 @@ import { decodeEventStream } from "./aws-eventstream";
 import type { AwsCredentials } from "./aws-sigv4";
 import { signRequest } from "./aws-sigv4";
 import { transformMessages } from "./transform-messages";
-import { NON_VISION_IMAGE_PLACEHOLDER } from "./vision-guard";
+import { degradeInvalidImageDataToText, isValidBase64ImageData, NON_VISION_IMAGE_PLACEHOLDER } from "./vision-guard";
 
 export type BedrockThinkingDisplay = "summarized" | "omitted";
 
@@ -705,11 +705,24 @@ function convertToolResultContent(
 	content: ToolResultMessage["content"],
 	supportsImages: boolean,
 ): Array<TextBlockWire | ImageBlockWire> {
-	return content.map(c => {
-		if (c.type !== "image") return { text: c.text.toWellFormed() };
-		if (!supportsImages) return { text: NON_VISION_IMAGE_PLACEHOLDER };
-		return { image: createImageBlock(c.mimeType, c.data) };
-	});
+	const blocks: Array<TextBlockWire | ImageBlockWire> = [];
+	for (const c of content) {
+		if (c.type !== "image") {
+			blocks.push({ text: c.text.toWellFormed() });
+			continue;
+		}
+		if (!isValidBase64ImageData(c.data)) {
+			const degraded = degradeInvalidImageDataToText(c.data);
+			if (degraded.length > 0) {
+				blocks.push({ text: degraded });
+			}
+			continue;
+		}
+		blocks.push(
+			supportsImages ? { image: createImageBlock(c.mimeType, c.data) } : { text: NON_VISION_IMAGE_PLACEHOLDER },
+		);
+	}
+	return blocks;
 }
 
 function convertMessages(
@@ -742,6 +755,13 @@ function convertMessages(
 								break;
 							}
 							case "image":
+								if (!isValidBase64ImageData(c.data)) {
+									const degraded = degradeInvalidImageDataToText(c.data);
+									if (degraded.length > 0) {
+										contentBlocks.push({ text: degraded });
+									}
+									break;
+								}
 								contentBlocks.push(
 									supportsImages
 										? { image: createImageBlock(c.mimeType, c.data) }

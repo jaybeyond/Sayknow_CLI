@@ -94,6 +94,22 @@ describe("SearchTool internal URL resolution", () => {
 		expect(text).not.toContain("INFO");
 	});
 
+	it("shows one line after a match in artifacts and the configured count elsewhere", async () => {
+		const content = "needle\nafter one\nafter two\nafter three\n";
+		await Bun.write(path.join(artifactsDir, "7.context.log"), content);
+		await Bun.write(path.join(tmpDir, "plain.txt"), content);
+		const tool = new SearchTool(
+			createSession({ settings: Settings.isolated({ "search.contextBefore": 0, "search.contextAfter": 3 }) }),
+		);
+
+		const archived = getResultText(await tool.execute("test-call", { pattern: "needle", paths: ["artifact://7"] }));
+		expect(archived).toContain("after one");
+		expect(archived).not.toContain("after two");
+
+		const plain = getResultText(await tool.execute("test-call", { pattern: "needle", paths: ["plain.txt"] }));
+		expect(plain).toContain("after three");
+	});
+
 	it("throws when internal URL has no sourcePath", async () => {
 		const session = createSession();
 		const tool = new SearchTool(session);

@@ -130,6 +130,7 @@ import {
 	WriteShellStdinResultSchema,
 	WriteSuccessSchema,
 } from "./cursor/gen/agent_pb";
+import { degradeInvalidImageDataToText, isValidBase64ImageData } from "./vision-guard";
 
 export const CURSOR_API_URL = "https://api2.cursor.sh";
 export { CURSOR_CLIENT_VERSION };
@@ -1981,24 +1982,40 @@ function buildMcpResultFromToolResult(_mcpCall: CursorMcpCall, toolResult: ToolR
 	if (toolResult.isError) {
 		return buildMcpErrorResult(toolResultToText(toolResult) || "MCP tool failed");
 	}
-	const content = toolResult.content.map(item => {
+	const content = toolResult.content.flatMap(item => {
 		if (item.type === "image") {
-			return create(McpToolResultContentItemSchema, {
-				content: {
-					case: "image",
-					value: create(McpImageContentSchema, {
-						data: Uint8Array.from(Buffer.from(item.data, "base64")),
-						mimeType: item.mimeType,
+			if (!isValidBase64ImageData(item.data)) {
+				const degraded = degradeInvalidImageDataToText(item.data);
+				if (degraded.length === 0) return [];
+				return [
+					create(McpToolResultContentItemSchema, {
+						content: {
+							case: "text",
+							value: create(McpTextContentSchema, { text: degraded }),
+						},
 					}),
-				},
-			});
+				];
+			}
+			return [
+				create(McpToolResultContentItemSchema, {
+					content: {
+						case: "image",
+						value: create(McpImageContentSchema, {
+							data: Uint8Array.from(Buffer.from(item.data, "base64")),
+							mimeType: item.mimeType,
+						}),
+					},
+				}),
+			];
 		}
-		return create(McpToolResultContentItemSchema, {
-			content: {
-				case: "text",
-				value: create(McpTextContentSchema, { text: item.text }),
-			},
-		});
+		return [
+			create(McpToolResultContentItemSchema, {
+				content: {
+					case: "text",
+					value: create(McpTextContentSchema, { text: item.text }),
+				},
+			}),
+		];
 	});
 
 	return create(McpResultSchema, {
@@ -2557,7 +2574,7 @@ function createCursorUserMessage(
 
 function extractImages(content: (TextContent | ImageContent)[]) {
 	return content
-		.filter((item): item is ImageContent => item.type === "image")
+		.filter((item): item is ImageContent => item.type === "image" && isValidBase64ImageData(item.data))
 		.map(image =>
 			create(SelectedImageSchema, {
 				uuid: crypto.randomUUID(),

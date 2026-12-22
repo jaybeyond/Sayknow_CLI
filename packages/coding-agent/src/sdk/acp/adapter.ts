@@ -29,6 +29,21 @@ export interface AcpSdkAdapterOptions {
 	reverseCancelTtlMs?: number;
 }
 
+/**
+ * Calls `name` on an ACP connection as a method, or returns undefined when it has none.
+ * The SDK's connection methods read `this.connection`, so a detached call throws
+ * "undefined is not an object (evaluating 'this.connection')" before anything is sent.
+ */
+export function callConnectionMethod(
+	connection: object,
+	name: string,
+	params: JsonObject,
+): Promise<unknown> | undefined {
+	const target = (connection as Record<string, unknown>)[name];
+	if (typeof target !== "function") return undefined;
+	return Promise.resolve(Reflect.apply(target, connection, [params]));
+}
+
 export class AcpSdkAdapterError extends Error {
 	readonly code: string;
 	constructor(code: string, message = code) {
@@ -417,9 +432,8 @@ export class AcpSdkAdapter {
 	async #forwardReverse(method: string, payload: JsonObject): Promise<unknown> {
 		if (!method || !this.#connection) throw new AcpSdkAdapterError("acp_reverse_unavailable");
 		if (this.#connection.request) return await this.#connection.request(method, payload);
-		const target = this.#connection[method];
-		if (typeof target !== "function")
-			throw new AcpSdkAdapterError("acp_reverse_unsupported", `ACP client does not support ${method}.`);
-		return await (target as (params: JsonObject) => Promise<unknown>)(payload);
+		const call = callConnectionMethod(this.#connection, method, payload);
+		if (!call) throw new AcpSdkAdapterError("acp_reverse_unsupported", `ACP client does not support ${method}.`);
+		return await call;
 	}
 }

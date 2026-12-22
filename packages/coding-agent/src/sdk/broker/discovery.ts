@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import { type NativeRetainedBrokerPublication, retainBrokerPublication } from "@sayknow-cli/natives";
 import { processIncarnation } from "./process-incarnation";
+import { brokerRoot } from "./scope";
 import { assertSupportedStateVersion, SDK_STATE_VERSION } from "./state-version";
 
 export type BrokerPublicationObservation = "owned" | "absent" | "replaced" | "ambiguous";
@@ -16,7 +17,7 @@ function requireRetainedBrokerPublication(agentDir: string): NativeRetainedBroke
 	if (typeof retainBrokerPublication !== "function") {
 		throw new Error("Loaded native bindings do not expose retained broker publication authority.");
 	}
-	return retainBrokerPublication(agentDir);
+	return retainBrokerPublication(brokerRoot(agentDir));
 }
 
 async function rollbackPublishedBrokerDiscovery(agentDir: string, discovery: BrokerDiscovery): Promise<void> {
@@ -109,7 +110,7 @@ export interface BrokerDiscovery {
 }
 export type RedactedBrokerDiscovery = Omit<BrokerDiscovery, "token"> & { token: "[redacted]" };
 export type BrokerDiscoveryWrite = Omit<BrokerDiscovery, "incarnation"> & { incarnation?: string };
-export const brokerDiscoveryPath = (agentDir: string) => path.join(agentDir, "sdk", "broker.json");
+export const brokerDiscoveryPath = (agentDir: string) => path.join(brokerRoot(agentDir), "sdk", "broker.json");
 export const newBrokerToken = () => randomBytes(32).toString("hex");
 export const brokerProcessIncarnation = processIncarnation;
 export function isPidAlive(pid: number): boolean {

@@ -9,9 +9,9 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession, WorkerIntegrationRequestScheduler } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 describe("AgentSession abort timeout", () => {
 	let tempDir: TempDir | undefined;
@@ -48,7 +48,7 @@ describe("AgentSession abort timeout", () => {
 		});
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated(),
 			modelRegistry,
 		});
@@ -92,7 +92,7 @@ describe("AgentSession abort timeout", () => {
 		const mock = createMockModel();
 		authStorage.setRuntimeApiKey(mock.model.provider, "test-key");
 		const modelRegistry = new ModelRegistry(authStorage);
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		const heldStream = new AssistantMessageEventStream();
 		const releaseHeldTool = Promise.withResolvers<void>();
 		const response: AssistantMessage = {

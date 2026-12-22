@@ -358,6 +358,9 @@ export const jaSettings: Record<string, string> = {
 	"set:compaction.strategy:l": "圧縮戦略",
 	"set:compaction.strategy:d":
 		"インプレースのコンテキストフル維持、自動ハンドオフ、または自動維持の無効化（オフ）から選択",
+	"set:compaction.strategy:o:context-mode:l": "コンテキストモード",
+	"set:compaction.strategy:o:context-mode:d":
+		"会話は原文のまま残し、ツール出力は検索できるファイルへ移動（モデル呼び出しなし）",
 	"set:compaction.strategy:o:context-full:l": "コンテキストフル",
 	"set:compaction.strategy:o:context-full:d": "インプレースで要約し現在のセッションを維持",
 	"set:compaction.strategy:o:handoff:l": "ハンドオフ",

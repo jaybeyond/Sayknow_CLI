@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { getShellConfig } from "@sayknow-cli/utils/shell-config";
+import { NON_INTERACTIVE_ENV } from "../src/exec/non-interactive-env";
 import type { ClientBridge, ClientBridgeTerminalHandle } from "../src/session/client-bridge";
 import type { ToolSession } from "../src/tools";
 import { BashTool } from "../src/tools/bash";
@@ -81,6 +82,28 @@ describe("BashTool ACP terminal routing", () => {
 
 		// The handle must always be released
 		expect(releaseSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("sends the non-interactive defaults, which the command's own env overrides", async () => {
+		let env: Record<string, string> = {};
+		const bridge: ClientBridge = {
+			capabilities: { terminal: true },
+			createTerminal: async params => {
+				env = Object.fromEntries((params.env ?? []).map(({ name, value }) => [name, value]));
+				return {
+					terminalId: "term-env",
+					waitForExit: async () => ({ exitCode: 0, signal: null }),
+					currentOutput: async () => ({ output: "", truncated: false }),
+					kill: async () => {},
+					release: async () => {},
+				};
+			},
+		};
+		const tool = new BashTool(makeSession(bridge));
+		await tool.execute("call-env", { command: "echo hi" });
+		expect(env).toMatchObject(NON_INTERACTIVE_ENV);
+		await tool.execute("call-env-own", { command: "echo hi", env: { PAGER: "less", OWN: "1" } });
+		expect(env).toMatchObject({ ...NON_INTERACTIVE_ENV, PAGER: "less", OWN: "1" });
 	});
 
 	it("releases the client terminal when final output retrieval fails", async () => {

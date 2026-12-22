@@ -1494,6 +1494,7 @@ export class InputController {
 					subskillActivationSet: activationResult.activeSubskillsToPersist,
 					cwd: this.ctx.sessionManager.getCwd(),
 					sessionId: this.ctx.session.sessionId,
+					liveMessages: this.ctx.session.messages,
 				});
 				const details: SkillPromptDetails = built.details;
 				const displayText = `/${invocation.commandName}${activationResult.cleanedArgs ? ` ${activationResult.cleanedArgs}` : ""}`;

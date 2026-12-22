@@ -307,12 +307,9 @@ export function appendResponsesToolResultMessages<TApi extends Api>(
 	customCallIds?: ReadonlySet<string>,
 ): void {
 	const supportsImages = model.input.includes("image");
-	const textResult = toolResult.content
-		.filter((block): block is TextContent => block.type === "text")
-		.map(block => block.text)
-		.join("\n");
-	const hasImages = toolResult.content.some((block): block is ImageContent => block.type === "image");
-	const omittedImages = hasImages && !supportsImages;
+	const { textBlocks, imageBlocks, omittedImages } = partitionVisionContent(toolResult.content, supportsImages);
+	const textResult = textBlocks.map(block => block.text).join("\n");
+	const hasImages = imageBlocks.length > 0;
 	const normalized = normalizeResponsesToolCallId(toolResult.toolCallId);
 	if (strictResponsesPairing && !knownCallIds.has(normalized.callId)) {
 		return;
@@ -323,7 +320,9 @@ export function appendResponsesToolResultMessages<TApi extends Api>(
 			? joinTextWithImagePlaceholder(textResult, true)
 			: textResult.length > 0
 				? textResult
-				: "(see attached image)"
+				: hasImages
+					? "(see attached image)"
+					: ""
 	).toWellFormed();
 	if (customCallIds?.has(normalized.callId)) {
 		messages.push({
@@ -346,14 +345,12 @@ export function appendResponsesToolResultMessages<TApi extends Api>(
 	const contentParts: ResponseInputContent[] = [
 		{ type: "input_text", text: "Attached image(s) from tool result:" } satisfies ResponseInputText,
 	];
-	for (const block of toolResult.content) {
-		if (block.type === "image") {
-			contentParts.push({
-				type: "input_image",
-				detail: "auto",
-				image_url: `data:${block.mimeType};base64,${block.data}`,
-			} satisfies ResponseInputImage);
-		}
+	for (const block of imageBlocks) {
+		contentParts.push({
+			type: "input_image",
+			detail: "auto",
+			image_url: `data:${block.mimeType};base64,${block.data}`,
+		} satisfies ResponseInputImage);
 	}
 	messages.push({ role: "user", content: contentParts });
 }

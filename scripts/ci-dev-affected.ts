@@ -1170,7 +1170,6 @@ function isReleaseHarnessScriptPath(changedPath: string): boolean {
 		"scripts/ci-release-publish.ts",
 		"scripts/install-tests/tarball.dockerfile",
 		"scripts/release-publish-order.test.ts",
-		"scripts/sync-versions.ts",
 	].includes(changedPath);
 }
 

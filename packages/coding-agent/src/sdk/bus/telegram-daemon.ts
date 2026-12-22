@@ -10,6 +10,7 @@ import type { Settings } from "../../config/settings";
 import type { DaemonRuntimeInfo } from "../../daemon/control-types";
 import { resolveSkcRuntimeSpawnInfo } from "../../daemon/runtime";
 import { isProcessIncarnation, processIncarnation } from "../broker/process-incarnation";
+import { unscopedEnvironment } from "../broker/scope";
 import { getNotificationConfig, isTelegramConfigured, tokenFingerprint } from "./config";
 import {
 	parseInThreadConfigCommand,
@@ -167,7 +168,7 @@ export interface TelegramDaemonDeps {
 	spawn?: (
 		command: string,
 		args: string[],
-		opts: { detached: boolean; stdio: "ignore"; logPath?: string },
+		opts: { detached: boolean; stdio: "ignore"; logPath?: string; env: NodeJS.ProcessEnv },
 	) => SpawnResult;
 	execPath?: string;
 	/** Injectable platform seam for source-linked Windows daemon spawning. */
@@ -2846,7 +2847,7 @@ function isAbortError(err: unknown): boolean {
 function defaultDaemonSpawn(
 	command: string,
 	args: string[],
-	opts: { detached: boolean; stdio: "ignore"; logPath?: string },
+	opts: { detached: boolean; stdio: "ignore"; logPath?: string; env: NodeJS.ProcessEnv },
 ): SpawnResult {
 	// Redirect the detached daemon's stdout/stderr to a log file so failures
 	// (e.g. a rejected sendMessage) are diagnosable instead of vanishing.
@@ -2860,7 +2861,7 @@ function defaultDaemonSpawn(
 			// Fall back to ignoring output if the log file cannot be opened.
 		}
 	}
-	const child = childProcessSpawn(command, args, { detached: opts.detached, stdio });
+	const child = childProcessSpawn(command, args, { detached: opts.detached, stdio, env: opts.env });
 	// Best-effort autostart: a spawn failure must never crash the host session.
 	child.on("error", () => undefined);
 	return { pid: child.pid, unref: () => child.unref() };
@@ -2993,6 +2994,7 @@ export async function spawnTelegramDaemonOwner(
 		detached: true,
 		stdio: "ignore",
 		logPath: path.join(daemonPaths(agentDir).dir, "daemon.log"),
+		env: unscopedEnvironment(),
 	});
 	child?.unref?.();
 	// A launcher can reserve ownership, but only the actual child can become

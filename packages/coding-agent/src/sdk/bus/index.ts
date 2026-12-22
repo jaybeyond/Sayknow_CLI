@@ -44,6 +44,7 @@ import {
 	type WorkflowGateTerminalProof,
 } from "../../modes/shared/agent-wire/workflow-gate-broker";
 import type { AgentSessionEvent } from "../../session/agent-session";
+import type { ClientBridgeTerminalExitStatus, ClientBridgeTerminalOutput } from "../../session/client-bridge";
 import { lastVisibleAnswerText } from "../../session/messages";
 import { parseThinkingLevel } from "../../thinking";
 import type {
@@ -3344,9 +3345,27 @@ export function createNotificationsExtension(
 		let host: SessionSdkHost | undefined;
 		const installProviderDefinitions = (capability: string, definitions: unknown) => {
 			validateProviderDefinitions(capability, definitions);
+			if (capability === "terminal") {
+				const call = (method: string, payload: unknown) => host!.reverse.request("terminal", method, payload);
+				ctx.setSdkTerminalProvider?.(async params => {
+					const terminalId = ((await call("terminal.create", params)) as { terminalId?: unknown } | null)
+						?.terminalId;
+					if (typeof terminalId !== "string") throw new Error("terminal provider returned an invalid response");
+					return {
+						terminalId,
+						waitForExit: async () =>
+							(await call("terminal.wait_for_exit", { terminalId })) as ClientBridgeTerminalExitStatus,
+						currentOutput: async () =>
+							(await call("terminal.output", { terminalId })) as ClientBridgeTerminalOutput,
+						kill: async () => void (await call("terminal.kill", { terminalId })),
+						release: async () => void (await call("terminal.release", { terminalId })),
+					};
+				});
+				return;
+			}
 			if (capability !== "permission") return;
 			ctx.setSdkPermissionProvider?.(async (toolCall, permissionOptions, signal) => {
-				const result = await host!.reverse.request("permission", "request", {
+				const result = await host!.reverse.request("permission", "permission.request", {
 					toolCall,
 					options: permissionOptions,
 					aborted: signal?.aborted === true,
@@ -3368,6 +3387,7 @@ export function createNotificationsExtension(
 		};
 		const removeProviderDefinitions = (capability: string) => {
 			if (capability === "permission") ctx.setSdkPermissionProvider?.(undefined);
+			if (capability === "terminal") ctx.setSdkTerminalProvider?.(undefined);
 		};
 
 		const hostCapCache = new Map<string, ReadonlySet<string>>();

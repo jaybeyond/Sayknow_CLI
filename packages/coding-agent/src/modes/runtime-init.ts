@@ -168,6 +168,8 @@ export async function initializeExtensions(session: AgentSession, options: Initi
 			},
 			getJobs: () => session.getAsyncJobSnapshot(),
 			setSdkPermissionProvider: provider => session.setSdkPermissionProvider(provider),
+			setSdkTerminalProvider: createTerminal =>
+				session.setClientBridge(createTerminal && { capabilities: { terminal: true }, createTerminal }),
 			sdkControl: async (operation, input) => {
 				switch (operation) {
 					case "model.set": {

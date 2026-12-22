@@ -11,7 +11,6 @@ import { DEFAULT_COMPUTER_CAPTURE_EXCLUDE_APPS } from "@sayknow-cli/coding-agent
 import type { InteractiveModeContext } from "@sayknow-cli/coding-agent/modes/types";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { ACP_BUILTIN_SLASH_COMMANDS } from "@sayknow-cli/coding-agent/slash-commands/acp-builtins";
 import {
 	BUILTIN_SLASH_COMMAND_DEFS,
@@ -36,6 +35,7 @@ import { summarizeArgs, summarizeComputerDetails } from "@sayknow-cli/coding-age
 import { toolRenderers } from "@sayknow-cli/coding-agent/tools/renderers";
 import { TempDir } from "@sayknow-cli/utils";
 import { zlibSync } from "fflate";
+import { inMemorySessionManager } from "../helpers/in-memory-session";
 
 function createSession(settings = Settings.isolated(), sessionFile: string | null = null): ToolSession {
 	return {
@@ -2002,7 +2002,7 @@ describe("computer Freefall-inspired extensions", () => {
 			settings.setModelRole("default", `${model.provider}/${model.id}`);
 			agentSession = new AgentSession({
 				agent,
-				sessionManager: SessionManager.inMemory(),
+				sessionManager: inMemorySessionManager(),
 				settings,
 				modelRegistry: new ModelRegistry(authStorage),
 			});

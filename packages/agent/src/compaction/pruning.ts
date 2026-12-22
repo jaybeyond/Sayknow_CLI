@@ -33,6 +33,8 @@ export interface PruneConfig {
 	 * never considered superseded. Optional; defaults to none.
 	 */
 	staleOverridableTools?: string[];
+	/** Where the full output of an entry was saved; its notice then points there. */
+	archivedAt?: (entryId: string) => string | undefined;
 }
 
 export const DEFAULT_PRUNE_CONFIG: PruneConfig = {
@@ -770,7 +772,8 @@ function collectToolOutputPruneCandidates(
 			continue;
 		}
 
-		const notice = createPrunedNotice(tokens, message);
+		const archivedAt = config.archivedAt?.(entry.id);
+		const notice = `${createPrunedNotice(tokens, message)}${archivedAt ? ` Full output: ${archivedAt}` : ""}`;
 		const savings = estimatePrunedSavings(tokens, notice);
 		const errorNoticeGrows = message.isError === true && notice.length > firstTextContent(message).length;
 		if (savings <= 0 || errorNoticeGrows) {
@@ -798,6 +801,16 @@ function minimumSavings(config: PruneConfig, options: PruneToolOutputsOptions = 
 	return typeof relaxedMinimum === "number" && Number.isFinite(relaxedMinimum)
 		? Math.min(config.minimumSavings, Math.max(0, relaxedMinimum))
 		: config.minimumSavings;
+}
+
+/** Tool-result entries {@link pruneToolOutputs} would prune, oldest first. Mutates nothing. */
+export function listPrunableToolOutputs(
+	entries: SessionEntry[],
+	config: PruneConfig = DEFAULT_PRUNE_CONFIG,
+): SessionMessageEntry[] {
+	return collectToolOutputPruneCandidates(entries, config)
+		.candidates.map(candidate => candidate.entry)
+		.reverse();
 }
 
 /**

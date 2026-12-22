@@ -8,9 +8,9 @@ import {
 	AgentSession,
 	type AgentSessionEvent,
 } from "@sayknow-cli/coding-agent/session/agent-session";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { __sessionStateSidecarPerfCounters } from "@sayknow-cli/coding-agent/skc-runtime/session-state-sidecar";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 function eventDelta(event: AgentSessionEvent): string {
 	if (event.type !== "message_update") return "";
@@ -64,7 +64,7 @@ describe("AgentSession message pipeline", () => {
 		const abortController = new AbortController();
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			transformContext,
@@ -87,7 +87,7 @@ describe("AgentSession message pipeline", () => {
 		const requestOnPayload = vi.fn(async () => undefined);
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			onPayload: sessionOnPayload,
@@ -110,7 +110,7 @@ describe("AgentSession message pipeline", () => {
 		const requestOnSseEvent = vi.fn();
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			onSseEvent: requestOnSseEvent,
@@ -136,7 +136,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			extensionRunner: {
@@ -199,7 +199,7 @@ describe("AgentSession message pipeline", () => {
 		const extensionEmit = vi.fn(async () => {});
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			extensionRunner: {
@@ -251,7 +251,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			extensionRunner: {
@@ -299,7 +299,7 @@ describe("AgentSession message pipeline", () => {
 	it("caches listener snapshots and preserves mutation-during-emit safety", async () => {
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 		});
@@ -340,7 +340,7 @@ describe("AgentSession message pipeline", () => {
 		const extensionEmit = vi.fn(async () => {});
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			extensionRunner: {
@@ -368,7 +368,7 @@ describe("AgentSession message pipeline", () => {
 		const extensionEmit = vi.fn(async () => {});
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			extensionRunner: {
@@ -412,7 +412,7 @@ describe("AgentSession message pipeline", () => {
 		);
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			extensionRunner: {
@@ -455,7 +455,7 @@ describe("AgentSession message pipeline", () => {
 	it("red-team: listener snapshot rebuilds only on subscription mutations, not emits", async () => {
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 		});
@@ -497,7 +497,7 @@ describe("AgentSession message pipeline", () => {
 	it("red-team: unsubscribe during emit uses the pre-change snapshot exactly once", async () => {
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 		});
@@ -534,7 +534,7 @@ describe("AgentSession message pipeline", () => {
 	it("red-team: subscribe during emit only affects subsequent events", async () => {
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 		});
@@ -571,7 +571,7 @@ describe("AgentSession message pipeline", () => {
 	it("red-team: re-entrant emits do not corrupt listener snapshots", async () => {
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 		});
@@ -615,7 +615,7 @@ describe("AgentSession message pipeline", () => {
 	it("red-team: sidecar skips message_update but persists state-mapped events", async () => {
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 		});
@@ -639,7 +639,7 @@ describe("AgentSession message pipeline", () => {
 		const noHandlerEmit = vi.fn(async () => {});
 		const noHandlerSession = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			extensionRunner: {
@@ -663,7 +663,7 @@ describe("AgentSession message pipeline", () => {
 		const extensionCalls: string[] = [];
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			extensionRunner: {
@@ -697,7 +697,7 @@ describe("AgentSession message pipeline", () => {
 	it("red-team: subscribers see identical ordering through interleaved message and tool events", async () => {
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 		});
@@ -803,7 +803,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		const session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: { getApiKey: async () => "test-key" } as never,
 		});
@@ -837,7 +837,7 @@ describe("AgentSession message pipeline", () => {
 		const releaseExtension = Promise.withResolvers<void>();
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 			extensionRunner: {
@@ -892,7 +892,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		const session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: { getApiKey: async () => "test-key" } as never,
 		});
@@ -916,7 +916,7 @@ describe("AgentSession message pipeline", () => {
 	it("isolates throwing subscribers from terminal settlement and later events", async () => {
 		const session = new AgentSession({
 			agent: createAgent(),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: {} as never,
 		});
@@ -974,7 +974,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		const session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: { getApiKey: async () => "test-key" } as never,
 			workerIntegrationRequest: signal => {
@@ -1064,7 +1064,7 @@ describe("AgentSession message pipeline", () => {
 		});
 		const session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: { getApiKey: async () => "test-key" } as never,
 			extensionRunner: {

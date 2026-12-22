@@ -25,7 +25,11 @@ async function runGit(cwd: string, args: string[]): Promise<void> {
 		new Response(proc.stderr).text(),
 		proc.exited,
 	]);
-	if (exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${stdout}${stderr}`);
+	if (exitCode !== 0) {
+		throw new Error(
+			`git ${args.join(" ")} failed (exit ${exitCode}, signal ${proc.signalCode ?? "none"}): ${stdout}${stderr}`,
+		);
+	}
 }
 
 beforeAll(() => {
@@ -36,7 +40,7 @@ beforeAll(() => {
 async function tempDir(): Promise<string> {
 	const dir = await fs.mkdtemp(path.join(process.cwd(), ".tmp-voyage-review-"));
 	tempRoots.push(dir);
-	await runGit(dir, ["init"]);
+	await runGit(dir, ["init", "-q", "--initial-branch=main"]);
 	await runGit(dir, ["config", "user.email", "test@example.com"]);
 	await runGit(dir, ["config", "user.name", "Test User"]);
 	await Bun.write(path.join(dir, "README.md"), "initial\n");

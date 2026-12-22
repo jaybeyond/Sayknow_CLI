@@ -1011,6 +1011,7 @@ export async function reconcileWorkflowSkillState(options: {
 	return withWorkflowStateLock(
 		path.relative(options.cwd, modeStateFile(options.cwd, options.mode, sessionId)),
 		async () => reconcileWorkflowSkillStateUnlocked(options, sessionId),
+		{ cwd: options.cwd },
 	);
 }
 

@@ -215,6 +215,7 @@ export class ExtensionRunner {
 	#getJobsFn: ExtensionContextActions["getJobs"] = undefined;
 	#sdkControlFn: ExtensionContextActions["sdkControl"] = undefined;
 	#setSdkPermissionProviderFn: ExtensionContextActions["setSdkPermissionProvider"] = undefined;
+	#setSdkTerminalProviderFn: ExtensionContextActions["setSdkTerminalProvider"] = undefined;
 
 	#invokeSkillFn: ExtensionContextActions["invokeSkill"] = undefined;
 	#setPlanModeFn: ExtensionContextActions["setPlanMode"] = undefined;
@@ -332,6 +333,7 @@ export class ExtensionRunner {
 		this.#getJobsFn = contextActions.getJobs;
 		this.#sdkControlFn = contextActions.sdkControl;
 		this.#setSdkPermissionProviderFn = contextActions.setSdkPermissionProvider;
+		this.#setSdkTerminalProviderFn = contextActions.setSdkTerminalProvider;
 
 		// Command context actions (optional, only for interactive mode)
 		if (commandContextActions) {
@@ -584,6 +586,7 @@ export class ExtensionRunner {
 			getJobs: () => this.#getJobsFn?.(),
 			sdkControl: (operation, input) => this.#sdkControlFn?.(operation, input),
 			setSdkPermissionProvider: provider => this.#setSdkPermissionProviderFn?.(provider),
+			setSdkTerminalProvider: createTerminal => this.#setSdkTerminalProviderFn?.(createTerminal),
 			sdkBindings: () => [
 				...(this.#cycleModelFn ? ["cycleModel"] : []),
 				...(this.#setModelProfileFn ? ["setModelProfile"] : []),

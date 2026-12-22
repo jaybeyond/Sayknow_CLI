@@ -11,6 +11,7 @@ import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
 import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 /**
  * G002 red-team: every case runs the production AgentSession + real `streamSimple`
@@ -195,7 +196,7 @@ describe("G002 red-team over real provider serializers + fetch stub", () => {
 		settings.setModelRole("default", `${m.provider}/${m.id}${options.thinkingOff ? ":off" : ""}`);
 		const built = new AgentSession({
 			agent,
-			sessionManager: options.sessionManager ?? SessionManager.inMemory(),
+			sessionManager: options.sessionManager ?? inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});

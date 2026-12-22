@@ -10,9 +10,9 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession, type AgentSessionEvent } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 
 import { TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 function assistantLifecycleEvents(events: AgentSessionEvent[]): AgentSessionEvent[] {
 	return events.filter(
@@ -166,7 +166,7 @@ describe("AgentSession managed fallback attempt transaction", () => {
 		settings.setModelRole("default", selector(primary));
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry: new ModelRegistry(authStorage),
 		});

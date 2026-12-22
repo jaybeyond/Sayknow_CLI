@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
+import type { AgentMessage } from "@sayknow-cli/agent-core";
 import { getProjectDir } from "@sayknow-cli/utils";
 import { skillCapability } from "../capability/skill";
 import type { SourceMeta } from "../capability/types";
@@ -7,7 +8,8 @@ import type { SkillsSettings } from "../config/settings";
 import { resolveHybridSkillBody } from "../defaults/ui-skill-hybrid";
 import { type Skill as CapabilitySkill, loadCapability } from "../discovery";
 import { compareSkillOrder, scanSkillsFromDir } from "../discovery/helpers";
-import type { SkillPromptDetails } from "../session/messages";
+import { SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "../session/messages";
+import { isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
 import { expandTilde } from "../tools/path-utils";
 import type { LoadedSubskillActivation } from "./skc-plugins";
 import { buildSubskillInjection } from "./skc-plugins/injection";
@@ -282,6 +284,19 @@ export interface BuildSkillPromptMessageContext {
 	section?: string;
 	/** Force full content (including all appendices) even for bundled hybrid UI skills. */
 	full?: boolean;
+	/** Messages currently in model context; a body already present there is referenced instead of re-sent. */
+	liveMessages?: readonly AgentMessage[];
+}
+
+function isSkillBodyInContext(body: string, messages: readonly AgentMessage[] | undefined): boolean {
+	if (!body || !messages) return false;
+	return messages.some(message => {
+		if (message.role !== "custom" || message.customType !== SKILL_PROMPT_MESSAGE_TYPE) return false;
+		const { content } = message;
+		return typeof content === "string"
+			? content.includes(body)
+			: content.some(block => block.type === "text" && block.text.includes(body));
+	});
 }
 
 export function getSkillSlashCommandName(skill: Pick<Skill, "name">): string {
@@ -409,7 +424,19 @@ export async function buildSkillPromptMessage(
 		section: context?.section,
 		full: context?.full,
 	});
-	const body = resolved.body;
+	// Point a re-read at the same slice; a bare URI returns every appendix.
+	const reloadSuffix =
+		resolved.mode === "hybrid-core"
+			? "?mode=core"
+			: resolved.mode === "section"
+				? `/${resolved.matchedSections?.join(",")}`
+				: "";
+	// Workflow skills always re-send: post-compaction restore treats any skill-prompt
+	// message for the active workflow as proof its full instructions are in context.
+	const body =
+		!isCanonicalSkcWorkflowSkill(skill.name) && isSkillBodyInContext(resolved.body, context?.liveMessages)
+			? `The ${skill.name} skill instructions are already loaded earlier in this conversation and are unchanged. Apply them to this request now. If you can no longer see them, load them with \`read("skill://${skill.name}${reloadSuffix}")\`.`
+			: resolved.body;
 	const metaLines = [`Skill: ${skill.filePath}`];
 	if (resolved.mode === "hybrid-core") {
 		metaLines.push("Mode: hybrid-core (appendices on demand via skill://<name>/<appendix>)");

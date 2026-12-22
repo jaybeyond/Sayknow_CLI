@@ -20,6 +20,16 @@ Executes bash command in shell session for terminal operations like git, bun, ca
 - In the interactive TUI, the user can press `Ctrl+B` twice while a supported managed foreground bash command is still running to fold it into a quiet background job. Do not instruct users to use raw shell `Ctrl+Z`/`bg` inside the SKC TUI; ownership and output routing are not safe there.
 {{/if}}
 </instruction>
+{{#if appleScript}}
+<applescript>
+For `osascript`:
+- Name variables with two or more camelCase words (`oldVolume`, `buttonY`). Many single words are reserved and fail to compile: `before`, `after`, `by`, `text`, `list`, `record`, `date`, `file`, `error`, `data`, `first`, `last`, `every`, `item`, `it`, `me`.
+- Operators are `=`, `is not`, `&`, and `set x to x + 1`; there is no `==`, `!=`, or `+=`. Write `else if`, and quote strings with `"` only.
+- An app's own terms (`UI elements`, `player state`) compile only inside its `tell` block, in handlers too. Call your handlers from inside a `tell` as `my handler()`.
+- `every … whose …` may match nothing, and reading properties of no match is an error. Check `count of` or `exists` first.
+- JavaScript (`-l JavaScript`): unwrap CoreFoundation results with `ObjC.deepUnwrap(ObjC.castRefToObject(ref))`.
+</applescript>
+{{/if}}
 {{#if restrictedAllowedPrefixes}}
 <restricted-bash-mode>
 {{#when restrictionProfile "==" "read-only"}}

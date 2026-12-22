@@ -9,11 +9,11 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { queueResolveHandler } from "@sayknow-cli/coding-agent/tools/resolve";
 import { buildNamedToolChoice } from "@sayknow-cli/coding-agent/utils/tool-choice";
 import { Snowflake } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 describe("AgentSession resolve reminder", () => {
 	let session: AgentSession;
@@ -75,7 +75,7 @@ describe("AgentSession resolve reminder", () => {
 
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated(),
 			modelRegistry,
 		});

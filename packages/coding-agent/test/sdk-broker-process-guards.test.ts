@@ -94,6 +94,17 @@ describe("broker idle shutdown", () => {
 		expect(await stopsWithin(broker, 3_000)).toBe(true);
 	});
 
+	it("still stops after it has handled a lifecycle request", async () => {
+		const agentDir = await tempDir("skc-broker-idle-lifecycle-");
+		const broker = new Broker({ agentDir, ...fast });
+		brokers.push(broker);
+		await broker.start();
+		const response = await broker.handleRequest("session.close", { sessionId: "missing" }, "idle-close");
+		expect(response.ok).toBe(false);
+
+		expect(await stopsWithin(broker, 3_000)).toBe(true);
+	});
+
 	it("never idles out when idleShutdownMs is 0", async () => {
 		const agentDir = await tempDir("skc-broker-idle-off-");
 		const broker = new Broker({ agentDir, heartbeatTtlMs: 60, idleShutdownMs: 0 });

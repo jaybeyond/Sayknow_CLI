@@ -26,7 +26,6 @@ import {
 import { synthesizeLabReport } from "@sayknow-cli/coding-agent/lab/report";
 import type { LabCellResult } from "@sayknow-cli/coding-agent/lab/types";
 import { type CreateAgentSessionOptions, createAgentSession } from "@sayknow-cli/coding-agent/sdk";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { labArtifactRoot } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import {
 	checkBashAllowedPrefixes,
@@ -34,6 +33,7 @@ import {
 } from "@sayknow-cli/coding-agent/tools/bash-allowed-prefixes";
 import * as z from "zod/v4";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 let tmp: string;
 
@@ -391,7 +391,7 @@ describe("rlm preset tool boundary", () => {
 		const options: CreateAgentSessionOptions = {
 			cwd: tmp,
 			agentDir: tmp,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			model: getBundledModel("openai", "gpt-4o-mini"),
 			disableExtensionDiscovery: true,

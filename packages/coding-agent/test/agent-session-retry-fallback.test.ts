@@ -14,8 +14,8 @@ import {
 	DefaultModelSelectionRecoveryError,
 } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 type AutoRetryStartEvent = Extract<AgentSessionEvent, { type: "auto_retry_start" }>;
 type AutoRetryEndEvent = Extract<AgentSessionEvent, { type: "auto_retry_end" }>;
@@ -141,7 +141,7 @@ describe("AgentSession retry fallback", () => {
 
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});
@@ -204,7 +204,7 @@ describe("AgentSession retry fallback", () => {
 
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});
@@ -264,7 +264,7 @@ describe("AgentSession retry fallback", () => {
 
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});
@@ -325,7 +325,7 @@ describe("AgentSession retry fallback", () => {
 
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});
@@ -388,7 +388,7 @@ describe("AgentSession retry fallback", () => {
 
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});
@@ -442,7 +442,7 @@ describe("AgentSession retry fallback", () => {
 
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});
@@ -480,7 +480,7 @@ describe("AgentSession retry fallback", () => {
 			"retry.maxRetries": 1,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		const { retryStartEvents, retryEndEvents } = trackRetryEvents(session);
 		vi.spyOn(scheduler, "wait").mockResolvedValue(undefined);
 
@@ -533,7 +533,7 @@ describe("AgentSession retry fallback", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false, "fallback.maxAttempts": 2 });
 		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		session.setConfiguredModelChain(
 			"default",
 			[`${primary.provider}/${primary.id}`, `${fallback.provider}/${fallback.id}`],
@@ -572,7 +572,7 @@ describe("AgentSession retry fallback", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false, "fallback.maxAttempts": 1 });
 		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		session.setConfiguredModelChain(
 			"default",
 			[`${primary.provider}/${primary.id}`, `${fallback.provider}/${fallback.id}`],
@@ -615,7 +615,7 @@ describe("AgentSession retry fallback", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false, "fallback.maxAttempts": 1 });
 		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		session = new AgentSession({ agent, sessionManager, settings, modelRegistry });
 		session.setConfiguredModelChain(
 			"default",
@@ -691,7 +691,7 @@ describe("AgentSession retry fallback", () => {
 			"fallback.maxAttempts": 1,
 		});
 		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		session.setConfiguredModelChain(
 			"default",
 			[`${primary.provider}/${primary.id}`, `${fallback.provider}/${fallback.id}`],
@@ -780,7 +780,7 @@ describe("AgentSession retry fallback", () => {
 			"retry.baseDelayMs": 1,
 		});
 		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		session.setConfiguredModelChain(
 			"default",
 			[`${primary.provider}/${primary.id}`, `${fallback.provider}/${fallback.id}`],
@@ -828,7 +828,7 @@ describe("AgentSession retry fallback", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false, "retry.baseDelayMs": 1 });
 		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		session.setConfiguredModelChain(
 			"default",
 			[`${primary.provider}/${primary.id}`, `${fallback.provider}/${fallback.id}`],
@@ -897,7 +897,7 @@ describe("AgentSession retry fallback", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false, "retry.baseDelayMs": 1 });
 		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		session.setConfiguredModelChain(
 			"default",
 			[`${primary.provider}/${primary.id}`, `${fallback.provider}/${fallback.id}`],
@@ -940,7 +940,7 @@ describe("AgentSession retry fallback", () => {
 					},
 				});
 				const settings = Settings.isolated({ "compaction.enabled": false, "fallback.maxAttempts": 1 });
-				session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+				session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 				session.setConfiguredModelChain(
 					"default",
 					[`${provider}/${id}`, `${fallback.provider}/${fallback.id}`],
@@ -977,7 +977,7 @@ describe("AgentSession retry fallback", () => {
 		});
 		const settings = Settings.isolated({ "compaction.enabled": false });
 		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		session.setConfiguredModelChain(
 			"default",
 			[`${primary.provider}/${primary.id}`, `${fallback.provider}/${fallback.id}`],
@@ -1021,7 +1021,7 @@ describe("AgentSession retry fallback", () => {
 			"compaction.enabled": false,
 		});
 		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
-		session = new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 		session.setConfiguredModelChain("default", [`${primary.provider}/${primary.id}`], "test");
 		session.yieldQueue.register<string>("test", {
 			build: entries => ({ role: "user", content: entries.join("\n"), timestamp: Date.now() }),

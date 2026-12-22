@@ -8,9 +8,9 @@ import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 /** Outbound OpenAI chat-completions JSON exactly as the production serializer wrote it. */
 interface WireToolCall {
@@ -165,7 +165,7 @@ describe("AgentSession visible continuation over the real openai-completions wir
 			"retry.maxRetries": 1,
 		});
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
-		return new AgentSession({ agent, sessionManager: SessionManager.inMemory(), settings, modelRegistry });
+		return new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
 	}
 
 	function countRetryStarts(s: AgentSession): { starts: number } {

@@ -39,6 +39,7 @@ describe("AgentSession oversized auto-maintenance guard", () => {
 			agent,
 			sessionManager,
 			settings: Settings.isolated({
+				"compaction.strategy": "context-full",
 				"compaction.keepRecentTokens": 1,
 				"contextPromotion.enabled": false,
 				"retry.enabled": false,
@@ -81,6 +82,7 @@ describe("AgentSession oversized auto-maintenance guard", () => {
 			agent,
 			sessionManager,
 			settings: Settings.isolated({
+				"compaction.strategy": "context-full",
 				"compaction.keepRecentTokens": 1,
 				"contextPromotion.enabled": false,
 				"retry.enabled": false,

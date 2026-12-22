@@ -275,13 +275,13 @@ describe("AgentSession handoff", () => {
 		expect(events.filter(event => event.type === "auto_compaction_end")).toHaveLength(0);
 	});
 
-	it("restores context-full strategy when enabling auto-compaction from off strategy", () => {
+	it("restores the default strategy when enabling auto-compaction from off strategy", () => {
 		session.settings.set("compaction.enabled", true);
 		session.settings.set("compaction.strategy", "off");
 
 		expect(session.autoCompactionEnabled).toBe(false);
 		session.setAutoCompactionEnabled(true);
-		expect(session.settings.get("compaction.strategy")).toBe("context-full");
+		expect(session.settings.get("compaction.strategy")).toBe("context-mode");
 		expect(session.autoCompactionEnabled).toBe(true);
 	});
 
@@ -997,6 +997,7 @@ describe("AgentSession handoff", () => {
 
 	it("rejects a handoff before mutation while a non-handoff transition owns the lease (compact → handoff)", async () => {
 		session.settings.set("compaction.keepRecentTokens", 1);
+		session.settings.set("compaction.strategy", "context-full");
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("Expected built-in anthropic model to exist");
 		const assistant: AssistantMessage = {

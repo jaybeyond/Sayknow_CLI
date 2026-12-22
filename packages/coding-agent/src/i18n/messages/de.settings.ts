@@ -347,6 +347,9 @@ export const deSettings: Record<string, string> = {
 	"set:compaction.strategy:l": "Komprimierungsstrategie",
 	"set:compaction.strategy:d":
 		"Wähle In-Place-Wartung bei vollem Kontext, automatische Übergabe oder automatische Wartung deaktivieren (aus)",
+	"set:compaction.strategy:o:context-mode:l": "Kontextmodus",
+	"set:compaction.strategy:o:context-mode:d":
+		"Behält das Gespräch im Wortlaut und verschiebt Werkzeugausgaben in durchsuchbare Dateien, ohne Modellaufruf",
 	"set:compaction.strategy:o:context-full:l": "Kontext voll",
 	"set:compaction.strategy:o:context-full:d": "An Ort und Stelle zusammenfassen und die aktuelle Sitzung beibehalten",
 	"set:compaction.strategy:o:handoff:l": "Übergabe",

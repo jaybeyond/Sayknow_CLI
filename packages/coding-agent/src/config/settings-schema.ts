@@ -1670,13 +1670,20 @@ export const SETTINGS_SCHEMA = {
 
 	"compaction.strategy": {
 		type: "enum",
-		values: ["context-full", "handoff", "off"] as const,
-		default: "context-full",
+		values: ["context-mode", "context-full", "handoff", "off"] as const,
+		default: "context-mode",
 		ui: {
 			tab: "context",
 			label: "Compaction Strategy",
-			description: "Choose in-place context-full maintenance, auto-handoff, or disable auto maintenance (off)",
+			description:
+				"Choose context mode, in-place context-full maintenance, auto-handoff, or disable auto maintenance (off)",
 			options: [
+				{
+					value: "context-mode",
+					label: "Context mode",
+					description:
+						"Keep the conversation as written and move tool output to searchable files, without a model call",
+				},
 				{
 					value: "context-full",
 					label: "Context-full",
@@ -1826,6 +1833,28 @@ export const SETTINGS_SCHEMA = {
 	"compaction.autoContinue": { type: "boolean", default: true },
 
 	"compaction.remoteEndpoint": { type: "string", default: undefined },
+
+	"compaction.model": {
+		type: "string",
+		default: undefined,
+	},
+
+	"compaction.reasoning": {
+		type: "enum",
+		values: ["minimal", "low", "medium", "high"] as const,
+		default: "low",
+		ui: {
+			tab: "context",
+			label: "Compaction Reasoning",
+			description: "Reasoning effort used for conversation summarization and checkpoint compaction",
+			options: [
+				{ value: "minimal", label: "Minimal", description: "Fastest summary with minimal reasoning tokens" },
+				{ value: "low", label: "Low", description: "Fast summary with light reasoning (default)" },
+				{ value: "medium", label: "Medium", description: "Balanced summary depth and latency" },
+				{ value: "high", label: "High", description: "Deep reasoning (slowest, highest token usage)" },
+			],
+		},
+	},
 
 	// Below-threshold maintenance pruning (Finding 13). Internal/measurement-only:
 	// keep the runtime setting for targeted experiments, but do not expose it in
@@ -4455,7 +4484,7 @@ export type TreeFilterMode = SettingValue<"treeFilterMode">;
 
 export interface CompactionSettings {
 	enabled: boolean;
-	strategy: "context-full" | "handoff" | "off";
+	strategy: "context-mode" | "context-full" | "handoff" | "off";
 	thresholdPercent: number;
 	thresholdTokens: number;
 	reserveTokens: number;
@@ -4465,6 +4494,8 @@ export interface CompactionSettings {
 	autoContinue: boolean;
 	remoteEnabled: boolean;
 	remoteEndpoint: string | undefined;
+	model: string | undefined;
+	reasoning: "minimal" | "low" | "medium" | "high";
 	maintenancePruningEnabled: boolean;
 	maintenancePruningMinSavingsTokens: number;
 	idleEnabled: boolean;

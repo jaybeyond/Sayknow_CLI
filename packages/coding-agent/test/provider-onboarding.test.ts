@@ -26,6 +26,8 @@ const originalAgentDir = getAgentDir();
 
 async function tempModelsPath(): Promise<string> {
 	tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "skc-provider-onboarding-"));
+	// Literal API keys go to the agent DB; isolate it so tests never write into the real ~/.skc/agent.
+	setAgentDir(path.join(tempRoot, "agent"));
 	return path.join(tempRoot, "models.yml");
 }
 

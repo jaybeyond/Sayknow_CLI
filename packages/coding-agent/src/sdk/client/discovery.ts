@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { type BrokerDiscovery, readBrokerDiscovery as readBrokerFile } from "../broker/discovery";
+import { type BrokerDiscovery, brokerDiscoveryPath, readBrokerDiscovery as readBrokerFile } from "../broker/discovery";
 
 export interface SdkSessionEndpoint {
 	sessionId: string;
@@ -117,7 +117,7 @@ export async function readSdkBrokerDiscovery(agentDir: string): Promise<BrokerDi
 	try {
 		return await readBrokerFile(agentDir);
 	} catch (error) {
-		const file = path.join(agentDir, "sdk", "broker.json");
+		const file = brokerDiscoveryPath(agentDir);
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 		throw discoveryError(file, error);
 	}

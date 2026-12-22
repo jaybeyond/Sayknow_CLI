@@ -302,7 +302,7 @@ describe("createAgentSession session storage isolation", () => {
 		const destination = SessionManager.managedDestination(cwd, agentDir);
 		const initialManager = SessionManager.create(cwd, destination);
 		initialManager.appendMessage({ role: "user", content: "legacy local migration", timestamp: Date.now() });
-		await initialManager.flush();
+		await initialManager.ensureOnDisk();
 		const sessionFile = initialManager.getSessionFile();
 		if (!sessionFile) throw new Error("Expected persisted managed session path");
 		await initialManager.close();
@@ -357,7 +357,7 @@ describe("createAgentSession session storage isolation", () => {
 		// Session A — start here so createAgentSession initializes A's local root only.
 		const sessionA = SessionManager.create(cwd, destination);
 		sessionA.appendMessage({ role: "user", content: "session A", timestamp: Date.now() });
-		await sessionA.flush();
+		await sessionA.ensureOnDisk();
 		const sessionAFile = sessionA.getSessionFile();
 		if (!sessionAFile) throw new Error("Expected session A path");
 		await sessionA.close();
@@ -365,7 +365,7 @@ describe("createAgentSession session storage isolation", () => {
 		// Session B — carry a legacy artifacts/local tree that needs verified migration.
 		const sessionB = SessionManager.create(cwd, destination);
 		sessionB.appendMessage({ role: "user", content: "session B", timestamp: Date.now() });
-		await sessionB.flush();
+		await sessionB.ensureOnDisk();
 		const sessionBFile = sessionB.getSessionFile();
 		if (!sessionBFile) throw new Error("Expected session B path");
 		const sessionBArtifacts = sessionB.getArtifactsDir();

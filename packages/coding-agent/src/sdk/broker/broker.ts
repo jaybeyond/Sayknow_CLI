@@ -3,6 +3,7 @@ import type { BigIntStats } from "node:fs";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import type { NativeDirectoryTreeSnapshot } from "@sayknow-cli/natives";
+import { FileLockAcquireError, withFileLock } from "../../config/file-lock";
 import type { ModelProfileErrorDetails } from "../../config/model-profile-contract";
 import {
 	type DirectoryMigrationPolicy,
@@ -32,6 +33,7 @@ import {
 	type LifecycleStartupFailureReceipt,
 	type LifecycleState,
 } from "./lifecycle-ledger";
+import { brokerRoot } from "./scope";
 import { type IndexedSession, SessionIndex } from "./session-index";
 import { BrokerTransport } from "./transport";
 
@@ -46,6 +48,8 @@ export interface BrokerSettings {
 	 * broker. 0 disables. Default {@link BROKER_IDLE_SHUTDOWN_MS}.
 	 */
 	idleShutdownMs?: number;
+	/** How long to wait for another scope's broker to finish with a session. Default {@link SESSION_LOCK_WAIT_MS}. */
+	sessionLockWaitMs?: number;
 	/**
 	 * Runs at the start of every publication tick, before the tick calls into the
 	 * native addon. The broker process uses it to stop at once when its source
@@ -62,6 +66,7 @@ type ResolvedBrokerSettings = {
 	port: number;
 	heartbeatTtlMs: number;
 	idleShutdownMs: number;
+	sessionLockWaitMs: number;
 	beforePublicationTick: () => boolean;
 	resolveDirectoryMigration: (_cwd: string) => Promise<DirectoryMigrationPolicy>;
 };
@@ -169,6 +174,13 @@ const error = (code: BrokerErrorCode, message: string): BrokerResponse => ({ ok:
 
 function isCleanupPending(response: BrokerResponse): boolean {
 	return !response.ok && response.error.code === "cleanup_pending" && response.error.cleanup !== undefined;
+}
+
+/** The operation was refused before it started; `response` tells the caller why. */
+class NotStartedError extends Error {
+	constructor(readonly response: BrokerResponse) {
+		super("lifecycle operation did not start");
+	}
 }
 
 function lifecycleResponseState(response: BrokerResponse): LifecycleState {
@@ -374,6 +386,8 @@ function lifecycleTarget(operation: string, input: Record<string, unknown>): unk
 const BROKER_LOCK_RECORD = "owner.json";
 const BROKER_LOCK_STARTUP_WAIT_MS = 1_000;
 const BROKER_LOCK_RETRY_MS = 10;
+/** Well inside the 10s an SDK client waits, so the caller hears "try again" instead of timing out. */
+const SESSION_LOCK_WAIT_MS = 5_000;
 
 type BrokerLockSnapshot = {
 	ownerId?: string;
@@ -430,12 +444,13 @@ export class Broker {
 			port: settings.port ?? 0,
 			heartbeatTtlMs: settings.heartbeatTtlMs ?? BROKER_HEARTBEAT_TTL_MS,
 			idleShutdownMs: Math.max(0, settings.idleShutdownMs ?? BROKER_IDLE_SHUTDOWN_MS),
+			sessionLockWaitMs: settings.sessionLockWaitMs ?? SESSION_LOCK_WAIT_MS,
 			beforePublicationTick: settings.beforePublicationTick ?? (() => false),
 			resolveDirectoryMigration: settings.resolveDirectoryMigration ?? (async () => "copy-retain"),
 		};
 		this.index = new SessionIndex(settings.agentDir);
 		this.ledger = new LifecycleLedger(settings.agentDir);
-		this.#lock = path.join(settings.agentDir, "sdk", "broker.lock");
+		this.#lock = path.join(brokerRoot(settings.agentDir), "sdk", "broker.lock");
 		const completion = Promise.withResolvers<void>();
 		this.#completion = completion.promise;
 		this.#resolveCompletion = completion.resolve;
@@ -661,6 +676,41 @@ export class Broker {
 	noteActivity(): void {
 		this.#lastActivityAt = Date.now();
 	}
+	#refuseWhileStopping(): void {
+		if (this.#stopping) throw new NotStartedError(error("broker_restarting", "broker is stopping"));
+	}
+	/**
+	 * `#chains` orders operations on one session within this broker only. Brokers of different
+	 * scopes share the saved sessions, so two of them resuming the same one at once would start
+	 * two hosts writing one transcript; the lock makes the second see the first one's live host.
+	 */
+	async #executeSerialized(
+		target: string,
+		operation: string,
+		input: Record<string, unknown>,
+		identity: string,
+		lockDeadline: number,
+		cleanup?: Parameters<typeof executeLifecycle>[4],
+	): ReturnType<typeof executeLifecycle> {
+		let entered = false;
+		const run = () => {
+			// The wait may outlive the broker's shutdown, whose client is gone by then.
+			this.#refuseWhileStopping();
+			entered = true;
+			return executeLifecycle(this, operation, input, identity, cleanup);
+		};
+		if (operation !== "session.resume" && operation !== "session.close" && operation !== "session.delete")
+			return await run();
+		try {
+			return await withFileLock(path.join(this.settings.agentDir, "sdk", "session-locks", target), run, {
+				retries: Math.max(1, Math.ceil((lockDeadline - Date.now()) / 100)),
+				retryDelayMs: 100,
+			});
+		} catch (cause) {
+			if (entered || !(cause instanceof FileLockAcquireError)) throw cause;
+			throw new NotStartedError(error("live_session", "Another skc is opening or closing this session. Try again."));
+		}
+	}
 	/**
 	 * Stop once nothing has used the broker for `idleShutdownMs`: no open client
 	 * connection, no request or lifecycle chain in flight, and no live session host
@@ -873,15 +923,17 @@ export class Broker {
 			.digest("hex");
 		const identity = await deriveIdempotencyIdentity(this.settings.agentDir, operation, idempotencyKey, target);
 		const requestHash = createHash("sha256").update(canonicalJson({ operation, input })).digest("hex");
+		// From arrival: time queued behind another request here counts against the same client timeout.
+		const lockDeadline = Date.now() + this.settings.sessionLockWaitMs;
 		const prev = this.#chains.get(target) ?? Promise.resolve();
 		let release!: () => void;
 		const current = new Promise<void>(resolve => (release = resolve));
-		this.#chains.set(
-			target,
-			prev.then(() => current),
-		);
+		const tail = prev.then(() => current);
+		this.#chains.set(target, tail);
 		await prev;
 		try {
+			// Requests queued behind another must not each start, or wait for a lock, during shutdown.
+			this.#refuseWhileStopping();
 			const beforeBegin = this.ledger.get(identity);
 			const begun = await this.ledger.begin(identity, requestHash);
 			if (begun.kind === "replay") {
@@ -891,7 +943,7 @@ export class Broker {
 				if (begun.entry.state === "terminal_error") return replay;
 				if (!(!replay.ok && replay.error.cleanup)) return replay;
 				const cleanup = replay.error.cleanup;
-				const outcome = await executeLifecycle(this, operation, input, identity, cleanup);
+				const outcome = await this.#executeSerialized(target, operation, input, identity, lockDeadline, cleanup);
 				const response = outcome.response;
 				const recorded = await this.ledger.transition(identity, lifecycleResponseState(response), {
 					response,
@@ -911,7 +963,14 @@ export class Broker {
 				const replay = (begun.entry.response ?? beforeBegin?.response) as BrokerResponse | undefined;
 				if (!replay || replay.ok || !replay.error.cleanup)
 					return replay ?? error("terminal_uncertain", "prior lifecycle operation outcome is uncertain");
-				const outcome = await executeLifecycle(this, operation, input, identity, replay.error.cleanup);
+				const outcome = await this.#executeSerialized(
+					target,
+					operation,
+					input,
+					identity,
+					lockDeadline,
+					replay.error.cleanup,
+				);
 				const response = outcome.response;
 				const recorded = await this.ledger.transition(identity, lifecycleResponseState(response), {
 					response,
@@ -924,7 +983,7 @@ export class Broker {
 				return response;
 			}
 			if (begun.kind === "in_progress") return error("broker_restarting", "lifecycle operation is in progress");
-			const outcome = await executeLifecycle(this, operation, input, identity);
+			const outcome = await this.#executeSerialized(target, operation, input, identity, lockDeadline);
 			const response = outcome.response;
 			await this.ledger.transition(identity, lifecycleResponseState(response), {
 				resultSessionId:
@@ -960,9 +1019,14 @@ export class Broker {
 			terminalPersistenceHooksForTest.get(this)?.();
 			await outcome.deferredArtifactCleanup?.();
 			return response;
+		} catch (cause) {
+			// Nothing ran, so nothing is recorded: ACP retries a close or delete under the same key,
+			// and a recorded refusal would answer every later try and replace pending cleanup.
+			if (!(cause instanceof NotStartedError)) throw cause;
+			return cause.response;
 		} finally {
 			release();
-			if (this.#chains.get(target) === current) this.#chains.delete(target);
+			if (this.#chains.get(target) === tail) this.#chains.delete(target);
 		}
 	}
 }

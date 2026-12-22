@@ -141,6 +141,7 @@ describe("summary requests obfuscate registered secrets", () => {
 			settings: Settings.isolated({
 				"secrets.enabled": true,
 				"compaction.autoContinue": false,
+				"compaction.strategy": "context-full",
 				"compaction.keepRecentTokens": 1,
 			}),
 			disableExtensionDiscovery: true,

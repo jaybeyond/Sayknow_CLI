@@ -71,44 +71,36 @@ import {
 	type SummaryOptions,
 	shouldCompact,
 } from "@sayknow-cli/agent-core/compaction";
+import { compactedMessages, compactToArchive, renderMessageArchive } from "@sayknow-cli/agent-core/compaction/archive";
 import {
 	DEFAULT_PRUNE_CONFIG,
 	estimateToolOutputPruneSavings,
+	listPrunableToolOutputs,
+	type PruneConfig,
 	pruneAssistantToolArguments,
 	pruneToolOutputs,
 	shouldPruneAtThreshold,
 	shouldRunMaintenancePrune,
 } from "@sayknow-cli/agent-core/compaction/pruning";
-import type {
-	AssistantMessage,
-	Context,
-	DeveloperMessage,
-	Effort,
-	ImageContent,
-	Message,
-	MessageAttribution,
-	Model,
-	ProviderSessionState,
-	ServiceTier,
-	SimpleStreamOptions,
-	TextContent,
-	ToolCall,
-	ToolChoice,
-	ToolResultMessage,
-	TransportFailureFacts,
-	Usage,
-	UsageReport,
-} from "@sayknow-cli/ai";
 import {
+	type AssistantMessage,
+	type Context,
 	classifyContextOverflow,
 	clearAnthropicFastModeFallback,
 	createUpstreamAdmission,
+	type DeveloperMessage,
+	Effort,
 	getSupportedEfforts,
+	type ImageContent,
 	isContextOverflow,
 	isRecoveryAdmissionErrorMessage,
 	isUsageLimitError,
+	type Message,
+	type MessageAttribution,
+	type Model,
 	modelsAreEqual,
 	type OAuthRefreshOptions,
+	type ProviderSessionState,
 	RecoveryAdmissionError,
 	RecoveryBudget,
 	type RecoveryRequestKind,
@@ -116,7 +108,16 @@ import {
 	SAME_MODEL_RECOVERY_BASE_DELAY_MS,
 	SAME_MODEL_RECOVERY_MAX_DELAY_MS,
 	SAME_MODEL_RECOVERY_MAX_REQUESTS,
+	type ServiceTier,
+	type SimpleStreamOptions,
 	streamSimple,
+	type TextContent,
+	type ToolCall,
+	type ToolChoice,
+	type ToolResultMessage,
+	type TransportFailureFacts,
+	type Usage,
+	type UsageReport,
 } from "@sayknow-cli/ai";
 import {
 	beginAttempt,
@@ -187,7 +188,7 @@ import {
 	prompt,
 	Snowflake,
 } from "@sayknow-cli/utils";
-import { ANTIGRAVITY_ACP_PROVIDER_ID } from "../antigravity/acp-runtime";
+import { ANTIGRAVITY_ACP_API, ANTIGRAVITY_ACP_PROVIDER_ID } from "../antigravity/acp-runtime";
 import { fetchAntigravityUsageReport } from "../antigravity/usage";
 import { createAppendOnlyContextManager, resolveAppendOnlyMode } from "../append-only-mode";
 import { type AsyncJob, type AsyncJobDeliveryState, AsyncJobManager } from "../async";
@@ -7442,6 +7443,7 @@ export class AgentSession {
 			subskillActivationSet: activation.activeSubskillsToPersist,
 			cwd: this.sessionManager.getCwd(),
 			sessionId: this.sessionId,
+			liveMessages: this.agent.state.messages,
 		});
 		const skillPromptMessage = {
 			customType: SKILL_PROMPT_MESSAGE_TYPE,
@@ -11618,16 +11620,60 @@ export class AgentSession {
 	// Compaction
 	// =========================================================================
 
+	/** In context mode, save outputs about to be pruned so each notice can point at the original. */
+	async #archivePrunableToolOutputs(branchEntries: SessionEntry[]): Promise<PruneConfig> {
+		if (this.settings.get("compaction.strategy") !== "context-mode") return DEFAULT_PRUNE_CONFIG;
+		// Size the notice with a pointer up front, so a tiny output is not replaced by a longer one.
+		const entries = listPrunableToolOutputs(branchEntries, {
+			...DEFAULT_PRUNE_CONFIG,
+			archivedAt: () => "artifact://0000:000000+00000",
+		});
+		if (entries.length === 0) return DEFAULT_PRUNE_CONFIG;
+		try {
+			const archive = renderMessageArchive(entries.map(entry => entry.message));
+			const artifactId = await this.sessionManager.saveArtifact(archive.text, "context");
+			if (!artifactId) return DEFAULT_PRUNE_CONFIG;
+			const pointers = new Map(
+				entries.map((entry, index) => [entry.id, `artifact://${artifactId}:${archive.selectors[index]}`]),
+			);
+			return { ...DEFAULT_PRUNE_CONFIG, archivedAt: entryId => pointers.get(entryId) };
+		} catch (error) {
+			logger.warn("Could not archive tool outputs before pruning", { error: String(error) });
+			return DEFAULT_PRUNE_CONFIG;
+		}
+	}
+
+	/**
+	 * Context mode: move older turns to an artifact without calling a model. Undefined means
+	 * the caller should summarize instead (another strategy, or the archive could not be saved).
+	 */
+	async #compactToArchive(
+		preparation: CompactionPreparation,
+		extraContext: readonly string[] | undefined,
+	): Promise<CompactionResult | undefined> {
+		if (this.settings.get("compaction.strategy") !== "context-mode") return undefined;
+		try {
+			const archive = renderMessageArchive(compactedMessages(preparation));
+			const artifactId = await this.sessionManager.saveArtifact(archive.text, "context");
+			if (!artifactId) return undefined;
+			return compactToArchive(preparation, archive, `artifact://${artifactId}`, {
+				contextWindow: this.model?.contextWindow,
+				extraContext,
+			});
+		} catch (error) {
+			logger.warn("Context mode could not archive older turns; summarizing instead", { error: String(error) });
+			return undefined;
+		}
+	}
+
 	async #pruneToolOutputs(
 		signal?: AbortSignal,
 		overThreshold = false,
 	): Promise<{ prunedCount: number; tokensSaved: number } | undefined> {
 		const branchEntries = this.sessionManager.getBranch();
-		const result = pruneToolOutputs(
-			branchEntries,
-			DEFAULT_PRUNE_CONFIG,
-			overThreshold ? { relaxedMinimum: 0 } : undefined,
-		);
+		const pruneConfig = await this.#archivePrunableToolOutputs(branchEntries);
+		if (signal?.aborted) return undefined;
+		const result = pruneToolOutputs(branchEntries, pruneConfig, overThreshold ? { relaxedMinimum: 0 } : undefined);
 		const argumentResult = pruneAssistantToolArguments(branchEntries, DEFAULT_PRUNE_CONFIG);
 		const fileMentionResult = pruneStaleFileMentions(branchEntries, p =>
 			resolveReadPath(p, this.sessionManager.getCwd()),
@@ -11877,17 +11923,24 @@ export class AgentSession {
 					// block because every catch path throws — the post-try reads
 					// of the result-derived locals are reachable only on success.
 					try {
-						const result = await this.#compactWithFallbackModel(
-							preparation,
-							customInstructions,
-							compactionAbortController.signal,
-							{
-								promptOverride: compactionPrep.hookPrompt,
-								extraContext: compactionPrep.hookContext,
-								remoteInstructions: this.#baseSystemPrompt.join("\n\n"),
-								convertToLlm: messages => this.#summaryConvertToLlm(messages),
-							},
-						);
+						// A focus instruction or a hook-provided prompt asks for a written summary.
+						const archived =
+							customInstructions || compactionPrep.hookPrompt
+								? undefined
+								: await this.#compactToArchive(preparation, compactionPrep.hookContext);
+						const result =
+							archived ??
+							(await this.#compactWithFallbackModel(
+								preparation,
+								customInstructions,
+								compactionAbortController.signal,
+								{
+									promptOverride: compactionPrep.hookPrompt,
+									extraContext: compactionPrep.hookContext,
+									remoteInstructions: this.#baseSystemPrompt.join("\n\n"),
+									convertToLlm: messages => this.#summaryConvertToLlm(messages),
+								},
+							));
 						summary = result.summary;
 						shortSummary = result.shortSummary;
 						firstKeptEntryId = result.firstKeptEntryId;
@@ -12507,7 +12560,11 @@ export class AgentSession {
 			// keeps its existing agent_end / pre-prompt boundaries (a mid-tool-loop
 			// session swap would be far more disruptive than the overflow it avoids).
 			const compactionSettings = this.settings.getGroup("compaction");
-			if (!compactionSettings.enabled || compactionSettings.strategy !== "context-full") return "not-needed";
+			if (
+				!compactionSettings.enabled ||
+				(compactionSettings.strategy !== "context-mode" && compactionSettings.strategy !== "context-full")
+			)
+				return "not-needed";
 			const contextWindow = this.model?.contextWindow ?? 0;
 			if (contextWindow <= 0) return "not-needed";
 			// A compaction already in flight (overflow recovery, manual, idle) owns the
@@ -13738,6 +13795,58 @@ export class AgentSession {
 		});
 	}
 
+	#resolveCompactionReasoning(): Effort {
+		switch (this.settings.get("compaction.reasoning")) {
+			case "minimal":
+				return Effort.Minimal;
+			case "medium":
+				return Effort.Medium;
+			case "high":
+				return Effort.High;
+			default:
+				return Effort.Low;
+		}
+	}
+
+	/**
+	 * Model that summarizes ahead of the active one: `compaction.model`, then
+	 * `modelRoles.compaction`, then the model the user assigned to the executor role.
+	 * Undefined (none set, or the model is unavailable) means the active session model summarizes.
+	 */
+	#getPreferredCompactionModel(availableModels: Model[]): { model: Model; reasoning: Effort } | undefined {
+		const configured =
+			this.settings.get("compaction.model") ??
+			this.settings.getModelRole("compaction") ??
+			this.settings.get("task.agentModelOverrides").executor;
+		if (!configured) return undefined;
+		const resolved = resolveModelRoleValue(configured, availableModels, {
+			settings: this.settings,
+			matchPreferences: { usageOrder: this.settings.getStorage()?.getModelUsageOrder() },
+			modelRegistry: this.#modelRegistry,
+			sessionId: this.sessionId,
+		});
+		if (!resolved.model) return undefined;
+		const explicit = resolved.explicitThinkingLevel ? toReasoningEffort(resolved.thinkingLevel) : undefined;
+		return { model: resolved.model, reasoning: explicit ?? this.#resolveCompactionReasoning() };
+	}
+
+	/** Per-candidate summary options, plus whether a failure should move straight to the next candidate. */
+	#compactionCandidatePlan(
+		candidate: Model,
+		preferred: { model: Model; reasoning: Effort } | undefined,
+	): { options: Pick<SummaryOptions, "reasoning" | "toolChoice">; skipOnFailure: boolean } {
+		const isPreferred =
+			preferred !== undefined && this.#getModelKey(preferred.model) === this.#getModelKey(candidate);
+		const isActive = this.model !== undefined && this.#getModelKey(this.model) === this.#getModelKey(candidate);
+		return {
+			options: {
+				reasoning: isPreferred ? preferred.reasoning : this.#resolveCompactionReasoning(),
+				toolChoice: candidate.api === ANTIGRAVITY_ACP_API ? "none" : undefined,
+			},
+			skipOnFailure: isPreferred && !isActive,
+		};
+	}
+
 	#getCompactionModelCandidates(availableModels: Model[]): Model[] {
 		const candidates: Model[] = [];
 		const seen = new Set<string>();
@@ -13751,7 +13860,9 @@ export class AgentSession {
 		};
 
 		const currentModel = this.model;
-		// Prefer the active session's model: it's what the user is actively using,
+		addCandidate(this.#getPreferredCompactionModel(availableModels)?.model);
+
+		// Otherwise prefer the active session's model: it's what the user is actively using,
 		// and routing compaction to a different provider (e.g. an OpenAI default
 		// model while the chat is on Anthropic) changes provider-specific behavior
 		// like remote compaction endpoints. Role-based candidates only kick in
@@ -13838,13 +13949,16 @@ export class AgentSession {
 		signal: AbortSignal,
 		options?: SummaryOptions,
 	): Promise<CompactionResult> {
-		const candidates = this.#getCompactionModelCandidates(this.#modelRegistry.getAvailable());
+		const availableModels = this.#modelRegistry.getAvailable();
+		const candidates = this.#getCompactionModelCandidates(availableModels);
+		const preferred = this.#getPreferredCompactionModel(availableModels);
 		const telemetry = resolveTelemetry(this.agent.telemetry, this.sessionId);
 
 		for (const candidate of candidates) {
 			const apiKey = await this.#modelRegistry.getApiKey(candidate, this.sessionId);
 			if (!apiKey) continue;
 
+			const plan = this.#compactionCandidatePlan(candidate, preferred);
 			try {
 				const summaryLanguage =
 					options?.summaryLanguage ??
@@ -13856,6 +13970,7 @@ export class AgentSession {
 				return await compact(preparation, candidate, apiKey, customInstructions, signal, {
 					...options,
 					...this.#maintenanceProviderTransport(),
+					...plan.options,
 					summaryLanguage,
 					metadata: this.agent.metadataForProvider(candidate.provider),
 					convertToLlm: messages => this.#summaryConvertToLlm(messages),
@@ -13863,6 +13978,14 @@ export class AgentSession {
 					authCredentialType: this.#modelRegistry.getSessionCredentialType(candidate.provider, this.sessionId),
 				});
 			} catch (error) {
+				if (signal.aborted) throw error;
+				if (plan.skipOnFailure) {
+					logger.warn("Compaction model failed, using the next model", {
+						error: error instanceof Error ? error.message : String(error),
+						model: `${candidate.provider}/${candidate.id}`,
+					});
+					continue;
+				}
 				if (!this.#isCompactionAuthFailure(error)) {
 					throw error;
 				}
@@ -14239,14 +14362,18 @@ export class AgentSession {
 					return { kind: "skipped" };
 				}
 				const retrySettings = this.settings.getGroup("retry");
+				const preferred = this.#getPreferredCompactionModel(availableModels);
 				const telemetry = resolveTelemetry(this.agent.telemetry, this.sessionId);
-				let compactResult: CompactionResult | undefined;
+				let compactResult = compactionPrep.hookPrompt
+					? undefined
+					: await this.#compactToArchive(preparation, compactionPrep.hookContext);
 				let lastError: unknown;
 
-				for (const candidate of candidates) {
+				for (const candidate of compactResult ? [] : candidates) {
 					const apiKey = await this.#modelRegistry.getApiKey(candidate, this.sessionId);
 					if (!apiKey) continue;
 
+					const plan = this.#compactionCandidatePlan(candidate, preferred);
 					let attempt = 0;
 					while (true) {
 						try {
@@ -14254,6 +14381,7 @@ export class AgentSession {
 
 							compactResult = await compact(preparation, candidate, apiKey, undefined, autoCompactionSignal, {
 								...this.#maintenanceProviderTransport(),
+								...plan.options,
 								promptOverride: compactionPrep.hookPrompt,
 								extraContext: compactionPrep.hookContext,
 								remoteInstructions: this.#baseSystemPrompt.join("\n\n"),
@@ -14278,6 +14406,14 @@ export class AgentSession {
 							}
 
 							const message = error instanceof Error ? error.message : String(error);
+							if (plan.skipOnFailure) {
+								logger.warn("Compaction model failed, using the next model", {
+									error: message,
+									model: `${candidate.provider}/${candidate.id}`,
+								});
+								lastError = error;
+								break;
+							}
 							if (this.#isCompactionAuthFailure(error)) {
 								lastError = this.#buildCompactionAuthError();
 								break;
@@ -14456,7 +14592,7 @@ export class AgentSession {
 	setAutoCompactionEnabled(enabled: boolean): void {
 		this.settings.set("compaction.enabled", enabled);
 		if (enabled && this.settings.get("compaction.strategy") === "off") {
-			this.settings.set("compaction.strategy", "context-full");
+			this.settings.set("compaction.strategy", "context-mode");
 		}
 	}
 
@@ -15588,7 +15724,6 @@ export class AgentSession {
 
 			if (managedOutcome) {
 				try {
-					await this.#checkEstimatedContextBeforePrompt();
 					if (!ownership?.isCurrent()) {
 						const attempt = this.#retryAttempt;
 						this.#retryAttempt = 0;
@@ -15623,9 +15758,13 @@ export class AgentSession {
 			this.#scheduleAgentContinue({
 				delayMs: 1,
 				generation,
+				skipCompactionCheck: true,
 				allowDuringCancelAndSubmit: true,
 				shouldContinue: () => !visibleContinuation || this.#hasVisibleRecoveryReferences(),
-				onError: () => this.#failRetryRecovery("Retry continuation failed to start"),
+				onError: error => {
+					const detail = error instanceof Error && error.message ? `: ${error.message}` : "";
+					this.#failRetryRecovery(`Retry continuation failed to start${detail}`);
+				},
 				onSkip: () => this.#failRetryRecovery("Retry continuation was superseded"),
 			});
 		};

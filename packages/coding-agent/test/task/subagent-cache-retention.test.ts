@@ -7,8 +7,8 @@ import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { createAgentSession } from "@sayknow-cli/coding-agent/sdk";
 import type { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { getProjectDir, setProjectDir, TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "../helpers/in-memory-session";
 
 type CacheControl = { type: string; ttl?: string };
 type WireBody = { model?: string; cache_control?: CacheControl };
@@ -90,7 +90,7 @@ describe("task.cacheRetention", () => {
 			agentDir: tempDir.path(),
 			authStorage,
 			modelRegistry: new ModelRegistry(authStorage),
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings: Settings.isolated({ "compaction.enabled": false, "fallback.auto": false, ...options.settings }),
 			model,
 			taskDepth: options.taskDepth,

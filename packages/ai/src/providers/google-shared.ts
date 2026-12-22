@@ -9,7 +9,6 @@ import type {
 	AssistantMessage,
 	Context,
 	FetchImpl,
-	ImageContent,
 	Model,
 	StopReason,
 	StreamOptions,
@@ -40,7 +39,12 @@ import type {
 	ThinkingLevel,
 } from "./google-types";
 import { transformMessages } from "./transform-messages";
-import { NON_VISION_IMAGE_PLACEHOLDER } from "./vision-guard";
+import {
+	degradeInvalidImageDataToText,
+	isValidBase64ImageData,
+	NON_VISION_IMAGE_PLACEHOLDER,
+	partitionVisionContent,
+} from "./vision-guard";
 
 export type {
 	Content,
@@ -216,6 +220,11 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 						const text = item.text.toWellFormed();
 						if (text.trim().length === 0) continue;
 						parts.push({ text });
+					} else if (!isValidBase64ImageData(item.data)) {
+						const degraded = degradeInvalidImageDataToText(item.data);
+						if (degraded.length > 0) {
+							parts.push({ text: degraded });
+						}
 					} else if (supportsImages) {
 						parts.push({
 							inlineData: {
@@ -298,10 +307,12 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 		} else if (msg.role === "toolResult") {
 			// Extract text and image content
 			const supportsImages = model.input.includes("image");
-			const textContent = msg.content.filter((c): c is TextContent => c.type === "text");
-			const textResult = textContent.map(c => c.text).join("\n");
-			const imageContent = supportsImages ? msg.content.filter((c): c is ImageContent => c.type === "image") : [];
-			const omittedImages = !supportsImages && msg.content.some((c): c is ImageContent => c.type === "image");
+			const {
+				textBlocks,
+				imageBlocks: imageContent,
+				omittedImages,
+			} = partitionVisionContent(msg.content, supportsImages);
+			const textResult = textBlocks.map(c => c.text).join("\n");
 
 			const hasText = textResult.length > 0;
 			const hasImages = imageContent.length > 0;

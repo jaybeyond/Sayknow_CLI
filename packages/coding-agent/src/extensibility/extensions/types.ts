@@ -38,6 +38,7 @@ import type { CustomEditor } from "../../modes/components/custom-editor";
 import type { WorkflowGateEmitter } from "../../modes/shared/agent-wire/workflow-gate-broker";
 import type { Theme } from "../../modes/theme/theme";
 import type {
+	ClientBridge,
 	ClientBridgePermissionOption,
 	ClientBridgePermissionOutcome,
 	ClientBridgePermissionToolCall,
@@ -419,6 +420,8 @@ export interface ExtensionContext {
 			  ) => Promise<ClientBridgePermissionOutcome>)
 			| undefined,
 	): void;
+	/** Run the session's shell commands in the attached SDK client while its terminal lease is live. */
+	setSdkTerminalProvider?(createTerminal: ClientBridge["createTerminal"]): void;
 	/** Names of session SDK seams actually installed by the active runtime. */
 	sdkBindings?(): readonly string[];
 
@@ -1487,6 +1490,7 @@ export interface ExtensionContextActions {
 			  ) => Promise<ClientBridgePermissionOutcome>)
 			| undefined,
 	) => void;
+	setSdkTerminalProvider?: (createTerminal: ClientBridge["createTerminal"]) => void;
 	sdkControl?: (operation: string, input: Record<string, unknown>) => unknown | Promise<unknown>;
 	invokeSkill?: (
 		name: string,

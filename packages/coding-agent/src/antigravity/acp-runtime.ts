@@ -56,6 +56,8 @@ const AUTH_METHOD = "oauth-personal";
 const REQUEST_TIMEOUT_MS = 30_000;
 const SIGN_IN_TIMEOUT_MS = 300_000;
 const DEFAULT_TURN_IDLE_TIMEOUT_MS = 180_000;
+/** Silent idle windows allowed while a native tool call is open (30 min by default). */
+const OPEN_TOOL_IDLE_WINDOWS = 10;
 const CANCEL_GRACE_MS = 500;
 const DEFAULT_CONTEXT_WINDOW = 1_048_576;
 const DEFAULT_MAX_TOKENS = 65_536;
@@ -1567,6 +1569,10 @@ export class AntigravityAcpRuntime {
 	#permissionPolicy: AntigravityPermissionPolicy = "prompt";
 	#permissionReviewer: AntigravityPermissionReviewer | undefined;
 	#activePermissionRequests = 0;
+	/** One-shot summaries: refuse every tool permission and never wait on tools or a browser sign-in. */
+	#textOnly = false;
+	/** Running one-shots, so disposing this runtime never orphans their processes. */
+	readonly #oneShots = new Set<AntigravityAcpRuntime>();
 	#turnQueue: Promise<void> = Promise.resolve();
 	#activeServerOverride: string | undefined;
 	#activeCwd: string | undefined;
@@ -1729,7 +1735,7 @@ export class AntigravityAcpRuntime {
 		this.#hooks = undefined;
 		this.#sessionBridge = undefined;
 		this.#permissionReviewer = undefined;
-		await this.disposeConnection();
+		await Promise.all([this.disposeConnection(), ...[...this.#oneShots].map(oneShot => oneShot.dispose())]);
 	}
 
 	async #ensureMcpServers(supportsHttpMcp: boolean): Promise<{ mcpServers: McpServer[]; bridgeAttached: boolean }> {
@@ -1793,6 +1799,28 @@ export class AntigravityAcpRuntime {
 			}
 		})();
 
+		return stream;
+	}
+
+	/**
+	 * Tool-less one-shot (compaction, handoff) on its own connection. The live one is
+	 * unsuitable: it owns the chat's ACP session and SKC tool bridge, and queueing behind
+	 * a turn that awaits the subagent being compacted would deadlock.
+	 */
+	streamOneShot(model: Model<Api>, context: Context, options?: SimpleStreamOptions): AssistantMessageEventStream {
+		const oneShot = new AntigravityAcpRuntime();
+		oneShot.#textOnly = true;
+		oneShot.configureContext({
+			cwd: this.#activeCwd,
+			agentDir: this.#activeAgentDir,
+			serverOverride: this.#activeServerOverride,
+		});
+		this.#oneShots.add(oneShot);
+		const stream = oneShot.streamTurn(model, context, options);
+		void oneShot.#turnQueue
+			.then(() => oneShot.dispose())
+			.catch(error => logger.debug("Antigravity one-shot cleanup failed", { error: String(error) }))
+			.finally(() => this.#oneShots.delete(oneShot));
 		return stream;
 	}
 
@@ -1907,6 +1935,7 @@ export class AntigravityAcpRuntime {
 						return { outcome: { outcome: "cancelled" } };
 					}
 					turn.onActivity?.();
+					if (this.#textOnly) return selectRejectOption(request);
 					const planning = turn.planning ?? (await this.#getPlanningMode());
 					if (planning) {
 						const allowed = await this.#allowsPlanningPermission(
@@ -2418,7 +2447,7 @@ export class AntigravityAcpRuntime {
 					agentDir,
 					serverOverride,
 					signal: options?.signal,
-					signInTimeoutMs: SIGN_IN_TIMEOUT_MS,
+					signInTimeoutMs: this.#textOnly ? REQUEST_TIMEOUT_MS : SIGN_IN_TIMEOUT_MS,
 					systemPromptAppend,
 				});
 				this.#connection = live;
@@ -2481,6 +2510,7 @@ export class AntigravityAcpRuntime {
 
 			const idleDeferred = Promise.withResolvers<never>();
 			const idleTimeoutMs = resolveTurnIdleTimeoutMs(options?.streamIdleTimeoutMs);
+			let silentWindows = 0;
 			const armIdleWatchdog = () => {
 				if (idleTimer) clearTimeout(idleTimer);
 				if (idleTimeoutMs <= 0 || turn.cancelled) return;
@@ -2491,13 +2521,23 @@ export class AntigravityAcpRuntime {
 						armIdleWatchdog();
 						return;
 					}
-					const seconds = Math.max(1, Math.round(idleTimeoutMs / 1000));
+					// Antigravity goes silent while it waits on its own background command or
+					// timer, but keeps that tool call open. Silence is only a stall without one.
+					silentWindows += 1;
+					if (!this.#textOnly && turn.toolCalls.size > 0 && silentWindows < OPEN_TOOL_IDLE_WINDOWS) {
+						armIdleWatchdog();
+						return;
+					}
+					const seconds = Math.max(1, Math.round((idleTimeoutMs * silentWindows) / 1000));
 					void activeLive.connection.cancel({ sessionId: activeLive.sessionId }).catch(() => undefined);
 					idleDeferred.reject(new Error(`Antigravity ACP stream stalled after ${seconds}s with no activity.`));
 				}, idleTimeoutMs);
 				idleTimer.unref?.();
 			};
-			turn.onActivity = armIdleWatchdog;
+			turn.onActivity = () => {
+				silentWindows = 0;
+				armIdleWatchdog();
+			};
 			armIdleWatchdog();
 
 			const childExited = activeLive.child.exited.then(() => {
@@ -2627,7 +2667,10 @@ export function registerAntigravityAcpProvider(
 		api: ANTIGRAVITY_ACP_API as Api,
 		baseUrl: ANTIGRAVITY_ACP_BASE_URL,
 		apiKey: ANTIGRAVITY_ACP_API_KEY,
-		streamSimple: (model, context, options) => runtime.streamTurn(model, context, options),
+		streamSimple: (model, context, options) =>
+			options?.toolChoice === "none"
+				? runtime.streamOneShot(model, context, options)
+				: runtime.streamTurn(model, context, options),
 		models,
 	});
 }

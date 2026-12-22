@@ -16,7 +16,7 @@ import {
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { convertToLlm } from "../src/session/messages";
-import { SessionManager } from "../src/session/session-manager";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 function makeAssistant(overrides: Partial<AssistantMessage> = {}): AssistantMessage {
 	return {
@@ -342,7 +342,7 @@ describe("InterruptedStepContinueController", () => {
 		});
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});

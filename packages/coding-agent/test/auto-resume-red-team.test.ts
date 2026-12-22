@@ -17,6 +17,7 @@ import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { ReadTool } from "@sayknow-cli/coding-agent/tools/read";
 import { TempDir } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 /**
  * Red-team cases for automatic same-model resume (G003). Every session case runs the
@@ -191,7 +192,7 @@ describe("automatic same-model resume — red team", () => {
 		settings.setModelRole("default", `${m.provider}/${m.id}`);
 		const built = new AgentSession({
 			agent,
-			sessionManager: options.sessionManager ?? SessionManager.inMemory(),
+			sessionManager: options.sessionManager ?? inMemorySessionManager(),
 			settings,
 			modelRegistry,
 		});

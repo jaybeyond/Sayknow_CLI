@@ -8,8 +8,8 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { type AbortOutcome, AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { logger, TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 type Scenario = "mid-streaming" | "active tool" | "auto-retry" | "pre-existing steering+follow-up entries";
 type RollbackOutcome = Extract<AbortOutcome, { kind: "timeout" | "error" }>;
@@ -81,7 +81,7 @@ describe("AgentSession.cancelAndSubmit", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry: new ModelRegistry(authStorage),
 		});
@@ -126,7 +126,7 @@ describe("AgentSession.cancelAndSubmit", () => {
 		settings.setModelRole("default", `${model.provider}/${model.id}`);
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry: new ModelRegistry(authStorage),
 		});

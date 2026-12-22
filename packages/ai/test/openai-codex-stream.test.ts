@@ -792,6 +792,135 @@ describe("openai-codex streaming", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
+	describe("a kept-alive websocket that was idle between turns", () => {
+		async function twoTurns(
+			onSecondSend: (socket: MockWebSocket) => void,
+			idleMs = 0,
+			secondOptions: { apiKey?: string; signal?: AbortSignal } = {},
+		) {
+			const tempDir = TempDir.createSync("@pi-codex-idle-socket-");
+			setAgentDir(tempDir.path());
+			const fetchMock = vi.fn(async () => new Response(createCompletedCodexSse("unexpected SSE")));
+			global.fetch = fetchMock as unknown as typeof fetch;
+			const sent: Array<{ socket: number; request: Record<string, unknown> }> = [];
+			let sockets = 0;
+			class IdleWebSocket extends MockWebSocket {
+				readonly #id = ++sockets;
+				constructor(url: string, options?: { headers?: WsHeaders }) {
+					super(url, options);
+					this.scheduleOpen();
+				}
+				send(data: string): void {
+					sent.push({ socket: this.#id, request: JSON.parse(data) as Record<string, unknown> });
+					if (sent.length === 2) return onSecondSend(this);
+					this.emitCodexResponse({
+						messageId: `msg_${sent.length}`,
+						responseId: `resp_${sent.length}`,
+						text: `answer ${sent.length}`,
+					});
+				}
+			}
+			global.WebSocket = IdleWebSocket as unknown as typeof WebSocket;
+			const model = { ...createCodexTestModel("https://chatgpt.com/backend-api"), preferWebsockets: true };
+			const options = {
+				apiKey: createCodexTestToken(),
+				sessionId: `idle-socket-${idleMs}`,
+				fallbackManaged: true,
+				streamMaxRetries: 0,
+				providerSessionState: new Map<string, ProviderSessionState>(),
+			};
+			const context = createCodexTestContext();
+			const first = await streamOpenAICodexResponses(model, context, options).result();
+			const realNow = Date.now;
+			if (idleMs > 0) vi.spyOn(Date, "now").mockImplementation(() => realNow() + idleMs);
+			const events: string[] = [];
+			const stream = streamOpenAICodexResponses(
+				model,
+				{
+					...context,
+					messages: [...context.messages, first, { role: "user", content: "continue", timestamp: realNow() + 1 }],
+				},
+				{ ...options, ...secondOptions },
+			);
+			for await (const event of stream) events.push(event.type);
+			const second = await stream.result();
+			vi.restoreAllMocks();
+			const third = () => streamOpenAICodexResponses(model, context, options).result();
+			return { sent, second, events, fetchMock, third };
+		}
+		const drop = (socket: MockWebSocket) => {
+			socket.readyState = MockWebSocket.CLOSED;
+			socket.emit("close", { code: 1006 } as unknown as Event);
+		};
+
+		it("answers on a new socket with the full context when the old one turns out to be dead", async () => {
+			const { sent, second, events, fetchMock } = await twoTurns(drop);
+			expect(second.stopReason).toBe("stop");
+			expect(second.errorMessage).toBeUndefined();
+			expect(JSON.stringify(second.content)).toContain("answer 3");
+			expect(events).not.toContain("error");
+			expect(events.filter(type => type === "start")).toHaveLength(1);
+			expect(sent.map(({ socket }) => socket)).toEqual([1, 1, 2]);
+			expect(sent[1]?.request.previous_response_id).toBe("resp_1");
+			expect(sent[2]?.request.previous_response_id).toBeUndefined();
+			expect(JSON.stringify(sent[2]?.request.input)).toContain("answer 1");
+			expect(fetchMock).not.toHaveBeenCalled();
+		});
+
+		it("recovers when the socket reports an error before it reports the close", async () => {
+			const { sent, second } = await twoTurns(socket => {
+				socket.readyState = MockWebSocket.CLOSED;
+				socket.emit("error", { type: "error", message: "broken pipe" } as unknown as Event);
+			});
+			expect(second.stopReason).toBe("stop");
+			expect(sent.map(({ socket }) => socket)).toEqual([1, 1, 2]);
+		});
+
+		it("sends the full context when a refreshed token forces a new socket", async () => {
+			const { sent, second } = await twoTurns(
+				socket => socket.emitCodexResponse({ messageId: "msg_2", responseId: "resp_2", text: "answer 2" }),
+				0,
+				{ apiKey: `${createCodexTestToken()}refreshed` },
+			);
+			expect(second.stopReason).toBe("stop");
+			expect(sent.map(({ socket }) => socket)).toEqual([1, 2]);
+			expect(sent[1]?.request.previous_response_id).toBeUndefined();
+		});
+
+		it("keeps using websockets after a request that was cancelled before it was sent", async () => {
+			const { second, third, fetchMock, sent } = await twoTurns(
+				socket => socket.emitCodexResponse({ messageId: "msg_2", responseId: "resp_2", text: "answer 2" }),
+				0,
+				{ signal: AbortSignal.abort() },
+			);
+			expect(second.stopReason).toBe("aborted");
+			expect(sent).toHaveLength(1);
+			expect((await third()).stopReason).toBe("stop");
+			expect(sent).toHaveLength(2);
+			expect(fetchMock).not.toHaveBeenCalled();
+		});
+
+		it("still reports a drop after the server started answering", async () => {
+			const { sent, second } = await twoTurns(socket => {
+				socket.sendJson({ type: "response.created", response: { id: "resp_2" } });
+				drop(socket);
+			});
+			expect(second.stopReason).toBe("error");
+			expect(second.errorMessage).toContain("websocket closed (1006)");
+			expect(sent).toHaveLength(2);
+		});
+
+		it("does not send on a socket unused for longer than the reuse limit", async () => {
+			const { sent, second } = await twoTurns(
+				socket => socket.emitCodexResponse({ messageId: "msg_2", responseId: "resp_2", text: "answer 2" }),
+				16 * 60 * 1000,
+			);
+			expect(second.stopReason).toBe("stop");
+			expect(sent.map(({ socket }) => socket)).toEqual([1, 2]);
+			expect(sent[1]?.request.previous_response_id).toBeUndefined();
+		});
+	});
+
 	it("does not replay a managed websocket failure over SSE", async () => {
 		const tempDir = TempDir.createSync("@pi-codex-stream-");
 		setAgentDir(tempDir.path());

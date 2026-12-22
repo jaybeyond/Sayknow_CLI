@@ -99,7 +99,7 @@ describe("#697 auto-compaction respects the active custom provider", () => {
 		const agent = new Agent({
 			initialState: { model: currentModel, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
-		const settings = Settings.isolated({ "compaction.keepRecentTokens": 1 });
+		const settings = Settings.isolated({ "compaction.strategy": "context-full", "compaction.keepRecentTokens": 1 });
 		session = new AgentSession({
 			agent,
 			sessionManager: SessionManager.inMemory(),
@@ -153,7 +153,7 @@ describe("#697 auto-compaction respects the active custom provider", () => {
 		const agent = new Agent({
 			initialState: { model: currentModel, systemPrompt: ["Test"], tools: [], messages: [] },
 		});
-		const settings = Settings.isolated({ "compaction.keepRecentTokens": 1 });
+		const settings = Settings.isolated({ "compaction.strategy": "context-full", "compaction.keepRecentTokens": 1 });
 		session = new AgentSession({
 			agent,
 			sessionManager: SessionManager.inMemory(),
@@ -198,7 +198,7 @@ describe("#697 auto-compaction respects the active custom provider", () => {
 		const roleFallback = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!currentModel || !roleFallback) throw new Error("expected test models to exist");
 
-		const settings = Settings.isolated({ "compaction.keepRecentTokens": 1 });
+		const settings = Settings.isolated({ "compaction.strategy": "context-full", "compaction.keepRecentTokens": 1 });
 		settings.setModelRole("default", `${roleFallback.provider}/${roleFallback.id}`);
 
 		vi.spyOn(modelRegistry, "getApiKey").mockImplementation(async model => {

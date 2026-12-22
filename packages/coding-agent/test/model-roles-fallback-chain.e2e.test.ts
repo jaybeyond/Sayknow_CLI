@@ -9,8 +9,8 @@ import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession, type AgentSessionEvent } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 const selector = (model: Model) => `${model.provider}/${model.id}`;
 const discardedAttemptContent = "Discarded primary provisional content";
@@ -98,7 +98,7 @@ describe("modelRoles fallback chain e2e", () => {
 		settings.set("modelRoles", { default: [selector(primary), selector(fallback)] });
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry: new ModelRegistry(authStorage),
 		});

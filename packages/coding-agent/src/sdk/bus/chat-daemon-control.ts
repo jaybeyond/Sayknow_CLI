@@ -16,6 +16,7 @@ import type {
 } from "../../daemon/control-types";
 import { resolveSkcRuntimeSpawnInfo } from "../../daemon/runtime";
 import { isProcessIncarnation, processIncarnation } from "../broker/process-incarnation";
+import { unscopedEnvironment } from "../broker/scope";
 import { getNotificationConfig, isDiscordConfigured, isSlackConfigured } from "./config";
 
 export type ChatDaemonKind = "discord" | "slack";
@@ -213,7 +214,11 @@ function defaultProcessReference(pid: number, platform = os.platform()): ChatDae
 export interface ChatDaemonControlDeps {
 	pidAlive?: (pid: number) => boolean;
 	processReference?: (pid: number) => ChatDaemonProcessReference | undefined;
-	spawn?: (command: string, args: string[], opts: { detached: boolean; stdio: "ignore" }) => { unref?: () => void };
+	spawn?: (
+		command: string,
+		args: string[],
+		opts: { detached: boolean; stdio: "ignore"; env: NodeJS.ProcessEnv },
+	) => { unref?: () => void };
 	execPath?: string;
 	ownerPid?: number;
 	randomId?: () => string;
@@ -761,9 +766,10 @@ export class ChatDaemonController implements BuiltInDaemonController {
 			agentDir: this.settings.getAgentDir(),
 			execPath: this.deps.execPath,
 		});
-		(this.deps.spawn ?? ((command, args, opts) => childProcessSpawn(command, args, opts)))(command, args, {
+		(this.deps.spawn ?? childProcessSpawn)(command, args, {
 			detached: true,
 			stdio: "ignore",
+			env: unscopedEnvironment(),
 		}).unref?.();
 		return await this.waitForOwnership(ownerId, identity);
 	}

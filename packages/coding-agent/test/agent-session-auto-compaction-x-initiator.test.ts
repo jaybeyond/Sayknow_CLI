@@ -7,7 +7,7 @@ import { Settings } from "../src/config/settings";
 import { createAgentSession } from "../src/sdk";
 import type { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
-import { SessionManager } from "../src/session/session-manager";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 function createAssistantMessage(text: string): AssistantMessage {
 	return {
@@ -90,7 +90,7 @@ describe("AgentSession compaction Copilot initiator attribution", () => {
 		authStorages.push(authStorage);
 		authStorage.setRuntimeApiKey("github-copilot", "test-key");
 
-		const sessionManager = SessionManager.inMemory();
+		const sessionManager = inMemorySessionManager();
 		sessionManager.appendMessage({
 			role: "user",
 			content: `Initial request with enough text to summarize later. ${marker}`,
@@ -128,6 +128,7 @@ describe("AgentSession compaction Copilot initiator attribution", () => {
 			sessionManager,
 			settings: Settings.isolated({
 				"compaction.autoContinue": false,
+				"compaction.strategy": "context-full",
 				"compaction.keepRecentTokens": 1,
 			}),
 			disableExtensionDiscovery: true,

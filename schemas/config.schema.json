@@ -1276,12 +1276,13 @@
 				"strategy": {
 					"type": "string",
 					"enum": [
+						"context-mode",
 						"context-full",
 						"handoff",
 						"off"
 					],
-					"description": "Choose in-place context-full maintenance, auto-handoff, or disable auto maintenance (off)",
-					"default": "context-full"
+					"description": "Choose context mode, in-place context-full maintenance, auto-handoff, or disable auto maintenance (off)",
+					"default": "context-mode"
 				},
 				"thresholdPercent": {
 					"type": "number",
@@ -1353,6 +1354,20 @@
 				},
 				"remoteEndpoint": {
 					"type": "string"
+				},
+				"model": {
+					"type": "string"
+				},
+				"reasoning": {
+					"type": "string",
+					"enum": [
+						"minimal",
+						"low",
+						"medium",
+						"high"
+					],
+					"description": "Reasoning effort used for conversation summarization and checkpoint compaction",
+					"default": "low"
 				},
 				"maintenancePruningEnabled": {
 					"type": "boolean",

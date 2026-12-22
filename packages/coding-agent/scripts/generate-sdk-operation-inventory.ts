@@ -216,6 +216,14 @@ const LOCKED_EXCLUSIONS: Readonly<Record<string, string>> = {
 		"internal fallback runtime bookkeeping, not a user-facing SDK control seam",
 	"agent_session:seedDefaultFallbackResolution":
 		"internal fallback resolution bookkeeping, not a user-facing SDK control seam",
+	"acp:terminal.output":
+		"follow-up on a terminal the ACP client already created; covered by the terminal.create reverse operation",
+	"acp:terminal.wait_for_exit":
+		"follow-up on a terminal the ACP client already created; covered by the terminal.create reverse operation",
+	"acp:terminal.kill":
+		"follow-up on a terminal the ACP client already created; covered by the terminal.create reverse operation",
+	"acp:terminal.release":
+		"follow-up on a terminal the ACP client already created; covered by the terminal.create reverse operation",
 };
 /** Maps reviewed source seams to registry SDK operation IDs. */
 const SEAM_TO_SDK: Readonly<Record<string, string>> = {

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added optional `compaction.model` and `compaction.reasoning` (default `"low"`) settings to route compaction summaries to a dedicated model or adjust their reasoning effort.
+- Added `SKC_BROKER_SCOPE` and `SKC_BROKER_OWNER_PID` for desktop apps that embed skc. The app gets its own broker, so macOS attributes permission prompts and grants to the app instead of the terminal that first started skc. Saved sessions and the session index stay shared, and the broker ends with the app.
+
+### Changed
+
+- Compaction now defaults to `compaction.strategy: "context-mode"`, which calls no model: the conversation stays as written and tool output moves to searchable session artifacts. Set `"context-full"` to keep written summaries. `/compact <focus>` still writes one.
+- `search` shows at most one line after each match when every path is a session artifact, so looking up archived context costs fewer tokens.
+- Compaction summaries now use the model assigned to the `executor` role, and the active session model when that role is unset, unavailable, or fails. Set `compaction.model` to choose another model. Antigravity summaries run on a separate connection with every tool permission refused.
+- Invoking a non-workflow skill whose instructions are already in the live context now sends a short reference instead of the full body again; the full body is sent again once compaction has removed it.
+- `security-review` now loads its core workflow first and its five appendices on demand, like the bundled UI skills.
+
+### Fixed
+
+- Fixed ACP clients never receiving permission prompts, file requests or terminal commands from a session host: the calls reached the client connection detached and threw before anything was sent.
+- On macOS the `bash` tool description now covers the AppleScript mistakes agents kept making with `osascript`: reserved words used as variable names, operators from other languages, app terms outside a `tell` block, and reading properties when nothing matched.
+- Stopped the Antigravity ACP idle watchdog from ending a turn as "stalled after 180s" while Antigravity was waiting on its own background command or timer. Silence during an open native tool call is now tolerated for up to 10 idle windows (30 minutes by default); silence without one still fails after one.
+
 ## [0.9.13] - 2026-12-21
 
 ## [0.9.12] - 2026-12-21

@@ -9,6 +9,7 @@ Both are persisted as session entries and converted back into user-context messa
 
 ## Key implementation files
 
+- `packages/agent/src/compaction/archive.ts` (context mode, the default)
 - `packages/agent/src/compaction/compaction.ts` (context-full summarization and handoff generation)
 - `packages/agent/src/compaction/branch-summarization.ts`
 - `packages/agent/src/compaction/pruning.ts`
@@ -187,6 +188,20 @@ Final stored summary is merged as:
 <turn prefix summary>
 ```
 
+### Context mode (default)
+
+With `compaction.strategy: "context-mode"`, compaction calls no model. It uses the same cut point, then:
+
+1. Saves every removed message in full to a session artifact. Private reasoning is left out.
+2. Stores a journal as the compaction entry: the user's and the assistant's messages as written, the latest todo list, and one line per tool call with a pointer such as `artifact://12:340+80`.
+3. Carries the journal through later compactions in `preserveData.contextMode`, along with the list of archives.
+
+The journal is limited to 8K tokens or a tenth of the context window, whichever is smaller. When it is full, the oldest tool lines go first, then assistant text, then the user's messages; the first user message always stays. Everything dropped is still in the archives, which `read` and `search` accept as paths.
+
+Tool outputs pruned at the threshold are archived the same way, and their notice points at the original.
+
+A written summary is still used for `/compact <focus>`, when a `session.compacting` hook supplies a prompt, and when the archive cannot be saved. The sections below describe that path, which `compaction.strategy: "context-full"` always uses.
+
 ### Summary generation
 
 `compact(...)` builds summaries from serialized conversation text:
@@ -359,6 +374,8 @@ Post-navigation event exposing new/old leaf and optional summary entry.
 - `abortCompaction()` cancels both manual and auto-compaction controllers.
 - Auto compaction emits start/end session events for UI/state updates.
 - Auto compaction can try multiple model candidates and retry transient failures; long retry delays prefer the next candidate when one is available.
+- The summarizing model is `compaction.model`, then `modelRoles.compaction`, then the model assigned to the `executor` role (`task.agentModelOverrides.executor`, including its thinking suffix), then the active session model. A model that is not available is skipped. A failure in one of the first three moves straight to the next candidate without retrying.
+- Antigravity summaries run on a separate connection that refuses every tool permission. Provider-native OpenAI compaction applies only when an OpenAI model does the summarizing.
 - Overflow errors are excluded from generic retry path because they are handled by context promotion/compaction.
 - If auto-compaction fails:
   - overflow path emits `Context overflow recovery failed: ...`
@@ -370,9 +387,11 @@ Post-navigation event exposing new/old leaf and optional summary entry.
 From `settings-schema.ts`:
 
 - `compaction.enabled` = `true`
-- `compaction.strategy` = `"context-full"` (`"handoff"` and `"off"` are also supported)
+- `compaction.strategy` = `"context-mode"` (`"context-full"`, `"handoff"` and `"off"` are also supported)
 - `compaction.reserveTokens` = `16384`
 - `compaction.keepRecentTokens` = `20000`
+- `compaction.model` = `undefined` (see the model order above; a `:level` suffix sets its reasoning effort)
+- `compaction.reasoning` = `"low"` (used by models without their own effort)
 - `compaction.autoContinue` = `true`
 - `compaction.remoteEnabled` = `true`
 - `compaction.remoteEndpoint` = `undefined`

@@ -10,10 +10,10 @@ import { defaultModelPerProvider } from "@sayknow-cli/coding-agent/config/model-
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { AgentSession, type AgentSessionEvent } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
-import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { BUILTIN_SLASH_COMMANDS_INTERNAL } from "@sayknow-cli/coding-agent/slash-commands/builtin-registry";
 import type { SlashCommandRuntime } from "@sayknow-cli/coding-agent/slash-commands/types";
 import { TempDir } from "@sayknow-cli/utils";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 const selector = (model: Model) => `${model.provider}/${model.id}`;
 const OPENAI_DEFAULT = `openai/${defaultModelPerProvider.openai}`;
@@ -102,7 +102,7 @@ describe("AgentSession automatic model fallback", () => {
 		settings.setModelRole("default", selector(initialModel));
 		session = new AgentSession({
 			agent,
-			sessionManager: SessionManager.inMemory(),
+			sessionManager: inMemorySessionManager(),
 			settings,
 			modelRegistry: new ModelRegistry(authStorage),
 		});

@@ -19,6 +19,7 @@ import { getLatestCompactionEntry, SessionManager } from "@sayknow-cli/coding-ag
 import * as computer from "@sayknow-cli/coding-agent/tools/computer";
 import { getProjectAgentDir, TempDir } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
+import { inMemorySessionManager } from "./helpers/in-memory-session";
 
 /**
  * Reproduction for issue #2035: threshold auto-compaction used to run only at
@@ -257,7 +258,7 @@ describe("AgentSession mid-run compaction (issue #2035)", () => {
 		streamCallCount: () => number;
 	}> {
 		const selectedModel = options.model ?? model;
-		const loopSessionManager = SessionManager.inMemory();
+		const loopSessionManager = inMemorySessionManager();
 		let extensionRunner: ExtensionRunner | undefined;
 		if (options.extensionSource) {
 			const extensionsDir = path.join(getProjectAgentDir(tempDir.path()), "extensions");
