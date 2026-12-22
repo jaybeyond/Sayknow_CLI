@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.14] - 2026-12-22
+
 ### Added
 
 - Added model-free compaction: `renderMessageArchive`, `compactedMessages` and `compactToArchive` keep the conversation as written and point tool calls at an archive. `PruneConfig.archivedAt` adds the same pointer to pruned outputs, and `listPrunableToolOutputs` lists them beforehand.
@@ -13,8 +15,6 @@
 ### Fixed
 
 - An empty compaction summary is now an error instead of silently replacing the summarized history.
-
-## [0.9.13] - 2026-12-21
 
 ## [0.9.9] - 2026-12-19
 

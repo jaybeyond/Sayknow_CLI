@@ -2,13 +2,13 @@
 
 ## [Unreleased]
 
+## [0.9.14] - 2026-12-22
+
 ### Fixed
 
 - Generalized RFC 4648 base64 image payload validation and bounded text degradation (`isValidBase64ImageData`, `degradeInvalidImageDataToText`, `partitionVisionContent` in `vision-guard.ts`) across all providers (OpenAI Responses/Codex, OpenAI Completions, Google/Gemini/Vertex/Antigravity, Amazon Bedrock, Ollama, Cursor, and Anthropic) so missing resident-blob placeholders or unresolved `blob:sha256:` sentinels degrade to bounded text instead of triggering `invalid_request_error` (`input_image image_url must be valid base64`) or multi-MB text token blowups.
 
 - Fixed OpenAI Codex turns failing with `websocket closed (1006)` after a pause: a kept-alive socket that the server dropped while idle is now replaced inside the same request, with the full context and without surfacing an error or spending a retry. Sockets unused for over 15 minutes are replaced up front, and a new socket no longer gets the old socket's `previous_response_id`.
-
-## [0.9.13] - 2026-12-21
 
 ## [0.9.10] - 2026-12-21
 

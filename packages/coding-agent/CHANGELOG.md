@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.14] - 2026-12-22
+
 ### Added
 
 - Added optional `compaction.model` and `compaction.reasoning` (default `"low"`) settings to route compaction summaries to a dedicated model or adjust their reasoning effort.
@@ -20,8 +22,6 @@
 - Fixed ACP clients never receiving permission prompts, file requests or terminal commands from a session host: the calls reached the client connection detached and threw before anything was sent.
 - On macOS the `bash` tool description now covers the AppleScript mistakes agents kept making with `osascript`: reserved words used as variable names, operators from other languages, app terms outside a `tell` block, and reading properties when nothing matched.
 - Stopped the Antigravity ACP idle watchdog from ending a turn as "stalled after 180s" while Antigravity was waiting on its own background command or timer. Silence during an open native tool call is now tolerated for up to 10 idle windows (30 minutes by default); silence without one still fails after one.
-
-## [0.9.13] - 2026-12-21
 
 ## [0.9.12] - 2026-12-21
 
