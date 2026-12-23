@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.16] - 2026-12-23
+
 ### Fixed
 
 - Expanded macOS Antigravity CLI auto-discovery in `acp-runtime.ts` beyond the two hardcoded `/opt/homebrew/Caskroom` and `/usr/local/Caskroom` paths to also check `HOMEBREW_PREFIX`, `PATH` (`agy` / `antigravity`), common user bin directories, and Homebrew/shell `exec` wrapper scripts before Apple `codesign` verification.
