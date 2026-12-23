@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.15] - 2026-12-23
+
 ### Fixed
 
 - Release ACP terminal handles automatically on adapter close/reconnect or undeliverable `terminal.create` responses, sanitize `terminal.output` before JSON serialization, and preserve `sentWhole` across duplicate `message_end` events.
