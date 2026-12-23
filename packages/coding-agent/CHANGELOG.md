@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.17] - 2026-12-23
+
 ### Breaking Changes
 
 - Discord replies, button answers, and `/sdk` commands are accepted only from `notifications.discord.authorizedUserId`. Until you set it, Discord only sends notifications. Run `skc config set notifications.discord.authorizedUserId <your Discord user ID>`.

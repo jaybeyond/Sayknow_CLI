@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.17] - 2026-12-23
+
 ### Fixed
 
 - A project `.env` can no longer set names that choose a program, code to load, SKC's own directories, or who receives a credential, such as `GIT_*`, `EDITOR`, `VIRTUAL_ENV`, `RUSTUP_TOOLCHAIN`, `GITLAB_HOST`, `SKC_TMUX_COMMAND`, and `SKC_AUTH_BROKER_URL`. Set them in your shell or in `~/.skc/agent/.env`. See `docs/environment-variables.md` for the full list.
@@ -9,8 +11,6 @@
 - An SKC started from another directory, such as an octo worktree, no longer takes a base URL from the parent project's `.env` for the user's own.
 - `NODE_TLS_REJECT_UNAUTHORIZED=0` in a project `.env` no longer turns off certificate checks in SKC.
 - Credential lookups recognize project values from every `.env` file Bun may have loaded, including `.env.development` when `NODE_ENV` or `BUN_ENV` names another mode.
-
-## [0.9.16] - 2026-12-23
 
 ## [0.9.4] - 2026-12-15
 

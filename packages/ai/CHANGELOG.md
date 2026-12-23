@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.17] - 2026-12-23
+
 ### Fixed
 
 - `LM_STUDIO_BASE_URL` and `ZCODE_PLAN_ANTHROPIC_BASE_URL` are no longer read from a project `.env`.
-
-## [0.9.16] - 2026-12-23
 
 ## [0.9.14] - 2026-12-22
 
