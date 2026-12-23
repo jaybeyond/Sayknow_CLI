@@ -1,28 +1,44 @@
+import { scheduler } from "node:timers/promises";
 import { findSessionView } from "./projection";
 import type { Subscription, SubscriptionStore } from "./subscriptions";
-import type { ChatReply, CoordinatorClient, CoordinatorRoutingEvent, SessionStatus, SessionView } from "./types";
+import type {
+	ChatReply,
+	CoordinationStatus,
+	CoordinatorClient,
+	CoordinatorRoutingEvent,
+	SendResult,
+	SessionStatus,
+	SessionView,
+} from "./types";
 
 export interface NotifierDeps {
 	coordinator: CoordinatorClient;
-	outbound: { send(message: { chatId: string; reply: ChatReply }): Promise<{ ok: boolean; retryAfterMs?: number }> };
+	outbound: { send(message: { chatId: string; reply: ChatReply }): Promise<SendResult> };
 	subscriptions: SubscriptionStore;
 	renderCard(rawSessionId: string, view: SessionView, sub: { chatId: string; userId: string | null }): ChatReply;
 	now?: () => number;
-	sleep?: (ms: number) => Promise<void>;
+	sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 	longPollMs?: number;
 	digestThreshold?: number;
 	logger?: (event: string, fields?: Record<string, number | string>) => void;
 }
 
-type PendingNotification = {
-	seq: number;
-	sessionId: string;
-	status: NotifyState;
-	view: SessionView;
-	followers: Subscription[];
-};
+/** What one chat still has to be told. Every chat has its own, so none waits for another. */
+interface ChatQueue {
+	/** Sessions with news, each with the first event this chat has not been told about. */
+	sessions: Map<string, number>;
+	/** Attempts in a row that failed for a reason that may pass. */
+	failures: number;
+	retryAt: number;
+	/** Telegram asked for fewer messages, so the next one covers everything. */
+	digest: boolean;
+}
 
-type NotifyState = Extract<SessionStatus, "blocked" | "waiting_for_input" | "failed" | "done">;
+interface SessionNews {
+	sessionId: string;
+	view: SessionView;
+	sub: Subscription;
+}
 
 const NOTIFY_KINDS = [
 	"session.state_changed",
@@ -31,21 +47,34 @@ const NOTIFY_KINDS = [
 	"turn.failed",
 	"turn.cancelled",
 ] as const;
+const NOTIFY_STATUSES: ReadonlySet<SessionStatus> = new Set(["blocked", "waiting_for_input", "failed", "done"]);
 const LIMIT = 100;
 const DEFAULT_LONG_POLL_MS = 25_000;
 const DEFAULT_DIGEST_THRESHOLD = 5;
 const BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 10_000;
+/** About an hour of trying. A chat that is still unreachable then loses what was waiting for it. */
+const MAX_FAILURES = 360;
+
+function backoffMs(failures: number): number {
+	return Math.min(MAX_BACKOFF_MS, BACKOFF_MS * 2 ** (failures - 1));
+}
 
 export class TelegramRemoteNotifier {
 	private readonly coordinator: CoordinatorClient;
 	private readonly outbound: NotifierDeps["outbound"];
 	private readonly subscriptions: SubscriptionStore;
 	private readonly renderCard: NotifierDeps["renderCard"];
-	private readonly sleep: (ms: number) => Promise<void>;
+	private readonly now: () => number;
+	private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>;
 	private readonly longPollMs: number;
 	private readonly digestThreshold: number;
 	private readonly logger?: NotifierDeps["logger"];
-	private stopping = false;
+	private readonly queues = new Map<string, ChatQueue>();
+	/** Last event read. The stored cursor stays behind any event a chat still waits for. */
+	private cursor: number;
+	private coordinatorFailures = 0;
+	private stopped = new AbortController();
 	private running: Promise<void> | null = null;
 
 	constructor(deps: NotifierDeps) {
@@ -53,15 +82,17 @@ export class TelegramRemoteNotifier {
 		this.outbound = deps.outbound;
 		this.subscriptions = deps.subscriptions;
 		this.renderCard = deps.renderCard;
-		this.sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
+		this.now = deps.now ?? (() => performance.now());
+		this.sleep = deps.sleep ?? ((ms, signal) => scheduler.wait(ms, { signal }).catch(() => undefined));
 		this.longPollMs = deps.longPollMs ?? DEFAULT_LONG_POLL_MS;
 		this.digestThreshold = deps.digestThreshold ?? DEFAULT_DIGEST_THRESHOLD;
 		this.logger = deps.logger;
+		this.cursor = deps.subscriptions.getCursor();
 	}
 
 	start(): Promise<void> {
 		if (!this.running) {
-			this.stopping = false;
+			this.stopped = new AbortController();
 			this.running = this.loop().finally(() => {
 				this.running = null;
 			});
@@ -69,173 +100,109 @@ export class TelegramRemoteNotifier {
 		return this.running;
 	}
 
+	/** Ends every pause at once. A running long poll ends when the coordinator is closed. */
 	stop(): void {
-		this.stopping = true;
+		this.stopped.abort();
 	}
 
 	private async loop(): Promise<void> {
-		while (!this.stopping) {
-			const progressed = await this.pollDrain(this.longPollMs);
-			if (!progressed && !this.stopping) await this.sleep(0);
+		while (!this.stopped.signal.aborted) {
+			await this.pollDrain(this.longPollMs);
+			// A coordinator that answers at once must not starve the rest of the process.
+			await this.sleep(0, this.stopped.signal);
 		}
 	}
 
-	private async pollDrain(timeoutMs: number): Promise<boolean> {
-		let cursor = this.subscriptions.getCursor();
-		let drainTimeout = timeoutMs;
-		const processed = new Set<string>();
-		let progressed = false;
-		while (!this.stopping) {
+	/** Reads the new events into the queues of the chats that follow them, then sends what is due. */
+	private async pollDrain(timeoutMs: number): Promise<void> {
+		const nextRetryMs = Math.min(...[...this.queues.values()].map(queue => queue.retryAt)) - this.now();
+		let waitMs = Math.max(0, Math.min(timeoutMs, Math.ceil(nextRetryMs)));
+		while (!this.stopped.signal.aborted) {
 			const result = await this.coordinator.watchEvents?.({
-				afterSeq: cursor,
+				afterSeq: this.cursor,
 				eventTypes: [...NOTIFY_KINDS],
-				timeoutMs: drainTimeout,
+				timeoutMs: waitMs,
 				limit: LIMIT,
 			});
-			if (!result?.ok) {
-				this.logger?.("watch_failed", { reason: result?.reason ?? "unavailable" });
-				await this.sleep(BACKOFF_MS);
-				return progressed;
-			}
-			if (result.events.length === 0) return progressed;
-			const page = [...result.events].sort((a, b) => a.seq - b.seq);
-			const advanced = await this.processPage(page, processed);
-			if (advanced > cursor) {
-				await this.subscriptions.setCursor(advanced);
-				cursor = advanced;
-				progressed = true;
-			}
-			if (page.length < LIMIT || advanced < page[page.length - 1]!.seq) return progressed;
-			drainTimeout = 0;
+			if (!result?.ok) return this.coordinatorFailed(result?.reason);
+			for (const event of result.events) await this.enqueue(event);
+			if (result.events.length < LIMIT) break;
+			waitMs = 0;
 		}
-		return progressed;
+		await this.deliver();
 	}
 
-	private async processPage(events: CoordinatorRoutingEvent[], processed: Set<string>): Promise<number> {
-		const eligible = new Set<number>();
-		const pending: PendingNotification[] = [];
-		const status = await this.coordinator.getCoordinationStatus();
-		for (const event of events) {
-			if (!event.sessionId) {
-				eligible.add(event.seq);
-				continue;
-			}
-			const followers = await this.subscriptions.followers(event.sessionId);
-			if (followers.length === 0) {
-				eligible.add(event.seq);
-				continue;
-			}
-			if (!status.ok) break;
-			const view = findSessionView(status, event.sessionId);
-			if (!view) {
-				eligible.add(event.seq);
-				continue;
-			}
-			const notifyState = toNotifyState(view.status);
-			if (!notifyState) {
-				eligible.add(event.seq);
-				continue;
-			}
-			const key = `${event.sessionId}::${notifyState}`;
-			if (processed.has(key)) {
-				eligible.add(event.seq);
-				continue;
-			}
-			processed.add(key);
-			pending.push({ seq: event.seq, sessionId: event.sessionId, status: notifyState, view, followers });
+	private async enqueue(event: CoordinatorRoutingEvent): Promise<void> {
+		this.cursor = Math.max(this.cursor, event.seq);
+		if (!event.sessionId) return;
+		for (const { chatId } of await this.subscriptions.followers(event.sessionId)) {
+			const queue = this.queues.get(chatId) ?? { sessions: new Map(), failures: 0, retryAt: 0, digest: false };
+			this.queues.set(chatId, queue);
+			if (!queue.sessions.has(event.sessionId)) queue.sessions.set(event.sessionId, event.seq);
 		}
-
-		const delivered = await this.deliverPending(pending);
-		for (const seq of delivered) eligible.add(seq);
-		let cursor = this.subscriptions.getCursor();
-		for (const event of events) {
-			if (!eligible.has(event.seq)) break;
-			cursor = event.seq;
-		}
-		return cursor;
 	}
 
-	private async deliverPending(pending: PendingNotification[]): Promise<Set<number>> {
-		const byChat = new Map<string, Array<{ item: PendingNotification; sub: Subscription }>>();
-		// Required follower chats per event seq: a seq is only deliverable once EVERY chat that
-		// follows it has been delivered/coalesced. This prevents the cursor advancing past an event
-		// when one of several follower chats failed (multi-chat partial-delivery).
-		const requiredChats = new Map<number, Set<string>>();
-		for (const item of pending) {
-			const chats = requiredChats.get(item.seq) ?? new Set<string>();
-			for (const sub of item.followers) {
-				chats.add(sub.chatId);
-				const list = byChat.get(sub.chatId) ?? [];
-				list.push({ item, sub });
-				byChat.set(sub.chatId, list);
-			}
-			requiredChats.set(item.seq, chats);
+	private async deliver(): Promise<void> {
+		const due = [...this.queues].filter(([, queue]) => queue.retryAt <= this.now());
+		if (due.length > 0) {
+			const status = await this.coordinator.getCoordinationStatus();
+			if (!status.ok) return this.coordinatorFailed(status.reason);
+			await Promise.all(due.map(([chatId, queue]) => this.deliverTo(chatId, queue, status)));
 		}
-		const succeededChats = new Map<number, Set<string>>();
-		for (const [chatId, items] of byChat) {
-			const deliveredSeqs = await this.sendChat(chatId, items);
-			for (const seq of deliveredSeqs) {
-				const chats = succeededChats.get(seq) ?? new Set<string>();
-				chats.add(chatId);
-				succeededChats.set(seq, chats);
-			}
-		}
-		const delivered = new Set<number>();
-		for (const [seq, required] of requiredChats) {
-			const got = succeededChats.get(seq) ?? new Set<string>();
-			if ([...required].every(chatId => got.has(chatId))) delivered.add(seq);
-		}
-		return delivered;
+		this.coordinatorFailures = 0;
+		const waiting = [...this.queues.values()].flatMap(queue => [...queue.sessions.values()]);
+		await this.subscriptions.setCursor(Math.min(this.cursor, ...waiting.map(seq => seq - 1)));
 	}
 
 	/**
-	 * Deliver one chat's batch (individual cards, or a digest under burst/429). Returns the set of
-	 * event seqs successfully delivered to THIS chat (preserves per-seq granularity so an earlier
-	 * success still counts when a later send in the same chat fails).
+	 * Tells one chat the current state of every session it has news about: one card each, or a single
+	 * digest for a burst and after a rate limit. What cannot be sent now stays queued.
 	 */
-	private async sendChat(
-		chatId: string,
-		items: Array<{ item: PendingNotification; sub: Subscription }>,
-	): Promise<Set<number>> {
-		const allSeqs = new Set(items.map(entry => entry.item.seq));
-		if (items.length > this.digestThreshold) {
-			return (await this.sendDigest(chatId, items)) ? allSeqs : new Set<number>();
+	private async deliverTo(chatId: string, queue: ChatQueue, status: CoordinationStatus): Promise<void> {
+		const news: SessionNews[] = [];
+		for (const sessionId of queue.sessions.keys()) {
+			const sub = (await this.subscriptions.followers(sessionId)).find(follower => follower.chatId === chatId);
+			const view = findSessionView(status, sessionId);
+			if (sub && view && NOTIFY_STATUSES.has(view.status)) news.push({ sessionId, view, sub });
+			else queue.sessions.delete(sessionId);
 		}
-		const delivered = new Set<number>();
-		for (const entry of items) {
-			const result = await this.outbound.send({
-				chatId,
-				reply: this.renderCard(entry.item.sessionId, entry.item.view, entry.sub),
-			});
-			if (!result.ok && result.retryAfterMs !== undefined) {
-				await this.sleep(result.retryAfterMs);
-				return (await this.sendDigest(chatId, items)) ? allSeqs : delivered;
+		const digest = queue.digest || news.length > this.digestThreshold;
+		while (news.length > 0) {
+			const batch = news.splice(0, digest ? news.length : 1);
+			const { sessionId, view, sub } = batch[0]!;
+			const reply = digest ? digestOf(batch) : this.renderCard(sessionId, view, sub);
+			const result = await this.outbound.send({ chatId, reply });
+			if (!result.ok && !result.rejected) {
+				if (++queue.failures < MAX_FAILURES) {
+					queue.retryAt = this.now() + Math.max(backoffMs(queue.failures), result.retryAfterMs ?? 0);
+					queue.digest ||= result.retryAfterMs !== undefined;
+					return;
+				}
+				this.logger?.("notification_dropped", {
+					chat: chatId,
+					reason: "unreachable",
+					sessions: queue.sessions.size,
+				});
+				break;
 			}
-			if (!result.ok) return delivered;
-			delivered.add(entry.item.seq);
+			if (result.rejected) {
+				this.logger?.("notification_dropped", { chat: chatId, reason: "rejected", sessions: batch.length });
+			}
+			queue.failures = 0;
+			for (const told of batch) queue.sessions.delete(told.sessionId);
 		}
-		return delivered;
+		this.queues.delete(chatId);
 	}
 
-	private async sendDigest(
-		chatId: string,
-		items: Array<{ item: PendingNotification; sub: Subscription }>,
-	): Promise<boolean> {
-		const unique = new Map<number, PendingNotification>();
-		for (const entry of items) unique.set(entry.item.seq, entry.item);
-		const lines = [...unique.values()].map(item => `- ${item.view.name}: ${item.status}`);
-		const reply: ChatReply = { kind: "chat", text: ["Session updates:", ...lines].join("\n") };
-		const result = await this.outbound.send({ chatId, reply });
-		if (!result.ok && result.retryAfterMs !== undefined) {
-			await this.sleep(result.retryAfterMs);
-			return (await this.outbound.send({ chatId, reply })).ok;
-		}
-		return result.ok;
+	private async coordinatorFailed(reason = "unavailable"): Promise<void> {
+		if (this.stopped.signal.aborted) return;
+		// Once per outage: until the coordinator answers again, every attempt would log the same.
+		if (++this.coordinatorFailures === 1) this.logger?.("watch_failed", { reason });
+		await this.sleep(backoffMs(this.coordinatorFailures), this.stopped.signal);
 	}
 }
 
-function toNotifyState(status: SessionStatus): NotifyState | null {
-	if (status === "blocked" || status === "waiting_for_input" || status === "failed" || status === "done")
-		return status;
-	return null;
+function digestOf(news: SessionNews[]): ChatReply {
+	const lines = news.map(({ view }) => `- ${view.name}: ${view.status}`);
+	return { kind: "chat", text: ["Session updates:", ...lines].join("\n") };
 }

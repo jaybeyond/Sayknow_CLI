@@ -12,7 +12,7 @@
  *     --bot-token <token> [--chat-id <id>] [--endpoint-file <path> | --session-id <id>] [--repo <dir>]
  *
  * Env fallbacks: SKC_TG_BOT_TOKEN, SKC_TG_CHAT_ID.
- * If --chat-id is omitted it is auto-resolved from getUpdates (message the bot once).
+ * If --chat-id is omitted, a one-time pairing code is shown; send it to the bot from your private chat.
  * If neither --endpoint-file nor --session-id is given, the newest endpoint file
  * under <repo>/.skc/state/notifications/ is used.
  */
@@ -20,6 +20,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getAgentDir } from "@sayknow-cli/utils";
+import { runTelegramSetup } from "../sdk/bus/telegram-setup";
 import { tokenFingerprint } from "./config";
 import { type DaemonState, daemonPaths, isFreshLiveOwner } from "./telegram-daemon";
 import { runTelegramReferenceClient } from "./telegram-reference";
@@ -77,7 +78,7 @@ function printHelpAndExit(): never {
 			"skc notifications: Telegram reference client",
 			"",
 			"  --bot-token <token>     Telegram bot token (or env SKC_TG_BOT_TOKEN)",
-			"  --chat-id <id>          Target chat id (or env SKC_TG_CHAT_ID; auto-resolved if omitted)",
+			"  --chat-id <id>          Target chat id (or env SKC_TG_CHAT_ID; paired with a one-time code if omitted)",
 			"  --endpoint-file <path>  Session endpoint discovery file",
 			"  --session-id <id>       Resolve <repo>/.skc/state/notifications/<id>.json",
 			"  --repo <dir>            Repo root for endpoint discovery (default: cwd)",
@@ -107,22 +108,20 @@ function findLatestEndpoint(repo: string): string | undefined {
 	return best?.file;
 }
 
+/** Pairs like `skc notify setup`: only the private chat that sends the one-time code is used. */
 async function resolveChatId(botToken: string, apiBase: string): Promise<string> {
-	const api = `${apiBase}/bot${botToken}`;
-	for (let i = 0; i < 150; i++) {
-		const body = (await fetch(`${api}/getUpdates`)
-			.then(r => r.json())
-			.catch(() => ({}))) as {
-			result?: Array<Record<string, any>>;
-		};
-		for (const u of body.result ?? []) {
-			const id = u.message?.chat?.id ?? u.callback_query?.message?.chat?.id;
-			if (id !== undefined) return String(id);
-		}
-		if (i === 0) process.stderr.write("Waiting for a message to the bot to resolve the chat id...\n");
-		await new Promise(r => setTimeout(r, 2000));
-	}
-	throw new Error("could not resolve a chat id; send the bot a message first");
+	const setup = await runTelegramSetup({
+		token: botToken,
+		preflight: {},
+		revalidatePreflight: async () => ({}),
+		interactive: false,
+		deps: { fetchImpl: fetch, apiBase },
+		onEvent: event => {
+			if (event.kind === "pairing_code" || event.kind === "rejected_chat") process.stderr.write(event.message);
+		},
+	});
+	if (!setup.ok) throw new Error(setup.detail);
+	return setup.chatId;
 }
 
 function pidAlive(pid: number): boolean {

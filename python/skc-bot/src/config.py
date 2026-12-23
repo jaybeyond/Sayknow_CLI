@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import os
 import random
 from functools import cache
 from pathlib import Path
@@ -11,6 +13,31 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ThinkingLevel = Literal["off", "low", "medium", "high", "xhigh"]
+
+
+# Secrets held by the bot's own processes. Whatever they spawn runs code, or
+# reads configuration, that an agent can influence, so no child inherits them.
+SECRET_ENV_KEYS: tuple[str, ...] = (
+    "GITHUB_TOKEN",
+    "GITHUB_WEBHOOK_SECRET",
+    "SKC_BOT_REPLAY_TOKEN",
+    "SKC_BOT_GH_PROXY_HMAC_KEY",
+)
+
+
+def child_environ() -> dict[str, str]:
+    """`os.environ` without the bot's secrets (settings names are case-insensitive)."""
+    return {key: value for key, value in os.environ.items() if key.upper() not in SECRET_ENV_KEYS}
+
+
+def is_loopback_host(host: str) -> bool:
+    """True for `localhost` and loopback IP literals. Any other name is not trusted to stay local."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
 
 
 class Settings(BaseSettings):
@@ -38,9 +65,8 @@ class Settings(BaseSettings):
     git_author_email: str = Field(..., alias="SKC_BOT_GIT_AUTHOR_EMAIL")
     repo_allowlist_raw: str = Field("", alias="SKC_BOT_REPO_ALLOWLIST")
 
-    # gh-proxy. Set BOTH to route GitHub through the proxy; leave both empty
-    # to keep PAT-on-orchestrator behavior. Mixing the two (PAT + proxy) is
-    # rejected to prevent silent fallback to direct GitHub access.
+    # gh-proxy. The orchestrator needs BOTH to reach GitHub. A PAT next to
+    # them is rejected, so that it cannot end up in the agent's container.
     gh_proxy_url: str | None = Field(None, alias="SKC_BOT_GH_PROXY_URL")
     gh_proxy_hmac_key: SecretStr | None = Field(None, alias="SKC_BOT_GH_PROXY_HMAC_KEY")
     # Bind address for `python -m skc_bot.proxy serve`. Internal-only by
@@ -52,9 +78,10 @@ class Settings(BaseSettings):
     # are rejected with 413 BEFORE the proxy reads them into memory. Tight
     # by design — every typed endpoint payload fits in a few KB.
     gh_proxy_max_body_bytes: int = Field(1 << 20, alias="SKC_BOT_GH_PROXY_MAX_BODY_BYTES")
-    # Hard wall-clock budget (seconds) for a single git subprocess invoked
-    # by gh-proxy. Bounds how long a hung git can pin a request handler.
-    gh_proxy_git_timeout_seconds: float = Field(60.0, alias="SKC_BOT_GH_PROXY_GIT_TIMEOUT_SECONDS")
+    # Time (seconds) one clone, fetch or push may take before gh-proxy kills
+    # git. The orchestrator waits a little longer than this for the answer, so
+    # both processes need the same value.
+    gh_proxy_git_timeout_seconds: float = Field(120.0, alias="SKC_BOT_GH_PROXY_GIT_TIMEOUT_SECONDS")
 
     # Model selection
     model: str = Field("anthropic/claude-sonnet-4-6", alias="SKC_BOT_MODEL")
@@ -65,7 +92,6 @@ class Settings(BaseSettings):
     max_concurrency: int = Field(8, alias="SKC_BOT_MAX_CONCURRENCY")
     task_timeout_seconds: float = Field(2400.0, alias="SKC_BOT_TASK_TIMEOUT_SECONDS")
     task_timeout_hard_grace_seconds: float = Field(60.0, alias="SKC_BOT_TASK_TIMEOUT_HARD_GRACE_SECONDS")
-    request_timeout_seconds: float = Field(120.0, alias="SKC_BOT_REQUEST_TIMEOUT_SECONDS")
     # Premature-end reminder. When a `triage_issue` turn ends without the
     # agent having reached a terminal tool (`gh_open_pr`,
     # `mark_unable_to_reproduce`, `abort_task`) for a `bug`/`documentation`
@@ -88,9 +114,18 @@ class Settings(BaseSettings):
     sqlite_path: Path = Field(Path("./data/skc_bot.sqlite"), alias="SKC_BOT_SQLITE_PATH")
     log_dir: Path = Field(Path("./data/logs"), alias="SKC_BOT_LOG_DIR")
 
+    # Days to keep finished events and tool calls in the database. 0 keeps them forever.
+    retention_days: int = Field(30, ge=0, le=36500, alias="SKC_BOT_RETENTION_DAYS")
+
     # Server
     bind_host: str = Field("0.0.0.0", alias="SKC_BOT_BIND_HOST")
     bind_port: int = Field(8080, alias="SKC_BOT_BIND_PORT")
+    # Host address that Docker publishes the port on. Inside the container the
+    # bind address is always 0.0.0.0, so docker-compose.yml passes the address
+    # of its own `ports:` entry here. The name differs from the operator's
+    # SKC_BOT_PUBLISH_HOST on purpose: a `.env` shared with a bare
+    # `skc-bot serve` must not claim a loopback publish that does not exist.
+    container_publish_host: str = Field("", alias="SKC_BOT_CONTAINER_PUBLISH_HOST")
 
     # Dev-only replay header value; if empty, /replay is disabled
     replay_token: SecretStr | None = Field(None, alias="SKC_BOT_REPLAY_TOKEN")
@@ -143,6 +178,15 @@ class Settings(BaseSettings):
         if not cleaned:
             raise ValueError("SKC_BOT_BOT_LOGIN must be a non-empty GitHub login")
         return cleaned
+
+    @field_validator("github_webhook_secret", mode="after")
+    @classmethod
+    def _require_webhook_secret(cls, value: SecretStr) -> SecretStr:
+        # Anyone can compute an HMAC with an empty key, so a blank secret
+        # would accept forged deliveries.
+        if not value.get_secret_value().strip():
+            raise ValueError("GITHUB_WEBHOOK_SECRET must be a non-empty string")
+        return value
 
     @field_validator("replay_token", mode="before")
     @classmethod
@@ -205,7 +249,7 @@ class Settings(BaseSettings):
         if has_token and has_url:
             raise ValueError(
                 "GITHUB_TOKEN and SKC_BOT_GH_PROXY_URL are mutually exclusive — "
-                "set ONE to choose between direct-PAT and gh-proxy modes."
+                "the token belongs only to the gh-proxy process."
             )
         if has_url != has_key:
             raise ValueError(
@@ -213,8 +257,7 @@ class Settings(BaseSettings):
             )
         if not has_token and not has_url:
             raise ValueError(
-                "no GitHub access configured: set GITHUB_TOKEN, or set "
-                "SKC_BOT_GH_PROXY_URL + SKC_BOT_GH_PROXY_HMAC_KEY to use gh-proxy."
+                "no GitHub access configured: set SKC_BOT_GH_PROXY_URL and SKC_BOT_GH_PROXY_HMAC_KEY, and run gh-proxy."
             )
         return self
 
@@ -301,6 +344,11 @@ class Settings(BaseSettings):
         """Falls back to bot_login if SKC_BOT_GIT_AUTHOR_NAME isn't set."""
         return (self.git_author_name or self.bot_login).strip()
 
+    @property
+    def is_loopback_only(self) -> bool:
+        """True iff the configuration says only this host can reach the server."""
+        return is_loopback_host(self.bind_host) or is_loopback_host(self.container_publish_host)
+
     def ensure_paths(self) -> None:
         for path in (self.workspace_root, self.sqlite_path.parent, self.log_dir):
             path.mkdir(parents=True, exist_ok=True)
@@ -341,7 +389,7 @@ class _ProxyEnvLoader(BaseSettings):
     workspace_root: Path = Field(Path("./data/workspaces"), alias="SKC_BOT_WORKSPACE_ROOT")
     log_dir: Path = Field(Path("./data/logs"), alias="SKC_BOT_LOG_DIR")
     gh_proxy_max_body_bytes: int = Field(1 << 20, alias="SKC_BOT_GH_PROXY_MAX_BODY_BYTES")
-    gh_proxy_git_timeout_seconds: float = Field(60.0, alias="SKC_BOT_GH_PROXY_GIT_TIMEOUT_SECONDS")
+    gh_proxy_git_timeout_seconds: float = Field(120.0, alias="SKC_BOT_GH_PROXY_GIT_TIMEOUT_SECONDS")
 
     @field_validator("github_token", "gh_proxy_hmac_key", mode="before")
     @classmethod

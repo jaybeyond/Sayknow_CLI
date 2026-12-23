@@ -17,7 +17,7 @@ secrets:
    - **Environment variables** whose names match common secret patterns (`KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASS`, `AUTH`, `CREDENTIAL`, `PRIVATE`, `OAUTH`) with values >= 8 characters
    - **`secrets.yml` files** (see below)
 
-2. Outbound text messages to the LLM have secret values replaced with authenticated, versioned placeholders like `#SKC1_…#`.
+2. Outbound text and tool-call arguments sent to the LLM, including side requests such as `/aside`, prompt routing, prompt suggestions, memory, and commit messages, have secret values replaced with authenticated, versioned placeholders like `#SKC1_…#`.
 
 3. Session context/tool arguments returned from the model are deep-walked and obfuscation placeholders are restored to original values before display or execution.
 

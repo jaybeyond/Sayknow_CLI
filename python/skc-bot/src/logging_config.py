@@ -67,7 +67,7 @@ class PrettyFormatter(logging.Formatter):
         color = _LEVEL_COLOR.get(record.levelname, "")
         level = f"{color}{record.levelname:<8}{_RST}"
         # Strip the package prefix to save width; keeps uvicorn.*, httpx, etc.
-        name = record.name.removeprefix("skc-bot.")
+        name = record.name.removeprefix("skc_bot.")
         logger_col = f"{_DIM}{name:<22}{_RST}"
         msg = record.getMessage()
 

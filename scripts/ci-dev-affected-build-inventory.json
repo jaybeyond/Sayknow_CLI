@@ -7,6 +7,7 @@
   ],
   "cargo": [
     { "id": "skc-ast", "name": "skc-ast", "manifestPath": "crates/skc-ast/Cargo.toml", "supported": true, "nativeAddonSource": false },
+    { "id": "skc-cli", "name": "skc-cli", "manifestPath": "crates/skc-cli/Cargo.toml", "supported": true, "nativeAddonSource": false },
     { "id": "skc-iso", "name": "skc-iso", "manifestPath": "crates/skc-iso/Cargo.toml", "supported": true, "nativeAddonSource": false },
     { "id": "skc-natives", "name": "skc-natives", "manifestPath": "crates/skc-natives/Cargo.toml", "supported": true, "nativeAddonSource": true },
     { "id": "skc-shell", "name": "skc-shell", "manifestPath": "crates/skc-shell/Cargo.toml", "supported": true, "nativeAddonSource": false },

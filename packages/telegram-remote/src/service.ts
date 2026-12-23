@@ -90,6 +90,8 @@ export async function runService(config: ServiceConfig, options: RunServiceOptio
 						gateway.renderNotificationCard(rawSessionId, view, { chatId: sub.chatId, userId: sub.userId }),
 					longPollMs: config.longPollMs,
 					digestThreshold: config.digestThreshold,
+					logger: (event, fields) =>
+						void process.stderr.write(`[telegram-remote] ${event} ${JSON.stringify(fields ?? {})}\n`),
 				})
 			: undefined;
 
@@ -107,7 +109,8 @@ export async function runService(config: ServiceConfig, options: RunServiceOptio
 		notifier?.stop();
 		process.off("SIGINT", shutdown);
 		process.off("SIGTERM", shutdown);
-		await notifierRun?.catch(() => undefined);
+		// First, because this ends the long poll the notifier is waiting for.
 		await coordinator.close?.();
+		await notifierRun?.catch(() => undefined);
 	}
 }

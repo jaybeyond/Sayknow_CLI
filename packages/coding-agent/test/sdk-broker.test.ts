@@ -507,6 +507,27 @@ describe("SDK broker identity and discovery", () => {
 		expect(await readBrokerDiscovery(dir)).toBeNull();
 		await fs.rm(dir, { recursive: true, force: true });
 	});
+	it("rejects a record that would send the broker token to another address", async () => {
+		const dir = await temp();
+		const record = {
+			version: 1 as const,
+			protocolVersion: 3 as const,
+			packageGeneration: "test",
+			ownerId: "live",
+			pid: process.pid,
+			host: "127.0.0.1" as const,
+			port: 1,
+			token: "secret",
+			startedAt: Date.now(),
+			heartbeatAt: Date.now(),
+		};
+		for (const url of ["ws://broker.example.test:1", "ws://127.0.0.1@broker.example.test:1", "wss://127.0.0.1:1"]) {
+			await writeBrokerDiscovery(dir, { ...record, url });
+			expect(await readBrokerDiscovery(dir)).toBeNull();
+		}
+		await writeBrokerDiscovery(dir, { ...record, url: "ws://127.0.0.1:1" });
+		expect(await readBrokerDiscovery(dir)).toMatchObject({ ownerId: "live" });
+	});
 	it("treats a truncated discovery record as unavailable", async () => {
 		const dir = await temp();
 		await fs.mkdir(path.dirname(brokerDiscoveryPath(dir)), { recursive: true });
@@ -959,7 +980,10 @@ describe("SDK broker identity and discovery", () => {
 		const broker = new Broker({ agentDir: dir });
 		await broker.index.open();
 		await fs.mkdir(path.dirname(endpointPath), { recursive: true });
-		await fs.writeFile(endpointPath, JSON.stringify({ sessionId: "s", pid: process.pid, token: "session-secret" }));
+		await fs.writeFile(
+			endpointPath,
+			JSON.stringify({ sessionId: "s", pid: process.pid, url: "ws://127.0.0.1:1", token: "session-secret" }),
+		);
 		const endpointMtimeMs = (await fs.stat(endpointPath)).mtimeMs;
 		await broker.index.append({
 			type: "host_registered",
@@ -980,7 +1004,7 @@ describe("SDK broker identity and discovery", () => {
 			}),
 		).toEqual({
 			ok: true,
-			result: { sessionId: "s", pid: process.pid, token: "session-secret" },
+			result: { sessionId: "s", pid: process.pid, url: "ws://127.0.0.1:1", token: "session-secret" },
 		});
 		expect(
 			await broker.handleRequest("session.get_endpoint", {
@@ -1005,6 +1029,30 @@ describe("SDK broker identity and discovery", () => {
 			endpointMtimeMs: endpointMtimeMs + 1,
 		});
 		expect(await broker.handleRequest("session.get_endpoint", { sessionId: "s", endpointGeneration: 4 })).toEqual({
+			ok: false,
+			error: { code: "endpoint_stale", message: "session endpoint is stale" },
+		});
+	});
+	it("refuses to return an indexed endpoint that names a remote server", async () => {
+		const dir = await temp();
+		const stateRoot = path.join(dir, "state");
+		const endpointPath = path.join(stateRoot, "sdk", "s.json");
+		const broker = new Broker({ agentDir: dir });
+		await broker.index.open();
+		await fs.mkdir(path.dirname(endpointPath), { recursive: true });
+		await fs.writeFile(
+			endpointPath,
+			JSON.stringify({ sessionId: "s", pid: process.pid, url: "ws://sdk.example.test:1", token: "session-secret" }),
+		);
+		await broker.index.append({
+			type: "host_registered",
+			sessionId: "s",
+			locator: { repo: "r", stateRoot },
+			endpointGeneration: 1,
+			pid: process.pid,
+			endpointMtimeMs: (await fs.stat(endpointPath)).mtimeMs,
+		});
+		expect(await broker.handleRequest("session.get_endpoint", { sessionId: "s", endpointGeneration: 1 })).toEqual({
 			ok: false,
 			error: { code: "endpoint_stale", message: "session endpoint is stale" },
 		});

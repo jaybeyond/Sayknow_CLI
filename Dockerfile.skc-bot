@@ -4,12 +4,12 @@
 #
 # Extends `pi-base` (from /Dockerfile, default target sayknow-cli/skc:dev) and adds
 # the skc-bot Python package + a Vite-built SolidJS dashboard bundle. The pi
-# toolchain (python + bun + rustup launcher + skc-natives + skc_rpc wheel +
-# /usr/local/bin/skc shim) all comes from SKC_BASE; this file only layers what's
-# skc-bot-specific.
+# toolchain (python + bun + skc-natives + /usr/local/bin/skc shim) all comes from
+# SKC_BASE; this file only layers what's skc-bot-specific, including the in-repo
+# skc_rpc package it imports.
 #
 # Build (from pi root):
-#     bun run pi:image                              # build sayknow-cli/skc:dev first
+#     bun run skc:image                             # build sayknow-cli/skc:dev first
 #     docker build -f Dockerfile.skc-bot -t skc-bot:dev .
 #
 # Compose (recommended):
@@ -25,8 +25,10 @@ ARG BUN_VERSION=1.3.14
 FROM oven/bun:${BUN_VERSION}-slim AS web-builder
 WORKDIR /work
 # Root manifests + the web workspace manifest are enough for `bun install
-# --filter skc-bot-web` to hydrate just the dashboard's node_modules.
+# --filter skc-bot-web` to hydrate just the dashboard's node_modules. It stops
+# when a patch named in package.json is missing, even one it does not apply.
 COPY package.json bun.lock ./
+COPY patches/ ./patches/
 COPY python/skc-bot/web/package.json ./python/skc-bot/web/package.json
 RUN bun install --filter skc-bot-web
 COPY --exclude=node_modules --exclude=dist python/skc-bot/web/ ./python/skc-bot/web/
@@ -37,7 +39,8 @@ RUN bun --cwd=python/skc-bot/web run build
 ############################
 FROM ${SKC_BASE} AS runtime
 
-# skc-bot runs against the host pi checkout mounted at /work/skc read-only.
+# skc-bot runs against the host pi checkout: docker-compose.yml mounts its
+# packages/ and node_modules/ read-only under /work/skc.
 ENV SKC_ROOT=/work/skc
 
 WORKDIR /app
@@ -45,6 +48,8 @@ WORKDIR /app
 # skc-bot itself. Drop the Vite-built dashboard into the package tree before
 # `pip install` so it lands in the installed wheel (`static/**/*` is declared
 # as package-data in pyproject.toml).
+# skc-rpc is not published on PyPI, so it is installed from the tree.
+COPY python/skc-rpc/ ./skc-rpc/
 COPY python/skc-bot/pyproject.toml ./
 COPY python/skc-bot/src/ ./src/
 COPY --from=web-builder /work/python/skc-bot/web/dist/ ./src/static/
@@ -53,7 +58,7 @@ RUN pip install --no-cache-dir \
         "fastapi>=0.112" "uvicorn[standard]>=0.30" "httpx>=0.27" \
         "pydantic>=2.6" "pydantic-settings>=2.2" "python-dotenv>=1.0" \
         "click>=8.1" \
-    && pip install --no-cache-dir --no-deps .
+    && pip install --no-cache-dir --no-deps ./skc-rpc .
 
 # Host agent config is mounted read-only under /srv/agent-home-stage with
 # host-controlled permissions. The entrypoint copies it into root-owned

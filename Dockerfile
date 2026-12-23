@@ -48,6 +48,8 @@ COPY --parents \
     tsconfig.base.json tsconfig.json \
     Cargo.toml Cargo.lock rust-toolchain.toml \
     packages/*/package.json \
+    python/skc-bot/web/package.json \
+    patches \
     packages/tsconfig.workspace.json \
     crates/*/Cargo.toml \
     /pi/
@@ -158,6 +160,8 @@ COPY --parents \
     package.json bun.lock bunfig.toml \
     tsconfig.base.json tsconfig.json \
     packages/*/package.json \
+    python/skc-bot/web/package.json \
+    patches \
     packages/tsconfig.workspace.json \
     /pi/
 

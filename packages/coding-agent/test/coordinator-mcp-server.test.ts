@@ -317,7 +317,7 @@ async function createSdkControlServer(
 		pid: process.pid,
 		host: "127.0.0.1",
 		port: 1,
-		url: "ws://sdk.example.test",
+		url: "ws://127.0.0.1:1",
 		token: "broker-discovery-secret",
 		startedAt: Date.now(),
 		heartbeatAt: Date.now(),

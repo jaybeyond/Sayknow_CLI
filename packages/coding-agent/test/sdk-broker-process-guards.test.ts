@@ -12,6 +12,7 @@ import {
 	sourceEntryAvailable,
 	sourceEntryPath,
 	startSessionHostGuard,
+	startSessionHostIdleClose,
 } from "../src/sdk/broker/process-guard";
 
 const roots: string[] = [];
@@ -274,5 +275,63 @@ describe("session host guard", () => {
 		const guard = manualGuard(["lost", "lost", "lost"], true);
 		guard.tick(3);
 		expect(guard.lost()).toBe(0);
+	});
+});
+
+describe("idle session host close", () => {
+	function idleClose(idleMs: number, intervalMs: number) {
+		let tick: (() => void) | undefined;
+		let activity: (() => void) | undefined;
+		const state = { inUse: false, closed: 0, subscribed: true };
+		startSessionHostIdleClose({
+			idleMs,
+			intervalMs,
+			inUse: () => state.inUse,
+			onActivity: listener => {
+				activity = listener;
+				return () => {
+					state.subscribed = false;
+				};
+			},
+			onIdle: () => {
+				state.closed += 1;
+			},
+			setInterval: ((callback: () => void) => {
+				tick = callback;
+				return 1;
+			}) as unknown as typeof setInterval,
+			clearInterval: (() => {
+				tick = undefined;
+			}) as typeof clearInterval,
+		});
+		return {
+			state,
+			activity: () => activity?.(),
+			tick: (times: number) => {
+				for (let i = 0; i < times; i++) tick?.();
+			},
+		};
+	}
+
+	it("closes once after the whole idle window passes unused", () => {
+		const host = idleClose(300, 100);
+		host.tick(2);
+		expect(host.state.closed).toBe(0);
+		host.tick(5);
+		expect(host.state).toEqual({ inUse: false, closed: 1, subscribed: false });
+	});
+
+	it("starts the window over after use, including a turn that fits between two checks", () => {
+		const host = idleClose(300, 100);
+		host.tick(2);
+		host.state.inUse = true;
+		host.tick(10);
+		host.state.inUse = false;
+		host.tick(2);
+		host.activity();
+		host.tick(2);
+		expect(host.state.closed).toBe(0);
+		host.tick(1);
+		expect(host.state.closed).toBe(1);
 	});
 });

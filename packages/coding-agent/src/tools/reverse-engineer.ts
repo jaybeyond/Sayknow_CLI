@@ -8,6 +8,7 @@
  * demand (cached after the first call), exposes a vetted subset of its CLI, and keeps the model's
  * view of each result small while the full result is saved for follow-up commands.
  */
+import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool, AgentToolContext, AgentToolResult } from "@sayknow-cli/agent-core";
 import { $which, prompt, untilAborted } from "@sayknow-cli/utils";
@@ -239,9 +240,14 @@ export interface ReverseEngineerDeps {
 }
 
 /** Package-runner argv prefix that starts the pinned REA release, or null when none is installed. */
-export function reaRunnerArgv(which: (command: string) => string | null | undefined): string[] | null {
+export function reaRunnerArgv(
+	which: (command: string) => string | null | undefined,
+	homeDir: string = os.homedir(),
+): string[] | null {
 	const spec = `${REA_PACKAGE}@${REA_VERSION}`;
-	if (which("npx")) return ["npx", "-y", spec];
+	// Without a prefix npx reads the project's `.npmrc` and runs a matching package from its
+	// `node_modules`. bunx does neither for a pinned version.
+	if (which("npx")) return ["npx", "-y", "--prefix", homeDir, spec];
 	if (which("bunx")) return ["bunx", spec];
 	return null;
 }
@@ -329,7 +335,7 @@ export class ReverseEngineerTool implements AgentTool<typeof reverseEngineerSche
 					return [];
 				}
 			});
-		this.#homeDir = deps.homeDir ?? (process.env.HOME || process.env.USERPROFILE || "");
+		this.#homeDir = deps.homeDir ?? (process.env.HOME || process.env.USERPROFILE || os.homedir());
 		this.#platform = deps.platform ?? process.platform;
 	}
 
@@ -360,7 +366,7 @@ export class ReverseEngineerTool implements AgentTool<typeof reverseEngineerSche
 	}
 
 	#runner(): string[] {
-		const argv = reaRunnerArgv(this.#which);
+		const argv = reaRunnerArgv(this.#which, this.#homeDir);
 		if (!argv) throw new ToolError("REA needs npx (Node.js) or bunx (Bun) on PATH.");
 		return argv;
 	}

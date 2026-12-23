@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { NotificationServer } from "@sayknow-cli/natives";
 import { openLifecycleSessionManager, runSessionHost } from "../src/commands/sdk";
 import { AcpAgent } from "../src/modes/acp/acp-agent";
+import { AcpSdkAdapter } from "../src/sdk/acp/adapter";
 import { Broker, type BrokerCleanupEvidence, type BrokerResponse } from "../src/sdk/broker/broker";
 import { isPidAlive, readBrokerDiscovery } from "../src/sdk/broker/discovery";
 import { brokerOwnerForTest, startFixtureBrokerWithLeaseForTest } from "../src/sdk/broker/ensure";
@@ -815,27 +816,35 @@ test("broker fails closed for failed or malformed Windows FILETIME process-incar
 	}
 });
 
-test("broker bounds a hanging WebSocket upgrade by the lifecycle deadline and cleans its child", async () => {
-	const agentDir = await fs.mkdtemp(path.join(process.env.TMPDIR ?? "/tmp", "skc-broker-hanging-upgrade-"));
-	const stateRoot = path.join(agentDir, ".skc", "state");
-	const fixture = path.join(agentDir, "hanging-upgrade.js");
-	const fixturePidPath = path.join(agentDir, "hanging-upgrade.pid");
-	const fixtureRequestPath = path.join(agentDir, "hanging-upgrade.request.json");
-	const previousCommand = process.env.SKC_SDK_SESSION_COMMAND;
-	const previousUrl = process.env.SKC_HANGING_UPGRADE_URL;
-	const hangingUpgrade = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch() {
-			return Promise.withResolvers<Response>().promise;
-		},
-	});
-	const broker = new Broker({ agentDir });
-	let fixturePid: number | undefined;
-	try {
-		await fs.writeFile(
-			fixture,
-			`
+test.each([
+	["127.0.0.1", true],
+	// 0.0.0.0 also reaches this machine, so any request would mean the loopback check was skipped.
+	["0.0.0.0", false],
+] as const)(
+	"broker bounds a hanging WebSocket upgrade at %s by the lifecycle deadline and cleans its child",
+	async (host, connects) => {
+		let upgrades = 0;
+		const agentDir = await fs.mkdtemp(path.join(process.env.TMPDIR ?? "/tmp", "skc-broker-hanging-upgrade-"));
+		const stateRoot = path.join(agentDir, ".skc", "state");
+		const fixture = path.join(agentDir, "hanging-upgrade.js");
+		const fixturePidPath = path.join(agentDir, "hanging-upgrade.pid");
+		const fixtureRequestPath = path.join(agentDir, "hanging-upgrade.request.json");
+		const previousCommand = process.env.SKC_SDK_SESSION_COMMAND;
+		const previousUrl = process.env.SKC_HANGING_UPGRADE_URL;
+		const hangingUpgrade = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch() {
+				upgrades++;
+				return Promise.withResolvers<Response>().promise;
+			},
+		});
+		const broker = new Broker({ agentDir });
+		let fixturePid: number | undefined;
+		try {
+			await fs.writeFile(
+				fixture,
+				`
 const fs=require('fs'), path=require('path'), crypto=require('crypto');
 const root=process.env.SKC_STATE_ROOT, id=process.env.SKC_SESSION_ID, agent=process.env.SKC_AGENT_DIR;
 fs.mkdirSync(path.join(root,'sdk'),{recursive:true});
@@ -849,52 +858,55 @@ const event={type:'host_registered',sessionId:id,locator:{repo:agent,stateRoot:r
 event.checksum=crypto.createHash('sha256').update(JSON.stringify(event)).digest('hex');fs.appendFileSync(log,JSON.stringify(event)+'\\n');
 setInterval(()=>{},1000);
 `,
-		);
-		process.env.SKC_SDK_SESSION_COMMAND = `${process.execPath} ${fixture}`;
-		process.env.SKC_HANGING_UPGRADE_URL = `ws://127.0.0.1:${hangingUpgrade.port}`;
-		await broker.start();
-		const started = Date.now();
-		const lifecycle = broker.handleRequest(
-			"session.create",
-			{ cwd: agentDir, stateRoot, readinessTimeoutMs: 4_000 },
-			"hanging-upgrade",
-		);
-		const request = await waitFor(async () => {
-			try {
-				return JSON.parse(await fs.readFile(fixtureRequestPath, "utf8")) as {
-					effectMarker?: string;
-					sessionId?: string;
-				};
-			} catch {
-				return undefined;
+			);
+			process.env.SKC_SDK_SESSION_COMMAND = `${process.execPath} ${fixture}`;
+			process.env.SKC_HANGING_UPGRADE_URL = `ws://${host}:${hangingUpgrade.port}`;
+			await broker.start();
+			const started = Date.now();
+			const lifecycle = broker.handleRequest(
+				"session.create",
+				{ cwd: agentDir, stateRoot, readinessTimeoutMs: 4_000 },
+				"hanging-upgrade",
+			);
+			const request = await waitFor(async () => {
+				try {
+					return JSON.parse(await fs.readFile(fixtureRequestPath, "utf8")) as {
+						effectMarker?: string;
+						sessionId?: string;
+					};
+				} catch {
+					return undefined;
+				}
+			}, "hanging-upgrade lifecycle request");
+			fixturePid = Number(await fs.readFile(fixturePidPath, "utf8"));
+			const incarnation = processIncarnation(fixturePid);
+			if (!incarnation || !request.effectMarker || !request.sessionId)
+				throw new Error("Expected a durable lifecycle child identity.");
+			await fs.writeFile(
+				path.join(stateRoot, "sdk", `${request.sessionId}.lifecycle.ready.json`),
+				JSON.stringify({ pid: fixturePid, effectMarker: request.effectMarker, incarnation }),
+			);
+			expect(await lifecycle).toMatchObject({ ok: false, error: { code: "terminal_uncertain" } });
+			expect(Date.now() - started).toBeLessThan(5_000);
+			expect(() => process.kill(fixturePid!, 0)).toThrow();
+			expect(upgrades > 0).toBe(connects);
+		} finally {
+			if (fixturePid) {
+				try {
+					process.kill(fixturePid, "SIGKILL");
+				} catch {}
 			}
-		}, "hanging-upgrade lifecycle request");
-		fixturePid = Number(await fs.readFile(fixturePidPath, "utf8"));
-		const incarnation = processIncarnation(fixturePid);
-		if (!incarnation || !request.effectMarker || !request.sessionId)
-			throw new Error("Expected a durable lifecycle child identity.");
-		await fs.writeFile(
-			path.join(stateRoot, "sdk", `${request.sessionId}.lifecycle.ready.json`),
-			JSON.stringify({ pid: fixturePid, effectMarker: request.effectMarker, incarnation }),
-		);
-		expect(await lifecycle).toMatchObject({ ok: false, error: { code: "terminal_uncertain" } });
-		expect(Date.now() - started).toBeLessThan(5_000);
-		expect(() => process.kill(fixturePid!, 0)).toThrow();
-	} finally {
-		if (fixturePid) {
-			try {
-				process.kill(fixturePid, "SIGKILL");
-			} catch {}
+			if (previousCommand === undefined) delete process.env.SKC_SDK_SESSION_COMMAND;
+			else process.env.SKC_SDK_SESSION_COMMAND = previousCommand;
+			if (previousUrl === undefined) delete process.env.SKC_HANGING_UPGRADE_URL;
+			else process.env.SKC_HANGING_UPGRADE_URL = previousUrl;
+			hangingUpgrade.stop(true);
+			await broker.stop();
+			await fs.rm(agentDir, { recursive: true, force: true });
 		}
-		if (previousCommand === undefined) delete process.env.SKC_SDK_SESSION_COMMAND;
-		else process.env.SKC_SDK_SESSION_COMMAND = previousCommand;
-		if (previousUrl === undefined) delete process.env.SKC_HANGING_UPGRADE_URL;
-		else process.env.SKC_HANGING_UPGRADE_URL = previousUrl;
-		hangingUpgrade.stop(true);
-		await broker.stop();
-		await fs.rm(agentDir, { recursive: true, force: true });
-	}
-}, 10_000);
+	},
+	10_000,
+);
 
 test("broker rejects an endpoint-only lifecycle child that never authenticates session_ready", async () => {
 	const agentDir = await fs.mkdtemp(path.join(process.env.TMPDIR ?? "/tmp", "skc-broker-life-"));
@@ -3190,6 +3202,44 @@ test("a running session host stops by itself once its session state is removed",
 		await fs.rm(root, { recursive: true, force: true });
 	}
 }, 20_000);
+
+test("an unused session host closes itself, and an attached editor keeps it open", async () => {
+	const root = await fs.mkdtemp(path.join(process.env.TMPDIR ?? "/tmp", "skc-sdk-host-idle-"));
+	const agentDir = path.join(root, "agent");
+	const sessionId = "host-idle";
+	brokerDirs.push(agentDir);
+	const brokerFixture = await startFixtureBrokerWithLeaseForTest({ agentDir });
+	const priorGuardMs = process.env.SKC_SDK_TEST_HOST_GUARD_MS;
+	process.env.SKC_SDK_TEST_HOST_GUARD_MS = "50";
+	let editor: SdkClient | undefined;
+	try {
+		// 1.5 seconds. The editor attaches before the host starts counting.
+		await fs.writeFile(path.join(agentDir, "config.yml"), `session:\n  idleCloseHours: ${1.5 / 3600}\n`);
+		const { child, endpoint } = await liveLifecycleSession(root, agentDir, sessionId);
+		editor = await SdkClient.connect(endpoint.url, endpoint.token);
+		const adapter = new AcpSdkAdapter({
+			url: endpoint.url,
+			token: endpoint.token,
+			client: editor,
+			providers: [{ capability: "ui", definitions: [] }],
+		});
+		await adapter.start();
+		await Bun.sleep(4_000);
+		expect(child.exitCode).toBeNull();
+
+		await adapter.close();
+		const exited = await Promise.race([child.exited.then(() => true), Bun.sleep(8_000).then(() => false)]);
+		expect(exited).toBe(true);
+		expect(child.exitCode).toBe(0);
+		spawned.splice(spawned.indexOf(child), 1);
+	} finally {
+		await editor?.close().catch(() => {});
+		if (priorGuardMs === undefined) delete process.env.SKC_SDK_TEST_HOST_GUARD_MS;
+		else process.env.SKC_SDK_TEST_HOST_GUARD_MS = priorGuardMs;
+		await brokerFixture.lease.close();
+		await fs.rm(root, { recursive: true, force: true });
+	}
+}, 30_000);
 
 test("session-host-internal exits with a sanitized startup failure before writing lifecycle readiness", async () => {
 	const root = await fs.mkdtemp(path.join(process.env.TMPDIR ?? "/tmp", "skc-sdk-startup-failure-"));

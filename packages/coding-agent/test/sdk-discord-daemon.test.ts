@@ -30,6 +30,8 @@ import type {
 import { SdkClientError } from "../src/sdk/client/client";
 
 const actionCustomIds = new Map<string, string>();
+/** `inbound()` events are sent by "member", the only user these daemons obey. */
+const authorizeActor = (actorId: string): boolean => actorId === "member";
 
 class ManualLeaseRecoveryScheduler implements DiscordLeaseRecoveryScheduler {
 	#next: { handle: unknown; callback: () => void | Promise<void>; delayMs: number } | undefined;
@@ -164,7 +166,12 @@ class FakeDiscordProvider implements DiscordProvider {
 
 async function withDaemon(
 	run: (daemon: DiscordNotificationDaemon, provider: FakeDiscordProvider, agentDir: string) => Promise<void>,
-	overrides: Partial<Pick<DiscordNotificationDaemonOptions, "resolveEndpoint" | "onCommand" | "now">> = {},
+	overrides: Partial<
+		Pick<
+			DiscordNotificationDaemonOptions,
+			"authorizeActor" | "resolveEndpoint" | "onCommand" | "now" | "leaseRecoveryScheduler"
+		>
+	> = {},
 ): Promise<void> {
 	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-discord-daemon-"));
 	let daemon: DiscordNotificationDaemon | undefined;
@@ -178,6 +185,7 @@ async function withDaemon(
 			guildId: "guild",
 			parentChannelId: "parent",
 			provider,
+			authorizeActor,
 			resolveEndpoint: async (_sessionId, expectedGeneration = 1) => ({
 				generation: expectedGeneration,
 				isCurrent: () => true,
@@ -239,6 +247,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
 			});
 			const first = daemon.notify({ sessionId: "session", endpointGeneration: 1, content: "first" });
@@ -260,6 +269,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({ generation: 2, isCurrent: () => true, send: () => {} }),
 			});
 			const restored = await restarted.notify({
@@ -359,6 +369,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					resolveEndpoint: async () => ({ generation: 4, isCurrent: () => true, send: () => {} }),
 				});
 				await restarted.resolveAction("session", "ask");
@@ -389,6 +400,62 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 			},
 			{
 				resolveEndpoint: async () => ({ generation, isCurrent: () => true, send: () => {} }),
+			},
+		);
+	});
+
+	test("drops the mapping of a thread closed 90 days ago, which still refuses commands, and keeps all others", async () => {
+		const commands: string[] = [];
+		await withDaemon(
+			async (daemon, _provider, agentDir) => {
+				const store = new ConversationStore<DiscordConversation>({ agentDir, kind: "discord" });
+				const seed = async (threadId: string, days: number, fields: Partial<DiscordConversation>) =>
+					await store.write(`app:guild:parent:${threadId}`, undefined, {
+						generation: 1,
+						state: "closed",
+						appId: "app",
+						guildId: "guild",
+						parentChannelId: "parent",
+						threadId,
+						sessionId: `session-${threadId}`,
+						endpointGeneration: 1,
+						updatedAt: Date.now() - days * 24 * 60 * 60_000,
+						seenEventIds: [],
+						seenInteractionIds: [],
+						...fields,
+					});
+				await seed("closed-long-ago", 91, {});
+				await seed("closed-lately", 89, {});
+				await seed("unfinished", 91, {
+					inboundDispatches: [
+						{
+							key: "event",
+							eventId: "event",
+							kind: "command",
+							endpointGeneration: 1,
+							effectId: "effect",
+							idempotencyKey: "effect",
+						},
+					],
+				});
+				await seed("archived", 400, { state: "archived" });
+				await seed("active", 400, { state: "active" });
+
+				const opened = await daemon.notify({ sessionId: "session", endpointGeneration: 1, content: "open" });
+				const kept = Object.values((await store.load()).conversations).map(record => record.threadId);
+				expect(kept).toEqual(["closed-lately", "unfinished", "archived", "active", opened.threadId]);
+				await daemon.handleInbound({
+					...inbound("closed-long-ago", "late-command"),
+					interaction: undefined,
+					content: "/sdk query Q01",
+				});
+				expect(commands).toEqual([]);
+			},
+			{
+				onCommand: async (_sessionId, command) => {
+					commands.push(command);
+					return true;
+				},
 			},
 		);
 	});
@@ -450,6 +517,71 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				};
 				await Promise.all([daemon.handleInbound(command), daemon.handleInbound(command)]);
 				expect(commands).toEqual(["/sdk query Q01"]);
+			},
+			{
+				onCommand: async (_sessionId, command) => {
+					commands.push(command);
+					return true;
+				},
+			},
+		);
+	});
+
+	test("runs a typed command, which Discord sends without the parent channel, and ignores other text", async () => {
+		const commands: string[] = [];
+		await withDaemon(
+			async (daemon, provider) => {
+				const { threadId } = await daemon.notify({ sessionId: "session", endpointGeneration: 1, content: "open" });
+				const typed = (id: string, thread: string, content: string): DiscordInboundEvent => ({
+					id,
+					guildId: "guild",
+					threadId: thread,
+					authorId: "member",
+					content,
+				});
+				const posted = provider.messages.length;
+				await daemon.handleInbound(typed("chat", threadId!, "looks good to me"));
+				await daemon.handleInbound(typed("elsewhere", "some-other-channel", "/sdk query Q01"));
+				expect(commands).toEqual([]);
+				expect(provider.messages).toHaveLength(posted);
+
+				await daemon.handleInbound(typed("command", threadId!, "/sdk query Q01"));
+				expect(commands).toEqual(["/sdk query Q01"]);
+			},
+			{
+				onCommand: async (_sessionId, command) => {
+					commands.push(command);
+					return true;
+				},
+			},
+		);
+	});
+
+	test("ignores a finished command that arrives again after the journal dropped its effect", async () => {
+		const commands: string[] = [];
+		await withDaemon(
+			async (daemon, provider, agentDir) => {
+				const conversation = await daemon.notify({ sessionId: "session", endpointGeneration: 1, content: "open" });
+				const command = {
+					...inbound(conversation.threadId!, "late-redelivery"),
+					interaction: undefined,
+					content: "/sdk query Q01",
+				};
+				await daemon.handleInbound(command);
+				const effects = new ConversationStore<ChatEffect>({
+					agentDir,
+					kind: "discord",
+					fileName: "effects.json",
+				});
+				const effectId = `discord:app:guild:parent:${conversation.threadId}:late-redelivery`;
+				const finished = await effects.read(effectId);
+				expect(finished?.state).toBe("terminal");
+				expect(await effects.delete(effectId, finished!.generation)).toBe(true);
+				const posted = provider.messages.length;
+
+				await daemon.handleInbound(command);
+				expect(commands).toEqual(["/sdk query Q01"]);
+				expect(provider.messages).toHaveLength(posted);
 			},
 			{
 				onCommand: async (_sessionId, command) => {
@@ -581,6 +713,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 						guildId: "guild",
 						parentChannelId: "parent",
 						provider,
+						authorizeActor,
 						resolveEndpoint: async () => ({
 							generation: 1,
 							isCurrent: () => true,
@@ -704,6 +837,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					now: () => now,
 					resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
 				});
@@ -792,6 +926,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					now: () => now,
 					resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
 				});
@@ -859,7 +994,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					threadId: thread.id,
 					sessionId: "session",
 					endpointGeneration: 1,
-					updatedAt: 1,
+					updatedAt: Date.now(),
 					seenEventIds: [],
 					seenInteractionIds: [],
 				}));
@@ -869,6 +1004,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					resolveEndpoint: async () => ({ generation: 2, isCurrent: () => true, send: () => {} }),
 				});
 				await restarted.start();
@@ -947,6 +1083,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({ generation: 2, isCurrent: () => true, send: () => {} }),
 			});
 			await restarted.start();
@@ -1033,6 +1170,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					resolveEndpoint: async () =>
 						staleBinding ? null : { generation: 1, isCurrent: () => true, send: () => {} },
 				});
@@ -1295,6 +1433,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					now: () => now,
 					resolveEndpoint: endpoint,
 				});
@@ -1318,6 +1457,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					now: () => now,
 					resolveEndpoint: endpoint,
 				});
@@ -1347,6 +1487,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					now: () => now,
 					resolveEndpoint: endpoint,
 				});
@@ -1378,6 +1519,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					now: () => now,
 					resolveEndpoint: throwingEndpoint,
 				});
@@ -1389,6 +1531,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					now: () => now,
 					resolveEndpoint: endpoint,
 				});
@@ -1530,6 +1673,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 							guildId: "guild",
 							parentChannelId: "parent",
 							provider,
+							authorizeActor,
 							now: () => now,
 							resolveEndpoint: async () => ({
 								generation: 1,
@@ -1593,6 +1737,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					resolveEndpoint: async () => ({
 						generation: 1,
 						isCurrent: () => true,
@@ -1635,6 +1780,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
 			});
 			await restarted.start();
@@ -1664,6 +1810,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({
 					generation: 1,
 					isCurrent: () => true,
@@ -1724,6 +1871,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({
 					generation: 1,
 					isCurrent: () => true,
@@ -1779,6 +1927,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 						parentId: "parent",
 						threadId: conversation.threadId!,
 						eventId: "orphan-command",
+						actorId: "member",
 						kind: "command",
 					},
 				},
@@ -1789,6 +1938,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
 				onCommand: async (_sessionId, command) => {
 					commands.push(command);
@@ -1820,6 +1970,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 						parentId: "parent",
 						threadId: conversation.threadId!,
 						eventId: "recovered",
+						actorId: "member",
 						kind: "command",
 					},
 				},
@@ -1835,6 +1986,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
 				onCommand: async (_sessionId, content) => {
 					commands.push(content);
@@ -1877,6 +2029,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 						parentId: "parent",
 						threadId: conversation.threadId!,
 						eventId: "crashed-rejected",
+						actorId: "member",
 						interactionId: "interaction-crashed-rejected",
 						kind: "action",
 						actionId: "ask",
@@ -1890,6 +2043,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({
 					generation: 1,
 					isCurrent: () => true,
@@ -1945,6 +2099,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({
 					generation: 1,
 					isCurrent: () => true,
@@ -2073,6 +2228,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
 			});
 			await expect(restarted.start()).rejects.toThrow("Discord interaction callback failed");
@@ -2103,6 +2259,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				now: () => now,
 				resolveEndpoint: endpoint,
 			});
@@ -2125,6 +2282,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 						parentId: "parent",
 						threadId: conversation.threadId!,
 						eventId: "leased-command",
+						actorId: "member",
 						kind: "command",
 					},
 				},
@@ -2138,6 +2296,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				now: () => now,
 				leaseRecoveryScheduler: recoveryScheduler,
 				resolveEndpoint: endpoint,
@@ -2174,6 +2333,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 						parentId: "parent",
 						threadId: conversation.threadId!,
 						eventId: "stopped-command",
+						actorId: "member",
 						kind: "command",
 					},
 				},
@@ -2188,6 +2348,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				now: () => now,
 				leaseRecoveryScheduler: stoppedRecoveryScheduler,
 				resolveEndpoint: endpoint,
@@ -2215,6 +2376,48 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 			await restarted?.stop();
 			await fs.rm(agentDir, { recursive: true, force: true });
 		}
+	});
+	test("retries a command its session cannot take at growing intervals, then delivers it once", async () => {
+		const leaseRecoveryScheduler = new ManualLeaseRecoveryScheduler();
+		const delivered: string[] = [];
+		let reachable = false;
+		await withDaemon(
+			async daemon => {
+				await daemon.start();
+				const conversation = await daemon.notify({ sessionId: "session", endpointGeneration: 1, content: "open" });
+				const command = (id: string): DiscordInboundEvent => ({
+					...inbound(conversation.threadId!, id, 1),
+					interaction: undefined,
+					content: `/sdk query ${id}`,
+				});
+				await daemon.handleInbound(command("first"));
+				const delays: number[] = [];
+				for (let pass = 0; pass < 14; pass++) {
+					delays.push(leaseRecoveryScheduler.delayMs!);
+					await leaseRecoveryScheduler.runNext();
+				}
+				expect(delays[0]).toBeLessThanOrEqual(50);
+				expect(delays).toEqual(delays.toSorted((a, b) => a - b));
+				expect(delays.at(-1)).toBe(30_000);
+
+				reachable = true;
+				await leaseRecoveryScheduler.runNext();
+				expect(delivered).toEqual(["/sdk query first"]);
+				expect(leaseRecoveryScheduler.pending).toBe(false);
+
+				reachable = false;
+				await daemon.handleInbound(command("second"));
+				expect(leaseRecoveryScheduler.delayMs).toBeLessThanOrEqual(50);
+			},
+			{
+				leaseRecoveryScheduler,
+				onCommand: async (_sessionId, content) => {
+					if (!reachable) throw new ChatDeliveryError("pre_send");
+					delivered.push(content);
+					return true;
+				},
+			},
+		);
 	});
 	test("preserves a lost defer response as a token-free SDK-recoverable intent", async () => {
 		const frames: Record<string, unknown>[] = [];
@@ -2250,6 +2453,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 					guildId: "guild",
 					parentChannelId: "parent",
 					provider,
+					authorizeActor,
 					resolveEndpoint: async () => ({
 						generation: 1,
 						isCurrent: () => true,
@@ -2385,6 +2589,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 						parentId: "parent",
 						threadId: conversation.threadId!,
 						eventId: "prune-receipt",
+						actorId: "member",
 						kind: "command",
 					},
 				},
@@ -2448,6 +2653,7 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				guildId: "guild",
 				parentChannelId: "parent",
 				provider,
+				authorizeActor,
 				resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
 			});
 			await restarted.start();
@@ -2568,6 +2774,221 @@ describe("DiscordNotificationDaemon fake-provider acceptance", () => {
 				effect => effect.kind === "archive" && effect.receipt?.status === "archive",
 			);
 			expect(new Set(archiveEffects.map(effect => effect.id)).size).toBe(2);
+		});
+	});
+});
+
+describe("DiscordNotificationDaemon sender authorization", () => {
+	const command = (threadId: string, id: string, authorId: string): DiscordInboundEvent => ({
+		...inbound(threadId, id),
+		authorId,
+		interaction: undefined,
+		content: "/sdk query todo.list {}",
+	});
+
+	test("dispatches messages, commands, and answers only from the authorized user", async () => {
+		const commands: string[] = [];
+		const frames: Record<string, unknown>[] = [];
+		await withDaemon(
+			async (daemon, provider) => {
+				const conversation = await daemon.notify({
+					sessionId: "session",
+					endpointGeneration: 1,
+					content: "Choose",
+					actionId: "ask",
+					options: ["Yes", "No"],
+				});
+				const threadId = conversation.threadId!;
+				const posted = provider.messages.length;
+				await daemon.handleInbound(command(threadId, "stranger-command", "stranger"));
+				await daemon.handleInbound({ ...command(threadId, "stranger-message", "stranger"), content: "hello" });
+				await daemon.handleInbound({ ...inbound(threadId, "stranger-click"), authorId: "stranger" });
+				expect(commands).toEqual([]);
+				expect(frames).toEqual([]);
+				expect(provider.messages).toHaveLength(posted);
+
+				// The stranger's click must not have used up the question.
+				await daemon.handleInbound(command(threadId, "member-command", "member"));
+				await daemon.handleInbound(inbound(threadId, "member-click"));
+				expect(commands).toEqual(["/sdk query todo.list {}"]);
+				expect(frames).toMatchObject([{ type: "reply", id: "ask", answer: "yes" }]);
+			},
+			{
+				resolveEndpoint: async () => ({
+					generation: 1,
+					isCurrent: () => true,
+					send: frame => {
+						frames.push(frame as unknown as Record<string, unknown>);
+					},
+				}),
+				onCommand: async (_sessionId, content) => {
+					commands.push(content);
+					return true;
+				},
+			},
+		);
+	});
+
+	test.each([
+		["unset", undefined],
+		[
+			"failing",
+			() => {
+				throw new Error("lookup failed");
+			},
+		],
+	] as const)("refuses inbound but keeps notifying while authorization is %s", async (_name, authorize) => {
+		const commands: string[] = [];
+		await withDaemon(
+			async (daemon, provider) => {
+				const conversation = await daemon.notify({ sessionId: "session", endpointGeneration: 1, content: "open" });
+				await daemon.handleInbound(command(conversation.threadId!, "command", "member"));
+				expect(commands).toEqual([]);
+				await daemon.notify({ sessionId: "session", endpointGeneration: 1, content: "still outbound" });
+				expect(provider.messages.map(message => message.content)).toEqual(["open", "still outbound"]);
+			},
+			{
+				authorizeActor: authorize,
+				onCommand: async (_sessionId, content) => {
+					commands.push(content);
+					return true;
+				},
+			},
+		);
+	});
+
+	test("refuses a command and an answer whose sender is revoked between receipt and dispatch", async () => {
+		const commands: string[] = [];
+		const frames: unknown[] = [];
+		let authorized = "member";
+		let revokeOnResolve = false;
+		await withDaemon(
+			async daemon => {
+				const conversation = await daemon.notify({
+					sessionId: "session",
+					endpointGeneration: 1,
+					content: "Choose",
+					actionId: "ask",
+					options: ["Yes", "No"],
+				});
+				for (const event of [
+					command(conversation.threadId!, "command", "member"),
+					inbound(conversation.threadId!, "click"),
+				]) {
+					authorized = "member";
+					revokeOnResolve = true;
+					await daemon.handleInbound(event);
+					expect(authorized).toBe("successor");
+				}
+				expect(commands).toEqual([]);
+				expect(frames).toEqual([]);
+			},
+			{
+				authorizeActor: actorId => actorId === authorized,
+				// Both paths accept the event first and resolve the endpoint afterwards.
+				resolveEndpoint: async () => {
+					if (revokeOnResolve) authorized = "successor";
+					return {
+						generation: 1,
+						isCurrent: () => true,
+						send: frame => {
+							frames.push(frame);
+						},
+					};
+				},
+				onCommand: async (_sessionId, content) => {
+					commands.push(content);
+					return true;
+				},
+			},
+		);
+	});
+
+	test.each([
+		["a sender who is still authorized", "member", ["/sdk query todo.list {}"]],
+		["a sender revoked while it was queued", "successor", []],
+	] as const)("replays a queued command for %s", async (_name, authorizedAfterRestart, expected) => {
+		const commands: string[] = [];
+		await withDaemon(
+			async (daemon, provider, agentDir) => {
+				const conversation = await daemon.notify({ sessionId: "session", endpointGeneration: 1, content: "open" });
+				await daemon.handleInbound(command(conversation.threadId!, "queued", "member"));
+				const restarted = new DiscordNotificationDaemon({
+					agentDir,
+					repo: agentDir,
+					guildId: "guild",
+					parentChannelId: "parent",
+					provider,
+					authorizeActor: actorId => actorId === authorizedAfterRestart,
+					resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
+					onCommand: async (_sessionId, content) => {
+						commands.push(content);
+						return true;
+					},
+				});
+				await restarted.start();
+				await restarted.stop();
+				expect(commands).toEqual([...expected]);
+				const effect = await new ChatEffectJournal({ agentDir, transport: "discord" }).read(
+					`discord:app:guild:parent:${conversation.threadId}:queued`,
+				);
+				expect(effect?.state).toBe("terminal");
+			},
+			{
+				// The SDK is unreachable, so the accepted command stays queued.
+				onCommand: async () => {
+					throw new ChatDeliveryError("pre_send");
+				},
+			},
+		);
+	});
+
+	test.each([
+		["no recorded sender", undefined],
+		["an unauthorized sender", "stranger"],
+	] as const)("never dispatches a persisted command with %s", async (_name, actorId) => {
+		const commands: string[] = [];
+		await withDaemon(async (daemon, provider, agentDir) => {
+			const conversation = await daemon.notify({ sessionId: "session", endpointGeneration: 1, content: "open" });
+			const journal = new ChatEffectJournal({ agentDir, transport: "discord" });
+			const effectId = `discord:app:guild:parent:${conversation.threadId}:orphan`;
+			await journal.enqueue({
+				id: effectId,
+				kind: "discord.inbound.command",
+				transport: "discord",
+				sessionId: "session",
+				endpointGeneration: 1,
+				payload: {
+					type: "command",
+					content: "/sdk query todo.list {}",
+					idempotencyKey: effectId,
+					routing: {
+						guildId: "guild",
+						parentId: "parent",
+						threadId: conversation.threadId!,
+						eventId: "orphan",
+						...(actorId === undefined ? {} : { actorId }),
+						kind: "command",
+					},
+				},
+			});
+			const restarted = new DiscordNotificationDaemon({
+				agentDir,
+				repo: agentDir,
+				guildId: "guild",
+				parentChannelId: "parent",
+				provider,
+				authorizeActor,
+				resolveEndpoint: async () => ({ generation: 1, isCurrent: () => true, send: () => {} }),
+				onCommand: async (_sessionId, content) => {
+					commands.push(content);
+					return true;
+				},
+			});
+			await restarted.start();
+			await restarted.stop();
+			expect(commands).toEqual([]);
+			expect((await journal.read(effectId))?.state).toBe("terminal");
 		});
 	});
 });

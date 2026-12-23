@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as path from "node:path";
+import { isCompiledBinary } from "@sayknow-cli/utils/env";
+import { BUN_ISOLATION_ARGS } from "../cli/bun-launch";
 import { readSdkSessionEndpoint, SdkClient } from "../sdk/client";
 import type { HarnessSessionTransport, SessionStateSnapshot } from "./session-transport";
 
@@ -373,7 +375,7 @@ export function spawnNormalHarnessSession(
 			"endpoint_unavailable",
 			"Cannot determine the SKC CLI entrypoint for harness session startup.",
 		);
-	const child = Bun.spawn([process.execPath, path.resolve(entry)], {
+	const child = Bun.spawn([process.execPath, ...(isCompiledBinary() ? [] : BUN_ISOLATION_ARGS), path.resolve(entry)], {
 		cwd: repo,
 		env: { ...process.env, SKC_LIFECYCLE_REQUEST_ID: `harness-${sessionId}`, SKC_SESSION_ID: sessionId },
 		terminal: { cols: 80, rows: 24 },

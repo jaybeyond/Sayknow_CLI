@@ -4,11 +4,16 @@
  * rich replies (HTML parse mode + inline keyboards), and ALWAYS answers callback
  * queries — never inferring the callback answer by string-matching reply text.
  */
-import type { CallbackAnswer, ChatReply, IncomingUpdate, OutgoingReply, TelegramTransport } from "./types";
+import { scheduler } from "node:timers/promises";
+import type { CallbackAnswer, ChatReply, IncomingUpdate, OutgoingReply, SendResult, TelegramTransport } from "./types";
 
 const DEFAULT_API_BASE = "https://api.telegram.org";
 const DEFAULT_POLL_TIMEOUT_SEC = 30;
 const ERROR_BACKOFF_MS = 2000;
+/** A connection that died without closing never answers, so every call needs a deadline. */
+const REQUEST_TIMEOUT_MS = 30_000;
+/** Bad request (such as an unknown chat) and forbidden (such as a chat that blocked the bot). */
+const REJECTED_ERROR_CODES: ReadonlySet<unknown> = new Set([400, 403]);
 const CALLBACK_DATA_MAX_BYTES = 64;
 const GENERIC_CALLBACK_FAILURE = "Request failed.";
 
@@ -25,6 +30,11 @@ export interface TelegramBotApiOptions {
 	botCommands?: Array<{ command: string; description: string }>;
 	/** Injectable fetch for tests. */
 	fetchImpl?: typeof fetch;
+}
+
+interface TelegramErrorBody {
+	error_code?: unknown;
+	parameters?: { retry_after?: unknown };
 }
 
 interface TelegramUpdate {
@@ -56,10 +66,6 @@ export const RPC_BOT_COMMANDS = [
 	{ command: "help", description: "Show the command set" },
 	{ command: "start", description: "Onboarding" },
 ];
-
-function sleep(ms: number): Promise<void> {
-	return new Promise(resolve => setTimeout(resolve, ms));
-}
 
 function asId(value: number | string | undefined): string | null {
 	return typeof value === "number" || typeof value === "string" ? String(value) : null;
@@ -112,9 +118,11 @@ export class TelegramBotApiTransport implements TelegramTransport {
 	private readonly enableEdit: boolean;
 	private readonly registerCommands: boolean;
 	private readonly botCommands?: Array<{ command: string; description: string }>;
-	private running = false;
+	private stopped = new AbortController();
 	private initialized = false;
 	private offset = 0;
+	/** Telegram hands out every update again until it has seen an offset beyond it. */
+	private confirmedOffset = 0;
 
 	constructor(options: TelegramBotApiOptions) {
 		const base = options.apiBase ?? DEFAULT_API_BASE;
@@ -127,9 +135,9 @@ export class TelegramBotApiTransport implements TelegramTransport {
 	}
 
 	async run(onUpdate: (update: IncomingUpdate) => Promise<OutgoingReply | string>): Promise<void> {
-		this.running = true;
+		this.stopped = new AbortController();
 		await this.initialize();
-		while (this.running) {
+		while (!this.stopped.signal.aborted) {
 			const updates = await this.getUpdates();
 			if (updates.length === 0) continue;
 			for (const update of updates) {
@@ -139,13 +147,17 @@ export class TelegramBotApiTransport implements TelegramTransport {
 				await this.process(normalized, onUpdate);
 			}
 		}
+		// Stopped while handling updates: without this, the next start would run the same commands again.
+		if (this.confirmedOffset !== this.offset) {
+			await this.post("getUpdates", { offset: this.offset, limit: 1, timeout: 0 });
+		}
 	}
 
 	stop(): void {
-		this.running = false;
+		this.stopped.abort();
 	}
 
-	async send(message: { chatId: string; reply: ChatReply }): Promise<{ ok: boolean; retryAfterMs?: number }> {
+	async send(message: { chatId: string; reply: ChatReply }): Promise<SendResult> {
 		const result = await this.postResult("sendMessage", {
 			chat_id: message.chatId,
 			...this.messageBody(message.reply),
@@ -154,7 +166,7 @@ export class TelegramBotApiTransport implements TelegramTransport {
 		const retryAfter = result.body?.parameters?.retry_after;
 		if (typeof retryAfter === "number" && Number.isFinite(retryAfter))
 			return { ok: false, retryAfterMs: retryAfter * 1000 };
-		return { ok: false };
+		return REJECTED_ERROR_CODES.has(result.body?.error_code) ? { ok: false, rejected: true } : { ok: false };
 	}
 
 	/** Register the Bot command menu once (non-fatal). */
@@ -211,6 +223,8 @@ export class TelegramBotApiTransport implements TelegramTransport {
 	}
 
 	private async getUpdates(): Promise<TelegramUpdate[]> {
+		let pauseMs = ERROR_BACKOFF_MS;
+		this.confirmedOffset = this.offset;
 		try {
 			const response = await this.fetchImpl(`${this.endpoint}/getUpdates`, {
 				method: "POST",
@@ -220,13 +234,23 @@ export class TelegramBotApiTransport implements TelegramTransport {
 					timeout: this.pollTimeoutSec,
 					allowed_updates: ["message", "callback_query"],
 				}),
+				signal: AbortSignal.any([
+					this.stopped.signal,
+					AbortSignal.timeout(this.pollTimeoutSec * 1000 + REQUEST_TIMEOUT_MS),
+				]),
 			});
-			const data = (await response.json()) as { ok?: boolean; result?: TelegramUpdate[] };
-			return data.ok && Array.isArray(data.result) ? data.result : [];
+			const data = (await response.json()) as TelegramErrorBody & { ok?: boolean; result?: TelegramUpdate[] };
+			if (data.ok && Array.isArray(data.result)) return data.result;
+			const retryAfter = data.parameters?.retry_after;
+			if (typeof retryAfter === "number" && Number.isFinite(retryAfter))
+				pauseMs = Math.min(Math.max(pauseMs, retryAfter * 1000), REQUEST_TIMEOUT_MS);
 		} catch {
-			await sleep(ERROR_BACKOFF_MS);
-			return [];
+			// Pause below, as for an error reply.
 		}
+		// An error reply (second poller, bad token, rate limit) arrives at once, so polling again
+		// without a pause would call Telegram as fast as the network allows.
+		await scheduler.wait(pauseMs, { signal: this.stopped.signal }).catch(() => undefined);
+		return [];
 	}
 
 	private messageBody(reply: ChatReply): Record<string, unknown> {
@@ -265,14 +289,15 @@ export class TelegramBotApiTransport implements TelegramTransport {
 	private async postResult(
 		method: string,
 		body: Record<string, unknown>,
-	): Promise<{ ok: boolean; body: { parameters?: { retry_after?: unknown } } | null }> {
+	): Promise<{ ok: boolean; body: TelegramErrorBody | null }> {
 		try {
 			const response = await this.fetchImpl(`${this.endpoint}/${method}`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify(body),
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			});
-			const data = (await response.json()) as { ok?: boolean; parameters?: { retry_after?: unknown } };
+			const data = (await response.json()) as TelegramErrorBody & { ok?: boolean };
 			return { ok: data.ok === true, body: data };
 		} catch {
 			return { ok: false, body: null };

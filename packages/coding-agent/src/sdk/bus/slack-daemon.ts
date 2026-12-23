@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { SdkClientError } from "../client/client";
 import { readSdkSessionEndpoint, type SdkSessionEndpoint } from "../client/discovery";
 import type { ChatDeliveryError } from "./chat-daemon-runtime";
-import { ConversationStore } from "./conversation-store";
+import { CLOSED_CONVERSATION_RETENTION_MS, ConversationStore } from "./conversation-store";
 import {
 	acceptsSlackInbound,
 	normalizeSlackConversation,
@@ -30,7 +30,12 @@ class SlackReconciledAbsentEffectError extends Error {
 	}
 }
 
-import { type ChatEffect, ChatEffectJournal, type ChatEffectLease } from "./chat-effect-journal";
+import {
+	type ChatEffect,
+	ChatEffectJournal,
+	type ChatEffectLease,
+	MAX_CHAT_EFFECT_RETRY_DELAY_MS,
+} from "./chat-effect-journal";
 import { SlackProviderError } from "./slack-live-provider";
 import type { SlackPostedMessage, SlackProvider, SlackSocketEnvelope } from "./slack-provider";
 
@@ -183,7 +188,16 @@ export class SlackNotificationDaemon {
 
 	constructor(private readonly options: SlackNotificationDaemonOptions) {
 		this.store =
-			options.store ?? new ConversationStore<SlackConversation>({ agentDir: options.agentDir, kind: "slack" });
+			options.store ??
+			new ConversationStore<SlackConversation>({
+				agentDir: options.agentDir,
+				kind: "slack",
+				// A closed thread refuses messages exactly like an unknown one, and its session resumes in a new thread.
+				expired: record =>
+					record.state === "closed_marker" &&
+					!record.inboundDispatches?.length &&
+					this.#now() - record.updatedAt > CLOSED_CONVERSATION_RETENTION_MS,
+			});
 		this.#now = options.now ?? Date.now;
 		this.#randomId = options.randomId ?? randomUUID;
 		this.#publicationOwnerId = options.publicationOwnerId ?? randomUUID();
@@ -1618,14 +1632,14 @@ export class SlackNotificationDaemon {
 		if (effect?.state !== "terminal") await this.#scheduleLeaseRecovery();
 		return effect;
 	}
-	async #scheduleLeaseRecovery(recoveryFailed = false): Promise<void> {
+	async #scheduleLeaseRecovery(recoveryFailed = false, passFinished = false): Promise<void> {
 		const scheduled = this.#leaseRecoveryScheduling.then(async () => {
-			await this.#scheduleLeaseRecoveryNow(recoveryFailed);
+			await this.#scheduleLeaseRecoveryNow(recoveryFailed, passFinished);
 		});
 		this.#leaseRecoveryScheduling = scheduled.catch(() => undefined);
 		return await scheduled;
 	}
-	async #scheduleLeaseRecoveryNow(recoveryFailed: boolean): Promise<void> {
+	async #scheduleLeaseRecoveryNow(recoveryFailed: boolean, passFinished: boolean): Promise<void> {
 		if (!this.#started) return;
 		const now = this.#now();
 		const recoveryAt = (await this.#journal.list())
@@ -1650,12 +1664,14 @@ export class SlackNotificationDaemon {
 			this.#leaseRecoveryFailures = 0;
 			return;
 		}
+		// A pass that leaves work overdue did not get it done, even when nothing threw.
+		if (passFinished) this.#leaseRecoveryFailures = recoveryAt <= now ? this.#leaseRecoveryFailures + 1 : 0;
 		if (this.#leaseRecoveryAt !== undefined && this.#leaseRecoveryAt <= recoveryAt) return;
 		this.#clearLeaseRecoveryTimer();
 		this.#leaseRecoveryAt = recoveryAt;
 		const delay =
 			recoveryAt <= now
-				? Math.min(1_000, 25 * 2 ** Math.min(this.#leaseRecoveryFailures, 5))
+				? Math.min(MAX_CHAT_EFFECT_RETRY_DELAY_MS, 25 * 2 ** this.#leaseRecoveryFailures)
 				: Math.min(recoveryAt - now, 2_147_483_647);
 		const timerGeneration = this.#leaseRecoveryTimerGeneration;
 		this.#leaseRecoveryTimer = setTimeout(() => {
@@ -1697,10 +1713,8 @@ export class SlackNotificationDaemon {
 				failed = true;
 			}
 		} finally {
-			if (failed) this.#leaseRecoveryFailures = Math.min(this.#leaseRecoveryFailures + 1, 5);
-			else this.#leaseRecoveryFailures = 0;
 			try {
-				await this.#scheduleLeaseRecovery(failed);
+				await this.#scheduleLeaseRecovery(failed, true);
 			} catch {
 				/* retained effects are retried by the next trigger */
 			} finally {

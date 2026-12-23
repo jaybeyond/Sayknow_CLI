@@ -99,6 +99,18 @@ describe("deriveStatus blocked-vs-waiting-vs-failed edges", () => {
 	test("an explicit blocker reason maps to blocked, not generic working/done", () => {
 		expect(deriveStatus({ state: "blocked", live: true, reason: "blocked on review" }, null, null)).toBe("blocked");
 	});
+
+	test("a session whose process is gone is dead even without a coordinator state", () => {
+		const summaries = projectSessionSummaries(
+			status({
+				sessions: [
+					{ session_id: "gone", live: false },
+					{ session_id: "here", live: true },
+				],
+			}),
+		);
+		expect(summaries.map(summary => summary.status)).toEqual(["dead", "working"]);
+	});
 });
 
 describe("deriveTurnActivity", () => {

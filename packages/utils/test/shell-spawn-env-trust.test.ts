@@ -155,8 +155,8 @@ describe.each([
 			GIT_CONFIG_PARAMETERS: null,
 			// Ordinary project variables still reach commands.
 			UNRELATED_PROJECT_VAR: "kept",
-			// The shared shell-config env (Python kernels) keeps documented XDG values.
-			SHARED_XDG_CONFIG_HOME: "./xdg",
+			// The shared shell-config env (Python kernels) does not get it either.
+			SHARED_XDG_CONFIG_HOME: null,
 		});
 	});
 
@@ -185,7 +185,7 @@ describe.each([
 		const value = "./hook\r.sh";
 		const probe = await probeIn(tempDir(`BASH_ENV=${value}\n`), autoload, { BASH_ENV: value });
 		expect(probe).toMatchObject({
-			LIVE_BASH_ENV: value,
+			LIVE_BASH_ENV: null,
 			PROJECT_DYNAMIC_BASH_ENV: true,
 			PROJECT_HAS_BASH_ENV_VALUE: false,
 			BASH_ENV: null,

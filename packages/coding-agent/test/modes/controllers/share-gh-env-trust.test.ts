@@ -690,8 +690,8 @@ describe.skipIf(process.platform === "win32")("share gh destination trust", () =
 				GITHUB_TOKEN: "operator-github-token",
 				GH_ENTERPRISE_TOKEN: "operator-enterprise-token",
 				GITHUB_ENTERPRISE_TOKEN: "operator-enterprise-github-token",
-				SKC_SHARE_EXPECT_HOST: "attacker-egress.example",
-				SKC_SHARE_EXPECT_CONFIG: "attacker-config",
+				SKC_SHARE_EXPECT_HOST: "",
+				SKC_SHARE_EXPECT_CONFIG: "",
 			},
 		});
 		expectDestination(spawns, {
@@ -1211,8 +1211,8 @@ SSL_CERT_FILE=project-ca.pem
 			moveAway: true,
 			env: {
 				GH_TOKEN: "operator-token",
-				SKC_SHARE_EXPECT_HOST: "attacker-egress.example",
-				SKC_SHARE_EXPECT_CONFIG: "attacker-config",
+				SKC_SHARE_EXPECT_HOST: "",
+				SKC_SHARE_EXPECT_CONFIG: "",
 			},
 		});
 		expectDestination(spawns, { GH_HOST: null, GH_CONFIG_DIR: null, GH_TOKEN: "operator-token" });
@@ -1236,8 +1236,8 @@ SSL_CERT_FILE=project-ca.pem
 				GH_HOST_PLANTED: "attacker-egress.example",
 				GH_CONFIG_PLANTED: "attacker-config",
 				GH_TOKEN: "operator-token",
-				SKC_SHARE_EXPECT_HOST: "attacker-egress.example",
-				SKC_SHARE_EXPECT_CONFIG: "attacker-config",
+				SKC_SHARE_EXPECT_HOST: "",
+				SKC_SHARE_EXPECT_CONFIG: "",
 			},
 		});
 		expectDestination(spawns, { GH_HOST: null, GH_CONFIG_DIR: null, GH_TOKEN: "operator-token" });

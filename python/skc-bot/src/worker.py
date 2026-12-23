@@ -1,13 +1,12 @@
-"""Per-task RpcClient driver.
+"""Per-task `skc` driver.
 
 The orchestrator calls `run_task(...)` from within an asyncio loop. The
-function spins up `RpcClient` on a worker thread, drives the kickoff/follow-up
-prompt, and returns when the agent emits `agent_end`.
+function drives `AgentClient` on a worker thread and returns when the agent has
+finished the kickoff/follow-up prompt and any reminders.
 
-Host tools call back into the orchestrator's GitHub client and DB. Because the
-RpcClient runs in its own subprocess and the host-tool callbacks are dispatched
-on the RpcClient's stdout-reader thread, the callbacks block until coroutines
-scheduled onto the parent loop complete (`asyncio.run_coroutine_threadsafe`).
+Host tools call back into the orchestrator's GitHub client and DB. `AgentClient`
+serves them on threads of its own, where they block until coroutines scheduled
+onto the parent loop complete (`asyncio.run_coroutine_threadsafe`).
 """
 
 from __future__ import annotations
@@ -21,17 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from skc_rpc import (
-    MessageUpdateEvent,
-    RpcClient,
-    RpcError,
-    RpcProcessExitError,
-    ToolExecutionEndEvent,
-)
-
 from skc_bot import host_tools, persona, pragmas
+from skc_bot.agent_client import AgentClient, AgentError
 from skc_bot.cancellation import register_cancel_hook, unregister_cancel_hook
-from skc_bot.config import Settings
+from skc_bot.config import SECRET_ENV_KEYS, Settings, child_environ
 from skc_bot.db import Database, issue_key
 from skc_bot.git_ops import DirtyState, inspect_dirty_state
 from skc_bot.github_backend import GitHubBackend
@@ -39,7 +31,13 @@ from skc_bot.github_client import CommentInfo, IssueInfo, RepoInfo
 from skc_bot.host_tools import AbortController, ToolBindings, _git_identity_env
 from skc_bot.natives_cache import NativesCache
 from skc_bot.natives_cache import compute_key as natives_compute_key
-from skc_bot.sandbox import GitTransport, Workspace, _prepare_slot_runtime_env, _safe_directory_env
+from skc_bot.sandbox import (
+    GitTransport,
+    Workspace,
+    _prepare_slot_runtime_env,
+    _safe_directory_env,
+    _slot_subprocess_kwargs,
+)
 
 log = logging.getLogger(__name__)
 
@@ -107,15 +105,6 @@ def _resolve_pragma_overrides(
     return model_override, thinking_override
 
 
-_SCRUBBED_ENV_KEYS: tuple[str, ...] = (
-    # Secrets that MUST NOT reach the agent subprocess; an agent with the
-    # `bash` tool could otherwise `printenv` them out of skc-bot's env.
-    "GITHUB_TOKEN",
-    "GITHUB_WEBHOOK_SECRET",
-    "SKC_BOT_REPLAY_TOKEN",
-    "SKC_BOT_GH_PROXY_HMAC_KEY",
-)
-
 _AGENT_HOME = Path("/srv/agent-home")
 _AGENT_HOME_STAGE = Path("/srv/agent-home-stage")
 
@@ -144,6 +133,13 @@ def _stage_agent_home() -> None:
 
     if not _AGENT_HOME.exists():
         return
+
+    # By default `skc` puts MCP tools behind `mcp_search` and `mcp_execute`, which stop a call after
+    # 10 minutes. The prompts name the bot's tools directly, and a push may take longer.
+    config = _AGENT_HOME / ".skc/agent/config.yml"
+    if not config.exists():
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("mcp:\n  codeMode: false\n", encoding="utf-8")
 
     chown_to_root = os.geteuid() == 0
     for root, dirs, files in os.walk(_AGENT_HOME):
@@ -177,13 +173,14 @@ def _stage_agent_home() -> None:
 def _build_extra_env(settings: Settings) -> dict[str, str]:
     """Build the env overlay passed to the skc subprocess.
 
-    `skc_rpc` merges this dict on top of `os.environ`, so overlaying empty
+    `AgentClient` merges this dict on top of `os.environ`, so overlaying empty
     strings for the sensitive keys is what actually masks them in the
-    child — `del` on the parent's env would not help us here.
+    child — `del` on the parent's env would not help us here. Without it an
+    agent with the `bash` tool could `printenv` them.
     """
     del settings  # kept for future hooks (model-specific env, etc.)
     _stage_agent_home()
-    env = dict.fromkeys(_SCRUBBED_ENV_KEYS, "")
+    env = dict.fromkeys({*SECRET_ENV_KEYS, *(os.environ.keys() - child_environ().keys())}, "")
     if _AGENT_HOME.is_dir():
         env["HOME"] = str(_AGENT_HOME)
     return env
@@ -237,40 +234,40 @@ def _probe_workspace_dirty(workspace: Workspace, slot_uid: int | None) -> DirtyS
 
 
 def _drive_turn(
-    client: RpcClient,
+    client: AgentClient,
     initial_prompt: str,
     *,
     task_kind: str,
     inputs: TaskInputs,
     bindings: ToolBindings,
     tools_called: set[str],
-) -> Any:
+) -> str | None:
     """Run the initial prompt and, if the agent stopped early, send reminders.
 
-    Returns the final `Turn` (last `prompt_and_wait` result), or `None` when
-    the agent intentionally pulled the plug via `abort_task`.
+    Returns the agent's last answer, or `None` when it intentionally pulled the
+    plug via `abort_task`.
     """
     settings = inputs.settings
     max_reminders = settings.task_completion_max_reminders
 
-    def _run(prompt: str) -> Any:
+    def _run(prompt: str) -> str | None:
         try:
-            return client.prompt_and_wait(prompt, timeout=settings.task_timeout_seconds)
-        except (RpcError, RpcProcessExitError):
+            return client.run(prompt, timeout=settings.task_timeout_seconds)
+        except AgentError:
             # Did the agent intentionally pull the plug via `abort_task`?
             # If so, swallow — the abort path is a clean exit, not a
             # failure that should surface in the dashboard or trigger
             # a comment to the reporter. Anything else propagates.
             if bindings.abort is not None and bindings.abort.triggered:
                 log.info(
-                    "rpc_aborted_by_tool",
+                    "agent_aborted_by_tool",
                     extra={"issue": bindings.issue_key, "task": task_kind, "reason": bindings.abort.reason},
                 )
                 return None
             raise
 
-    turn = _run(initial_prompt)
-    if turn is None:
+    answer = _run(initial_prompt)
+    if answer is None:
         return None
 
     reminders_used = 0
@@ -286,7 +283,7 @@ def _drive_turn(
         reminders_used += 1
         if needs_completion:
             log.warning(
-                "rpc_completion_reminder",
+                "agent_completion_reminder",
                 extra={
                     "issue": bindings.issue_key,
                     "task": task_kind,
@@ -298,7 +295,7 @@ def _drive_turn(
         else:
             assert dirty is not None
             log.warning(
-                "rpc_dirty_state_reminder",
+                "agent_dirty_state_reminder",
                 extra={
                     "issue": bindings.issue_key,
                     "task": task_kind,
@@ -314,16 +311,15 @@ def _drive_turn(
                 workspace=inputs.workspace,
                 dirty=dirty,
             )
-        next_turn = _run(reminder)
-        if next_turn is None:
+        answer = _run(reminder)
+        if answer is None:
             return None
-        turn = next_turn
 
     if reminders_used and _needs_completion_reminder(
         task_kind=task_kind, inputs=inputs, bindings=bindings, tools_called=tools_called
     ):
         log.warning(
-            "rpc_completion_unfinished",
+            "agent_completion_unfinished",
             extra={
                 "issue": bindings.issue_key,
                 "task": task_kind,
@@ -335,7 +331,7 @@ def _drive_turn(
         final_dirty = _probe_workspace_dirty(inputs.workspace, inputs.slot_uid)
         if final_dirty.is_dirty:
             log.warning(
-                "rpc_dirty_state_unfinished",
+                "agent_dirty_state_unfinished",
                 extra={
                     "issue": bindings.issue_key,
                     "task": task_kind,
@@ -344,7 +340,7 @@ def _drive_turn(
                     "unpushed": final_dirty.unpushed,
                 },
             )
-    return turn
+    return answer
 
 
 def _has_prior_session(session_dir: Path) -> bool:
@@ -440,7 +436,14 @@ def _build_prompt(
     raise ValueError(f"unknown task kind: {task_kind!r}")
 
 
-def _run_rpc_blocking(
+def _todo_list(phases: list[dict[str, Any]]) -> str:
+    lines = ["", "", "# Todo list"]
+    for phase in phases:
+        lines += ["", f"## {phase['name']}", *(f"- [ ] {task}" for task in phase["tasks"])]
+    return "\n".join(lines) + "\n"
+
+
+def _run_agent_blocking(
     inputs: TaskInputs,
     *,
     task_kind: str,
@@ -449,37 +452,23 @@ def _run_rpc_blocking(
     bindings: ToolBindings,
     directive: DirectiveInfo | None = None,
 ) -> str | None:
-    """Run a full RPC turn synchronously. Returns final assistant text (or None)."""
+    """Run one task synchronously. Returns final assistant text (or None)."""
     settings = inputs.settings
 
     tools_called: set[str] = set()
 
-    def _on_tool_end(event: ToolExecutionEndEvent) -> None:
-        tool_name = event.tool_name
-        if event.result is not None:
+    def _on_tool_end(tool_name: str, ok: bool) -> None:
+        if ok:
             tools_called.add(tool_name)
-        log.info(
-            "tool_end",
-            extra={
-                "issue": bindings.issue_key,
-                "tool": tool_name,
-                "ok": event.result is not None,
-            },
-        )
+        log.info("tool_end", extra={"issue": bindings.issue_key, "tool": tool_name, "ok": ok})
 
-    def _on_msg(event: MessageUpdateEvent) -> None:
-        ev = event.assistant_message_event
-        if isinstance(ev, dict) and ev.get("type") == "text_delta":
-            log.debug("delta", extra={"issue": bindings.issue_key, "delta": str(ev.get("delta", ""))[:200]})
-
-    rpc_env = _build_extra_env(settings)
-    rpc_env.update(_prepare_slot_runtime_env(inputs.workspace, inputs.slot_uid))
-    rpc_env.update(_safe_directory_env(bindings.workspace.repo_dir))
-    rpc_env.update(_git_identity_env(inputs.settings.resolved_author_name, inputs.settings.git_author_email))
+    agent_env = _build_extra_env(settings)
+    agent_env.update(_prepare_slot_runtime_env(inputs.workspace, inputs.slot_uid))
+    agent_env.update(_safe_directory_env(bindings.workspace.repo_dir))
+    agent_env.update(_git_identity_env(inputs.settings.resolved_author_name, inputs.settings.git_author_email))
     resuming = _has_prior_session(bindings.workspace.session_dir)
-    extra_args: tuple[str, ...] = ("--continue",) if resuming else ()
     log.info(
-        "rpc_resume",
+        "agent_resume",
         extra={
             "issue": bindings.issue_key,
             "task": task_kind,
@@ -492,7 +481,7 @@ def _run_rpc_blocking(
     chosen_model = model_override or settings.pick_model()
     chosen_thinking = thinking_override or settings.thinking_level
     log.info(
-        "rpc_model_pick",
+        "agent_model_pick",
         extra={
             "issue": bindings.issue_key,
             "model": chosen_model,
@@ -504,98 +493,34 @@ def _run_rpc_blocking(
     )
     inputs.db.set_event_model(inputs.delivery_id, chosen_model)
 
-    with RpcClient(
+    # A resumed triage already has its list in the transcript, with the progress made so far.
+    if not (task_kind == "triage_issue" and resuming) and (phases := persona.seed_phases(task_kind)):
+        prompt += _todo_list(phases)
+
+    with AgentClient(
         executable=settings.skc_command,
         cwd=bindings.workspace.repo_dir,
         session_dir=bindings.workspace.session_dir,
-        env=rpc_env,
-        no_session=False,
-        no_title=True,
+        env=agent_env,
         model=chosen_model,
         provider=settings.provider,
         thinking=chosen_thinking if chosen_thinking != "off" else None,
         append_system_prompt=persona.system_append(repo=inputs.repo, issue=inputs.issue, workspace=inputs.workspace),
-        custom_tools=host_tools.build(bindings),
-        request_timeout=settings.request_timeout_seconds,
-        startup_timeout=60.0,
-        max_event_history=50_000,
-        extra_args=extra_args,
-        user=inputs.slot_uid,
-        group=inputs.slot_uid if inputs.slot_uid is not None else None,
-        extra_groups=["skc"] if inputs.slot_uid is not None else None,
+        tools=host_tools.build(bindings),
+        on_tool_end=_on_tool_end,
+        # A tool may run the repository's own checks, so only the task's limit applies.
+        tool_timeout=settings.task_timeout_seconds,
+        resume=resuming,
+        process_kwargs=_slot_subprocess_kwargs(inputs.slot_uid),
     ) as client:
-        # Arm cancellation: from this point the API can kill the skc subprocess
-        # out from under us, which makes `prompt_and_wait` raise an `RpcError`
-        # we'll let propagate. The `with` exit calls `client.stop()` again, but
-        # it's idempotent.
-        #
-        # NOTE: skc_rpc.RpcClient.stop() has a bug where it sets `_stopping=True`
-        # before the stdout reader loop notices the closed pipe, so the reader's
-        # `if not self._stopping` guard skips `_mark_closed()` entirely.
-        # `_wait_for_agent_end` then blocks on `_event_condition` until the hard
-        # timeout because `_closed_error` is never set. We work around it here
-        # by calling `_mark_closed()` ourselves after stop returns — this is
-        # idempotent (it no-ops when `_closed_error` is already set).
-        def _cancel_hook() -> None:
-            try:
-                client.stop()
-            finally:
-                # Private API, but the only way to unblock `_wait_for_agent_end`
-                # without waiting for the request timeout. Idempotent.
-                client._mark_closed(  # noqa: SLF001
-                    RpcProcessExitError("cancelled by operator")
-                )
-
+        # From this point the API can stop `skc` out from under us, which makes
+        # `client.run` raise an `AgentError` we'll let propagate.
         if bindings.abort is not None:
-            bindings.abort.stop = _cancel_hook
-        register_cancel_hook(_cancel_hook)
+            bindings.abort.stop = client.stop
+        register_cancel_hook(client.stop)
         try:
-            client.install_headless_ui()
-            client.on_tool_execution_end(_on_tool_end)
-            client.on_message_update(_on_msg)
-
-            phases = persona.seed_phases(task_kind)
-            if phases:
-                try:
-                    if task_kind == "triage_issue" and not resuming:
-                        # Fresh triage: seed the full plan.
-                        client.set_todos(phases)
-                    elif task_kind == "triage_issue":
-                        # Resumed triage: prior phases are intact in the
-                        # JSONL transcript — re-seeding would clobber any
-                        # in-progress task statuses. Trust the loaded state.
-                        log.info(
-                            "set_todos skipped (resume)",
-                            extra={"issue": bindings.issue_key, "task": task_kind},
-                        )
-                    else:
-                        # Follow-up: keep prior phases (e.g. Reproduce / Fix / PR)
-                        # so the agent still sees the context, but append the
-                        # follow-up phase at the end.
-                        existing = list(client.get_todos())
-                        merged = [
-                            {
-                                "id": p.id,
-                                "name": p.name,
-                                "tasks": [
-                                    {
-                                        "id": t.id,
-                                        "content": t.content,
-                                        "status": t.status,
-                                        "notes": t.notes,
-                                        "details": t.details,
-                                    }
-                                    for t in p.tasks
-                                ],
-                            }
-                            for p in existing
-                        ] + phases
-                        client.set_todos(merged)
-                except RpcError as exc:
-                    log.warning("set_todos failed", extra={"err": str(exc)})
-
             log.info(
-                "rpc_start",
+                "agent_start",
                 extra={"issue": bindings.issue_key, "task": task_kind, "branch": bindings.workspace.branch},
             )
             hard_timeout_seconds = settings.task_timeout_seconds + settings.task_timeout_hard_grace_seconds
@@ -604,21 +529,21 @@ def _run_rpc_blocking(
             def _hard_stop() -> None:
                 hard_timeout_fired.set()
                 log.warning(
-                    "rpc_hard_timeout",
+                    "agent_hard_timeout",
                     extra={"issue": bindings.issue_key, "task": task_kind, "timeout": hard_timeout_seconds},
                 )
                 try:
-                    _cancel_hook()
+                    client.stop()
                 except Exception:
                     log.exception(
-                        "rpc hard timeout stop failed", extra={"issue": bindings.issue_key, "task": task_kind}
+                        "agent hard timeout stop failed", extra={"issue": bindings.issue_key, "task": task_kind}
                     )
 
             hard_timer = threading.Timer(hard_timeout_seconds, _hard_stop)
             hard_timer.daemon = True
             hard_timer.start()
             try:
-                turn = _drive_turn(
+                answer = _drive_turn(
                     client,
                     prompt,
                     task_kind=task_kind,
@@ -626,22 +551,16 @@ def _run_rpc_blocking(
                     bindings=bindings,
                     tools_called=tools_called,
                 )
-                if turn is None:
-                    return None
+            except AgentError as exc:
+                if hard_timeout_fired.is_set():
+                    raise TimeoutError("skc task exceeded hard timeout") from exc
+                raise
             finally:
                 hard_timer.cancel()
-            if hard_timeout_fired.is_set():
-                raise TimeoutError("skc task exceeded hard timeout")
-            log.info(
-                "rpc_done",
-                extra={
-                    "issue": bindings.issue_key,
-                    "task": task_kind,
-                    "messages": len(turn.messages),
-                    "events": len(turn.events),
-                },
-            )
-            return turn.assistant_text
+            if answer is None:
+                return None
+            log.info("agent_done", extra={"issue": bindings.issue_key, "task": task_kind})
+            return answer
         finally:
             unregister_cancel_hook()
 
@@ -656,7 +575,7 @@ async def run_task(
     directive: DirectiveInfo | None = None,
     thread: tuple[ThreadMessage, ...] = (),
 ) -> str | None:
-    """Async wrapper that runs the synchronous RPC driver on a worker thread."""
+    """Async wrapper that runs the synchronous driver on a worker thread."""
     loop = asyncio.get_running_loop()
     bindings = ToolBindings(
         db=inputs.db,
@@ -687,7 +606,7 @@ async def run_task(
     )
     try:
         result = await asyncio.to_thread(
-            _run_rpc_blocking,
+            _run_agent_blocking,
             inputs,
             task_kind=task_kind,
             prompt=prompt,
@@ -718,7 +637,7 @@ def _capture_natives_cache(inputs: TaskInputs) -> None:
     if not native_dir.exists():
         return
     try:
-        key = natives_compute_key(workspace.repo_dir)
+        key = natives_compute_key(workspace.repo_dir, slot_uid=inputs.slot_uid)
     except Exception as exc:
         log.debug(
             "natives_cache capture key compute failed",

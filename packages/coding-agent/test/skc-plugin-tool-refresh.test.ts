@@ -6,6 +6,7 @@ import { getBundledModel } from "@sayknow-cli/ai";
 import { AssistantMessageEventStream } from "@sayknow-cli/ai/utils/event-stream";
 import { ModelRegistry } from "@sayknow-cli/coding-agent/config/model-registry";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
+import { skcPluginUserRoot } from "@sayknow-cli/coding-agent/extensibility/skc-plugins/paths";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
@@ -13,6 +14,9 @@ import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manage
 import { syncSkillActiveState } from "@sayknow-cli/coding-agent/skill-state/active-state";
 import { TempDir } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
+import { useIsolatedAgentDir } from "./helpers/agent-dir-override";
+
+useIsolatedAgentDir();
 
 let tempDir: TempDir;
 let authStorage: AuthStorage | undefined;
@@ -30,7 +34,7 @@ function makeTool(name: string): AgentTool {
 }
 
 async function writeCustomTool(fileName: string, toolName: string): Promise<string> {
-	const toolsDir = path.join(tempDir.path(), "tools");
+	const toolsDir = path.join(skcPluginUserRoot(), "refresh-plugin");
 	await fs.mkdir(toolsDir, { recursive: true });
 	const toolPath = path.join(toolsDir, fileName);
 	await fs.writeFile(

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { BUN_ISOLATION_ARGS } from "./bun-launch";
 import {
 	buildMallocReexecArgv,
 	formatMallocEnvNotice,
@@ -81,12 +82,13 @@ describe("buildMallocReexecArgv", () => {
 	it("keeps the on-disk script for a source/dev-link run", () => {
 		expect(
 			buildMallocReexecArgv(["/usr/bin/bun", "/repo/packages/coding-agent/src/cli.ts", "run", "-x"], "/usr/bin/bun"),
-		).toEqual(["/usr/bin/bun", "/repo/packages/coding-agent/src/cli.ts", "run", "-x"]);
+		).toEqual(["/usr/bin/bun", ...BUN_ISOLATION_ARGS, "/repo/packages/coding-agent/src/cli.ts", "run", "-x"]);
 	});
 
 	it("handles a source run with no user args", () => {
 		expect(buildMallocReexecArgv(["/usr/bin/bun", "/repo/cli.ts"], "/usr/bin/bun")).toEqual([
 			"/usr/bin/bun",
+			...BUN_ISOLATION_ARGS,
 			"/repo/cli.ts",
 		]);
 	});

@@ -10,6 +10,8 @@ const DEFAULT_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const MAX_RETRY_AFTER_MS = 60_000;
 const MAX_RATE_LIMIT_RETRIES = 1;
+const REQUEST_TIMEOUT_MS = 30_000;
+const CONNECT_TIMEOUT_MS = 30_000;
 
 export type SlackProviderErrorCode = "connection" | "protocol" | "web_api" | "rate_limited";
 
@@ -37,6 +39,8 @@ export interface SlackWebSocket {
 	onmessage: ((event: MessageEvent) => void) | null;
 	onclose: ((event: CloseEvent) => void) | null;
 	onerror: ((event: Event) => void) | null;
+	/** Bun reports a server ping only through this event, never as a message. */
+	addEventListener?(type: "ping", listener: () => void): void;
 	send(data: string): void;
 	close(): void;
 }
@@ -212,7 +216,14 @@ export class SlackLiveProvider implements SlackProviderClient {
 			const socket = this.#webSocket(opened);
 			let openedConnection = false;
 			this.#socket = socket;
+			// Bun does not time out a WebSocket handshake, so an unanswered one would wait forever.
+			const deadline = setTimeout(() => socket.close(), CONNECT_TIMEOUT_MS);
+			// Slack pings an idle connection; without counting that, every quiet minute looks half-open.
+			socket.addEventListener?.("ping", () => {
+				if (this.#socket === socket) this.#lastActivityAt = this.#now();
+			});
 			socket.onopen = () => {
+				clearTimeout(deadline);
 				openedConnection = true;
 				this.#lastActivityAt = this.#now();
 				this.#callbackHealthy = true;
@@ -229,6 +240,7 @@ export class SlackLiveProvider implements SlackProviderClient {
 				socket.close();
 			};
 			socket.onclose = () => {
+				clearTimeout(deadline);
 				if (this.#socket === socket) this.#socket = undefined;
 				if (!openedConnection) {
 					reject(new SlackProviderError("connection", "socket_connect"));
@@ -320,6 +332,7 @@ export class SlackLiveProvider implements SlackProviderClient {
 					method: "POST",
 					headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=utf-8" },
 					body: JSON.stringify(body),
+					signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 				});
 			} catch {
 				throw new SlackProviderError("connection", operation);

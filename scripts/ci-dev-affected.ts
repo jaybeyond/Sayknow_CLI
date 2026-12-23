@@ -279,7 +279,9 @@ function addPythonTasks(tasks: Map<string, Task>): void {
 	add(tasks, "python-build-smoke", "Python SDK build smoke", ["bun", "run", "ci:test:py-sdk-build"], undefined, { rust: false, nextest: false, nativeConsumer: false, nativeProducer: false }, "python");
 }
 function addSkcBotPythonTasks(tasks: Map<string, Task>): void {
-	add(tasks, "skc-bot-lint", "skc-bot Python lint", ["bash", "-lc", `${PYTHON_DEV_SETUP} && python3 -m ruff check python && python3 -m ruff format --check python/skc-bot`]);
+	// skc-rpc and skc-sdk have no ruff config, and newer ruff releases enable more
+	// rules by default, so name the rule set those packages were written against.
+	add(tasks, "skc-bot-lint", "skc-bot Python lint", ["bash", "-lc", `${PYTHON_DEV_SETUP} && python3 -m ruff check python/skc-bot && python3 -m ruff check --select E4,E7,E9,F python/skc-rpc python/skc-sdk && python3 -m ruff format --check python/skc-bot`]);
 	add(tasks, "skc-bot-test", "skc-bot Python tests", ["bash", "-lc", `${PYTHON_DEV_SETUP} && python3 -m pytest -x --import-mode=importlib python/skc-rpc/tests python/skc-bot/tests`]);
 }
 async function resolvePlannedTasks(paths: readonly string[]): Promise<Task[]> {

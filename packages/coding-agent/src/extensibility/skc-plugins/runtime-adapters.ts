@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { bindPluginMcpToPublicNetwork } from "../../runtime-mcp/plugin-network-boundary";
 import { loadCustomTools } from "../custom-tools/loader";
 import type { CustomTool } from "../custom-tools/types";
-import { loadEffectiveSkcPluginRegistry, registryPathForScope } from "./registry";
+import { loadEffectiveSkcPluginRegistry, projectApprovalsPath, registryPathForScope } from "./registry";
 import { type SessionQuarantine, type SessionValidationResult, validateSessionBundles } from "./session-validation";
 import type { SkcPluginRegistryEntry, SkcPluginScope } from "./types";
 
@@ -58,7 +58,9 @@ function snapshotsKey(snapshots: readonly FileSnapshot[]): string {
 
 async function snapshotRegistryFiles(cwd: string): Promise<FileSnapshot[]> {
 	const snapshots = await Promise.all(
-		registryScopes.map(scope => snapshotExistingFile(registryPathForScope(scope, cwd))),
+		[...registryScopes.map(scope => registryPathForScope(scope, cwd)), projectApprovalsPath()].map(
+			snapshotExistingFile,
+		),
 	);
 	return snapshots.filter((s): s is FileSnapshot => s !== null);
 }

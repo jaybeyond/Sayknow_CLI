@@ -33,6 +33,7 @@ import logging
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -41,6 +42,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
+
+from skc_bot.git_ops import _slot_subprocess_kwargs, git_env
 
 log = logging.getLogger(__name__)
 
@@ -114,30 +117,15 @@ def target_triple() -> str:
     return f"{plat}-{arch}-{variant}"
 
 
-def _git_safe_directory_env(repo_dir: Path) -> dict[str, str]:
-    """Env overlay that whitelists ``repo_dir`` for git's safe.directory check.
-
-    The orchestrator runs as root but workspaces are owned by the slot UID
-    (see ``SandboxManager._chown_workspace``). Without this whitelist, every
-    git invocation from the orchestrator on a slot-owned repo aborts with
-    "fatal: detected dubious ownership". Mirrors
-    ``skc_bot.sandbox._safe_directory_env`` but kept local to avoid a circular
-    import (sandbox imports this module).
-    """
-    env = os.environ.copy()
-    count = int(env.get("GIT_CONFIG_COUNT", "0"))
-    env[f"GIT_CONFIG_KEY_{count}"] = "safe.directory"
-    env[f"GIT_CONFIG_VALUE_{count}"] = str(repo_dir)
-    env["GIT_CONFIG_COUNT"] = str(count + 1)
-    return env
-
-
-def compute_key(repo_dir: Path, *, target: str | None = None) -> str:
+def compute_key(repo_dir: Path, *, target: str | None = None, slot_uid: int | None = None) -> str:
     """Deterministic sha256 over the git tree-hashes of cache-key paths.
 
     Uses ``git cat-file --batch-check`` for one subprocess invocation. Missing
     paths fold in as a fixed null hash so the key remains deterministic
     across repos that don't ship every input file.
+
+    Runs as the slot when ``slot_uid`` is given: git may fetch a missing
+    object through a program that the agent-writable repo config names.
 
     Raises ``subprocess.CalledProcessError`` if ``git`` itself fails (e.g.
     not a repo) — callers SHOULD treat that as "no cache" and proceed.
@@ -151,7 +139,8 @@ def compute_key(repo_dir: Path, *, target: str | None = None) -> str:
         text=True,
         capture_output=True,
         check=True,
-        env=_git_safe_directory_env(repo_dir),
+        env=git_env(repo_dir),
+        **_slot_subprocess_kwargs(slot_uid),
     )
     lines = proc.stdout.splitlines()
     if len(lines) != len(CACHE_KEY_PATHS):
@@ -176,10 +165,29 @@ def _repo_slug(repo: str) -> str:
     return repo.replace("/", "__")
 
 
+def _copy_file(src: Path, dst: Path) -> None:
+    """Copy contents, permissions and mtime of the regular file ``src`` to a new ``dst``.
+
+    Root copies here between directories that agents can write, and hands the
+    result to an agent. Following a planted symlink would give it any file
+    root can read, so neither end may be one. A setuid bit would turn the
+    agent's file into a program that runs as root, so it is dropped.
+    """
+    dst.unlink(missing_ok=True)
+    with open(os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as reader, open(dst, "xb") as writer:
+        st = os.fstat(reader.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(src))
+        shutil.copyfileobj(reader, writer)
+        writer.flush()
+        os.fchmod(writer.fileno(), st.st_mode & 0o777)
+        os.utime(writer.fileno(), ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
 def _atomic_link(src: Path, dst: Path) -> None:
     """Hardlink ``src`` → ``dst``, replacing any existing ``dst`` atomically.
 
-    Falls back to ``shutil.copy2`` on ``EXDEV`` (cross-filesystem). The
+    Falls back to ``_copy_file`` on ``EXDEV`` (cross-filesystem). The
     replace semantics use a sibling temp file + ``os.replace`` so a crash
     mid-link doesn't leave ``dst`` half-overwritten.
     """
@@ -187,11 +195,11 @@ def _atomic_link(src: Path, dst: Path) -> None:
     tmp = dst.with_suffix(dst.suffix + f".tmp.{os.getpid()}")
     try:
         try:
-            os.link(src, tmp)
+            os.link(src, tmp, follow_symlinks=False)
         except OSError as exc:
             if exc.errno != errno.EXDEV:
                 raise
-            shutil.copy2(src, tmp)
+            _copy_file(src, tmp)
         os.replace(tmp, dst)
     finally:
         # Best-effort cleanup if os.link succeeded but os.replace blew up.
@@ -212,7 +220,7 @@ def _atomic_copy(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(dst.suffix + f".tmp.{os.getpid()}")
     try:
-        shutil.copy2(src, tmp)
+        _copy_file(src, tmp)
         os.replace(tmp, dst)
     finally:
         try:
@@ -380,9 +388,8 @@ class NativesCache:
                     "commit": commit,
                     "node_files": [src.name for src in node_files],
                 }
-                (staging / _MANIFEST_FILENAME).write_text(
-                    json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
-                )
+                with open(staging / _MANIFEST_FILENAME, "x", encoding="utf-8") as fh:
+                    json.dump(manifest, fh, indent=2, sort_keys=True)
                 os.replace(staging, final)
             except Exception:
                 shutil.rmtree(staging, ignore_errors=True)

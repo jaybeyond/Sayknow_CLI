@@ -246,6 +246,8 @@ const BOT_API_RETRY_ATTEMPTS = 3;
 // Backoff after a failed getUpdates long-poll so a persistent outage does not
 // busy-loop the daemon.
 const POLL_BACKOFF_MS = 1_000;
+/** Telegram answers a poll within 25s; after this the connection is dead, but Bun would wait five minutes. */
+const POLL_TIMEOUT_MS = 55_000;
 // A Windows controller cannot signal the owner, so the owner also polls its
 // control request while a long poll is in flight instead of only between loops.
 const CONTROL_STOP_WATCH_INTERVAL_MS = 750;
@@ -300,6 +302,8 @@ const TYPING_REFRESH_INTERVAL_MS = 4_000;
 const QUEUED_REACTION = "👀";
 const PENDING_TOPIC_FRAME_LIMIT = 20;
 const SEEN_UPDATE_ID_LIMIT = 1_000;
+const FLAT_IDENTITY_SENT_LIMIT = 1_000;
+const SELECTED_ACK_CACHE_LIMIT = 1_000;
 const ORPHAN_TOPIC_GRACE_MS = 60_000;
 const CONSUMED_REACTION = "✅";
 const MODEL_CALLBACK_PREFIX = "m:";
@@ -3752,11 +3756,12 @@ export class TelegramUpdatePoller {
 				return { kind: "auth_paused" };
 			}
 		}
+		const deadline = AbortSignal.timeout(POLL_TIMEOUT_MS);
 		try {
 			body = (await this.#opts.botApi.call(
 				"getUpdates",
 				{ offset: this.#offset, timeout: 25, allowed_updates: ["message", "callback_query"] },
-				{ signal },
+				{ signal: signal ? AbortSignal.any([signal, deadline]) : deadline },
 			)) as typeof body;
 		} catch (err) {
 			// A cooperative stop aborts the in-flight long poll; treat as a clean wake.
@@ -4310,10 +4315,15 @@ export class TelegramNotificationDaemon {
 	>();
 	/** Monotonic counter for unique lifecycle request ids. */
 	private lifecycleSeq = 0;
-	/** Attempt tombstones live for the daemon lifetime so a commit key can never send twice. */
+	/**
+	 * Attempt tombstones so a commit key can never send twice. A session asks again
+	 * within seconds or never, long before this many newer answers push one out.
+	 */
 	private readonly selectedAckCache = new Map<string, SelectedAckOutcome>();
 	private cacheSelectedAck(cacheKey: string, outcome: SelectedAckOutcome): void {
 		this.selectedAckCache.set(cacheKey, outcome);
+		while (this.selectedAckCache.size > SELECTED_ACK_CACHE_LIMIT)
+			this.selectedAckCache.delete(this.selectedAckCache.keys().next().value!);
 	}
 
 	private getCachedSelectedAck(cacheKey: string): SelectedAckOutcome | undefined {
@@ -7955,7 +7965,13 @@ export class TelegramNotificationDaemon {
 		}
 		await this.flushPool();
 		if (socketLease && !this.#leaseTokenAllows(socketLease)) return;
-		if (send.identity) this.flatIdentitySent.add(sessionId);
+		if (!send.identity) return;
+		this.flatIdentitySent.add(sessionId);
+		if (this.flatIdentitySent.size <= FLAT_IDENTITY_SENT_LIMIT) return;
+		// Without its entry a session's messages are held back, so a connected session keeps it.
+		const connected = new Set([...this.sessions.values()].map(session => this.#logicalSessionId(session)));
+		const oldest = [...this.flatIdentitySent].find(id => !connected.has(id));
+		if (oldest !== undefined) this.flatIdentitySent.delete(oldest);
 	}
 
 	/**

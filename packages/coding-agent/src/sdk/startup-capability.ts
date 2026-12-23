@@ -172,6 +172,9 @@ export class SdkStartupCapability {
 		this.#cancelled = true;
 	}
 
+	/** Set by the SDK host extension: whether a client that serves this session is attached. */
+	hasAttachedClient: () => boolean = () => false;
+
 	constructor(readonly rollback?: SdkStartupRollbackTracker) {}
 
 	normalizeFailure(phase: SdkStartupPhase, reason: SdkStartupReason, error?: unknown): SdkStartupFailure {

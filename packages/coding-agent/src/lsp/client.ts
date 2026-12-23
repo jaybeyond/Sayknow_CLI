@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isEnoent, isKnownSinkPeerClosedError, logger, untilAborted } from "@sayknow-cli/utils";
+import { isEnoent, isKnownSinkPeerClosedError, logger, settlesWithin, untilAborted } from "@sayknow-cli/utils";
 import { projectSafeSpawnEnv } from "@sayknow-cli/utils/shell-config";
 import { formatCrashDiagnosticNotice, writeCrashReport } from "../debug/crash-diagnostics";
 import { registerResourceOwner, spawnOwnedProcess } from "../runtime/process-lifecycle";
@@ -1104,10 +1104,10 @@ async function shutdownClientInstance(client: LspClient): Promise<void> {
 	rejectPendingRequests(client, err);
 
 	const shutdown = requestLsp(client, "shutdown", null, undefined, 5_000).catch(() => {});
-	await Promise.race([shutdown, Bun.sleep(5_000)]);
+	await settlesWithin(shutdown, 5_000);
 	await client.owner?.dispose();
 	await client.owner?.awaitExit({ timeoutMs: 1_000 });
-	await Promise.race([client.proc.exited.catch(() => undefined), Bun.sleep(1_000)]);
+	await settlesWithin(client.proc.exited, 1_000);
 }
 
 export async function shutdownClient(key: string): Promise<void> {

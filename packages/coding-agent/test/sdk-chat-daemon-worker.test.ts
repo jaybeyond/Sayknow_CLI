@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs/promises";
 import path from "node:path";
+import { logger } from "@sayknow-cli/utils";
 import { writeBrokerDiscovery } from "../src/sdk/broker/discovery";
 import { SessionIndex } from "../src/sdk/broker/session-index";
+import { runChatDaemonInternal } from "../src/sdk/bus/chat-daemon-cli";
 import { ChatDaemonRuntime, type ChatDaemonSdkClient } from "../src/sdk/bus/chat-daemon-runtime";
 import { ChatEffectJournal } from "../src/sdk/bus/chat-effect-journal";
 import { ConversationStore } from "../src/sdk/bus/conversation-store";
@@ -313,7 +315,13 @@ describe("chat daemon worker", () => {
 				config: {
 					identity: "fingerprint-only",
 					notifications: {
-						discord: { botToken: "bot-token", applicationId: "app", guildId: "guild", parentChannelId: "parent" },
+						discord: {
+							botToken: "bot-token",
+							applicationId: "app",
+							guildId: "guild",
+							parentChannelId: "parent",
+							authorizedUserId: "human",
+						},
 					},
 				},
 			},
@@ -1138,6 +1146,335 @@ describe("chat daemon worker", () => {
 		);
 		await restartedRuntime.stop();
 	});
+	it("applies a changed, removed, or unreadable authorized Discord user without restarting", async () => {
+		root = await fs.mkdtemp(path.join(process.env.TMPDIR ?? "/tmp", "skc-chat-worker-"));
+		const agentDir = path.join(root, "agent");
+		const configPath = path.join(agentDir, "config.yml");
+		const stateRoot = path.join(root, ".skc", "state");
+		const endpointPath = path.join(stateRoot, "sdk", "session.json");
+		await fs.mkdir(path.dirname(endpointPath), { recursive: true });
+		await fs.writeFile(
+			endpointPath,
+			JSON.stringify({ sessionId: "session", url: "ws://127.0.0.1:1", token: "endpoint-token" }),
+		);
+		const index = await new SessionIndex(agentDir).open();
+		await index.append({
+			type: "host_registered",
+			sessionId: "session",
+			locator: { repo: root, stateRoot },
+			endpointGeneration: 1,
+			pid: process.pid,
+			endpointMtimeMs: (await fs.stat(endpointPath)).mtimeMs,
+		});
+		const saveUser = async (authorizedUserId?: string): Promise<void> => {
+			const discord = { botToken: "bot-token", applicationId: "app", guildId: "guild", parentChannelId: "parent" };
+			// JSON is valid YAML, and stringify drops an undefined user.
+			await fs.writeFile(
+				configPath,
+				JSON.stringify({ notifications: { enabled: true, discord: { ...discord, authorizedUserId } } }),
+			);
+		};
+		await saveUser("alice");
+
+		const provider = new FakeDiscordProvider();
+		const client = new FakeSdkClient();
+		let owned = true;
+		let runtimes = 0;
+		const ready = Promise.withResolvers<() => Promise<void>>();
+		const worker = runChatDaemonInternal(
+			"discord",
+			["--agent-dir", agentDir, "--owner-id", `${process.pid}-user-reread`],
+			{
+				renewHeartbeat: async () => owned,
+				createRuntime: input => {
+					runtimes++;
+					return new ChatDaemonRuntime(input, {
+						createDiscordProvider: () => provider,
+						createClient: async () => client,
+						createIndex: () => index,
+						setInterval: (() => 0) as unknown as typeof setInterval,
+						clearInterval: (() => {}) as typeof clearInterval,
+					});
+				},
+				setInterval: ((tick: () => Promise<void>) => {
+					ready.resolve(tick);
+					return 0;
+				}) as unknown as typeof setInterval,
+				clearInterval: (() => {}) as typeof clearInterval,
+			},
+		);
+		const reread = await ready.promise;
+		const queries = (): number => client.requests.filter(request => request.type === "query_request").length;
+		let events = 0;
+		const accepts = async (authorId: string): Promise<boolean> => {
+			const before = queries();
+			await provider.handler?.({
+				id: `event-${++events}`,
+				guildId: "guild",
+				parentId: "parent",
+				threadId: "thread-1",
+				authorId,
+				content: "/sdk query todo.list {}",
+			});
+			return queries() > before;
+		};
+
+		expect(await accepts("alice")).toBe(true);
+		expect(await accepts("bob")).toBe(false);
+
+		await saveUser("bob");
+		await reread();
+		expect(await accepts("alice")).toBe(false);
+		expect(await accepts("bob")).toBe(true);
+
+		await saveUser();
+		await reread();
+		expect(await accepts("bob")).toBe(false);
+
+		for (const breakConfig of [
+			() => fs.writeFile(configPath, "notifications:\n  enabled: [\n"),
+			() => fs.rm(configPath),
+		]) {
+			await saveUser("bob");
+			await reread();
+			expect(await accepts("bob")).toBe(true);
+			await breakConfig();
+			await reread();
+			expect(await accepts("bob")).toBe(false);
+		}
+		const outbound = provider.waitForMessage(message => message.content.includes("still outbound"));
+		client.handler?.({ type: "turn_stream", sessionId: "session", text: "still outbound" });
+		await outbound;
+
+		await saveUser("bob");
+		await reread();
+		expect(await accepts("bob")).toBe(true);
+		expect(runtimes).toBe(1);
+		owned = false;
+		await reread();
+		await worker;
+	});
+
+	it("applies a changed or removed authorized Slack user without restarting", async () => {
+		root = await fs.mkdtemp(path.join(process.env.TMPDIR ?? "/tmp", "skc-slack-worker-"));
+		const agentDir = path.join(root, "agent");
+		const stateRoot = path.join(root, ".skc", "state");
+		const endpointPath = path.join(stateRoot, "sdk", "session.json");
+		await fs.mkdir(path.dirname(endpointPath), { recursive: true });
+		await fs.writeFile(
+			endpointPath,
+			JSON.stringify({ sessionId: "session", url: "ws://127.0.0.1:1", token: "endpoint-token" }),
+		);
+		const index = await new SessionIndex(agentDir).open();
+		await index.append({
+			type: "host_registered",
+			sessionId: "session",
+			locator: { repo: root, stateRoot },
+			endpointGeneration: 1,
+			pid: process.pid,
+			endpointMtimeMs: (await fs.stat(endpointPath)).mtimeMs,
+		});
+		const saveUser = async (authorizedUserId?: string): Promise<void> => {
+			const slack = { botToken: "bot-token", appToken: "app-token", workspaceId: "team", channelId: "channel" };
+			await fs.writeFile(
+				path.join(agentDir, "config.yml"),
+				JSON.stringify({ notifications: { enabled: true, slack: { ...slack, authorizedUserId } } }),
+			);
+		};
+		await saveUser("alice");
+
+		const provider = new FakeSlackProvider();
+		const client = new FakeSdkClient();
+		client.replayEvents = [
+			{ type: "event", name: "session_ready", sessionId: "session", generation: 1 },
+			{ type: "turn_stream", phase: "finalized", sessionId: "session", text: "ready" },
+		];
+		let owned = true;
+		const ready = Promise.withResolvers<() => Promise<void>>();
+		const worker = runChatDaemonInternal(
+			"slack",
+			["--agent-dir", agentDir, "--owner-id", `${process.pid}-slack-user-reread`],
+			{
+				renewHeartbeat: async () => owned,
+				createRuntime: input =>
+					new ChatDaemonRuntime(input, {
+						createSlackProvider: () => provider,
+						createClient: async () => client,
+						createIndex: () => index,
+						setInterval: (() => 0) as unknown as typeof setInterval,
+						clearInterval: (() => {}) as typeof clearInterval,
+					}),
+				setInterval: ((tick: () => Promise<void>) => {
+					ready.resolve(tick);
+					return 0;
+				}) as unknown as typeof setInterval,
+				clearInterval: (() => {}) as typeof clearInterval,
+			},
+		);
+		const reread = await ready.promise;
+		await provider.waitForPostCount(1, post => post.text === "SKC turn stream\nready");
+		const send = async (user: string, name: string): Promise<void> => {
+			await provider.handler?.({
+				envelope_id: `envelope-${name}`,
+				payload: {
+					type: "events_api",
+					event_id: name,
+					team_id: "team",
+					event: {
+						type: "message",
+						channel: "channel",
+						ts: `2.${name}`,
+						thread_ts: "1.1",
+						user,
+						text: `/sdk query todo.list {"from":"${name}"}`,
+						client_msg_id: name,
+					},
+				},
+			});
+		};
+		const queried = (): string[] =>
+			client.requests
+				.filter(request => request.type === "query_request")
+				.map(request => /"from":"([^"]+)"/.exec(JSON.stringify(request))?.[1] ?? "unknown");
+		const waitFor = (name: string): Promise<void> =>
+			client.waitForRequest(request => JSON.stringify(request).includes(`"from":"${name}"`));
+
+		await send("alice", "alice-allowed");
+		await waitFor("alice-allowed");
+
+		await saveUser("bob");
+		await reread();
+		await send("alice", "alice-refused");
+		await send("bob", "bob-allowed");
+		await waitFor("bob-allowed");
+
+		await saveUser();
+		await reread();
+		await send("bob", "bob-refused");
+		await saveUser("bob");
+		await reread();
+		await send("bob", "bob-restored");
+		await waitFor("bob-restored");
+
+		expect(queried()).toEqual(["alice-allowed", "bob-allowed", "bob-restored"]);
+		owned = false;
+		await reread();
+		await worker;
+	});
+
+	/** A Discord runtime over real endpoint files and a real session index, ticked by hand. */
+	async function startTickedRuntime(
+		sessions: Record<string, string>,
+		createClient: (endpoint: { sessionId: string; url: string }) => Promise<ChatDaemonSdkClient>,
+	) {
+		root = await fs.mkdtemp(path.join(process.env.TMPDIR ?? "/tmp", "skc-chat-ticked-"));
+		const agentDir = path.join(root, "agent");
+		const stateRoot = path.join(root, ".skc", "state");
+		const repo = root;
+		const index = await new SessionIndex(agentDir).open();
+		const writeEndpoint = async (sessionId: string, url: string): Promise<void> => {
+			const endpointPath = path.join(stateRoot, "sdk", `${sessionId}.json`);
+			await fs.mkdir(path.dirname(endpointPath), { recursive: true });
+			await fs.writeFile(endpointPath, JSON.stringify({ sessionId, url, token: "endpoint-token" }));
+			await index.append({
+				type: "host_registered",
+				sessionId,
+				locator: { repo, stateRoot },
+				endpointGeneration: 1,
+				pid: process.pid,
+				endpointMtimeMs: (await fs.stat(endpointPath)).mtimeMs,
+			});
+		};
+		for (const [sessionId, url] of Object.entries(sessions)) await writeEndpoint(sessionId, url);
+		const provider = new FakeDiscordProvider();
+		let tick: (() => void) | undefined;
+		let passes = 0;
+		let passed = Promise.withResolvers<void>();
+		const discord = { botToken: "bot-token", applicationId: "app", guildId: "guild", parentChannelId: "parent" };
+		const runtime = new ChatDaemonRuntime(
+			{ kind: "discord", agentDir, config: { identity: "fingerprint-only", notifications: { discord } } },
+			{
+				createDiscordProvider: () => provider,
+				createClient,
+				createIndex: () => index,
+				onReconciled: () => {
+					passes++;
+					passed.resolve();
+					passed = Promise.withResolvers<void>();
+				},
+				setInterval: ((callback: () => void) => {
+					tick = callback;
+					return 0;
+				}) as unknown as typeof setInterval,
+				clearInterval: (() => {}) as typeof clearInterval,
+			},
+		);
+		await runtime.start();
+		return {
+			runtime,
+			provider,
+			writeEndpoint,
+			tick: () => tick?.(),
+			passes: () => passes,
+			nextPass: async () => {
+				const done = passed.promise;
+				tick?.();
+				await done;
+			},
+		};
+	}
+
+	it("serves other sessions when one endpoint file names a remote server, and warns once", async () => {
+		const connected: string[] = [];
+		const local = new FakeSdkClient();
+		const warn = spyOn(logger, "warn").mockImplementation(() => {});
+		try {
+			const { runtime, provider, writeEndpoint, nextPass } = await startTickedRuntime(
+				{ "a-remote": "ws://sdk.example.test:1", local: "ws://127.0.0.1:1" },
+				async endpoint => {
+					connected.push(endpoint.url);
+					return local;
+				},
+			);
+			await nextPass();
+			await nextPass();
+			expect(connected).toEqual(["ws://127.0.0.1:1"]);
+			expect(runtime.transportHealthy()).toBe(true);
+			const attachWarnings = warn.mock.calls.filter(call => JSON.stringify(call).includes("a-remote"));
+			expect(attachWarnings).toHaveLength(1);
+			expect(JSON.stringify(attachWarnings)).not.toContain("endpoint-token");
+			const delivered = provider.waitForMessage(message => message.content.includes("still served"));
+			local.handler?.({ type: "turn_stream", sessionId: "local", text: "still served" });
+			await delivered;
+
+			await writeEndpoint("a-remote", "ws://127.0.0.1:2");
+			await nextPass();
+			expect(connected).toEqual(["ws://127.0.0.1:1", "ws://127.0.0.1:2"]);
+			await runtime.stop();
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it("joins timer ticks to a slow pass instead of queueing one pass per tick", async () => {
+		const slow = Promise.withResolvers<ChatDaemonSdkClient>();
+		const connecting = Promise.withResolvers<void>();
+		const { runtime, writeEndpoint, tick, passes, nextPass } = await startTickedRuntime({}, async () => {
+			connecting.resolve();
+			return await slow.promise;
+		});
+		expect(passes()).toBe(1);
+		await writeEndpoint("slow", "ws://127.0.0.1:1");
+		const finished = nextPass();
+		await connecting.promise;
+		for (let i = 0; i < 20; i++) tick();
+		slow.resolve(new FakeSdkClient());
+		await finished;
+		// stop() settles every scheduled pass, so a queued one would be counted here.
+		await runtime.stop();
+		expect(passes()).toBe(2);
+	});
+
 	it("uses the production SdkClient loopback boundary while Discord remains fake", async () => {
 		root = await fs.mkdtemp(path.join(process.env.TMPDIR ?? "/tmp", "skc-chat-worker-wire-"));
 		const agentDir = path.join(root, "agent");
@@ -1220,6 +1557,7 @@ describe("chat daemon worker", () => {
 								applicationId: "app",
 								guildId: "guild",
 								parentChannelId: "parent",
+								authorizedUserId: "human",
 							},
 						},
 					},

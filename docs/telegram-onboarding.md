@@ -70,9 +70,16 @@ The wizard does this:
 3. verifies private-chat Threaded Mode capability via `getMe.has_topics_enabled`
    and, when it is off in an interactive run, prints @BotFather guidance and
    lets you retry or continue unverified;
-4. asks you to message the bot from a private Telegram chat;
-5. polls Telegram `getUpdates` until it sees a private chat message;
+4. shows a link such as `https://t.me/<your_bot>?start=<code>` with a one-time
+   code. Open it and press **Start**, or send the bot `/start <code>` yourself
+   from your private chat;
+5. polls Telegram `getUpdates` until a private chat sends that code, for up to
+   two minutes;
 6. writes the paired chat id and enables notifications.
+
+Anyone can message a bot, so setup ignores private messages without the code.
+Each run makes a new code. In `/settings`, the link appears in the panel while
+pairing waits.
 
 The setup pairing flow is private-chat only. If setup sees a `group`,
 `supergroup`, or `channel`, it rejects that chat and keeps waiting for a private
@@ -411,6 +418,9 @@ The manual Telegram CLI remains a reference/debug tool:
 bun run packages/coding-agent/src/sdk/bus/telegram-cli.ts --bot-token "$BOT_TOKEN"
 ```
 
+Without `--chat-id` it pairs the same way as setup: it prints a one-time code and
+uses only the private chat that sends it.
+
 If a fresh managed daemon already owns the same bot token and paired chat, the
 manual CLI refuses to start by default because a second poller would cause
 Telegram `409 Conflict`. Use `--force` only for deliberate debugging after you
@@ -423,11 +433,12 @@ understand which daemon owns polling.
 The BotFather token is invalid or was revoked. Re-copy the token from BotFather
 or regenerate it in the official BotFather UI.
 
-### Setup times out waiting for a private chat
+### Setup times out waiting for the pairing code
 
-Send any message directly to the bot from your Telegram user account. Do not add
-it to a group for pairing; groups/supergroups/channels are intentionally rejected
-by the current setup flow.
+Run setup again and open the new link, or send the new `/start <code>` to the bot
+from your own Telegram account. A code from an earlier run no longer works. Do
+not add the bot to a group for pairing; groups/supergroups/channels are
+intentionally rejected by the current setup flow.
 
 ### Setup succeeds but no Telegram session messages arrive
 

@@ -1456,7 +1456,7 @@ export class ModelRegistry {
 			this.#discoverableProviders.push({
 				provider: "ollama",
 				api: "openai-responses",
-				baseUrl: Bun.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434",
+				baseUrl: resolveProviderBaseUrlFromEnv("ollama") || "http://127.0.0.1:11434",
 				discovery: { type: "ollama" },
 				optional: true,
 			});
@@ -1466,7 +1466,7 @@ export class ModelRegistry {
 			this.#discoverableProviders.push({
 				provider: "llama.cpp",
 				api: "openai-responses",
-				baseUrl: Bun.env.LLAMA_CPP_BASE_URL || "http://127.0.0.1:8080",
+				baseUrl: resolveProviderBaseUrlFromEnv("llama.cpp") || "http://127.0.0.1:8080",
 				discovery: { type: "llama.cpp" },
 				optional: true,
 			});
@@ -1479,7 +1479,7 @@ export class ModelRegistry {
 			this.#discoverableProviders.push({
 				provider: "lm-studio",
 				api: "openai-completions",
-				baseUrl: Bun.env.LM_STUDIO_BASE_URL || "http://127.0.0.1:1234/v1",
+				baseUrl: resolveProviderBaseUrlFromEnv("lm-studio") || "http://127.0.0.1:1234/v1",
 				discovery: { type: "lm-studio" },
 				optional: true,
 			});

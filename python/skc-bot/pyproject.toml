@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "skc-bot"
 version = "0.1.0"
-description = "Self-hosted GitHub triage/fix bot driving skc --mode rpc"
+description = "Self-hosted GitHub triage/fix bot driving skc"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "skc-bot" }]
@@ -42,7 +42,7 @@ package-dir = { "skc_bot" = "src" }
 packages = ["skc_bot", "skc_bot.proxy"]
 
 [tool.setuptools.package-data]
-skc_bot = ["prompts/*", "py.typed", "static/*", "static/assets/*"]
+skc_bot = ["prompts/*", "py.typed", "workspace.gitignore", "static/*", "static/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -76,7 +76,7 @@ ignore = [
 "tests/*" = ["B011"]  # assert False is fine in tests
 
 [tool.ruff.lint.isort]
-known-first-party = ["skc-bot"]
+known-first-party = ["skc_bot"]
 
 [tool.ruff.format]
 quote-style = "double"

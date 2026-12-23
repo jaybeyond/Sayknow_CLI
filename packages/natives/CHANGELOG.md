@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Extremely nested web pages no longer crash the process during HTML-to-Markdown conversion.
+
 ## [0.9.16] - 2026-12-23
 
 ## [0.9.11] - 2026-12-21

@@ -8,7 +8,21 @@
  * typed settings group into those env vars so skc can spawn the gateway with a
  * consistent, settings-page-driven configuration.
  */
+import { $credentialEnv } from "@sayknow-cli/utils";
 import type { TelegramSettings } from "./settings-schema";
+
+/**
+ * Environment for the gateway `skc` runs itself. Whoever its allowlist names may drive
+ * sessions, so a project `.env` must not supply any of these variables. The standalone
+ * `skc-telegram-remote` binary is separate: it is documented to read its own `.env`.
+ */
+export function telegramGatewayEnv(settings: TelegramSettings): Record<string, string | undefined> {
+	const env: Record<string, string | undefined> = { ...process.env };
+	for (const name of Object.keys(env)) {
+		if (name.startsWith("SKC_TELEGRAM_REMOTE_")) env[name] = $credentialEnv(name);
+	}
+	return { ...env, ...telegramSettingsToEnv(settings) };
+}
 
 /** Convert telegram settings into the env-var map the gateway expects. */
 export function telegramSettingsToEnv(s: TelegramSettings): Record<string, string> {

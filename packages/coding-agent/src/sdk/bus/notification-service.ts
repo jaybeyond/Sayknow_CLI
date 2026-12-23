@@ -195,7 +195,7 @@ export interface NotificationStatusReport {
 	verbosity: "lean" | "verbose";
 	globallyConfigured: boolean;
 	telegram: AdapterConfigView & { tokenFingerprint: string | undefined };
-	discord: AdapterConfigView;
+	discord: AdapterConfigView & { authorizedUserId?: string };
 	slack: AdapterConfigView;
 }
 
@@ -221,6 +221,7 @@ export function buildNotificationStatusReport(settings: Settings): NotificationS
 			botTokenMasked: maskToken(cfg.discord.botToken),
 			channel: cfg.discord.parentChannelId,
 			configured: isDiscordConfigured(cfg),
+			authorizedUserId: cfg.discord.authorizedUserId?.trim() || undefined,
 		},
 		slack: {
 			botTokenMasked: maskToken(cfg.slack.botToken),
@@ -245,6 +246,7 @@ export function formatNotificationStatusReport(report: NotificationStatusReport)
 		`  telegram.configured: ${yesNo(report.telegram.configured)}`,
 		`  discord.botToken: ${report.discord.botTokenMasked}`,
 		`  discord.parentChannelId: ${report.discord.channel ?? "(unset)"}`,
+		`  discord.authorizedUserId: ${report.discord.authorizedUserId ?? "(unset; inbound denied)"}`,
 		`  slack.botToken: ${report.slack.botTokenMasked}`,
 		`  slack.channelId: ${report.slack.channel ?? "(unset)"}`,
 	].join("\n");

@@ -61,7 +61,9 @@ async function persistMemory(input: {
 	memoryMd: string;
 	memorySummary: string;
 	skill: string;
-}): Promise<{ memory: string; summary: string; raw: string; skill: string }> {
+	rolloutText?: string;
+	hideSecrets?: boolean;
+}): Promise<{ memory: string; summary: string; raw: string; skill: string; requests: string[] }> {
 	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "mem-bearer-"));
 	createdDirs.add(agentDir);
 	const sessionDir = path.join(agentDir, "sessions");
@@ -71,7 +73,7 @@ async function persistMemory(input: {
 	const threadId = "thread-bearer";
 	const rollout = [
 		{ type: "session", id: threadId, cwd: agentDir },
-		{ type: "message", message: { role: "user", content: "summarize this rollout" } },
+		{ type: "message", message: { role: "user", content: input.rolloutText ?? "summarize this rollout" } },
 	];
 	await fs.writeFile(
 		path.join(sessionDir, `${threadId}.jsonl`),
@@ -84,18 +86,20 @@ async function persistMemory(input: {
 		"memories.maxRolloutsPerStartup": 16,
 		"memories.threadScanLimit": 64,
 		"memories.phase2HeartbeatSeconds": 1,
+		"secrets.enabled": input.hideSecrets ?? false,
 	});
+	vi.spyOn(settings, "getAgentDir").mockReturnValue(agentDir);
 	const model = { provider: "openai", id: "test-model", name: "test-model", reasoning: false, contextWindow: 32_000 };
 	const modelRegistry = {
 		find: vi.fn(() => model),
 		getAll: vi.fn(() => [model]),
 		getApiKey: vi.fn(async () => "test-api-key"),
 	};
-	let calls = 0;
-	vi.spyOn(ai, "completeSimple").mockImplementation(async () => {
-		calls += 1;
+	const requests: string[] = [];
+	vi.spyOn(ai, "completeSimple").mockImplementation(async (_model, context) => {
+		requests.push(JSON.stringify(context));
 		const body =
-			calls === 1
+			requests.length === 1
 				? { rollout_summary: "Rollout summary", rollout_slug: threadId, raw_memory: input.rawMemory }
 				: {
 						memory_md: input.memoryMd,
@@ -136,7 +140,7 @@ async function persistMemory(input: {
 	});
 	const raw = await fs.readFile(path.join(memoryRoot, "raw_memories.md"), "utf8");
 	const skill = await fs.readFile(path.join(memoryRoot, "skills", "deploy-playbook", "SKILL.md"), "utf8");
-	return { memory, summary, raw, skill };
+	return { memory, summary, raw, skill, requests };
 }
 
 test("redacts bearer and basic-auth assignments in written memory", async () => {
@@ -164,6 +168,28 @@ test("redacts bearer and basic-auth assignments in written memory", async () => 
 	expect(written.memory).toContain("Authorization: Basic [REDACTED]");
 	expect(written.skill).toContain("Authorization: Bearer [REDACTED]");
 	expect(written.skill).toContain("Authorization: Basic [REDACTED]");
+});
+
+test("hides configured secrets in both memory requests", async () => {
+	const secret = "orchid-lantern-42";
+	process.env.MEMORY_OUTBOUND_TOKEN = secret;
+	try {
+		const { requests } = await persistMemory({
+			rolloutText: `log in with ${secret}`,
+			hideSecrets: true,
+			rawMemory: `${ORDINARY} Login uses ${secret}.`,
+			memoryMd: `# Memory\n\n${ORDINARY}`,
+			memorySummary: ORDINARY,
+			skill: `# Deploy\n${ORDINARY}`,
+		});
+		expect(requests).toHaveLength(2);
+		for (const request of requests) {
+			expect(request).not.toContain(secret);
+			expect(request).toContain("#SKC1_");
+		}
+	} finally {
+		delete process.env.MEMORY_OUTBOUND_TOKEN;
+	}
 });
 
 test("keeps an ordinary sentence in written memory", async () => {

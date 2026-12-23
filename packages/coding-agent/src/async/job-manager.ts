@@ -1,4 +1,4 @@
-import { logger } from "@sayknow-cli/utils";
+import { logger, settlesWithin } from "@sayknow-cli/utils";
 import type { AgentProgress, AgentSource } from "../task/types";
 
 const DELIVERY_RETRY_BASE_MS = 500;
@@ -923,13 +923,7 @@ export class AsyncJobManager {
 			}
 		}
 		const timeoutMs = Math.max(0, options?.timeoutMs ?? OWNER_SUBAGENT_SHUTDOWN_TIMEOUT_MS);
-		let deadlineExceeded = false;
-		await Promise.race([
-			Promise.allSettled(promises),
-			Bun.sleep(timeoutMs).then(() => {
-				deadlineExceeded = true;
-			}),
-		]);
+		const deadlineExceeded = !(await settlesWithin(Promise.allSettled(promises), timeoutMs));
 		const current = this.#ownerSubagentShutdownLeases.get(lease.ownerId);
 		if (!current || current.lease.id !== lease.id || current.phase !== "proving") {
 			return this.#ownerSubagentShutdownProof(
@@ -1428,38 +1422,20 @@ export class AsyncJobManager {
 			.filter((promise): promise is Promise<void> => promise !== undefined);
 		if (inFlight.length === 0) return true;
 		const timeoutMs = Math.max(0, options?.timeoutMs ?? OWNER_SUBAGENT_SHUTDOWN_TIMEOUT_MS);
-		let timedOut = false;
-		await Promise.race([
-			Promise.allSettled(inFlight),
-			Bun.sleep(timeoutMs).then(() => {
-				timedOut = true;
-			}),
-		]);
+		const timedOut = !(await settlesWithin(Promise.allSettled(inFlight), timeoutMs));
 		return !timedOut;
 	}
 	async cancelAndSettleOwnerJobs(ownerId: string, options?: { timeoutMs?: number }): Promise<boolean> {
 		const jobs = this.getAllJobs({ ownerId });
 		for (const job of jobs) this.cancel(job.id, { ownerId });
 		const timeoutMs = Math.max(0, options?.timeoutMs ?? OWNER_SUBAGENT_SHUTDOWN_TIMEOUT_MS);
-		let timedOut = false;
-		await Promise.race([
-			Promise.allSettled(jobs.map(job => job.promise)),
-			Bun.sleep(timeoutMs).then(() => {
-				timedOut = true;
-			}),
-		]);
+		const timedOut = !(await settlesWithin(Promise.allSettled(jobs.map(job => job.promise)), timeoutMs));
 		const inFlight = this.#inFlightDeliveries
 			.filter(delivery => delivery.ownerId === ownerId)
 			.map(delivery => delivery.promise)
 			.filter((promise): promise is Promise<void> => promise !== undefined);
 		if (inFlight.length === 0) return !timedOut;
-		let deliveryTimedOut = false;
-		await Promise.race([
-			Promise.allSettled(inFlight),
-			Bun.sleep(timeoutMs).then(() => {
-				deliveryTimedOut = true;
-			}),
-		]);
+		const deliveryTimedOut = !(await settlesWithin(Promise.allSettled(inFlight), timeoutMs));
 		return !timedOut && !deliveryTimedOut;
 	}
 
@@ -1470,13 +1446,7 @@ export class AsyncJobManager {
 	async #waitForAllWithDeadline(timeoutMs: number): Promise<{ completed: boolean; stuckJobIds: string[] }> {
 		const jobs = Array.from(this.#jobs.values());
 		if (jobs.length === 0) return { completed: true, stuckJobIds: [] };
-		let timedOut = false;
-		await Promise.race([
-			Promise.allSettled(jobs.map(job => job.promise)),
-			Bun.sleep(Math.max(0, timeoutMs)).then(() => {
-				timedOut = true;
-			}),
-		]);
+		const timedOut = !(await settlesWithin(Promise.allSettled(jobs.map(job => job.promise)), timeoutMs));
 		if (!timedOut) return { completed: true, stuckJobIds: [] };
 		return {
 			completed: false,
@@ -1525,7 +1495,7 @@ export class AsyncJobManager {
 				return false;
 			}
 
-			await Promise.race([loop, Bun.sleep(remainingMs)]);
+			if (await settlesWithin(loop, remainingMs)) await loop;
 			if (Date.now() >= deadline && this.hasPendingDeliveries(filter)) {
 				return false;
 			}
@@ -1874,14 +1844,9 @@ export class AsyncJobManager {
 		}
 		const remainingMs = deadline - Date.now();
 		if (remainingMs <= 0) return false;
-		let timedOut = false;
-		await Promise.race([
-			promise,
-			Bun.sleep(remainingMs).then(() => {
-				timedOut = true;
-			}),
-		]);
-		return !timedOut;
+		if (!(await settlesWithin(promise, remainingMs))) return false;
+		await promise;
+		return true;
 	}
 
 	#getRetryDelay(attempt: number): number {

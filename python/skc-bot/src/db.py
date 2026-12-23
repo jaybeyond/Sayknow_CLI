@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Container, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS events (
 
 CREATE INDEX IF NOT EXISTS events_state_received
   ON events(state, received_at);
+-- Webhook payloads make event rows large, and the dashboard polls. Without
+-- these two, every poll reads the whole table.
+CREATE INDEX IF NOT EXISTS events_received
+  ON events(received_at);
+CREATE INDEX IF NOT EXISTS events_issue_received_state
+  ON events(issue_key, received_at, state);
 
 CREATE TABLE IF NOT EXISTS issues (
   key            TEXT PRIMARY KEY,
@@ -71,6 +77,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
   ts            TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS tool_calls_issue ON tool_calls(issue_key, ts);
+CREATE INDEX IF NOT EXISTS tool_calls_ts ON tool_calls(ts);
 
 CREATE TABLE IF NOT EXISTS submissions (
   delivery_id   TEXT PRIMARY KEY,
@@ -95,6 +102,11 @@ CREATE TABLE IF NOT EXISTS pending_closures (
 CREATE INDEX IF NOT EXISTS pending_closures_state_close_at
   ON pending_closures(state, close_at);
 """
+
+
+# GitHub can send a webhook again for 3 days, with the same delivery id. Until
+# then its rows have to stay, or it would run a second time.
+_REDELIVERY_SECONDS = 3 * 86400.0
 
 
 def _utcnow() -> str:
@@ -264,37 +276,22 @@ class Database:
             )
             return cur.rowcount > 0
 
-    def claim_next_event(self) -> EventRow | None:
-        """Atomically dequeue one queued event into running state."""
+    def claim_next_event(self, busy: Container[str] = ()) -> EventRow | None:
+        """Atomically move the oldest queued event whose issue is not in `busy` to running."""
         with self._txn() as conn:
-            row = conn.execute(
-                """
-                SELECT delivery_id, event_type, repo, issue_key, payload_json, received_at,
-                       state, attempts, last_error
-                FROM events
-                WHERE state = 'queued'
-                ORDER BY received_at
-                LIMIT 1
-                """
-            ).fetchone()
-            if row is None:
+            queued = conn.execute(
+                "SELECT delivery_id, issue_key FROM events WHERE state = 'queued' ORDER BY received_at"
+            )
+            free = (row["delivery_id"] for row in queued if (row["issue_key"] or row["delivery_id"]) not in busy)
+            delivery_id = next(free, None)
+            queued.close()
+            if delivery_id is None:
                 return None
-            now = _utcnow()
             conn.execute(
                 "UPDATE events SET state='running', attempts=attempts+1, started_at=? WHERE delivery_id=?",
-                (now, row["delivery_id"]),
+                (_utcnow(), delivery_id),
             )
-            return EventRow(
-                delivery_id=row["delivery_id"],
-                event_type=row["event_type"],
-                repo=row["repo"],
-                issue_key=row["issue_key"],
-                payload=json.loads(row["payload_json"]),
-                received_at=row["received_at"],
-                state="running",
-                attempts=int(row["attempts"]) + 1,
-                last_error=row["last_error"],
-            )
+            return self.get_event(delivery_id)
 
     def mark_event(self, delivery_id: str, state: EventState, *, error: str | None = None) -> None:
         with self._lock:
@@ -427,31 +424,8 @@ class Database:
         include_skipped: bool = False,
     ) -> dict[str, EventRow]:
         """Return newest event rows keyed by issue key for a bounded issue set."""
-        unique = tuple({k for k in keys if k})
-        if not unique:
-            return {}
-        state_filter = "" if include_skipped else "AND state <> 'skipped'"
-        out: dict[str, EventRow] = {}
-        with self._lock:
-            for start in range(0, len(unique), 500):
-                batch = unique[start : start + 500]
-                placeholders = ",".join("?" * len(batch))
-                rows = self._conn.execute(
-                    f"""
-                    SELECT delivery_id, event_type, repo, issue_key, payload_json, received_at,
-                           state, attempts, last_error
-                    FROM events
-                    WHERE issue_key IN ({placeholders})
-                      {state_filter}
-                    ORDER BY issue_key ASC, received_at DESC, rowid DESC
-                    """,
-                    batch,
-                ).fetchall()
-                for row in rows:
-                    issue = row["issue_key"]
-                    if issue not in out:
-                        out[issue] = _event_row_from_db_row(row)
-        return out
+        latest = {key: self.latest_event_for_issue(key, include_skipped=include_skipped) for key in keys if key}
+        return {key: row for key, row in latest.items() if row is not None}
 
     def event_state_counts(self) -> dict[str, int]:
         """Return current row counts per event state, including states with zero rows."""
@@ -777,6 +751,36 @@ class Database:
                 ),
             )
             return int(cur.lastrowid or 0)
+
+    # ---- retention ----
+    def prune(self, *, days: float, rate_limit_window_seconds: float, limit: int = 200) -> int:
+        """Delete up to `limit` expired rows per table and return how many went.
+
+        Call it until it returns 0: small batches keep the lock short. Queued
+        and running events never expire.
+        """
+        expired = iso_seconds_ago(max(days * 86400.0, _REDELIVERY_SECONDS))
+        submission_expired = iso_seconds_ago(max(rate_limit_window_seconds, _REDELIVERY_SECONDS))
+        states = ",".join("?" * len(INACTIVE_EVENT_STATES))
+        with self._lock:
+            events = self._conn.execute(
+                f"""
+                DELETE FROM events WHERE rowid IN (
+                  SELECT rowid FROM events
+                  WHERE state IN ({states}) AND received_at < ? AND COALESCE(finished_at, received_at) < ?
+                  LIMIT ?)
+                """,
+                (*INACTIVE_EVENT_STATES, expired, expired, limit),
+            )
+            tool_calls = self._conn.execute(
+                "DELETE FROM tool_calls WHERE id IN (SELECT id FROM tool_calls WHERE ts < ? LIMIT ?)",
+                (expired, limit),
+            )
+            submissions = self._conn.execute(
+                "DELETE FROM submissions WHERE rowid IN (SELECT rowid FROM submissions WHERE ts < ? LIMIT ?)",
+                (submission_expired, limit),
+            )
+            return events.rowcount + tool_calls.rowcount + submissions.rowcount
 
     # ---- submissions (per-user rate limiting) ----
     def admit_submission(

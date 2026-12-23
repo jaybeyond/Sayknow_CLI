@@ -234,6 +234,9 @@ export class SecretObfuscator {
 		// 3. Process regex entries — discover new matches
 		for (const entry of this.#regexEntries) {
 			entry.regex.lastIndex = 0;
+			// A pattern must not match part of a placeholder and hide it again: the text would change on
+			// every call, and restoring it once would not bring the value back.
+			const hidden = [...result.matchAll(PLACEHOLDER_RE)].filter(token => this.#deobfuscateMap.has(token[0]));
 			const matches = new Set<string>();
 			for (;;) {
 				const match = entry.regex.exec(result);
@@ -242,7 +245,18 @@ export class SecretObfuscator {
 					entry.regex.lastIndex++;
 					continue;
 				}
-				matches.add(match[0]);
+				// Widen the match over any placeholder it cuts into.
+				let start = match.index;
+				let end = start + match[0].length;
+				for (const token of hidden) {
+					const tokenEnd = token.index + token[0].length;
+					if (token.index >= end || tokenEnd <= start) continue;
+					start = Math.min(start, token.index);
+					end = Math.max(end, tokenEnd);
+				}
+				const value = result.slice(start, end);
+				// Exactly one placeholder: its value is hidden already.
+				if (!this.#deobfuscateMap.has(value)) matches.add(value);
 			}
 
 			for (const matchValue of matches) {
@@ -251,15 +265,17 @@ export class SecretObfuscator {
 						entry.replacement ?? generateDeterministicReplacement(matchValue, this.#placeholderKey);
 					result = replaceAll(result, matchValue, replacement);
 				} else {
-					// obfuscate mode — get or create stable index
-					let index = this.#findObfuscateIndex(matchValue);
+					// obfuscate mode — get or create stable index. A match can contain a placeholder, so
+					// map to the original text.
+					const secret = this.deobfuscate(matchValue);
+					let index = this.#findObfuscateIndex(secret);
 					if (index === undefined) {
 						index = this.#nextIndex++;
-						const placeholder = buildPlaceholder(matchValue, this.#placeholderKey);
-						this.#obfuscateMappings.set(index, { secret: matchValue, placeholder });
-						this.#deobfuscateMap.set(placeholder, matchValue);
-						this.#obfuscateIndexBySecret.set(matchValue, index);
-						this.#insertSortedObfuscateMapping({ secret: matchValue, index, placeholder });
+						const placeholder = buildPlaceholder(secret, this.#placeholderKey);
+						this.#obfuscateMappings.set(index, { secret, placeholder });
+						this.#deobfuscateMap.set(placeholder, secret);
+						this.#obfuscateIndexBySecret.set(secret, index);
+						this.#insertSortedObfuscateMapping({ secret, index, placeholder });
 						this.#combinedPlainRegexDirty = true;
 					}
 					const mapping = this.#obfuscateMappings.get(index)!;
@@ -279,10 +295,16 @@ export class SecretObfuscator {
 		});
 	}
 
-	/** Deep-walk an object, deobfuscating all string values. */
-	deobfuscateObject<T>(obj: T): T {
+	/** Deep-walk an object, obfuscating all string values. The input is not changed. */
+	obfuscateObject<T>(obj: T): T {
 		if (!this.#hasAny) return obj;
-		return deepWalkStrings(obj, s => this.deobfuscate(s));
+		return deepWalkStrings(obj, s => this.obfuscate(s));
+	}
+
+	/** Deep-walk an object, deobfuscating all string values except those under `skipKeys`. */
+	deobfuscateObject<T>(obj: T, skipKeys?: ReadonlySet<string>): T {
+		if (!this.#hasAny) return obj;
+		return deepWalkStrings(obj, s => this.deobfuscate(s), skipKeys);
 	}
 
 	/** Find the obfuscate index for a known secret value. */
@@ -358,12 +380,26 @@ export class SecretObfuscator {
 	}
 }
 
+/**
+ * What a provider gets back exactly as it returned it. Restoring real values here would send them with the
+ * next request, and a provider rejects reasoning whose text no longer matches its signature.
+ */
+const PROVIDER_REPLAY_KEYS: ReadonlySet<string> = new Set([
+	"providerPayload",
+	"thinking",
+	"summaryText",
+	"rawText",
+	"thinkingSignature",
+	"textSignature",
+	"thoughtSignature",
+]);
+
 export function deobfuscateSessionContext(
 	sessionContext: SessionContext,
 	obfuscator: SecretObfuscator | undefined,
 ): SessionContext {
 	if (!obfuscator?.hasSecrets()) return sessionContext;
-	const messages = obfuscator.deobfuscateObject(sessionContext.messages);
+	const messages = obfuscator.deobfuscateObject(sessionContext.messages, PROVIDER_REPLAY_KEYS);
 	if (messages === sessionContext.messages) return sessionContext;
 	transferSessionMessageIdentity(sessionContext.messages, messages);
 	return { ...sessionContext, messages };
@@ -373,9 +409,13 @@ export function deobfuscateSessionContext(
 // Message obfuscation (outbound to LLM)
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Obfuscate all text content in LLM messages (for outbound interception). */
+/** Obfuscate text and tool arguments in LLM messages (for outbound interception). */
 export function obfuscateMessages(obfuscator: SecretObfuscator, messages: Message[]): Message[] {
 	return messages.map(msg => {
+		if (typeof msg.content === "string") {
+			const content = obfuscator.obfuscate(msg.content);
+			return content === msg.content ? msg : ({ ...msg, content } as typeof msg);
+		}
 		if (!Array.isArray(msg.content)) return msg;
 
 		let changed = false;
@@ -385,6 +425,12 @@ export function obfuscateMessages(obfuscator: SecretObfuscator, messages: Messag
 				if (obfuscated !== block.text) {
 					changed = true;
 					return { ...block, text: obfuscated } as TextContent;
+				}
+			} else if (block.type === "toolCall") {
+				const args = obfuscator.obfuscateObject(block.arguments);
+				if (args !== block.arguments) {
+					changed = true;
+					return { ...block, arguments: args };
 				}
 			}
 			return block;
@@ -408,15 +454,15 @@ function escapeRegex(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Deep-walk an object, transforming all string values. */
-function deepWalkStrings<T>(obj: T, transform: (s: string) => string): T {
+/** Deep-walk an object, transforming all string values except those under `skipKeys`. */
+function deepWalkStrings<T>(obj: T, transform: (s: string) => string, skipKeys?: ReadonlySet<string>): T {
 	if (typeof obj === "string") {
 		return transform(obj) as unknown as T;
 	}
 	if (Array.isArray(obj)) {
 		let changed = false;
 		const result = obj.map(item => {
-			const transformed = deepWalkStrings(item, transform);
+			const transformed = deepWalkStrings(item, transform, skipKeys);
 			if (transformed !== item) changed = true;
 			return transformed;
 		});
@@ -427,7 +473,7 @@ function deepWalkStrings<T>(obj: T, transform: (s: string) => string): T {
 		const result: Record<string, unknown> = {};
 		for (const key of Object.keys(obj)) {
 			const value = (obj as Record<string, unknown>)[key];
-			const transformed = deepWalkStrings(value, transform);
+			const transformed = skipKeys?.has(key) ? value : deepWalkStrings(value, transform, skipKeys);
 			if (transformed !== value) changed = true;
 			result[key] = transformed;
 		}

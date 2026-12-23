@@ -13,6 +13,7 @@ import {
 import { createMockModel, type MockModel, registerMockApi } from "@sayknow-cli/ai/providers/mock";
 import { AssistantMessageEventStream } from "@sayknow-cli/ai/utils/event-stream";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
+import { SecretObfuscator } from "@sayknow-cli/coding-agent/secrets/obfuscator";
 import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { ASIDE_STREAM_IDLE_TIMEOUT_MS } from "@sayknow-cli/coding-agent/session/aside-contract";
 import { convertToLlm } from "@sayknow-cli/coding-agent/session/messages";
@@ -116,6 +117,7 @@ interface HarnessOptions {
 	onSseEvent?: () => void;
 	providerSessionId?: string;
 	providerCacheSessionId?: string;
+	obfuscator?: SecretObfuscator;
 }
 
 function userMessage(text: string): UserMessage {
@@ -175,6 +177,7 @@ function createHarness(options: HarnessOptions = {}): {
 		onSseEvent: options.onSseEvent,
 		providerSessionId: options.providerSessionId,
 		providerCacheSessionId: options.providerCacheSessionId,
+		obfuscator: options.obfuscator,
 	});
 	sessions.push(session);
 	return { session, model, committed, live, getApiKey, sessionManager };
@@ -185,6 +188,33 @@ async function drainToProvider(model: MockModel, callCount = 1): Promise<void> {
 }
 
 describe("AgentSession /aside isolation", () => {
+	it("hides secrets from the provider and shows the real value in the answer", async () => {
+		const secret = "aside-lantern-42";
+		const obfuscator = new SecretObfuscator([{ type: "plain", content: secret }]);
+		let payload = "";
+		const model = createMockModel({
+			handler: context => {
+				payload = JSON.stringify(context.messages);
+				return { content: [`it is ${obfuscator.obfuscate(secret)}`] };
+			},
+		});
+		const { session, sessionManager } = createHarness({ model, obfuscator });
+		sessionManager.appendMessage(userMessage(`committed ${secret}`));
+
+		const { replyText } = await session.runEphemeralTurn({
+			purpose: "aside",
+			turn: {
+				question: `what is ${secret}?`,
+				scope: session.createAsideConversationScope("aside test instruction"),
+			},
+			contextExchanges: [{ question: `earlier ${secret}`, answer: `was ${secret}` }],
+		});
+
+		expect(payload).toContain("what is #SKC1_");
+		expect(payload).not.toContain(secret);
+		expect(replyText).toBe(`it is ${secret}`);
+	});
+
 	it("clones committed context synchronously and sends isolated provider options", async () => {
 		const onPayload = vi.fn();
 		const onResponse = vi.fn();

@@ -64,4 +64,4 @@ out.html
 pi-*.html
 
 # Secrets. Should never be in the image regardless.
-.env
+**/.env*

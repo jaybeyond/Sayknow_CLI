@@ -1,0 +1,2 @@
+# Session logs that skc writes into the worktree it runs in. They must not end up in a PR.
+.skc/_session-*/

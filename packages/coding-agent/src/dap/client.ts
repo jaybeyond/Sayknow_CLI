@@ -48,7 +48,7 @@ function parseMessage(
 	const headerEndIndex = findHeaderEnd(buffer);
 	if (headerEndIndex === -1) return null;
 	const headerText = new TextDecoder().decode(buffer.slice(0, headerEndIndex));
-	const contentLengthMatch = headerText.match(/Content-Length: (\d+)/i);
+	const contentLengthMatch = headerText.match(/^Content-Length: (\d+)/im);
 	if (!contentLengthMatch) return null;
 	const contentLength = Number.parseInt(contentLengthMatch[1], 10);
 	const messageStart = headerEndIndex + 4;
@@ -104,6 +104,7 @@ export class DapClient {
 	#writeQueue: Promise<void> = Promise.resolve();
 	#lastActivity = Date.now();
 	#capabilities?: DapCapabilities;
+	#initialized = false;
 	#eventHandlers = new Map<string, Set<DapEventHandler>>();
 	#anyEventHandlers = new Set<DapEventHandler>();
 	#reverseRequestHandlers = new Map<string, DapReverseRequestHandler>();
@@ -164,23 +165,23 @@ export class DapClient {
 
 	/**
 	 * Spawn a socket-mode adapter (e.g. dlv).
-	 * Linux: connect to a unix domain socket via --listen=unix:<path>
-	 * macOS/other: the adapter dials into our TCP listener via --client-addr
+	 * macOS/Linux: connect to a unix domain socket via --listen=unix:<path>
+	 * Windows: the adapter dials into our TCP listener via --client-addr
 	 */
 	static async #spawnSocket({ adapter, cwd }: DapSpawnOptions): Promise<DapClient> {
 		const env = {
 			...projectSafeSpawnEnv(),
 			...NON_INTERACTIVE_ENV,
 		};
-		const isLinux = process.platform === "linux";
-
-		if (isLinux) {
+		// A TCP listener takes whichever local process connects first, and that peer can
+		// ask us to run commands. Only Windows still needs one.
+		if (process.platform !== "win32") {
 			return DapClient.#spawnSocketUnix({ adapter, cwd, env });
 		}
 		return DapClient.#spawnSocketClientAddr({ adapter, cwd, env });
 	}
 
-	/** Linux: spawn adapter with --listen=unix:<path>, then connect to the socket. */
+	/** macOS/Linux: spawn adapter with --listen=unix:<path>, then connect to the socket. */
 	static async #spawnSocketUnix({
 		adapter,
 		cwd,
@@ -190,18 +191,23 @@ export class DapClient {
 		cwd: string;
 		env: Record<string, string | undefined>;
 	}): Promise<DapClient> {
-		const socketPath = `/tmp/dap-${adapter.name}-${Date.now()}-${Math.random().toString(36).slice(2)}.sock`;
-		const owner = spawnOwnedProcess([adapter.resolvedCommand, ...adapter.args, `--listen=unix:${socketPath}`], {
-			cwd,
-			stdin: "pipe",
-			env,
-			name: `dap:${adapter.name}:unix-socket`,
-		});
-		const proc = owner.child as DapClientState["proc"];
-		void drainReadable(proc.stdout);
+		// mkdtemp creates the directory 0700, so only this user can reach the socket.
+		// `/tmp` and not os.tmpdir(): socket paths are limited to about 104 bytes.
+		const socketDir = await fs.mkdtemp("/tmp/skc-dap-");
+		const socketPath = `${socketDir}/dap.sock`;
+		let owner: OwnedProcess | undefined;
 		let transport: SocketTransport | undefined;
 
 		try {
+			owner = spawnOwnedProcess([adapter.resolvedCommand, ...adapter.args, `--listen=unix:${socketPath}`], {
+				cwd,
+				stdin: "pipe",
+				env,
+				name: `dap:${adapter.name}:unix-socket`,
+			});
+			const proc = owner.child as DapClientState["proc"];
+			void drainReadable(proc.stdout);
+
 			// Wait for the socket file to appear (dlv needs to start listening)
 			await waitForCondition(
 				// `Bun.file(path).size` returns 0 for a missing file instead of
@@ -219,15 +225,15 @@ export class DapClient {
 			return client;
 		} catch (err) {
 			transport?.socket.end();
-			await owner.dispose();
-			await owner.awaitExit({ timeoutMs: 1_000 });
+			await owner?.dispose();
+			await owner?.awaitExit({ timeoutMs: 1_000 });
 			throw err;
 		} finally {
-			await fs.unlink(socketPath).catch(() => undefined);
+			await fs.rm(socketDir, { recursive: true, force: true });
 		}
 	}
 
-	/** macOS/other: listen on a random TCP port, spawn adapter with --client-addr, accept connection. */
+	/** Windows: listen on a random TCP port, spawn adapter with --client-addr, accept connection. */
 	static async #spawnSocketClientAddr({
 		adapter,
 		cwd,
@@ -513,6 +519,7 @@ export class DapClient {
 		}
 		this.#pendingRequests.delete(message.request_seq);
 		if (message.success) {
+			if (pending.command === "initialize") this.#initialized = true;
 			pending.resolve(message.body);
 			return;
 		}
@@ -542,6 +549,10 @@ export class DapClient {
 			if (handler) {
 				let body: unknown;
 				try {
+					// The protocol forbids adapter requests before the `initialize` response.
+					if (!this.#initialized) {
+						throw new Error(`${message.command} request arrived before initialize completed`);
+					}
 					body = await handler(message.arguments);
 				} catch (error) {
 					const errorMessage = toErrorMessage(error);
@@ -662,7 +673,7 @@ async function waitForCondition(
 	while (Date.now() < deadline) {
 		if (check()) return;
 		if (proc.exitCode !== null) {
-			throw new Error("Adapter process exited before socket was ready");
+			throw new Error("Adapter process exited before socket was ready (Delve must be 1.22.1 or newer)");
 		}
 		await Bun.sleep(50);
 	}

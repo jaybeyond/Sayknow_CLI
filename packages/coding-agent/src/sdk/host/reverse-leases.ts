@@ -95,6 +95,12 @@ export class ReverseLeaseRuntime {
 		this.#sweepTimer.unref?.();
 	}
 
+	/** A client that serves this session (an editor over ACP) is attached and heartbeating. */
+	get hasActiveLease(): boolean {
+		const now = this.#now();
+		return [...this.#leases.values()].some(lease => lease.active && lease.expiresAt > now);
+	}
+
 	registerProvider(
 		connectionId: string,
 		capability: string,

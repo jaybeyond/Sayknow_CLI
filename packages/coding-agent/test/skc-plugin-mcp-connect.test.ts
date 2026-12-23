@@ -4,6 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { buildPluginMcpConfigs, installSkcPluginBundle } from "../src/extensibility/skc-plugins";
 import { MCPManager } from "../src/runtime-mcp";
+import { useIsolatedAgentDir } from "./helpers/agent-dir-override";
+
+useIsolatedAgentDir();
 
 const fixturesRoot = path.join(import.meta.dir, "fixtures", "skc-plugins");
 const mcpBundle = path.join(fixturesRoot, "valid-mcp-bundle");

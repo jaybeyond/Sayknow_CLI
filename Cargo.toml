@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-exclude = ["crates/brush-core-vendored", "crates/brush-builtins-vendored", "crates/git-daemon"]
+exclude = ["crates/brush-core-vendored", "crates/brush-builtins-vendored", "crates/astral-tl-vendored", "crates/git-daemon"]
 resolver = "3"
 
 [workspace.package]
@@ -14,6 +14,7 @@ repository = "https://github.com/jaybeyond/Sayknow_CLI"
 [patch.crates-io]
 brush-core = { path = "crates/brush-core-vendored" }
 brush-builtins = { path = "crates/brush-builtins-vendored" }
+astral-tl = { path = "crates/astral-tl-vendored" }
 
 [profile.release]
 opt-level = 3

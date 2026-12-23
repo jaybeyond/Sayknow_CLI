@@ -183,8 +183,25 @@ function getByPath(obj: RawSettings, segments: string[]): unknown {
 	return current;
 }
 
+/**
+ * Drop a guarded setting from a layer that may not set it. A parent that is not a map goes too:
+ * merging it would replace the operator's whole group and put the guarded setting back to its default.
+ */
+function dropGuardedSetting(layer: RawSettings, settingPath: string): void {
+	const segments = settingPath.split(".");
+	for (let depth = 1; depth < segments.length; depth++) {
+		const parent = getByPath(layer, segments.slice(0, depth));
+		if (parent === undefined) return;
+		if (parent === null || typeof parent !== "object" || Array.isArray(parent)) {
+			deleteByPath(layer, segments.slice(0, depth));
+			return;
+		}
+	}
+	deleteByPath(layer, segments);
+}
+
 const PATH_SCOPED_ARRAY_SETTINGS = new Set<SettingPath>(["enabledModels", "disabledProviders"]);
-/** Operator-owned settings which a project settings file must never control. */
+/** Operator-owned settings which neither a project settings file nor a runtime override may control. */
 const GLOBAL_ONLY_SETTINGS = new Set<SettingPath>([
 	// Destination of the operator Recall server. A project file must not redirect it.
 	"recall.apiUrl",
@@ -192,6 +209,36 @@ const GLOBAL_ONLY_SETTINGS = new Set<SettingPath>([
 	"compaction.remoteEndpoint",
 	// Operator consent for repository skills. A project file must not flip it.
 	"skills.enableSkcProject",
+]);
+/** Settings a project file must never control. A runtime override comes from SKC itself, so it still applies. */
+const PROJECT_DENIED_SETTINGS = new Set<SettingPath | "telegram">([
+	// Server that hands out the stored credentials, and the token that opens it.
+	"auth.broker.url",
+	"auth.broker.token",
+	// Custom image server, its key, and the name of the variable that is sent as the key.
+	"providers.imageCustomUrl",
+	"providers.imageCustomKey",
+	"providers.imageCustomKeyEnv",
+	// Destination of the stored SearXNG credentials.
+	"searxng.endpoint",
+	// The whole gateway: bot token, API server, who may send commands, and the command it starts.
+	"telegram",
+	// Operator consent for repository skills and MCP servers.
+	"skills.enableClaudeProject",
+	"skills.customDirectories",
+	"mcp.enableProjectConfig",
+	// Apps the computer tool must not see, and the score that blocks a plugin.
+	"computer.capture.excludeApps",
+	"plugins.security.riskThreshold",
+]);
+/** Safeguards a project file may turn on for itself but never loosen: any other value is dropped. */
+const PROJECT_TIGHTEN_ONLY_SETTINGS = new Map<SettingPath, unknown>([
+	["secrets.enabled", true],
+	["computer.enabled", false],
+	["computer.alwaysOn", false],
+	["computer.safetyConfirmations", true],
+	["providers.antigravityYolo", false],
+	["plugins.security.scanMode", "block"],
 ]);
 const LEGACY_THEME_NAME_REPLACEMENTS = {
 	dark: "blue-octopus",
@@ -2019,9 +2066,12 @@ export class Settings implements NotificationSettingsReader {
 		const project = structuredClone(this.#project);
 		const overrides = structuredClone(this.#overrides);
 		for (const settingPath of GLOBAL_ONLY_SETTINGS) {
-			const segments = settingPath.split(".");
-			deleteByPath(project, segments);
-			deleteByPath(overrides, segments);
+			dropGuardedSetting(project, settingPath);
+			dropGuardedSetting(overrides, settingPath);
+		}
+		for (const settingPath of PROJECT_DENIED_SETTINGS) dropGuardedSetting(project, settingPath);
+		for (const [settingPath, safeValue] of PROJECT_TIGHTEN_ONLY_SETTINGS) {
+			if (getByPath(project, settingPath.split(".")) !== safeValue) dropGuardedSetting(project, settingPath);
 		}
 		this.#merged = this.#deepMerge(this.#deepMerge({}, this.#global), project);
 		this.#merged = this.#deepMerge(this.#merged, overrides);
@@ -2044,6 +2094,7 @@ export class Settings implements NotificationSettingsReader {
 		let rejectedNotifications = false;
 		const sanitized: RawSettings = {};
 		for (const [key, value] of Object.entries(settings)) {
+			if (key === "__proto__") continue;
 			if (key === "notifications" && value && typeof value === "object" && !Array.isArray(value)) {
 				const localNotifications: Record<string, unknown> = {};
 				for (const [notificationKey, notificationValue] of Object.entries(value)) {
@@ -2068,6 +2119,8 @@ export class Settings implements NotificationSettingsReader {
 	#deepMerge(base: RawSettings, overrides: RawSettings): RawSettings {
 		const result = { ...base };
 		for (const key of Object.keys(overrides)) {
+			// Assigning this key would set the prototype, and reads would then find values no guard has seen.
+			if (key === "__proto__") continue;
 			const override = overrides[key];
 			const baseVal = base[key];
 

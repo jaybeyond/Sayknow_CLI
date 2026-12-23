@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { BUN_ISOLATION_ARGS } from "../../src/cli/bun-launch";
 import {
 	buildWorkerCommand,
 	claimSkcOctoTask,
@@ -521,8 +522,9 @@ describe("native skc octo runtime", () => {
 			"C:\\Users\\you\\.bun\\bin\\bun.exe",
 		);
 
+		const isolation = BUN_ISOLATION_ARGS.map(arg => `'${arg}'`).join(" ");
 		expect(command).toBe(
-			"'C:\\Users\\you\\.bun\\bin\\bun.exe' 'C:\\repo\\node_modules\\@sayknow-cli\\coding-agent\\bin\\skc.js'",
+			`'C:\\Users\\you\\.bun\\bin\\bun.exe' ${isolation} 'C:\\repo\\node_modules\\@sayknow-cli\\coding-agent\\bin\\skc.js'`,
 		);
 		expect(command).not.toBe("'C:\\repo\\node_modules\\@sayknow-cli\\coding-agent\\bin\\skc.js'");
 	});

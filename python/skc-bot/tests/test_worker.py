@@ -1,8 +1,8 @@
-"""Resume-aware behavior of `worker._run_rpc_blocking`.
+"""Resume-aware behavior of `worker._run_agent_blocking`.
 
-These tests swap `skc_bot.worker.RpcClient` for a recording fake so we can
-observe the `extra_args` and `set_todos` decisions the driver takes based on
-whether the workspace's skc session directory already holds a JSONL transcript.
+These tests swap `skc_bot.worker.AgentClient` for a recording fake so we can
+observe the `resume` and todo-list decisions the driver takes based on whether
+the workspace's skc session directory already holds a JSONL transcript.
 """
 
 from __future__ import annotations
@@ -15,20 +15,19 @@ from types import SimpleNamespace
 import pytest
 
 from skc_bot import worker
+from skc_bot.agent_client import AgentError
 from skc_bot.config import Settings
 from skc_bot.git_ops import DirtyState
 
 
-class _FakeRpcClient:
-    instances: list[_FakeRpcClient] = []
+class _FakeAgentClient:
+    instances: list[_FakeAgentClient] = []
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
-        self.set_todos_calls: list[list[dict]] = []
-        self.get_todos_calls = 0
         self.stop_calls = 0
-        self.mark_closed_calls: list[BaseException] = []
-        _FakeRpcClient.instances.append(self)
+        self.prompts: list[str] = []
+        _FakeAgentClient.instances.append(self)
 
     def __enter__(self):
         return self
@@ -36,59 +35,21 @@ class _FakeRpcClient:
     def __exit__(self, exc_type, exc, tb):
         return False
 
-    def install_headless_ui(self) -> None:
-        pass
-
-    def on_tool_execution_end(self, _cb) -> None:
-        pass
-
-    def on_message_update(self, _cb) -> None:
-        pass
-
     def stop(self) -> None:
         self.stop_calls += 1
 
-    def _mark_closed(self, error: BaseException) -> None:
-        self.mark_closed_calls.append(error)
-
-    def set_todos(self, phases):
-        self.set_todos_calls.append(phases)
-
-    def get_todos(self):
-        self.get_todos_calls += 1
-        return ()
-
-    def prompt_and_wait(self, prompt, timeout):
-        if not hasattr(self, "prompts"):
-            self.prompts: list[str] = []
+    def run(self, prompt, *, timeout):
         self.prompts.append(prompt)
         hook = getattr(self, "on_prompt", None)
         if hook is not None:
-            hook(self, prompt)
-
-        class _Turn:
-            messages: list = []
-            events: list = []
-            assistant_text: str = "ok"
-
-        return _Turn()
+            hook(prompt)
+        if self.stop_calls:
+            raise AgentError("skc was stopped")
+        return "ok"
 
 
-_SEEDED_PHASES = [
-    {
-        "id": "p1",
-        "name": "Reproduce",
-        "tasks": [
-            {
-                "id": "t1",
-                "content": "do it",
-                "status": "pending",
-                "notes": "",
-                "details": "",
-            }
-        ],
-    }
-]
+_SEEDED_PHASES = [{"name": "Reproduce", "tasks": ["do it"]}]
+_TODO_LIST = "\n\n# Todo list\n\n## Reproduce\n- [ ] do it\n"
 
 
 def _make_inputs(
@@ -139,12 +100,12 @@ def _make_inputs(
 
 @pytest.fixture(autouse=True)
 def _reset_fake() -> None:
-    _FakeRpcClient.instances.clear()
+    _FakeAgentClient.instances.clear()
 
 
 @pytest.fixture(autouse=True)
 def _patch_worker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("skc_bot.worker.RpcClient", _FakeRpcClient)
+    monkeypatch.setattr("skc_bot.worker.AgentClient", _FakeAgentClient)
     monkeypatch.setattr("skc_bot.worker._AGENT_HOME_STAGE", tmp_path / "missing-agent-home-stage")
     monkeypatch.setattr("skc_bot.worker.host_tools.build", lambda _b: ())
     monkeypatch.setattr(
@@ -158,11 +119,11 @@ def _patch_worker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_passes_continue_when_session_jsonl_present(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_passes_continue_when_session_jsonl_present(tmp_path: Path, settings: Settings) -> None:
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=True)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -171,11 +132,11 @@ async def test_run_rpc_passes_continue_when_session_jsonl_present(tmp_path: Path
         )
     finally:
         loop.close()
-    assert _FakeRpcClient.instances[0].kwargs["extra_args"] == ("--continue",)
+    assert _FakeAgentClient.instances[0].kwargs["resume"] is True
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_omits_continue_when_session_empty(
+async def test_run_agent_omits_continue_when_session_empty(
     tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     agent_home = tmp_path / "agent-home"
@@ -185,7 +146,7 @@ async def test_run_rpc_omits_continue_when_session_empty(
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=False)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -194,16 +155,14 @@ async def test_run_rpc_omits_continue_when_session_empty(
         )
     finally:
         loop.close()
-    assert _FakeRpcClient.instances[0].kwargs["extra_args"] == ()
-    client_kwargs = _FakeRpcClient.instances[0].kwargs
+    assert _FakeAgentClient.instances[0].kwargs["resume"] is False
+    client_kwargs = _FakeAgentClient.instances[0].kwargs
     assert client_kwargs["env"]["HOME"] == str(agent_home)
     assert client_kwargs["env"]["GITHUB_TOKEN"] == ""
     assert client_kwargs["env"]["GITHUB_WEBHOOK_SECRET"] == ""
     assert client_kwargs["env"]["SKC_BOT_REPLAY_TOKEN"] == ""
     assert client_kwargs["env"]["SKC_BOT_GH_PROXY_HMAC_KEY"] == ""
-    assert client_kwargs["user"] is None
-    assert client_kwargs["group"] is None
-    assert client_kwargs["extra_groups"] is None
+    assert client_kwargs["process_kwargs"] == {}
 
 
 def test_build_extra_env_stages_agent_home(tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -233,10 +192,15 @@ def test_build_extra_env_stages_agent_home(tmp_path: Path, settings: Settings, m
     assert (agent_home / ".agent" / "rules" / "rule.md").stat().st_mode & 0o777 == 0o644
     assert (agent_home / ".skc" / "agent").stat().st_mode & 0o777 == 0o755
     assert (agent_home / ".skc" / "agent" / "models.yml").stat().st_mode & 0o777 == 0o644
+    assert (agent_home / ".skc" / "agent" / "config.yml").read_text() == "mcp:\n  codeMode: false\n"
+
+    (skc_agent_dir / "config.yml").write_text("mcp:\n  codeMode: true\n", encoding="utf-8")
+    worker._build_extra_env(settings)
+    assert (agent_home / ".skc" / "agent" / "config.yml").read_text() == "mcp:\n  codeMode: true\n"
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_omits_home_when_agent_home_absent(
+async def test_run_agent_omits_home_when_agent_home_absent(
     tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(worker, "_AGENT_HOME", tmp_path / "missing-agent-home")
@@ -244,7 +208,7 @@ async def test_run_rpc_omits_home_when_agent_home_absent(
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=False)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -253,7 +217,7 @@ async def test_run_rpc_omits_home_when_agent_home_absent(
         )
     finally:
         loop.close()
-    client_kwargs = _FakeRpcClient.instances[0].kwargs
+    client_kwargs = _FakeAgentClient.instances[0].kwargs
     assert "HOME" not in client_kwargs["env"]
     assert client_kwargs["env"]["GITHUB_TOKEN"] == ""
     assert client_kwargs["env"]["GITHUB_WEBHOOK_SECRET"] == ""
@@ -262,11 +226,11 @@ async def test_run_rpc_omits_home_when_agent_home_absent(
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_uses_workspace_xdg_dirs_without_slot(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_uses_workspace_xdg_dirs_without_slot(tmp_path: Path, settings: Settings) -> None:
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=False, slot_uid=None)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -276,7 +240,7 @@ async def test_run_rpc_uses_workspace_xdg_dirs_without_slot(tmp_path: Path, sett
     finally:
         loop.close()
 
-    env = _FakeRpcClient.instances[0].kwargs["env"]
+    env = _FakeAgentClient.instances[0].kwargs["env"]
     xdg_root = inputs.workspace.root / ".skc-xdg"
     for key in ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
         path = Path(env[key])
@@ -298,7 +262,7 @@ async def test_run_rpc_uses_workspace_xdg_dirs_without_slot(tmp_path: Path, sett
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_uses_workspace_xdg_dirs_for_slot_without_chown(
+async def test_run_agent_uses_workspace_xdg_dirs_for_slot_without_chown(
     tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     chown_calls: list[tuple[Path, int, int]] = []
@@ -309,7 +273,7 @@ async def test_run_rpc_uses_workspace_xdg_dirs_for_slot_without_chown(
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=False, slot_uid=2001)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -319,7 +283,7 @@ async def test_run_rpc_uses_workspace_xdg_dirs_for_slot_without_chown(
     finally:
         loop.close()
 
-    env = _FakeRpcClient.instances[0].kwargs["env"]
+    env = _FakeAgentClient.instances[0].kwargs["env"]
     for key in ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
         base = Path(env[key])
         assert base.is_dir()
@@ -329,11 +293,11 @@ async def test_run_rpc_uses_workspace_xdg_dirs_for_slot_without_chown(
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_skips_set_todos_on_resumed_triage(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_sends_no_todo_list_on_resumed_triage(tmp_path: Path, settings: Settings) -> None:
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=True)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -342,15 +306,15 @@ async def test_run_rpc_skips_set_todos_on_resumed_triage(tmp_path: Path, setting
         )
     finally:
         loop.close()
-    assert _FakeRpcClient.instances[0].set_todos_calls == []
+    assert _FakeAgentClient.instances[0].prompts == ["x"]
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_seeds_todos_on_fresh_triage(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_sends_todo_list_on_fresh_triage(tmp_path: Path, settings: Settings) -> None:
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=False)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -359,17 +323,15 @@ async def test_run_rpc_seeds_todos_on_fresh_triage(tmp_path: Path, settings: Set
         )
     finally:
         loop.close()
-    calls = _FakeRpcClient.instances[0].set_todos_calls
-    assert len(calls) == 1
-    assert calls[0] == _SEEDED_PHASES
+    assert _FakeAgentClient.instances[0].prompts == ["x" + _TODO_LIST]
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_merges_todos_on_followup_with_resume(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_sends_todo_list_on_followup_with_resume(tmp_path: Path, settings: Settings) -> None:
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=True)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="handle_comment",
             prompt="x",
@@ -378,18 +340,19 @@ async def test_run_rpc_merges_todos_on_followup_with_resume(tmp_path: Path, sett
         )
     finally:
         loop.close()
-    client = _FakeRpcClient.instances[0]
-    assert client.get_todos_calls == 1
-    assert len(client.set_todos_calls) == 1
-    assert len(client.set_todos_calls[0]) == len(_SEEDED_PHASES)
+    assert _FakeAgentClient.instances[0].prompts == ["x" + _TODO_LIST]
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_passes_slot_uid_user_slot_group_and_skc_extra_group(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_passes_slot_uid_user_slot_group_and_skc_extra_group(
+    tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("skc_bot.sandbox._slot_permissions_active", lambda uid: uid is not None)
+    monkeypatch.setattr(worker, "_prepare_slot_runtime_env", lambda _ws, _slot: {})
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=False, slot_uid=2001)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -398,14 +361,12 @@ async def test_run_rpc_passes_slot_uid_user_slot_group_and_skc_extra_group(tmp_p
         )
     finally:
         loop.close()
-    client_kwargs = _FakeRpcClient.instances[0].kwargs
-    assert client_kwargs["user"] == 2001
-    assert client_kwargs["group"] == 2001
-    assert client_kwargs["extra_groups"] == ["skc"]
+    client_kwargs = _FakeAgentClient.instances[0].kwargs
+    assert client_kwargs["process_kwargs"] == {"user": 2001, "group": 2001, "extra_groups": [2000], "umask": 0o002}
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_arms_hard_timeout_timer(
+async def test_run_agent_arms_hard_timeout_timer(
     tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     timers = []
@@ -431,7 +392,7 @@ async def test_run_rpc_arms_hard_timeout_timer(
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=False)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -450,7 +411,7 @@ async def test_run_rpc_arms_hard_timeout_timer(
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_hard_timeout_stops_client_and_fails(
+async def test_run_agent_hard_timeout_stops_client_and_fails(
     tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class FiringTimer:
@@ -471,7 +432,7 @@ async def test_run_rpc_hard_timeout_stops_client_and_fails(
     loop = asyncio.new_event_loop()
     try:
         with pytest.raises(TimeoutError, match="hard timeout"):
-            worker._run_rpc_blocking(
+            worker._run_agent_blocking(
                 inputs,
                 task_kind="triage_issue",
                 prompt="x",
@@ -481,25 +442,14 @@ async def test_run_rpc_hard_timeout_stops_client_and_fails(
     finally:
         loop.close()
 
-    fake = _FakeRpcClient.instances[0]
+    fake = _FakeAgentClient.instances[0]
     assert fake.stop_calls == 1
-    # `_cancel_hook` (used by both manual cancel and hard timeout) MUST also call
-    # `_mark_closed` to unblock `_wait_for_agent_end` — `stop()` alone leaves
-    # `_closed_error` unset (skc_rpc bug), so the worker would hang otherwise.
-    assert len(fake.mark_closed_calls) == 1
-    from skc_rpc import RpcProcessExitError
-
-    assert isinstance(fake.mark_closed_calls[0], RpcProcessExitError)
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_cancel_hook_stops_and_marks_closed(
+async def test_run_agent_cancel_hook_stops_the_client(
     tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The cancel hook registered with `register_cancel_hook` must call both
-    `client.stop()` AND `client._mark_closed()`. The latter is the workaround for
-    an upstream skc_rpc bug where `stop()` does not set `_closed_error`, leaving
-    `_wait_for_agent_end` blocked until timeout."""
     captured: list = []
     monkeypatch.setattr("skc_bot.worker.register_cancel_hook", lambda hook: captured.append(hook))
     monkeypatch.setattr("skc_bot.worker.unregister_cancel_hook", lambda: None)
@@ -507,7 +457,7 @@ async def test_run_rpc_cancel_hook_stops_and_marks_closed(
     inputs, bindings = _make_inputs(tmp_path, settings, session_has_jsonl=False)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="x",
@@ -519,15 +469,10 @@ async def test_run_rpc_cancel_hook_stops_and_marks_closed(
 
     assert len(captured) == 1
     hook = captured[0]
-    fake = _FakeRpcClient.instances[0]
+    fake = _FakeAgentClient.instances[0]
     pre_stop = fake.stop_calls
     hook()  # Simulate the API/worker firing the cancel
     assert fake.stop_calls == pre_stop + 1
-    assert len(fake.mark_closed_calls) == 1
-    from skc_rpc import RpcProcessExitError
-
-    assert isinstance(fake.mark_closed_calls[0], RpcProcessExitError)
-    assert "cancelled by operator" in str(fake.mark_closed_calls[0])
 
 
 class _ClassifiedRow:
@@ -551,12 +496,12 @@ def _make_inputs_with_classification(
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_sends_reminder_when_pr_class_quits_early(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_sends_reminder_when_pr_class_quits_early(tmp_path: Path, settings: Settings) -> None:
     """`bug` classified turn that never calls a terminal tool gets a reminder."""
     inputs, bindings = _make_inputs_with_classification(tmp_path, settings, classification="bug")
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="kickoff",
@@ -565,7 +510,7 @@ async def test_run_rpc_sends_reminder_when_pr_class_quits_early(tmp_path: Path, 
         )
     finally:
         loop.close()
-    fake = _FakeRpcClient.instances[0]
+    fake = _FakeAgentClient.instances[0]
     # kickoff + 2 reminders (default SKC_BOT_TASK_COMPLETION_MAX_REMINDERS=2)
     assert len(fake.prompts) == 1 + settings.task_completion_max_reminders
     assert fake.prompts[0] == "kickoff"
@@ -573,61 +518,41 @@ async def test_run_rpc_sends_reminder_when_pr_class_quits_early(tmp_path: Path, 
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_stops_reminding_after_terminal_tool(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_stops_reminding_after_terminal_tool(
+    tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A reminder turn that fires `gh_open_pr` halts the loop."""
     inputs, bindings = _make_inputs_with_classification(tmp_path, settings, classification="bug")
 
-    # First turn returns with no terminal tool; first reminder causes the
-    # agent to "call" gh_open_pr — simulated by mutating the worker's
-    # tools_called set via the on_prompt hook on the next prompt.
-    def _on_prompt(client: _FakeRpcClient, prompt: str) -> None:
-        if len(client.prompts) == 2:  # this is the first reminder
-            # Mimic a tool_end firing during the reminder turn by writing
-            # into the closure set the driver tracks. We can't reach it
-            # directly; instead trip the abort path? No — use the public
-            # contract: tool_end fires through on_tool_execution_end. The
-            # driver registers the callback before prompt_and_wait, so we
-            # replay it here.
-            for cb in client._tool_end_callbacks:
-                cb(SimpleNamespace(tool_name="gh_open_pr", result={}))
+    def _on_prompt(client: _FakeAgentClient, _prompt: str) -> None:
+        # The first attempt fails, so it must not count as finishing the task.
+        client.kwargs["on_tool_end"]("gh_open_pr", len(client.prompts) == 2)
 
-    # Capture the registered tool_end callback on the fake.
-    original_on_tool_end = _FakeRpcClient.on_tool_execution_end
-
-    def _record_tool_end(self, cb) -> None:
-        self._tool_end_callbacks = getattr(self, "_tool_end_callbacks", [])
-        self._tool_end_callbacks.append(cb)
-
-    _FakeRpcClient.on_tool_execution_end = _record_tool_end  # type: ignore[assignment]
+    monkeypatch.setattr(_FakeAgentClient, "on_prompt", _on_prompt, raising=False)
+    loop = asyncio.new_event_loop()
     try:
-        _FakeRpcClient.on_prompt = staticmethod(_on_prompt)  # type: ignore[attr-defined]
-        loop = asyncio.new_event_loop()
-        try:
-            worker._run_rpc_blocking(
-                inputs,
-                task_kind="triage_issue",
-                prompt="kickoff",
-                loop=loop,
-                bindings=bindings,  # type: ignore[arg-type]
-            )
-        finally:
-            loop.close()
+        worker._run_agent_blocking(
+            inputs,
+            task_kind="triage_issue",
+            prompt="kickoff",
+            loop=loop,
+            bindings=bindings,  # type: ignore[arg-type]
+        )
     finally:
-        _FakeRpcClient.on_tool_execution_end = original_on_tool_end  # type: ignore[assignment]
-        delattr(_FakeRpcClient, "on_prompt")
+        loop.close()
 
-    fake = _FakeRpcClient.instances[0]
+    fake = _FakeAgentClient.instances[0]
     # kickoff + 1 reminder; second reminder NOT sent because gh_open_pr fired.
     assert len(fake.prompts) == 2, fake.prompts
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_skips_reminder_for_non_pr_classification(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_skips_reminder_for_non_pr_classification(tmp_path: Path, settings: Settings) -> None:
     """`question` classified turns are not enforced — no reminder."""
     inputs, bindings = _make_inputs_with_classification(tmp_path, settings, classification="question")
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="kickoff",
@@ -636,17 +561,17 @@ async def test_run_rpc_skips_reminder_for_non_pr_classification(tmp_path: Path, 
         )
     finally:
         loop.close()
-    fake = _FakeRpcClient.instances[0]
+    fake = _FakeAgentClient.instances[0]
     assert len(fake.prompts) == 1
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_skips_reminder_when_unclassified(tmp_path: Path, settings: Settings) -> None:
+async def test_run_agent_skips_reminder_when_unclassified(tmp_path: Path, settings: Settings) -> None:
     """No classification (agent quit before classify_issue) → no reminder."""
     inputs, bindings = _make_inputs_with_classification(tmp_path, settings, classification=None)
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="triage_issue",
             prompt="kickoff",
@@ -655,7 +580,7 @@ async def test_run_rpc_skips_reminder_when_unclassified(tmp_path: Path, settings
         )
     finally:
         loop.close()
-    fake = _FakeRpcClient.instances[0]
+    fake = _FakeAgentClient.instances[0]
     assert len(fake.prompts) == 1
 
 
@@ -665,7 +590,7 @@ async def test_run_rpc_skips_reminder_when_unclassified(tmp_path: Path, settings
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_sends_dirty_state_reminder_when_worktree_has_unpushed_work(
+async def test_run_agent_sends_dirty_state_reminder_when_worktree_has_unpushed_work(
     tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Agent ended its turn with unpushed commits → reminder fires; clean → loop exits."""
@@ -677,7 +602,7 @@ async def test_run_rpc_sends_dirty_state_reminder_when_worktree_has_unpushed_wor
 
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="handle_comment",
             prompt="kickoff",
@@ -687,7 +612,7 @@ async def test_run_rpc_sends_dirty_state_reminder_when_worktree_has_unpushed_wor
     finally:
         loop.close()
 
-    fake = _FakeRpcClient.instances[0]
+    fake = _FakeAgentClient.instances[0]
     assert len(fake.prompts) == 2, fake.prompts
     reminder = fake.prompts[1]
     assert "Unpushed commits" in reminder
@@ -696,7 +621,7 @@ async def test_run_rpc_sends_dirty_state_reminder_when_worktree_has_unpushed_wor
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_skips_dirty_state_reminder_when_worktree_is_clean(
+async def test_run_agent_skips_dirty_state_reminder_when_worktree_is_clean(
     tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Clean worktree at end of turn → no extra prompts."""
@@ -709,7 +634,7 @@ async def test_run_rpc_skips_dirty_state_reminder_when_worktree_is_clean(
 
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="handle_comment",
             prompt="kickoff",
@@ -719,12 +644,12 @@ async def test_run_rpc_skips_dirty_state_reminder_when_worktree_is_clean(
     finally:
         loop.close()
 
-    fake = _FakeRpcClient.instances[0]
+    fake = _FakeAgentClient.instances[0]
     assert len(fake.prompts) == 1
 
 
 @pytest.mark.asyncio
-async def test_run_rpc_caps_dirty_state_reminders_at_budget(
+async def test_run_agent_caps_dirty_state_reminders_at_budget(
     tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Persistently dirty workspace must not loop past the reminder budget."""
@@ -734,7 +659,7 @@ async def test_run_rpc_caps_dirty_state_reminders_at_budget(
 
     loop = asyncio.new_event_loop()
     try:
-        worker._run_rpc_blocking(
+        worker._run_agent_blocking(
             inputs,
             task_kind="handle_comment",
             prompt="kickoff",
@@ -744,7 +669,7 @@ async def test_run_rpc_caps_dirty_state_reminders_at_budget(
     finally:
         loop.close()
 
-    fake = _FakeRpcClient.instances[0]
+    fake = _FakeAgentClient.instances[0]
     # kickoff + N reminders, capped at the configured budget (default 2).
     assert len(fake.prompts) == 1 + settings.task_completion_max_reminders
 
@@ -841,7 +766,7 @@ def test_capture_natives_cache_swallows_capture_exception(
     cache = _RecordingNativesCache(raise_on_capture=True)
     inputs = _make_capture_inputs(tmp_path, settings, cache=cache, with_native_artifacts=True)
     # Bypass git: stub the key compute so capture is reached.
-    monkeypatch.setattr(worker, "natives_compute_key", lambda _repo_dir: "deadbeef")
+    monkeypatch.setattr(worker, "natives_compute_key", lambda _repo_dir, slot_uid: "deadbeef")
     # Must not propagate the RuntimeError.
     worker._capture_natives_cache(inputs)
     assert len(cache.capture_calls) == 1
@@ -852,7 +777,7 @@ def test_capture_natives_cache_records_on_success(
 ) -> None:
     cache = _RecordingNativesCache()
     inputs = _make_capture_inputs(tmp_path, settings, cache=cache, with_native_artifacts=True)
-    monkeypatch.setattr(worker, "natives_compute_key", lambda _repo_dir: "cafef00d")
+    monkeypatch.setattr(worker, "natives_compute_key", lambda _repo_dir, slot_uid: "cafef00d")
     worker._capture_natives_cache(inputs)
     assert len(cache.capture_calls) == 1
     repo, key, native_dir = cache.capture_calls[0]

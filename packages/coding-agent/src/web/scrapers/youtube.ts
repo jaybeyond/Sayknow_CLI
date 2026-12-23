@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { ptree, Snowflake } from "@sayknow-cli/utils";
+import { projectSafeSpawnEnv } from "@sayknow-cli/utils/shell-config";
 import type { Settings } from "../../config/settings";
 import type { AgentStorage } from "../../session/agent-storage";
 import { throwIfAborted } from "../../tools/tool-errors";
@@ -175,16 +176,21 @@ export const handleYouTube: SpecialHandler = async (
 	const execOptions = {
 		mode: "group" as const,
 		signal,
+		env: projectSafeSpawnEnv(),
 		allowNonZero: true,
 		allowAbort: true,
 		stderr: "full" as const,
 	};
+	// The only place yt-dlp is started. It reads `./yt-dlp.conf`, and a config file
+	// can run commands (`--exec`), so the project being worked on must not supply one.
+	const runYtDlp = (...args: string[]) =>
+		ptree.exec(
+			[ytdlp, "--ignore-config", "--no-warnings", "--no-playlist", "--skip-download", ...args, videoUrl],
+			execOptions,
+		);
 
 	// Fetch video metadata
-	const metaResult = await ptree.exec(
-		[ytdlp, "--dump-json", "--no-warnings", "--no-playlist", "--skip-download", videoUrl],
-		execOptions,
-	);
+	const metaResult = await runYtDlp("--dump-json");
 
 	let title = "YouTube Video";
 	let channel = "";
@@ -224,10 +230,7 @@ export const handleYouTube: SpecialHandler = async (
 	let transcriptSource = "";
 
 	// First, list available subtitles
-	const listResult = await ptree.exec(
-		[ytdlp, "--list-subs", "--no-warnings", "--no-playlist", "--skip-download", videoUrl],
-		execOptions,
-	);
+	const listResult = await runYtDlp("--list-subs");
 
 	const hasManualSubs = listResult.stdout.includes("[info] Available subtitles");
 	const hasAutoSubs = listResult.stdout.includes("[info] Available automatic captions");
@@ -239,22 +242,14 @@ export const handleYouTube: SpecialHandler = async (
 	try {
 		// Try manual subtitles first (English preferred)
 		if (hasManualSubs) {
-			const subResult = await ptree.exec(
-				[
-					ytdlp,
-					"--write-sub",
-					"--sub-lang",
-					"en,en-US,en-GB",
-					"--sub-format",
-					"vtt",
-					"--skip-download",
-					"--no-warnings",
-					"--no-playlist",
-					"-o",
-					tmpBase,
-					videoUrl,
-				],
-				execOptions,
+			const subResult = await runYtDlp(
+				"--write-sub",
+				"--sub-lang",
+				"en,en-US,en-GB",
+				"--sub-format",
+				"vtt",
+				"-o",
+				tmpBase,
 			);
 
 			if (subResult.ok) {
@@ -271,22 +266,14 @@ export const handleYouTube: SpecialHandler = async (
 
 		// Fall back to auto-generated captions
 		if (!transcript && hasAutoSubs) {
-			const autoResult = await ptree.exec(
-				[
-					ytdlp,
-					"--write-auto-sub",
-					"--sub-lang",
-					"en,en-US,en-GB",
-					"--sub-format",
-					"vtt",
-					"--skip-download",
-					"--no-warnings",
-					"--no-playlist",
-					"-o",
-					tmpBase,
-					videoUrl,
-				],
-				execOptions,
+			const autoResult = await runYtDlp(
+				"--write-auto-sub",
+				"--sub-lang",
+				"en,en-US,en-GB",
+				"--sub-format",
+				"vtt",
+				"-o",
+				tmpBase,
 			);
 
 			if (autoResult.ok) {

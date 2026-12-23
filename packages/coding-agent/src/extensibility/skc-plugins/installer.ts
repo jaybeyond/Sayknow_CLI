@@ -7,6 +7,7 @@ import { gunzipSync } from "node:zlib";
 import { compileSkcPluginBundle } from "./compiler";
 import { skcPluginProjectRoot, skcPluginUserRoot } from "./paths";
 import {
+	approvedProjectEntries,
 	readRegistry,
 	registryEntryFingerprint,
 	sortRegistryEntries,
@@ -366,10 +367,14 @@ export async function installSkcPluginBundle(
 			);
 			if (existing) {
 				const sameContent = registryEntryFingerprint(existing) === registryEntryFingerprint(candidate);
-				if (sameContent && (await isDirectory(finalDir))) {
+				// An entry that came with the checkout is replaced by the verified one:
+				// the same files can still sit next to a different MCP command.
+				const approved =
+					options.scope === "user" || (await approvedProjectEntries(options.cwd, [existing])).length > 0;
+				if (sameContent && approved && (await isDirectory(finalDir))) {
 					return { status: "unchanged" as const, entry: existing };
 				}
-				if (!options.force) {
+				if (!options.force && !(sameContent && !approved)) {
 					throw new SkcPluginLoadError(
 						"install_conflict",
 						`SKC plugin "${bundle.name}" is already installed with different content; pass --force to replace it`,

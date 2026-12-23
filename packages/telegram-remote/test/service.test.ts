@@ -7,7 +7,7 @@ import { MESSAGES, UNAUTHORIZED_REFUSAL } from "../src/messages";
 import { RpcAttachmentStore } from "../src/rpc-attachment-store";
 import { FakeRpcBackend } from "../src/rpc-backend";
 import { runService } from "../src/service";
-import type { CoordinationStatus, IncomingUpdate } from "../src/types";
+import type { CoordinationStatus, IncomingUpdate, WatchEventsInput, WatchEventsResult } from "../src/types";
 import { FakeCoordinatorClient, FakeTransport, message, preset, presetMap } from "./helpers";
 
 function serviceConfig(overrides: Partial<ServiceConfig["policy"]> = {}): ServiceConfig {
@@ -117,6 +117,32 @@ test("push enabled with stateDir starts notifier", async () => {
 		{ coordinator, transport },
 	);
 	expect(coordinator.countOf("watchEvents")).toBeGreaterThan(0);
+});
+
+test("stopping does not wait for the notifier's long poll", async () => {
+	class LongPollingCoordinator extends FakeCoordinatorClient {
+		readonly polling = Promise.withResolvers<void>();
+		readonly closed = Promise.withResolvers<void>();
+		override async watchEvents(input: WatchEventsInput): Promise<WatchEventsResult> {
+			this.polling.resolve();
+			await this.closed.promise;
+			return {
+				ok: false,
+				reason: "coordinator_process_exited",
+				events: [],
+				latestSeq: input.afterSeq,
+				timedOut: false,
+			};
+		}
+		async close(): Promise<void> {
+			this.closed.resolve();
+		}
+	}
+	const coordinator = new LongPollingCoordinator();
+	const transport = new FakeTransport([]);
+	transport.run = () => coordinator.polling.promise;
+	const stateDir = await mkdtemp(join(tmpdir(), "gtr-service-"));
+	await runService({ ...serviceConfig(), enablePush: true, stateDir }, { coordinator, transport });
 });
 
 test("RPC mode does not instantiate or browse the coordinator", async () => {

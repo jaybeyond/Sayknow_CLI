@@ -318,12 +318,13 @@ class ProxyGitTransport:
         base_url: str,
         hmac_key: str | bytes,
         transport: httpx.BaseTransport | None = None,
-        timeout: float = 120.0,
+        git_timeout: float = 120.0,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._key = hmac_key.encode("utf-8") if isinstance(hmac_key, str) else hmac_key
         self._transport = transport
-        self._timeout = httpx.Timeout(timeout, connect=10.0)
+        # gh-proxy kills git at `git_timeout`. Wait longer, so that the answer is git's own result.
+        self._timeout = httpx.Timeout(git_timeout + 30.0, connect=10.0)
 
     def _client(self) -> httpx.Client:
         return httpx.Client(
@@ -346,11 +347,8 @@ class ProxyGitTransport:
         return data if isinstance(data, dict) else {}
 
     def clone_pool(self, *, repo: str, clone_url: str, default_branch: str, target: Path) -> None:
-        del target  # remote-resolved on the proxy side from `repo`
-        self._post(
-            "/gh/v1/git/clone",
-            {"repo": repo, "clone_url": clone_url, "default_branch": default_branch},
-        )
+        del target, clone_url  # the proxy derives both from `repo`
+        self._post("/gh/v1/git/clone", {"repo": repo, "default_branch": default_branch})
 
     def fetch_pool(self, *, repo: str, pool_dir: Path) -> None:
         del pool_dir

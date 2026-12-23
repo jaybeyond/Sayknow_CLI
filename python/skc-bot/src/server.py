@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -13,10 +14,12 @@ from typing import Any
 from fastapi import Body, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import SecretStr
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from skc_bot import github_events
 from skc_bot.autoclose import AutocloseScheduler
-from skc_bot.config import Settings, get_settings
+from skc_bot.config import Settings, get_settings, is_loopback_host
 from skc_bot.dashboard import render_index, static_dir, tail_jsonl
 from skc_bot.db import (
     INACTIVE_EVENT_STATES,
@@ -42,6 +45,39 @@ from skc_bot.queue import WorkerPool
 from skc_bot.sandbox import SandboxManager
 
 log = logging.getLogger(__name__)
+
+# GitHub does not deliver webhook payloads above 25 MB.
+_MAX_BODY_BYTES = 25 * 1024 * 1024
+
+
+class _BodyLimitMiddleware:
+    """Answer 413 instead of buffering an oversized request body.
+
+    This sits in front of the routes because the webhook signature and the
+    token checks both run only after the whole body was read into memory.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self._app = app
+        self._max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        received = 0
+
+        async def capped_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > self._max_bytes:
+                raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "request body too large")
+            return message
+
+        await self._app(scope, capped_receive if scope["type"] == "http" else receive, send)
+
+
+def _token_matches(expected: SecretStr, presented: str | None) -> bool:
+    """Constant-time token check. Bytes, because `compare_digest` raises on non-ASCII strings."""
+    return hmac.compare_digest(expected.get_secret_value().encode(), (presented or "").encode())
 
 
 @dataclass(slots=True)
@@ -231,7 +267,7 @@ def _require_proxy_mode(cfg: Settings) -> tuple[str, bytes]:
 def _build_orchestrator(cfg: Settings) -> tuple[GitHubBackend, ProxyGitTransport]:
     base_url, key = _require_proxy_mode(cfg)
     github = GitHubProxyClient(base_url=base_url, hmac_key=key)
-    transport = ProxyGitTransport(base_url=base_url, hmac_key=key)
+    transport = ProxyGitTransport(base_url=base_url, hmac_key=key, git_timeout=cfg.gh_proxy_git_timeout_seconds)
     return github, transport
 
 
@@ -288,6 +324,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
     app = FastAPI(title="skc-bot", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(_BodyLimitMiddleware, max_bytes=_MAX_BODY_BYTES)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -333,7 +370,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             row = db.find_issue_by_pr(repo_full, pr_number)
             return row.key if row else None
 
-        decision = github_events.route(
+        decision = await asyncio.to_thread(
+            github_events.route,
             x_github_event,
             payload,
             allowlist=cfg.repo_allowlist,
@@ -359,7 +397,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             elif x_github_event == "issues" and str(payload.get("action") or "") == "closed":
                 cancel_reason = "externally_closed"
             if cancel_reason is not None:
-                cancelled = db.cancel_pending_closure(decision.issue_key, reason=cancel_reason)
+                cancelled = await asyncio.to_thread(db.cancel_pending_closure, decision.issue_key, reason=cancel_reason)
                 if cancelled:
                     log.info(
                         "autoclose cancelled",
@@ -382,7 +420,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         if not decision.should_queue:
             log.info("skip", extra={"event": x_github_event, "reason": decision.reason})
-            db.record_event(
+            await asyncio.to_thread(
+                db.record_event,
                 delivery_id=x_github_delivery,
                 event_type=x_github_event,
                 repo=decision.repo,
@@ -406,7 +445,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 contributor=cfg.rate_limit_contributor,
             )
             since = iso_seconds_ago(cfg.rate_limit_window_seconds)
-            admission = db.admit_submission(
+            admission = await asyncio.to_thread(
+                db.admit_submission,
                 delivery_id=x_github_delivery,
                 login=submitter,
                 repo=decision.repo,
@@ -427,7 +467,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "cap": cap,
                     },
                 )
-                db.record_event(
+                await asyncio.to_thread(
+                    db.record_event,
                     delivery_id=x_github_delivery,
                     event_type=x_github_event,
                     repo=decision.repo,
@@ -441,7 +482,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     status_code=202,
                 )
 
-        inserted = db.record_event(
+        inserted = await asyncio.to_thread(
+            db.record_event,
             delivery_id=x_github_delivery,
             event_type=x_github_event,
             repo=decision.repo,
@@ -462,14 +504,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/replay")
     async def replay(
         request: Request,
-        x_skc-bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
+        x_skc_bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
         delivery_id: str = "",
     ) -> JSONResponse:
         bag = request.app.state.bag
         cfg: Settings = bag["settings"]
         if cfg.replay_token is None:
             raise HTTPException(404, "replay disabled")
-        if x_skc-bot_token != cfg.replay_token.get_secret_value():
+        if not _token_matches(cfg.replay_token, x_skc_bot_token):
             raise HTTPException(401, "invalid replay token")
         db: Database = bag["db"]
         row = db.get_event(delivery_id)
@@ -483,14 +525,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def _require_trigger_token(cfg: Settings, token: str | None) -> None:
         if cfg.replay_token is None:
             raise HTTPException(404, "trigger disabled (set SKC_BOT_REPLAY_TOKEN to enable)")
-        if token != cfg.replay_token.get_secret_value():
+        if not _token_matches(cfg.replay_token, token):
             raise HTTPException(401, "invalid replay token")
 
-    def _require_dashboard_token(cfg: Settings, token: str | None) -> None:
-        if cfg.replay_token is None:
+    def _require_dashboard_access(request: Request, token: str | None) -> None:
+        """Data endpoints need the token, or a server only this host can reach.
+
+        Whether the server is loopback-only comes from configuration: behind
+        Docker's port publishing every peer has the bridge gateway's address.
+        The Host header is client-controlled, so it can only take access away.
+        That stops a web page (DNS rebinding) or a tunnel that forwards more
+        than the webhook path from reading data through the loopback port.
+        """
+        cfg: Settings = request.app.state.bag["settings"]
+        if cfg.replay_token is not None:
+            if not _token_matches(cfg.replay_token, token):
+                raise HTTPException(401, "invalid replay token")
             return
-        if token != cfg.replay_token.get_secret_value():
-            raise HTTPException(401, "invalid replay token")
+        if not (cfg.is_loopback_only and is_loopback_host(request.url.hostname or "")):
+            raise HTTPException(
+                403,
+                "dashboard data is localhost-only without a token: set SKC_BOT_REPLAY_TOKEN, "
+                "or keep the server on 127.0.0.1 and open it as http://localhost",
+            )
 
     @app.get("/api/github/issues")
     async def api_github_issues(
@@ -498,7 +555,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state: str = "open",
         limit: int = 30,
         refresh: bool = False,
-        x_skc-bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
+        x_skc_bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
     ) -> dict[str, Any]:
         """Browse issues across `SKC_BOT_REPO_ALLOWLIST` for the trigger picker.
 
@@ -508,7 +565,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """
         bag = request.app.state.bag
         cfg: Settings = bag["settings"]
-        _require_trigger_token(cfg, x_skc-bot_token)
+        _require_trigger_token(cfg, x_skc_bot_token)
 
         if state not in ("open", "closed", "all"):
             raise HTTPException(400, "state must be open|closed|all")
@@ -555,7 +612,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_trigger(
         request: Request,
         payload: dict[str, Any] = Body(...),
-        x_skc-bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
+        x_skc_bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
     ) -> JSONResponse:
         """Manually queue an issue. Modes:
 
@@ -564,7 +621,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """
         bag = request.app.state.bag
         cfg: Settings = bag["settings"]
-        _require_trigger_token(cfg, x_skc-bot_token)
+        _require_trigger_token(cfg, x_skc_bot_token)
 
         db: Database = bag["db"]
         github: GitHubBackend = bag["github"]
@@ -639,14 +696,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_cancel(
         request: Request,
         payload: dict[str, Any] = Body(...),
-        x_skc-bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
+        x_skc_bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
     ) -> JSONResponse:
         """Stop a running event. The skc subprocess is killed; the row lands in
         `failed` with `cancelled by operator` as the error.
         """
         bag = request.app.state.bag
         cfg: Settings = bag["settings"]
-        _require_trigger_token(cfg, x_skc-bot_token)
+        _require_trigger_token(cfg, x_skc_bot_token)
 
         delivery_id = payload.get("delivery_id")
         if not isinstance(delivery_id, str) or not delivery_id:
@@ -668,15 +725,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=202,
         )
 
+    # These three never await, so as plain functions their SQLite and log file
+    # reads run in Starlette's thread pool instead of on the event loop.
     @app.get("/events")
-    async def events(
+    def events(
         request: Request,
         limit: int = 50,
-        x_skc-bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
+        x_skc_bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
     ) -> dict[str, Any]:
-        cfg: Settings = request.app.state.bag["settings"]
-        _require_dashboard_token(cfg, x_skc-bot_token)
-        rows = request.app.state.bag["db"].list_events(limit=limit)
+        _require_dashboard_access(request, x_skc_bot_token)
+        rows = request.app.state.bag["db"].list_events(limit=max(1, min(limit, 500)))
         return {
             "events": [
                 {
@@ -694,14 +752,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/issues")
-    async def issues(
+    def issues(
         request: Request,
         limit: int = 100,
-        x_skc-bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
+        x_skc_bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
     ) -> dict[str, Any]:
-        cfg: Settings = request.app.state.bag["settings"]
-        _require_dashboard_token(cfg, x_skc-bot_token)
-        rows = request.app.state.bag["db"].list_issues(limit=limit)
+        _require_dashboard_access(request, x_skc_bot_token)
+        rows = request.app.state.bag["db"].list_issues(limit=max(1, min(limit, 500)))
         return {
             "issues": [
                 {
@@ -726,16 +783,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/status")
     async def api_status(
         request: Request,
-        x_skc-bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
+        x_skc_bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
     ) -> dict[str, Any]:
         bag = request.app.state.bag
         cfg: Settings = bag["settings"]
-        _require_dashboard_token(cfg, x_skc-bot_token)
+        _require_dashboard_access(request, x_skc_bot_token)
         db: Database = bag["db"]
         pool: WorkerPool = bag["pool"]
         started = float(bag.get("started_at") or time.time())
-        issues_rows = db.list_issues(limit=200)
-        latest_events = db.latest_events_for_issues(r.key for r in issues_rows)
+        issues_rows = await asyncio.to_thread(db.list_issues, limit=200)
+        latest_events = await asyncio.to_thread(db.latest_events_for_issues, [r.key for r in issues_rows])
 
         def _latest_event_payload(key: str) -> dict[str, Any] | None:
             latest = latest_events.get(key)
@@ -750,7 +807,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "last_error": latest.last_error,
             }
 
-        events_rows = db.list_events(limit=25)
+        events_rows = await asyncio.to_thread(db.list_events, limit=25)
         return {
             "runtime": {
                 "bot_login": cfg.bot_login,
@@ -760,9 +817,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "thinking_level": cfg.thinking_level,
                 "uptime_seconds": max(0.0, time.time() - started),
             },
-            "event_counts": db.event_state_counts(),
-            "issue_event_counts": db.latest_issue_event_state_counts(),
-            "running_events": db.list_running_events(),
+            "event_counts": await asyncio.to_thread(db.event_state_counts),
+            "issue_event_counts": await asyncio.to_thread(db.latest_issue_event_state_counts),
+            "running_events": await asyncio.to_thread(db.list_running_events),
             "inflight": await pool.inflight_snapshot(),
             "issues": [
                 {
@@ -794,13 +851,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/logs")
-    async def api_logs(
+    def api_logs(
         request: Request,
         limit: int = 400,
-        x_skc-bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
+        x_skc_bot_token: str | None = Header(None, alias="X-Skc-Bot-Replay-Token"),
     ) -> dict[str, Any]:
+        _require_dashboard_access(request, x_skc_bot_token)
         cfg: Settings = request.app.state.bag["settings"]
-        _require_dashboard_token(cfg, x_skc-bot_token)
         capped = max(1, min(int(limit), 2000))
         entries = tail_jsonl(cfg.log_dir / "skc_bot.log.jsonl", limit=capped)
         return {"entries": entries, "count": len(entries), "limit": capped}

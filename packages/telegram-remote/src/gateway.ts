@@ -97,6 +97,10 @@ function mapReason(reason: string | undefined): string {
 	if (reason === "unknown_session") return MESSAGES.unknownSession;
 	if (reason === "active_turn_exists") return MESSAGES.activeTurnExists;
 	if (reason === "coordinator_unreachable" || reason === "offline") return MESSAGES.backendOffline;
+	// Sent but never answered. Calling that a failure would invite the operator to start a second session.
+	if (reason === "coordinator_timeout" || reason === "coordinator_process_exited" || reason === "terminal_uncertain") {
+		return MESSAGES.outcomeUnknown;
+	}
 	return MESSAGES.genericFailure;
 }
 

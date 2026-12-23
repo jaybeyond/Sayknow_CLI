@@ -14,7 +14,8 @@ import { existsSync, readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { Args, Command, Flags } from "@sayknow-cli/utils/cli";
-import { $credentialEnv } from "@sayknow-cli/utils/env";
+import { $credentialEnv, isCompiledBinary } from "@sayknow-cli/utils/env";
+import { BUN_ISOLATION_ARGS } from "../cli/bun-launch";
 import { classifyRecovery } from "../harness-control-plane/classifier";
 import { callEndpoint, EndpointUnreachableError } from "../harness-control-plane/control-endpoint";
 import {
@@ -806,7 +807,15 @@ export default class Harness extends Command {
 	#buildOwnerCommand(sessionId: string): string[] {
 		const argv1 = process.argv[1];
 		return argv1
-			? [process.execPath, argv1, "harness", "__owner", "--session", sessionId]
+			? [
+					process.execPath,
+					...(isCompiledBinary() ? [] : BUN_ISOLATION_ARGS),
+					argv1,
+					"harness",
+					"__owner",
+					"--session",
+					sessionId,
+				]
 			: [process.execPath, "harness", "__owner", "--session", sessionId];
 	}
 

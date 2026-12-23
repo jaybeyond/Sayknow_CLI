@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { BUN_ISOLATION_ARGS } from "../cli/bun-launch";
 import type { WorkflowHudSummary } from "../skill-state/active-state";
 import { buildOctoHudSummary as buildWorkflowOctoHudSummary } from "../skill-state/workflow-hud";
 import { WORKFLOW_STATE_VERSION } from "../skill-state/workflow-state-contract";
@@ -1948,11 +1949,12 @@ export function resolveSkcWorkerCommand(
 	const resolvedEntrypoint = pathModule.isAbsolute(entrypoint) ? entrypoint : pathModule.resolve(cwd, entrypoint);
 	if (platform === "win32") {
 		if (entrypoint.endsWith(".ts") || entrypoint.endsWith(".js") || entrypoint.endsWith(".mjs"))
-			return `${powershellQuote(execPath)} ${powershellQuote(resolvedEntrypoint)}`;
+			return [execPath, ...BUN_ISOLATION_ARGS, resolvedEntrypoint].map(powershellQuote).join(" ");
 		if (pathModule.basename(entrypoint).startsWith("skc")) return powershellQuote(resolvedEntrypoint);
 		return "skc";
 	}
-	if (entrypoint.endsWith(".ts")) return `${shellQuote(execPath)} ${shellQuote(resolvedEntrypoint)}`;
+	if (entrypoint.endsWith(".ts"))
+		return [execPath, ...BUN_ISOLATION_ARGS, resolvedEntrypoint].map(shellQuote).join(" ");
 	if (path.basename(entrypoint).startsWith("skc")) return shellQuote(path.resolve(cwd, entrypoint));
 	return "skc";
 }

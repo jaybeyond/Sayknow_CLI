@@ -7,8 +7,9 @@ import {
 	ChatEffectJournal,
 	type ChatEffectLease,
 	type ChatEffectReceipt,
+	MAX_CHAT_EFFECT_RETRY_DELAY_MS,
 } from "./chat-effect-journal";
-import { ConversationStore } from "./conversation-store";
+import { CLOSED_CONVERSATION_RETENTION_MS, ConversationStore } from "./conversation-store";
 
 import {
 	type DiscordConversation,
@@ -91,6 +92,8 @@ export interface DiscordNotificationDaemonOptions {
 	provider: DiscordProvider;
 	now?: () => number;
 	leaseRecoveryScheduler?: DiscordLeaseRecoveryScheduler;
+	/** Decides which Discord user may control sessions. Absent, false, or throwing refuses the event. */
+	authorizeActor?: (actorId: string) => boolean | Promise<boolean>;
 	resolveEndpoint: (sessionId: string, expectedGeneration?: number) => Promise<DiscordEndpointBinding | null>;
 	onCommand?: (
 		sessionId: string,
@@ -129,6 +132,8 @@ type DiscordInboundRouting = {
 	parentId: string;
 	threadId: string;
 	eventId: string;
+	/** Discord user who sent the event. Effects persisted before sender checks have none and are refused. */
+	actorId?: string;
 	interactionId?: string;
 	kind: "command" | "action";
 	actionId?: string;
@@ -183,7 +188,16 @@ export class DiscordNotificationDaemon {
 	readonly #providerOwner = randomUUID();
 	readonly #providerLeaseMs = 60_000;
 	constructor(private readonly options: DiscordNotificationDaemonOptions) {
-		this.#store = new ConversationStore({ agentDir: options.agentDir, kind: "discord", now: options.now });
+		this.#store = new ConversationStore<DiscordConversation>({
+			agentDir: options.agentDir,
+			kind: "discord",
+			now: options.now,
+			// A closed thread refuses messages exactly like an unknown one, and its session resumes in a new thread.
+			expired: record =>
+				record.state === "closed" &&
+				!record.inboundDispatches?.length &&
+				this.#now() - record.updatedAt > CLOSED_CONVERSATION_RETENTION_MS,
+		});
 		this.#effects = new ChatEffectJournal({ agentDir: options.agentDir, transport: "discord", now: options.now });
 		this.#now = options.now ?? Date.now;
 		this.#leaseRecoveryScheduler = options.leaseRecoveryScheduler ?? {
@@ -435,8 +449,15 @@ export class DiscordNotificationDaemon {
 
 	async handleInbound(event: DiscordInboundEvent): Promise<void> {
 		if (event.bot || event.authorId === this.options.provider.botUserId) return;
+		// Refuse before any durable claim: a stranger's click must not use up a question's one-time nonce.
+		if (!(await this.#actorAuthorized(event.authorId))) return;
 		await this.#reconcileTerminalInboundReceipts();
-		const record = await this.#byThread(event.guildId, event.parentId, event.threadId);
+		// Without a parent, only a thread that this daemon created under its own channel can match.
+		const record = await this.#byThread(
+			event.guildId,
+			event.parentId ?? this.options.parentChannelId,
+			event.threadId,
+		);
 		if (!record?.sessionId) {
 			await this.#fail(event.threadId);
 			return;
@@ -475,8 +496,12 @@ export class DiscordNotificationDaemon {
 		event: DiscordInboundEvent,
 	): Promise<DiscordInboundClaim | "invalid" | undefined> {
 		if (record.state !== "active" || closingIntent(record)) return "invalid";
+		// The provider hands an event over again after a failure, and the journal may have dropped its finished effect.
+		if (record.seenEventIds.includes(event.id)) return undefined;
 		const route = event.interaction ? decodeCustomId(event.interaction.customId) : undefined;
 		const command = !event.interaction && event.content?.startsWith("/sdk ");
+		// People may talk in the thread; only commands are ours to answer.
+		if (!command && !event.interaction) return undefined;
 		if (!command && (!route || !event.interaction || route.generation !== record.endpointGeneration))
 			return "invalid";
 		const key = discordConversationKey({
@@ -491,9 +516,10 @@ export class DiscordNotificationDaemon {
 		const idempotencyKey = effectId;
 		const routing: DiscordInboundRouting = {
 			guildId: event.guildId,
-			parentId: event.parentId,
+			parentId: record.parentChannelId,
 			threadId: event.threadId,
 			eventId: event.id,
+			actorId: event.authorId,
 			...(event.interaction ? { interactionId: event.interaction.id } : {}),
 			kind: command ? "command" : "action",
 			...(!command ? { actionId: route!.actionId, actionNonce: route!.actionNonce } : {}),
@@ -772,6 +798,11 @@ export class DiscordNotificationDaemon {
 						status: this.#inboundAcceptedStatus(effect, "pre_send_binding_changed"),
 					}),
 				);
+				return;
+			}
+			// Last step before the SDK, so an effect queued, deferred, or replayed across a revocation is refused.
+			if (!(await this.#actorAuthorized(effect.payload.routing?.actorId))) {
+				await this.#terminalizeInbound(record, receipt, "rejected", lease);
 				return;
 			}
 
@@ -1092,6 +1123,15 @@ export class DiscordNotificationDaemon {
 			return undefined;
 
 		return current;
+	}
+	async #actorAuthorized(actorId: string | undefined): Promise<boolean> {
+		const authorizeActor = this.options.authorizeActor;
+		if (!authorizeActor || !actorId) return false;
+		try {
+			return await authorizeActor(actorId);
+		} catch {
+			return false;
+		}
 	}
 	#receiptFromRouting(
 		effectId: string,
@@ -2138,7 +2178,7 @@ export class DiscordNotificationDaemon {
 		if (effect?.state !== "terminal") await this.#scheduleLeaseRecovery();
 		return effect;
 	}
-	async #scheduleLeaseRecovery(recoveryFailed = false): Promise<void> {
+	async #scheduleLeaseRecovery(recoveryFailed = false, passFinished = false): Promise<void> {
 		if (!this.#started) return;
 		const lifecycleGeneration = this.#lifecycleGeneration;
 		const effects = await this.#effects.list();
@@ -2168,12 +2208,14 @@ export class DiscordNotificationDaemon {
 			this.#leaseRecoveryFailures = 0;
 			return;
 		}
+		// A pass that leaves work overdue did not get it done, even when nothing threw.
+		if (passFinished) this.#leaseRecoveryFailures = recoveryAt <= now ? this.#leaseRecoveryFailures + 1 : 0;
 		if (this.#leaseRecoveryAt !== undefined && this.#leaseRecoveryAt <= recoveryAt) return;
 		if (this.#leaseRecoveryTimer !== undefined) this.#leaseRecoveryScheduler.clearTimeout(this.#leaseRecoveryTimer);
 		this.#leaseRecoveryAt = recoveryAt;
 		const delay =
 			recoveryAt <= now
-				? Math.min(1_000, 25 * 2 ** Math.min(this.#leaseRecoveryFailures, 5))
+				? Math.min(MAX_CHAT_EFFECT_RETRY_DELAY_MS, 25 * 2 ** this.#leaseRecoveryFailures)
 				: Math.min(recoveryAt - now, 2_147_483_647);
 		this.#leaseRecoveryTimer = this.#leaseRecoveryScheduler.setTimeout(() => {
 			if (lifecycleGeneration !== this.#lifecycleGeneration) return;
@@ -2201,10 +2243,8 @@ export class DiscordNotificationDaemon {
 				failed = true;
 			}
 		} finally {
-			if (failed) this.#leaseRecoveryFailures = Math.min(this.#leaseRecoveryFailures + 1, 5);
-			else this.#leaseRecoveryFailures = 0;
 			try {
-				await this.#scheduleLeaseRecovery(failed);
+				await this.#scheduleLeaseRecovery(failed, true);
 			} catch {
 				/* retained effects are retried by the next trigger */
 			}

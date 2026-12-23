@@ -5,6 +5,7 @@ import path from "node:path";
 import type { NativeDirectoryTreeSnapshot } from "@sayknow-cli/natives";
 import { FileLockAcquireError, withFileLock } from "../../config/file-lock";
 import type { ModelProfileErrorDetails } from "../../config/model-profile-contract";
+import { isLoopbackEndpointUrl } from "../loopback-endpoint";
 import {
 	type DirectoryMigrationPolicy,
 	listManagedSessionCandidates,
@@ -860,6 +861,7 @@ export class Broker {
 				endpoint.sessionId !== record.sessionId ||
 				endpoint.pid !== record.pid ||
 				endpoint.stale === true ||
+				!isLoopbackEndpointUrl(endpoint.url) ||
 				record.endpointMtimeMs === undefined ||
 				metadata.mtimeMs !== record.endpointMtimeMs
 			)

@@ -187,6 +187,7 @@ import {
 	logger,
 	prompt,
 	Snowflake,
+	settlesWithin,
 } from "@sayknow-cli/utils";
 import { ANTIGRAVITY_ACP_API, ANTIGRAVITY_ACP_PROVIDER_ID } from "../antigravity/acp-runtime";
 import { fetchAntigravityUsageReport } from "../antigravity/usage";
@@ -501,7 +502,11 @@ import {
 	getSessionMessageObservationId,
 	transferSessionMessageIdentity,
 } from "./session-manager";
-import { getEntriesForInternalRead, getSessionContextForInternalRead } from "./session-manager-internal";
+import {
+	getBranchForInternalRead,
+	getEntriesForInternalRead,
+	getSessionContextForInternalRead,
+} from "./session-manager-internal";
 
 import { ToolChoiceQueue } from "./tool-choice-queue";
 import { pruneSupersededMaintenanceReminders, pruneSupersededVolatileProjectContext } from "./volatile-context-pruning";
@@ -5729,13 +5734,7 @@ export class AgentSession {
 		// R2-5: give the aborted Agent run a bounded chance to settle, then force-
 		// invalidate its run id so an abort-ignoring provider/tool cannot emit a late
 		// message_end after teardown. Mirrors AgentSession.abort({ timeoutMs }).
-		const disposeIdleSettled = await Promise.race([
-			this.agent.waitForIdle().then(
-				() => true,
-				() => true,
-			),
-			Bun.sleep(2_000).then(() => false),
-		]);
+		const disposeIdleSettled = await settlesWithin(this.agent.waitForIdle(), 2_000);
 		if (!disposeIdleSettled) this.agent.forceAbort("Session disposed");
 		await admissionClosed;
 		await this.#agentEndPublicationPromise;
@@ -5878,7 +5877,7 @@ export class AgentSession {
 				logger.warn("signal teardown: disposeVmContextsByOwner failed", { error }),
 			),
 		]);
-		const completed = await Promise.race([work.then(() => true), Bun.sleep(timeoutMs).then(() => false)]);
+		const completed = await settlesWithin(work, timeoutMs);
 		if (!completed) logger.warn("signal teardown: cleanup exceeded its bounded caller deadline");
 	}
 
@@ -7155,7 +7154,7 @@ export class AgentSession {
 	}
 
 	#hasUnresolvedPersistedRecovery(): boolean {
-		const branch = this.sessionManager.getBranch();
+		const branch = getBranchForInternalRead(this.sessionManager);
 		const checkpoint = branch.findLast(
 			entry => entry.type === "custom" && entry.customType === RECOVERY_CHECKPOINT_CUSTOM_TYPE,
 		);
@@ -8027,7 +8026,7 @@ export class AgentSession {
 	 */
 	#invokedWorkflowSkillArgs(): Map<string, string> {
 		const invoked = new Map<string, string>();
-		for (const entry of this.sessionManager.getBranch()) {
+		for (const entry of getBranchForInternalRead(this.sessionManager)) {
 			if (entry.type !== "custom_message" || entry.customType !== SKILL_PROMPT_MESSAGE_TYPE) continue;
 			const details = entry.details as { name?: unknown; args?: unknown } | undefined;
 			if (typeof details?.name !== "string" || !isCanonicalSkcWorkflowSkill(details.name)) continue;
@@ -8848,7 +8847,10 @@ export class AgentSession {
 				// window so a repeat @mention emits a compact note instead of the full body.
 				const RECENT_MENTION_WINDOW = 40;
 				const recentlyShownPaths = new Set<string>();
-				for (const entry of this.sessionManager.getBranch().slice(-RECENT_MENTION_WINDOW)) {
+				const branch = getBranchForInternalRead(this.sessionManager);
+				const recentStart = Math.max(0, branch.length - RECENT_MENTION_WINDOW);
+				for (let index = recentStart; index < branch.length; index++) {
+					const entry = branch[index];
 					if (entry.type !== "message") continue;
 					const msg = entry.message;
 					if (msg.role === "fileMention") {
@@ -9977,10 +9979,7 @@ export class AgentSession {
 		cleanup.catch(() => {});
 		let outcome: AbortOutcome;
 		if (options?.timeoutMs !== undefined && options.timeoutMs > 0) {
-			outcome = await Promise.race([
-				cleanup,
-				Bun.sleep(options.timeoutMs).then(() => ({ kind: "timeout" as const })),
-			]);
+			outcome = (await settlesWithin(cleanup, options.timeoutMs)) ? await cleanup : { kind: "timeout" };
 			if (outcome.kind === "timeout") {
 				this.#abandonPostPromptTasks();
 				this.agent.forceAbort("Abort cleanup timed out");
@@ -11317,11 +11316,14 @@ export class AgentSession {
 	}
 
 	getThinkingScopeForControl(): "session" | "global config" {
-		const latest = this.sessionManager
-			.getBranch()
-			.toReversed()
-			.find(entry => entry.type === "thinking_level_change");
-		return latest && latest.thinkingLevel !== ThinkingLevel.Inherit ? "session" : "global config";
+		const branch = getBranchForInternalRead(this.sessionManager);
+		for (let i = branch.length - 1; i >= 0; i--) {
+			const entry = branch[i];
+			if (entry.type === "thinking_level_change") {
+				return entry.thinkingLevel !== ThinkingLevel.Inherit ? "session" : "global config";
+			}
+		}
+		return "global config";
 	}
 
 	getThinkingVisibility(): "visible" | "hidden" {
@@ -11812,7 +11814,10 @@ export class AgentSession {
 		const compactionSettings = this.settings.getGroup("compaction");
 		if (!compactionSettings.maintenancePruningEnabled) return;
 
-		const estimate = estimateToolOutputPruneSavings(this.sessionManager.getBranch(), DEFAULT_PRUNE_CONFIG);
+		const estimate = estimateToolOutputPruneSavings(
+			getBranchForInternalRead(this.sessionManager),
+			DEFAULT_PRUNE_CONFIG,
+		);
 		const cacheEpochResetCost = this.#lastCacheEpochResetCost();
 		if (
 			!shouldRunMaintenancePrune({
@@ -12108,7 +12113,7 @@ export class AgentSession {
 	 * @returns The handoff document text, or undefined if cancelled/failed
 	 */
 	async handoff(customInstructions?: string, options?: SessionHandoffOptions): Promise<HandoffResult | undefined> {
-		const entries = this.sessionManager.getBranch();
+		const entries = getBranchForInternalRead(this.sessionManager);
 		const messageCount = entries.filter(e => e.type === "message").length;
 
 		if (messageCount < 2) {
@@ -12405,7 +12410,7 @@ export class AgentSession {
 
 	#isBeforeLatestCompaction(timestamp: number): boolean {
 		// An overflow error retained after compaction must not trigger it again.
-		const entry = getLatestCompactionEntry(this.sessionManager.getBranch());
+		const entry = getLatestCompactionEntry(getBranchForInternalRead(this.sessionManager));
 		return entry !== null && timestamp < new Date(entry.timestamp).getTime();
 	}
 
@@ -12504,9 +12509,13 @@ export class AgentSession {
 		// to be worth the cache rewrite (shouldPruneAtThreshold). Otherwise compact.
 		if (!shouldCompact(contextTokens, contextWindow, compactionSettings, autoCompactionOutputReserveTokens))
 			return true;
-		const pruneEstimate = estimateToolOutputPruneSavings(this.sessionManager.getBranch(), DEFAULT_PRUNE_CONFIG, {
-			relaxedMinimum: 0,
-		});
+		const pruneEstimate = estimateToolOutputPruneSavings(
+			getBranchForInternalRead(this.sessionManager),
+			DEFAULT_PRUNE_CONFIG,
+			{
+				relaxedMinimum: 0,
+			},
+		);
 		if (
 			shouldPruneAtThreshold(
 				contextTokens,
@@ -12624,9 +12633,13 @@ export class AgentSession {
 			//    compaction for a while (shouldPruneAtThreshold). Like all history
 			//    rewrites it resets the codex provider session / prompt-cache epoch
 			//    via #closeCodexProviderSessionsForHistoryRewrite.
-			const pruneEstimate = estimateToolOutputPruneSavings(this.sessionManager.getBranch(), DEFAULT_PRUNE_CONFIG, {
-				relaxedMinimum: 0,
-			});
+			const pruneEstimate = estimateToolOutputPruneSavings(
+				getBranchForInternalRead(this.sessionManager),
+				DEFAULT_PRUNE_CONFIG,
+				{
+					relaxedMinimum: 0,
+				},
+			);
 			let pruneResult: { prunedCount: number; tokensSaved: number } | undefined;
 			if (
 				shouldPruneAtThreshold(
@@ -12828,9 +12841,13 @@ export class AgentSession {
 			return;
 		}
 
-		const pruneEstimate = estimateToolOutputPruneSavings(this.sessionManager.getBranch(), DEFAULT_PRUNE_CONFIG, {
-			relaxedMinimum: 0,
-		});
+		const pruneEstimate = estimateToolOutputPruneSavings(
+			getBranchForInternalRead(this.sessionManager),
+			DEFAULT_PRUNE_CONFIG,
+			{
+				relaxedMinimum: 0,
+			},
+		);
 		if (
 			shouldPruneAtThreshold(
 				contextTokens,
@@ -16035,7 +16052,7 @@ export class AgentSession {
 		const messages = this.agent.state.messages;
 		const start = messages.findLastIndex(item => item.role === "user");
 		const tail = messages.slice(Math.max(0, start));
-		const branchIds = new Set(this.sessionManager.getBranch().map(entry => entry.id));
+		const branchIds = new Set(getBranchForInternalRead(this.sessionManager).map(entry => entry.id));
 		const visibleMessageIds: string[] = [];
 		const completedTools: Array<{ toolCallId: string; callEntryId: string; resultEntryId: string }> = [];
 		for (const item of tail) {
@@ -16062,7 +16079,7 @@ export class AgentSession {
 
 	#hasVisibleRecoveryReferences(): boolean {
 		if (this.#visibleRecoveryReferenceIds.length === 0) return false;
-		const branchIds = new Set(this.sessionManager.getBranch().map(entry => entry.id));
+		const branchIds = new Set(getBranchForInternalRead(this.sessionManager).map(entry => entry.id));
 		if (!this.#visibleRecoveryReferenceIds.every(id => branchIds.has(id) && this.sessionManager.getEntry(id))) {
 			return false;
 		}
@@ -16171,9 +16188,9 @@ export class AgentSession {
 
 	/** Last persisted recovery checkpoint of the branch, when it records an unfinished step. */
 	#lastInFlightCheckpoint(): Record<string, unknown> | undefined {
-		const entry = this.sessionManager
-			.getBranch()
-			.findLast(item => item.type === "custom" && item.customType === RECOVERY_CHECKPOINT_CUSTOM_TYPE);
+		const entry = getBranchForInternalRead(this.sessionManager).findLast(
+			item => item.type === "custom" && item.customType === RECOVERY_CHECKPOINT_CUSTOM_TYPE,
+		);
 		if (entry?.type !== "custom" || !entry.data || typeof entry.data !== "object" || Array.isArray(entry.data))
 			return undefined;
 		const data = entry.data as Record<string, unknown>;
@@ -16225,7 +16242,7 @@ export class AgentSession {
 			enabled: this.settings.get("retry.autoResume") && !this.#isDisposed && !this.#handoffTransitionActive,
 			trigger,
 			messages,
-			resumedThisTurn: hasAutoResumeMarkerSinceLastUser(this.sessionManager.getBranch()),
+			resumedThisTurn: hasAutoResumeMarkerSinceLastUser(getBranchForInternalRead(this.sessionManager)),
 			uncertainUpstream:
 				this.#uncertainFlushFailed ||
 				this.#uncertainUpstreamUnresolved ||
@@ -16838,10 +16855,7 @@ export class AgentSession {
 			if (remainingMs <= 0) {
 				return false;
 			}
-			const settled = await Promise.race([
-				Promise.allSettled(Array.from(this.#activeEvalExecutions)).then(() => true),
-				Bun.sleep(remainingMs).then(() => false),
-			]);
+			const settled = await settlesWithin(Promise.allSettled(Array.from(this.#activeEvalExecutions)), remainingMs);
 			if (!settled && this.#activeEvalExecutions.size > 0) {
 				return false;
 			}
@@ -17337,7 +17351,12 @@ export class AgentSession {
 			role: "user",
 			content: [{ type: "text", text: args.turn.question }],
 		} as Message);
-		const context: Context = { systemPrompt: scope.systemPrompt, messages, tools: [] };
+		const obfuscator = this.#obfuscator;
+		const context: Context = {
+			systemPrompt: scope.systemPrompt,
+			messages: obfuscator ? obfuscateMessages(obfuscator, messages) : messages,
+			tools: [],
+		};
 		const timeoutAbort = new AbortController();
 		const requestSignal = args.signal ? AbortSignal.any([args.signal, timeoutAbort.signal]) : timeoutAbort.signal;
 		const options: SimpleStreamOptions = {
@@ -17399,7 +17418,7 @@ export class AgentSession {
 			await awaitEphemeralAbort(consume(), requestSignal);
 			requestSignal.throwIfAborted();
 			if (!completed) throw new Error("Ephemeral turn ended without a final message");
-			const finalText = replyText.trim();
+			const finalText = obfuscator?.deobfuscate(replyText.trim()) ?? replyText.trim();
 			return { replyText: finalText, assistantMessage: this.#buildAsideAssistantMessage(finalText) };
 		} finally {
 			active = false;
@@ -17653,12 +17672,9 @@ export class AgentSession {
 					}
 				}
 
-				const hasThinkingEntry = this.sessionManager
-					.getBranch()
-					.some(entry => entry.type === "thinking_level_change");
-				const hasServiceTierEntry = this.sessionManager
-					.getBranch()
-					.some(entry => entry.type === "service_tier_change");
+				const branchEntries = getBranchForInternalRead(this.sessionManager);
+				const hasThinkingEntry = branchEntries.some(entry => entry.type === "thinking_level_change");
+				const hasServiceTierEntry = branchEntries.some(entry => entry.type === "service_tier_change");
 				const defaultThinkingLevel = this.settings.get("defaultThinkingLevel");
 				const configuredServiceTier = this.settings.get("serviceTier");
 				const persistedThinkingLevel = hasThinkingEntry
@@ -18268,7 +18284,7 @@ export class AgentSession {
 		// After compaction, the last assistant usage reflects pre-compaction context size.
 		// We can only trust usage from an assistant that responded after the latest compaction.
 		// If no such assistant exists, context token count is unknown until the next LLM response.
-		const branchEntries = this.sessionManager.getBranch();
+		const branchEntries = getBranchForInternalRead(this.sessionManager);
 		const latestCompaction = getLatestCompactionEntry(branchEntries);
 		const boundaryTs = latestCompaction ? new Date(latestCompaction.timestamp).getTime() : 0;
 		const anchor = this.#findAnchorableUsageIndex(this.agent.state.messages, boundaryTs);
@@ -18514,7 +18530,7 @@ export class AgentSession {
 		const messages = this.agent.state.messages;
 		let anchor = knownAnchor;
 		if (boundaryTs === undefined) {
-			const latestCompaction = getLatestCompactionEntry(this.sessionManager.getBranch());
+			const latestCompaction = getLatestCompactionEntry(getBranchForInternalRead(this.sessionManager));
 			boundaryTs = latestCompaction ? new Date(latestCompaction.timestamp).getTime() : 0;
 			anchor = this.#findAnchorableUsageIndex(messages, boundaryTs);
 		}

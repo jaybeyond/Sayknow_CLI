@@ -5,6 +5,7 @@ import { getProjectDir, logger, prompt } from "@sayknow-cli/utils";
 import { ModelRegistry } from "../config/model-registry";
 import { Settings } from "../config/settings";
 import { discoverAuthStorage } from "../sdk";
+import { loadSecretObfuscator } from "../secrets";
 import { loadProjectContextFiles } from "../system-prompt";
 import * as git from "../utils/git";
 import { runAgenticCommit } from "./agentic";
@@ -46,6 +47,7 @@ async function runLegacyCommitCommand(args: CommitCommandArgs): Promise<void> {
 	const modelRegistry = new ModelRegistry(authStorage);
 	await modelRegistry.refresh();
 	modelRegistry.applyConfiguredModelBindings(settings);
+	const obfuscator = await loadSecretObfuscator(settings, cwd);
 
 	const {
 		model: primaryModel,
@@ -78,6 +80,7 @@ async function runLegacyCommitCommand(args: CommitCommandArgs): Promise<void> {
 			stagedFiles,
 			dryRun: args.dryRun,
 			maxDiffChars: commitSettings.changelogMaxDiffChars,
+			obfuscator,
 		});
 	}
 
@@ -92,13 +95,19 @@ async function runLegacyCommitCommand(args: CommitCommandArgs): Promise<void> {
 		content: file.content,
 	}));
 
-	const analysis = await generateAnalysis({
+	const input = {
 		diff,
 		stat,
 		scopeCandidates,
 		recentCommits,
 		contextFiles: formattedContextFiles,
 		userContext: args.context,
+	};
+	// The reply becomes a commit message, so placeholders in it are never restored.
+	const outbound = obfuscator?.obfuscateObject(input) ?? input;
+
+	const analysis = await generateAnalysis({
+		...outbound,
 		primaryModel,
 		primaryApiKey,
 		primaryThinkingLevel,
@@ -115,11 +124,11 @@ async function runLegacyCommitCommand(args: CommitCommandArgs): Promise<void> {
 
 	const summary = await generateSummaryWithRetry({
 		analysis,
-		stat,
+		stat: outbound.stat,
 		model: primaryModel,
 		apiKey: primaryApiKey,
 		thinkingLevel: primaryThinkingLevel,
-		userContext: args.context,
+		userContext: outbound.userContext,
 	});
 
 	const commitMessage = formatCommitMessage(analysis, summary.summary);

@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Args, CliParseError, Command, Flags, renderCommandHelp } from "@sayknow-cli/utils/cli";
+import { CliParseError, Command, renderCommandHelp } from "@sayknow-cli/utils/cli";
 import { startupProjectEnvSnapshot } from "@sayknow-cli/utils/env";
 import { type ProjectEnvSnapshot, projectEnvSnapshot } from "@sayknow-cli/utils/env-file";
+import { AsyncJobManager } from "../async/job-manager";
 import type { Args as ParsedArgs } from "../cli/args";
 import { Settings } from "../config/settings";
 import { applyStartupModelProfiles, createSessionManager } from "../main";
@@ -21,7 +22,7 @@ import {
 	writeSessionLifecycleFailure,
 	writeSessionLifecycleReady,
 } from "../sdk/broker/lifecycle";
-import { exitIfSourceGone, startSessionHostGuard } from "../sdk/broker/process-guard";
+import { exitIfSourceGone, startSessionHostGuard, startSessionHostIdleClose } from "../sdk/broker/process-guard";
 import { processIncarnation } from "../sdk/broker/process-incarnation";
 import { resolveSdkInternalSpawnCommand } from "../sdk/broker/runtime";
 import { watchBrokerOwner } from "../sdk/broker/scope";
@@ -40,6 +41,8 @@ import {
 	SessionManager,
 } from "../session/session-manager";
 import { trustedCoordinatorEnv } from "../skc-runtime/sidecar-bootstrap-env";
+import { listCronSnapshots } from "../tools/cron";
+import { SdkHelp, SdkServeHelp } from "./sdk-help";
 
 export async function lifecycleArgs(
 	request: SessionLifecycleLaunchRequest,
@@ -547,6 +550,21 @@ export async function runSessionHost(
 	process.once("SIGINT", stop);
 	watchBrokerOwner(stop);
 	startSessionHostGuard({ markerPath, pid: process.pid, effectMarker, incarnation, cwd, onLost: stop });
+	const idleCloseHours = session.settings.get("session.idleCloseHours");
+	if (idleCloseHours > 0)
+		startSessionHostIdleClose({
+			idleMs: idleCloseHours * 60 * 60 * 1000,
+			inUse: () =>
+				capability.hasAttachedClient() ||
+				session.isStreaming ||
+				session.isCompacting ||
+				session.hasPostPromptWork ||
+				session.queuedMessageCount > 0 ||
+				(AsyncJobManager.instance()?.getRunningJobs().length ?? 0) > 0 ||
+				listCronSnapshots().length > 0,
+			onActivity: listener => session.subscribe(listener),
+			onIdle: stop,
+		});
 	await new Promise<void>(() => {});
 }
 
@@ -619,23 +637,12 @@ async function runBrokerTrampoline(agentDir: string): Promise<void> {
 	child.unref();
 }
 
-class SdkServeHelp extends Command {
-	static description = "skc sdk serve --stdio | --socket <path> [--session <id>] [--pending-ceiling <bytes>]";
-	static flags = {
-		stdio: Flags.boolean({ description: "Serve SDK frames over standard input and output" }),
-		socket: Flags.string({ description: "Serve SDK frames over a Unix socket path" }),
-		session: Flags.string({ description: "Attach to a specific SDK session" }),
-		"pending-ceiling": Flags.string({ description: "Maximum queued relay bytes per direction" }),
-	};
-	async run(): Promise<void> {}
-}
-
 export default class Sdk extends Command {
-	static description = "skc sdk serve --stdio | --socket <path> [--session <id>] [--pending-ceiling <bytes>]";
-	static hidden = false;
-	static delegateHelp = true;
-	static args = { action: Args.string({ required: false, options: ["serve"] }) };
-	static flags = SdkServeHelp.flags;
+	static description = SdkHelp.description;
+	static hidden = SdkHelp.hidden;
+	static delegateHelp = SdkHelp.delegateHelp;
+	static args = SdkHelp.args;
+	static flags = SdkHelp.flags;
 	async run(): Promise<void> {
 		const action = this.argv[0];
 		if (this.argv.includes("--help") || this.argv.includes("-h")) {

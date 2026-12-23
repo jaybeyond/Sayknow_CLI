@@ -3,8 +3,8 @@
  * the agent directory, keyed by session id.
  *
  * Stars never touch transcripts. They sort sessions first in the resume picker
- * and the sessions dashboard, and nothing else: `--continue`, ID-prefix
- * resolution, deletion, and retention ignore them. A deleted session leaves a
+ * and the sessions dashboard, and `skc gc --sessions-older-than` keeps them;
+ * `--continue`, ID-prefix resolution, and deleting a session by hand ignore them. A deleted session leaves a
  * harmless stale id behind; a forked session gets a new id and starts unstarred.
  */
 import * as fs from "node:fs";
@@ -59,6 +59,17 @@ export function readStarredSessionIds(agentDir?: string): ReadonlySet<string> {
 	} catch (error) {
 		logger.warn("Ignoring unreadable session star index", { indexPath, error: String(error) });
 		return new Set();
+	}
+}
+
+/** Like {@link readStarredSessionIds}, but an unreadable index throws: a caller about to delete must not read it as "no stars". */
+export async function readStarredSessionIdsStrict(agentDir?: string): Promise<ReadonlySet<string>> {
+	try {
+		const text = await fs.promises.readFile(getSessionStarIndexPath(agentDir), "utf8");
+		return new Set(Object.keys(parseIndex(text).starred));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+		throw error;
 	}
 }
 

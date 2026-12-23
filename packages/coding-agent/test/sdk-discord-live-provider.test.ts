@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
+import { logger } from "@sayknow-cli/utils";
 import { type DiscordGatewaySocket, DiscordLiveProvider } from "../src/sdk/bus/discord-live-provider";
 import type { DiscordInboundEvent } from "../src/sdk/bus/discord-provider";
 
@@ -6,14 +7,16 @@ type Listener = (event: Event) => void;
 
 class FakeSocket implements DiscordGatewaySocket {
 	readyState = 1;
+	closedWith: number | undefined;
 	readonly sent: string[] = [];
 	readonly listeners = new Map<string, Listener[]>();
 	send(data: string): void {
 		this.sent.push(data);
 	}
-	close(): void {
+	close(code = 1_000): void {
 		this.readyState = 3;
-		this.emit("close", new Event("close"));
+		this.closedWith = code;
+		this.emit("close", new CloseEvent("close", { code }));
 	}
 	addEventListener(type: "open" | "message" | "close" | "error", listener: Listener): void {
 		this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
@@ -75,6 +78,15 @@ function provider(
 		},
 	});
 }
+
+beforeEach(() => {
+	// Reconnect delays are spread out at random. Without that they are exact.
+	spyOn(Math, "random").mockReturnValue(0);
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 describe("DiscordLiveProvider protocol", () => {
 	test("creates a generic-text-parent thread from a durable nonce starter message", async () => {
@@ -292,7 +304,6 @@ describe("DiscordLiveProvider protocol", () => {
 				id: "message",
 				guild_id: "guild",
 				channel_id: "thread",
-				thread: { parent_id: "parent" },
 				author: { id: "member", bot: false },
 				content: "reply",
 			},
@@ -471,9 +482,10 @@ describe("DiscordLiveProvider protocol", () => {
 		first.message({ op: 11, d: null });
 		expect(live.transportHealthy).toBe(true);
 
-		heartbeats[0]!();
+		const heartbeat = heartbeats.at(-1)!;
+		heartbeat();
 		expect(live.transportHealthy).toBe(false);
-		heartbeats[0]!();
+		heartbeat();
 		expect(first.readyState).toBe(3);
 		expect(live.transportHealthy).toBe(false);
 		expect(sockets).toHaveLength(2);
@@ -484,5 +496,265 @@ describe("DiscordLiveProvider protocol", () => {
 		second.message({ op: 0, t: "RESUMED", s: 2, d: {} });
 		expect(live.transportHealthy).toBe(true);
 		await live.stop();
+	});
+});
+
+describe("DiscordLiveProvider when Discord stops answering", () => {
+	/** A started provider whose clock and timers only move when the test says so. */
+	async function started(onEvent: (event: DiscordInboundEvent) => Promise<void> = async () => {}) {
+		let now = 0;
+		const sockets: FakeSocket[] = [];
+		const delays: number[] = [];
+		const waits: number[] = [];
+		const intervals: Array<{ run: () => void; milliseconds: number; cancelled: boolean }> = [];
+		let reconnect: (() => void) | undefined;
+		const live = new DiscordLiveProvider({
+			applicationId: "app",
+			botToken: "discord-secret-token",
+			fetchImpl: async input =>
+				String(input).endsWith("/users/@me") ? response({ id: "bot" }) : response({ url: "wss://gateway.test" }),
+			WebSocketImpl: () => {
+				const socket = new FakeSocket();
+				sockets.push(socket);
+				return socket;
+			},
+			now: () => now,
+			sleep: async milliseconds => {
+				waits.push(milliseconds);
+			},
+			setTimeoutImpl: (callback, milliseconds) => {
+				delays.push(milliseconds);
+				reconnect = callback;
+				return { cancel() {} };
+			},
+			setIntervalImpl: (run, milliseconds) => {
+				const interval = { run, milliseconds, cancelled: false };
+				intervals.push(interval);
+				return {
+					cancel() {
+						interval.cancelled = true;
+					},
+				};
+			},
+		});
+		await live.start(onEvent);
+		return {
+			live,
+			sockets,
+			delays,
+			waits,
+			intervals,
+			reconnect: () => reconnect?.(),
+			/** Hello, login and heartbeat on the current connection, so that it counts as working. */
+			login() {
+				const socket = sockets.at(-1)!;
+				socket.message({ op: 10, d: { heartbeat_interval: 45_000 } });
+				socket.message({ op: 0, t: "READY", s: 3, d: { session_id: "resume-me" } });
+				socket.message({ op: 11, d: null });
+				return socket;
+			},
+			/** End the current connection after it lasted this long, then let the reconnect timer fire. */
+			drop(lasted: number, code?: number) {
+				now += lasted;
+				sockets.at(-1)!.close(code);
+				reconnect?.();
+			},
+		};
+	}
+
+	test("waits longer after every short connection, and starts over once one has lasted", async () => {
+		const gateway = await started();
+		for (let attempt = 0; attempt < 9; attempt++) gateway.drop(10);
+		expect(gateway.delays).toEqual([250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+		expect(gateway.sockets).toHaveLength(10);
+
+		gateway.drop(60_000);
+		expect(gateway.delays.at(-1)).toBe(250);
+		await gateway.live.stop();
+	});
+
+	test("spreads out reconnects without ever coming back earlier than planned", async () => {
+		spyOn(Math, "random").mockReturnValue(0.5);
+		spyOn(logger, "error").mockImplementation(() => {});
+		const gateway = await started();
+		gateway.drop(10);
+		gateway.drop(10);
+		gateway.drop(10, 4_014);
+		expect(gateway.delays).toEqual([312.5, 625, 375_000]);
+		await gateway.live.stop();
+	});
+
+	test.each([
+		["asks for a reconnect", (socket: FakeSocket) => socket.message({ op: 7, d: null })],
+		["reports a resumable session as invalid", (socket: FakeSocket) => socket.message({ op: 9, d: true })],
+		["fails the socket", (socket: FakeSocket) => socket.emit("error", new Event("error"))],
+	])("keeps the session when Discord %s, so the next connection resumes it", async (_name, end) => {
+		const gateway = await started();
+		const first = gateway.login();
+		end(first);
+		// Discord throws the session away on 1000 and 1001, and with it every message sent until the next login.
+		expect(first.closedWith).toBe(4_000);
+		gateway.reconnect();
+		gateway.sockets[1]!.message({ op: 10, d: { heartbeat_interval: 45_000 } });
+		expect(gateway.sockets[1]!.sent.map(value => JSON.parse(value))).toContainEqual({
+			op: 6,
+			d: { token: "discord-secret-token", session_id: "resume-me", seq: 3 },
+		});
+		await gateway.live.stop();
+	});
+
+	test.each([4_007, 4_009])("starts a new session after Discord closes with %d", async code => {
+		const gateway = await started();
+		gateway.login();
+		gateway.drop(10, code);
+		gateway.sockets[1]!.message({ op: 10, d: { heartbeat_interval: 45_000 } });
+		const sent = gateway.sockets[1]!.sent.map(value => JSON.parse(value).op);
+		expect(sent).toContain(2);
+		expect(sent).not.toContain(6);
+		await gateway.live.stop();
+	});
+
+	const message = {
+		op: 0,
+		t: "MESSAGE_CREATE",
+		s: 4,
+		d: {
+			id: "command",
+			guild_id: "guild",
+			channel_id: "thread",
+			author: { id: "member" },
+			content: "/sdk query Q01",
+		},
+	};
+
+	test("hands a message over again when it could not be recorded, without dropping the connection", async () => {
+		const seen: string[] = [];
+		const handled = Promise.withResolvers<void>();
+		const gateway = await started(async event => {
+			seen.push(event.id);
+			if (seen.length < 3) throw new Error("Timed out waiting 1000ms for conversation store lock");
+			handled.resolve();
+		});
+		const socket = gateway.login();
+		socket.message(message);
+		await handled.promise;
+		expect(seen).toEqual(["command", "command", "command"]);
+		expect(gateway.waits).toEqual([1_000, 2_000]);
+		expect(socket.readyState).toBe(1);
+		await gateway.live.stop();
+	});
+
+	test("reports a message it has to drop, but not on the connection that came after", async () => {
+		const reported = Promise.withResolvers<unknown[]>();
+		spyOn(logger, "error").mockImplementation((...logged) => reported.resolve(logged));
+		const failing = Promise.withResolvers<void>();
+		let tries = 0;
+		const gateway = await started(async () => {
+			tries++;
+			await failing.promise;
+		});
+		gateway.login().message(message);
+		gateway.drop(10);
+		gateway.login();
+		expect(gateway.live.transportHealthy).toBe(true);
+
+		failing.reject(new Error("ENOSPC: no space left on device"));
+		expect(await reported.promise).toEqual([
+			expect.stringContaining("dropped"),
+			{ eventId: "command", error: "Error: ENOSPC: no space left on device" },
+		]);
+		// Let the provider finish with the failure it just reported.
+		await new Promise<void>(resolve => setImmediate(resolve));
+		expect(tries).toBe(4);
+		expect(gateway.live.transportHealthy).toBe(true);
+		await gateway.live.stop();
+	});
+
+	test("fails a send Discord holds back for longer than a minute, and does not repeat it any earlier", async () => {
+		let now = 0;
+		let limited: Response | undefined = response({ retry_after: 90 }, 429);
+		const sent: string[] = [];
+		const sleeps: number[] = [];
+		const live = new DiscordLiveProvider({
+			applicationId: "app",
+			botToken: "discord-secret-token",
+			apiBaseUrl: "https://discord.test/api",
+			now: () => now,
+			sleep: async milliseconds => {
+				sleeps.push(milliseconds);
+			},
+			fetchImpl: async input => {
+				sent.push(new URL(String(input)).pathname);
+				const answer = limited ?? response({ id: "message" });
+				limited = undefined;
+				return answer;
+			},
+		});
+		const post = async (threadId: string) => await live.postMessage({ threadId, content: "x" });
+		await expect(post("busy")).rejects.toThrow("Discord API rate limit retry exhausted");
+		now = 89_999;
+		await expect(post("busy")).rejects.toThrow("Discord API rate limit has not expired yet");
+		await post("other");
+		now = 90_000;
+		await post("busy");
+		expect(sleeps).toEqual([]);
+		expect(sent).toEqual([
+			"/api/channels/busy/messages",
+			"/api/channels/other/messages",
+			"/api/channels/busy/messages",
+		]);
+
+		// A blocked address gets a web page, and only the header says for how long.
+		limited = new Response("<html>blocked</html>", { status: 429, headers: { "Retry-After": "3600" } });
+		await expect(post("busy")).rejects.toThrow("Discord API rate limit retry exhausted");
+		now += 3_599_999;
+		await expect(post("busy")).rejects.toThrow("Discord API rate limit has not expired yet");
+		expect(sent).toHaveLength(4);
+	});
+
+	test("reports a connection Discord refuses and retries it only every five minutes", async () => {
+		const logged = spyOn(logger, "error").mockImplementation(() => {});
+		const gateway = await started();
+		gateway.drop(10, 4_014);
+		expect(gateway.delays).toEqual([300_000]);
+		expect(logged).toHaveBeenCalledWith(expect.stringContaining("Message Content intent"), { code: 4_014 });
+		expect(JSON.stringify(logged.mock.calls)).not.toContain("discord-secret-token");
+		await gateway.live.stop();
+	});
+
+	test("drops a connection that never says hello, but keeps one that did", async () => {
+		const gateway = await started();
+		const [hello] = gateway.intervals;
+		expect(hello?.milliseconds).toBe(30_000);
+		hello!.run();
+		expect(gateway.sockets[0]?.readyState).toBe(3);
+		expect(gateway.delays).toEqual([250]);
+
+		const answered = await started();
+		answered.sockets[0]!.message({ op: 10, d: { heartbeat_interval: 45_000 } });
+		expect(answered.intervals.map(({ milliseconds, cancelled }) => ({ milliseconds, cancelled }))).toEqual([
+			{ milliseconds: 30_000, cancelled: true },
+			{ milliseconds: 45_000, cancelled: false },
+		]);
+		await gateway.live.stop();
+		await answered.live.stop();
+	});
+
+	test("gives up on a request that is never answered", async () => {
+		const deadline = new AbortController();
+		const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+		const live = new DiscordLiveProvider({
+			applicationId: "app",
+			botToken: "discord-secret-token",
+			fetchImpl: (_input, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+				}),
+		});
+		const posted = live.postMessage({ threadId: "thread", content: "hello" });
+		deadline.abort(new DOMException("The operation timed out.", "TimeoutError"));
+		// Awaited directly: `expect().rejects` on a promise that never settles would hang the whole run.
+		expect(await posted.catch((error: unknown) => error)).toMatchObject({ name: "TimeoutError" });
+		expect(timeout).toHaveBeenCalledWith(30_000);
 	});
 });

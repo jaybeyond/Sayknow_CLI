@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { $which, isEnoent, logger } from "@sayknow-cli/utils";
 import type { DetectedRunner, RunnerTask, TaskRunner } from "../runner";
@@ -94,10 +95,13 @@ export function tasksFromCargoMetadata(metadata: CargoMetadata): RunnerTask[] {
 	return tasks;
 }
 
-async function readCargoMetadata(cwd: string): Promise<CargoMetadata | null> {
+async function readCargoMetadata(cargo: string, cwd: string): Promise<CargoMetadata | null> {
 	try {
-		const proc = Bun.spawn(["cargo", "metadata", "--no-deps", "--format-version=1"], {
-			cwd,
+		// Run outside the project. This probe runs when a session opens, and from inside it
+		// rustup would start the `cargo` that the project's rust-toolchain.toml points at.
+		const manifestPath = path.resolve(cwd, "Cargo.toml");
+		const proc = Bun.spawn([cargo, "metadata", "--no-deps", "--format-version=1", "--manifest-path", manifestPath], {
+			cwd: os.homedir(),
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
@@ -116,9 +120,10 @@ export const cargoRunner: TaskRunner = {
 	label: "Cargo",
 	async detect(cwd: string): Promise<DetectedRunner | null> {
 		try {
-			if (!$which("cargo")) return null;
+			const cargo = $which("cargo");
+			if (!cargo) return null;
 			if (!(await hasCargoManifest(cwd))) return null;
-			const metadata = await readCargoMetadata(cwd);
+			const metadata = await readCargoMetadata(cargo, cwd);
 			if (!metadata) return null;
 			const tasks = tasksFromCargoMetadata(metadata);
 			if (tasks.length === 0) return null;

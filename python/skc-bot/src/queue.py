@@ -7,6 +7,7 @@ import logging
 import os
 import traceback
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 
 from skc_bot import tasks
@@ -90,6 +91,11 @@ class WorkerPool:
         await asyncio.gather(*(asyncio.to_thread(_reap_slot, uid) for uid in self._slot_pool.slot_uids))
 
     async def start(self) -> None:
+        # Each running agent blocks one thread. The default executor has only
+        # CPUs + 4 of them; the spare ones claim events and fire cancel hooks.
+        asyncio.get_running_loop().set_default_executor(
+            ThreadPoolExecutor(self.settings.max_concurrency + 8, thread_name_prefix="skc-bot")
+        )
         await self._reap_all_slots()
         recovered = self.db.reset_stuck_running()
         if recovered:
@@ -130,7 +136,7 @@ class WorkerPool:
         # 3. Time's up — for every still-running task: fire its cancel hook
         #    if one was registered (kills the skc subprocess); otherwise
         #    cancel the asyncio task itself so a worker stuck pre-hook
-        #    (e.g. waiting on the slot pool or inside RpcClient.__enter__)
+        #    (e.g. waiting on the slot pool or inside AgentClient.__enter__)
         #    cannot proceed to spawn a fresh subprocess after stop()
         #    returns. Either way we record the delivery id in
         #    `_shutdown_cancelled` so `_run_event`'s exception path
@@ -190,9 +196,12 @@ class WorkerPool:
         log.info("dispatch loop online")
         try:
             while not self._stop.is_set():
+                # Cleared before the queue is read, so a wake during the read is not lost.
+                self._wakeup.clear()
                 row = await self._claim_next_unique()
                 if row is None:
-                    self._wakeup.clear()
+                    if await self._prune():
+                        continue  # There may be more. Look for new events between two batches.
                     try:
                         await asyncio.wait_for(self._wakeup.wait(), timeout=10.0)
                     except TimeoutError:
@@ -207,28 +216,35 @@ class WorkerPool:
         except Exception:
             log.exception("dispatch loop crashed")
 
+    async def _prune(self) -> bool:
+        """Delete one batch of expired database rows. Returns whether any were left to delete."""
+        if self.settings.retention_days == 0:
+            return False
+        try:
+            deleted = await asyncio.to_thread(
+                self.db.prune,
+                days=self.settings.retention_days,
+                rate_limit_window_seconds=self.settings.rate_limit_window_seconds,
+            )
+        except Exception:
+            log.exception("deleting expired rows failed")
+            return False
+        return deleted > 0
+
     async def _claim_next_unique(self) -> EventRow | None:
         """Claim the next event whose issue isn't already inflight."""
-        # The DB layer doesn't filter by issue_key; we peek then guard with a set.
         async with self._inflight_lock:
-            # Naive but fine for v1 (small queue).
-            row = await asyncio.to_thread(self.db.claim_next_event)
-            if row is None:
-                return None
-            key = row.issue_key or row.delivery_id
-            if key in self._inflight:
-                # Put it back; another in-flight task is touching the same issue.
-                await asyncio.to_thread(self.db.requeue_event, row.delivery_id, from_states=("running",))
-                # Sleep briefly so we don't spin.
-                await asyncio.sleep(0.5)
-                return None
-            self._inflight.add(key)
+            row = await asyncio.to_thread(self.db.claim_next_event, self._inflight)
+            if row is not None:
+                self._inflight.add(row.issue_key or row.delivery_id)
         return row
 
     async def _release(self, row: EventRow) -> None:
         key = row.issue_key or row.delivery_id
         async with self._inflight_lock:
             self._inflight.discard(key)
+        # The next event of this issue may have been waiting for this one.
+        self.wake()
 
     def _arm_cancel(self, delivery_id: str, hook: Callable[[], None]) -> None:
         """Worker-side: install the cancel hook.

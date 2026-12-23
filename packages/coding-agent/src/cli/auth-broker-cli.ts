@@ -36,6 +36,7 @@ import { $which, APP_NAME, getAgentDbPath, getConfigRootDir, isEnoent, logger, V
 import { $ } from "bun";
 import chalk from "chalk";
 import { resolveAuthBrokerConfig } from "../session/auth-broker-config";
+import { BUN_ISOLATION_ARGS } from "./bun-launch";
 
 export type AuthBrokerAction = "serve" | "token" | "login" | "logout" | "status" | "import" | "migrate";
 
@@ -191,7 +192,7 @@ async function runLocalLogin(provider: OAuthProvider): Promise<void> {
 	// and persists into the same SQLite store the broker uses.
 	const piAiCli = Bun.fileURLToPath(import.meta.resolve("@sayknow-cli/ai/cli"));
 	const proc = Bun.spawn({
-		cmd: [process.execPath, piAiCli, "login", provider],
+		cmd: [process.execPath, ...BUN_ISOLATION_ARGS, piAiCli, "login", provider],
 		stdin: "inherit",
 		stdout: "inherit",
 		stderr: "inherit",

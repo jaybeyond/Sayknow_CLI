@@ -2,6 +2,52 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- Discord replies, button answers, and `/sdk` commands are accepted only from `notifications.discord.authorizedUserId`. Until you set it, Discord only sends notifications. Run `skc config set notifications.discord.authorizedUserId <your Discord user ID>`.
+
+### Added
+
+- Added `--discord-authorized-user-id` to `skc notify setup discord`.
+- Added `skc gc --sessions-older-than <days>`, which lists saved sessions unused for that long and deletes them with `--prune`. Starred and open sessions are kept.
+- Added `session.idleCloseHours`.
+
+### Changed
+
+- Long sessions stay responsive while the model writes: the context usage shown on screen no longer copies the whole history for every chunk.
+- `skc sdk --help` starts about ten times faster and uses about 235 MB less memory.
+- Background sessions, such as those started from an editor or Telegram, close after 24 hours without use instead of running until you stop them. The conversation stays saved and can be resumed, but its Telegram topic is removed. Set `session.idleCloseHours` to change this, or `0` to turn it off.
+- SKC plugin bundles installed with `--project` must be installed again once.
+- `skc lab` keeps its Python environment in `~/.skc/lab-python-env/` instead of the project's `.skc/python-env`. The first run in each project creates it again, and you can delete the old folder.
+- A running Discord or Slack daemon applies a changed or removed authorized user within seconds.
+
+### Fixed
+
+- `skc -p` exits as soon as the answer is done. It used to wait about five seconds more.
+- An SKC plugin bundle that comes with a cloned repository no longer runs its tools, hooks, or MCP servers. Only bundles you installed yourself run.
+- An untrusted repository's `bunfig.toml` can no longer run code when `skc` starts there. On macOS and Linux an npm or Bun install protects its launcher on its first run, so run `skc --version` once from your home folder after installing. An install you cannot write to, such as one made with `sudo npm install -g`, stays unprotected, and `skc --version` says so. On Windows, use the standalone binary for repositories you do not trust.
+- Project settings files can no longer set `auth.broker.url`, `auth.broker.token`, `providers.imageCustomUrl`, `providers.imageCustomKey`, `providers.imageCustomKeyEnv`, `searxng.endpoint`, any `telegram.*` setting, `skills.enableClaudeProject`, `skills.customDirectories`, `mcp.enableProjectConfig`, `computer.capture.excludeApps`, or `plugins.security.riskThreshold`. Set them in your user config.
+- Project settings files can turn these safeguards on but no longer loosen them: `secrets.enabled`, `computer.enabled`, `computer.alwaysOn`, `computer.safetyConfirmations`, `providers.antigravityYolo`, and `plugins.security.scanMode`.
+- `OLLAMA_BASE_URL`, `LLAMA_CPP_BASE_URL`, and `LM_STUDIO_BASE_URL` are no longer read from a project `.env`.
+- The Telegram gateway that `skc` starts no longer takes its allowlist, API server, or other `SKC_TELEGRAM_REMOTE_*` values from a project `.env`.
+- Installing a Python package for speech-to-text or another tool no longer takes the package server from a project `.env`.
+- Detecting Taskfile tasks no longer runs a project's `status:` commands with Task 3.44 and older.
+- Detecting Cargo tasks no longer runs the toolchain that a project's `rust-toolchain.toml` points at.
+- Reading a web page that is slow to convert now stops at the fetch timeout or when you cancel.
+- `reverse_engineer` no longer follows a project's `.npmrc` or runs a package from its `node_modules` when it starts through npx.
+- YouTube transcripts no longer load a `yt-dlp.conf` from the project folder.
+- Speech-to-text runs Python outside the project folder, so project files cannot replace whisper, numpy, or pip.
+- Session endpoint files that point to another machine are rejected.
+- Telegram pairing needs a one-time code, shown as a link, instead of accepting the first private message.
+- Delve debugging on macOS uses a private Unix socket (needs Delve 1.22.1 or newer), and debug adapter requests are refused until initialization completes.
+- With `secrets.enabled`, secrets are also hidden in tool-call arguments, `/aside`, prompt routing, prompt suggestions, memory requests, and commit requests.
+- Discord no longer reconnects several times a second when the connection is refused or keeps dropping.
+- Idle Slack connections are no longer dropped every minute.
+- Discord, Slack, and Telegram connections no longer hang for minutes when the service does not answer.
+- An undeliverable Discord or Slack command is no longer retried many times a second.
+- One broken session no longer keeps the Discord or Slack daemon from serving the others.
+- Updated fflate to 0.8.3 and zod to 4.6.6 for security fixes.
+
 ## [0.9.16] - 2026-12-23
 
 ### Fixed

@@ -14,6 +14,7 @@ import * as path from "node:path";
 import { openRecoveryFsRoot } from "@sayknow-cli/natives";
 import { getAgentDir } from "@sayknow-cli/utils/dirs";
 import { isCompiledBinary } from "@sayknow-cli/utils/env";
+import { BUN_ISOLATION_ARGS } from "../cli/bun-launch";
 import { parseLinuxProcStartTime } from "./linux-proc";
 
 export const TMUX_OWNER_ISOLATION_SCHEMA_VERSION = 1;
@@ -26,9 +27,14 @@ export function tmuxOwnerIsolationBootstrapArgv(): string[] {
 	if (isCompiledBinary()) return [process.execPath, TMUX_OWNER_ISOLATION_CLI_FLAG];
 	const entry = process.argv[1];
 	if (entry && /\.(?:[cm]?js|ts)$/.test(entry) && !/\.test\.[^.]+$/.test(entry)) {
-		return [process.execPath, entry, TMUX_OWNER_ISOLATION_CLI_FLAG];
+		return [process.execPath, ...BUN_ISOLATION_ARGS, entry, TMUX_OWNER_ISOLATION_CLI_FLAG];
 	}
-	return [process.execPath, path.resolve(import.meta.dir, "../../bin/skc.js"), TMUX_OWNER_ISOLATION_CLI_FLAG];
+	return [
+		process.execPath,
+		...BUN_ISOLATION_ARGS,
+		path.resolve(import.meta.dir, "../../bin/skc.js"),
+		TMUX_OWNER_ISOLATION_CLI_FLAG,
+	];
 }
 
 function scopedExecutionArgv(expectedScope: string): string[] {

@@ -22,6 +22,24 @@ elif [[ "${1:-}" == *"skc_bot.proxy"* ]]; then
     is_proxy_role=1
 fi
 
+# The agent subprocess can read every world-readable file in this container, so
+# never start with a `.env` in reach: one in a mounted package, one from the
+# checkout root if the mount was widened, or one baked into /pi by a base image
+# built before `Dockerfile.dockerignore` excluded it. node_modules holds
+# published packages, not the operator's files, so it is not searched.
+if [ "$is_proxy_role" -eq 0 ]; then
+    for root in "${SKC_ROOT:-/work/skc}" /pi; do
+        [ -d "$root" ] || continue
+        env_files="$(find -H "$root" -name node_modules -prune -o -name '.env*' ! -name .env.example ! -type d -print)"
+        if [ -n "$env_files" ]; then
+            echo "skc-bot: refusing to start: the agent could read the secrets in:" >&2
+            echo "$env_files" >&2
+            echo "skc-bot: move these files out of the checkout, or rebuild the base image (bun run skc:image) if they are under /pi." >&2
+            exit 1
+        fi
+    done
+fi
+
 /usr/sbin/groupadd -f -g 2000 skc
 max_slots="${SKC_BOT_MAX_CONCURRENCY:-8}"
 for i in $(seq 1 "$max_slots"); do

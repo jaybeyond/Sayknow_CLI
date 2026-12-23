@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test, vi } from "bun:test";
 import { type TelegramBotApiOptions, TelegramBotApiTransport } from "../src/telegram";
-import type { IncomingUpdate, OutgoingReply } from "../src/types";
+import type { IncomingUpdate, OutgoingReply, SendResult } from "../src/types";
 
 interface RecordedCall {
 	method: string;
@@ -47,9 +47,7 @@ const callbackUpdate = {
 	callback_query: { id: "cbq", data: "gtr:v1:tok", from: { id: 100 }, message: { message_id: 5, chat: { id: 100 } } },
 };
 
-async function sendWithResult(
-	apiResult: unknown,
-): Promise<{ result: { ok: boolean; retryAfterMs?: number }; calls: RecordedCall[] }> {
+async function sendWithResult(apiResult: unknown): Promise<{ result: SendResult; calls: RecordedCall[] }> {
 	const calls: RecordedCall[] = [];
 	const fetchImpl = (async (url: string, init?: { body?: string }) => {
 		const method = String(url).split("/").pop() ?? "";
@@ -188,5 +186,152 @@ describe("TelegramBotApiTransport", () => {
 		const { result, calls } = await sendWithResult({ ok: false, parameters: { retry_after: 3 } });
 		expect(result).toEqual({ ok: false, retryAfterMs: 3000 });
 		expect(calls[0]?.method).toBe("sendMessage");
+	});
+
+	test("send() tells a refused message from a failure that may pass", async () => {
+		const refusals = [
+			{ ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" },
+			{ ok: false, error_code: 400, description: "Bad Request: chat not found" },
+		];
+		for (const answer of refusals)
+			expect((await sendWithResult(answer)).result).toEqual({ ok: false, rejected: true });
+		for (const error_code of [401, 404, 500, 502]) {
+			expect((await sendWithResult({ ok: false, error_code })).result).toEqual({ ok: false });
+		}
+	});
+
+	describe("stop()", () => {
+		/** Answers like Telegram: a getUpdates without news stays open until the caller gives up. */
+		function longPolling(updates: unknown[]) {
+			const polls: Array<Record<string, unknown>> = [];
+			const polling = Promise.withResolvers<void>();
+			const fetchImpl = (async (url: string, init: RequestInit) => {
+				if (!url.endsWith("/getUpdates")) return jsonResponse({ ok: true, result: true });
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				polls.push(body);
+				const news = (updates as Array<{ update_id: number }>).filter(
+					update => update.update_id >= Number(body.offset),
+				);
+				if (news.length > 0 || body.timeout === 0) return jsonResponse({ ok: true, result: news });
+				const { promise, reject } = Promise.withResolvers<Response>();
+				init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+				polling.resolve();
+				return await promise;
+			}) as unknown as typeof fetch;
+			const transport = new TelegramBotApiTransport({ botToken: "t", registerBotCommands: false, fetchImpl });
+			return { transport, polls, polling: polling.promise };
+		}
+
+		test("ends a running long poll at once", async () => {
+			const { transport, polls, polling } = longPolling([messageUpdate]);
+			const running = transport.run(async () => "done");
+			await polling;
+			transport.stop();
+			await running;
+			// The poll that was cut off had already confirmed the handled update.
+			expect(polls.map(poll => poll.offset)).toEqual([0, 2]);
+		});
+
+		test("while a command runs, lets it finish and confirms it so that the next start does not repeat it", async () => {
+			const { transport, polls } = longPolling([messageUpdate]);
+			let handled = 0;
+			await transport.run(async () => {
+				handled++;
+				transport.stop();
+				return "done";
+			});
+			expect(handled).toBe(1);
+			expect(polls.at(-1)).toMatchObject({ offset: 2, timeout: 0 });
+		});
+
+		test("ends the pause after an error reply", async () => {
+			const answered = Promise.withResolvers<void>();
+			const transport = new TelegramBotApiTransport({
+				botToken: "t",
+				registerBotCommands: false,
+				fetchImpl: (async () => {
+					setImmediate(answered.resolve);
+					return jsonResponse({ ok: false, error_code: 429, parameters: { retry_after: 25 } });
+				}) as unknown as typeof fetch,
+			});
+			const running = transport.run(async () => "unused");
+			await answered.promise;
+			transport.stop();
+			await running;
+		});
+	});
+
+	describe("when Telegram does not answer normally", () => {
+		afterEach(() => {
+			vi.useRealTimers();
+			vi.restoreAllMocks();
+		});
+
+		/** Run the transport against one scripted getUpdates answer and report how often it polled. */
+		function poll(answer: () => Promise<Response>) {
+			let polls = 0;
+			const transport = new TelegramBotApiTransport({
+				botToken: "t",
+				registerBotCommands: false,
+				fetchImpl: (async () => {
+					polls++;
+					// Without a pause the loop would never yield to this test.
+					if (polls > 50) transport.stop();
+					return await answer();
+				}) as unknown as typeof fetch,
+			});
+			const running = transport.run(async () => "unused");
+			return {
+				polls: () => polls,
+				async settle() {
+					for (let index = 0; index < 50; index++) await Promise.resolve();
+				},
+				async stop() {
+					transport.stop();
+					vi.advanceTimersByTime(60_000);
+					await running;
+				},
+			};
+		}
+
+		test("pauses after an error reply instead of polling again at once", async () => {
+			vi.useFakeTimers();
+			const run = poll(async () => jsonResponse({ ok: false, error_code: 409, description: "Conflict" }));
+			await run.settle();
+			expect(run.polls()).toBe(1);
+			vi.advanceTimersByTime(2_000);
+			await run.settle();
+			expect(run.polls()).toBe(2);
+			await run.stop();
+		});
+
+		test("waits as long as Telegram asks after a rate limit", async () => {
+			vi.useFakeTimers();
+			const run = poll(async () => jsonResponse({ ok: false, error_code: 429, parameters: { retry_after: 7 } }));
+			await run.settle();
+			vi.advanceTimersByTime(6_999);
+			await run.settle();
+			expect(run.polls()).toBe(1);
+			vi.advanceTimersByTime(1);
+			await run.settle();
+			expect(run.polls()).toBe(2);
+			await run.stop();
+		});
+
+		test("gives up on a request that is never answered", async () => {
+			const deadline = new AbortController();
+			const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+			const transport = new TelegramBotApiTransport({
+				botToken: "t",
+				fetchImpl: ((_url: string, init?: RequestInit) =>
+					new Promise((_resolve, reject) => {
+						init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+					})) as unknown as typeof fetch,
+			});
+			const sent = transport.send({ chatId: "100", reply: { kind: "chat", text: "hello" } });
+			deadline.abort(new DOMException("The operation timed out.", "TimeoutError"));
+			expect(await sent).toEqual({ ok: false });
+			expect(timeout).toHaveBeenCalledWith(30_000);
+		});
 	});
 });

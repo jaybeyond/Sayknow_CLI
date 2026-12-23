@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn, vi } from "bun:test";
 import { SlackLiveProvider, SlackProviderError, type SlackWebSocket } from "../src/sdk/bus/slack-live-provider";
 
 class FakeSocket implements SlackWebSocket {
@@ -270,5 +270,103 @@ describe("SlackLiveProvider fake Socket Mode protocol", () => {
 		expect(sockets).toHaveLength(1);
 		sockets[0]?.disconnect();
 		await expect(started).rejects.toMatchObject({ code: "connection", operation: "socket_connect" });
+	});
+});
+
+describe("SlackLiveProvider when Slack goes quiet", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	it("keeps an idle connection that Slack still pings, and drops it once the pings stop", async () => {
+		let now = 0;
+		let clockReads = 0;
+		const connected = Promise.withResolvers<{ ping(): unknown }>();
+		// A real socket, because the fix depends on how Bun reports a ping.
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: (request, self) => (self.upgrade(request) ? undefined : new Response(null, { status: 400 })),
+			websocket: { sendPings: false, message() {}, open: socket => connected.resolve(socket) },
+		});
+		const provider = new SlackLiveProvider({
+			appToken: "xapp-secret",
+			botToken: "xoxb-secret",
+			activityTimeoutMs: 100,
+			now: () => {
+				clockReads++;
+				return now;
+			},
+			fetch: async () => response({ ok: true, url: `ws://127.0.0.1:${server.port}` }),
+		});
+		try {
+			await provider.start(() => {});
+			now = 90;
+			const readsBeforePing = clockReads;
+			(await connected.promise).ping();
+			for (let attempt = 0; attempt < 400 && clockReads === readsBeforePing; attempt++) await Bun.sleep(5);
+			now = 190;
+			expect(provider.transportHealthy).toBe(true);
+			now = 191;
+			expect(provider.transportHealthy).toBe(false);
+		} finally {
+			await provider.stop();
+			await server.stop(true);
+		}
+	});
+
+	it("gives up on a handshake that is never answered, but leaves an open connection alone", async () => {
+		vi.useFakeTimers();
+		const sockets: FakeSocket[] = [];
+		const connect = (answer: boolean) =>
+			new SlackLiveProvider({
+				appToken: "xapp-secret",
+				botToken: "xoxb-secret",
+				fetch: async () => response({ ok: true, url: "wss://socket.test" }),
+				webSocket: url => {
+					const socket = new FakeSocket(url);
+					sockets.push(socket);
+					if (answer) queueMicrotask(() => socket.open());
+					return socket;
+				},
+			});
+		const settle = async () => {
+			for (let index = 0; index < 50; index++) await Promise.resolve();
+		};
+
+		const unanswered = connect(false).start(() => {});
+		await settle();
+		expect(sockets[0]?.closed).toBe(false);
+		vi.advanceTimersByTime(30_000);
+		expect(sockets[0]?.closed).toBe(true);
+		await expect(unanswered).rejects.toMatchObject({ code: "connection", operation: "socket_connect" });
+
+		const open = connect(true);
+		await open.start(() => {});
+		vi.advanceTimersByTime(30_000);
+		expect(sockets[1]?.closed).toBe(false);
+		await open.stop();
+	});
+
+	it("reports a request that is never answered as a connection failure, so the post is reconciled", async () => {
+		const deadline = new AbortController();
+		const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+		const provider = new SlackLiveProvider({
+			appToken: "xapp-secret",
+			botToken: "xoxb-secret",
+			fetch: (_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+				}),
+		});
+		const posted = provider.postMessage({ channel: "C1", text: "hello", clientMsgId: "client-1" });
+		deadline.abort(new DOMException("The operation timed out.", "TimeoutError"));
+		expect(await posted.catch((error: unknown) => error)).toMatchObject({
+			code: "connection",
+			operation: "chat.postMessage",
+			retryable: true,
+		});
+		expect(timeout).toHaveBeenCalledWith(30_000);
 	});
 });

@@ -8,6 +8,7 @@
  * the previous default rather than break the turn.
  */
 import { logger } from "@sayknow-cli/utils";
+import { loadSecretObfuscator } from "../secrets";
 import { createLlmDecisionBackend, type LlmBackendDeps } from "./llm-backend";
 import type { DecisionBackend, DecisionRequest, DecisionResult } from "./types";
 import { createTypeSafeDecisionBackend } from "./typesafe-backend";
@@ -53,6 +54,11 @@ export function createDecisionService(options: DecisionServiceOptions): Decision
 		enabled,
 		async decide(request: DecisionRequest): Promise<DecisionResult | null> {
 			if (!enabled || backends.length === 0) return null;
+			// Every backend sends the state and the questions to a model provider.
+			const hidden = (await loadSecretObfuscator(options.settings))?.obfuscateObject({
+				state: request.state,
+				questions: request.questions,
+			});
 			for (const backend of backends) {
 				// A listener added to a signal that already fired never runs, and the
 				// backends only read their own derived signal. Measured: a caller that
@@ -73,7 +79,10 @@ export function createDecisionService(options: DecisionServiceOptions): Decision
 							resolve(null);
 						}, timeoutMs);
 					});
-					const result = await Promise.race([backend.decide({ ...request, signal: controller.signal }), deadline]);
+					const result = await Promise.race([
+						backend.decide({ ...request, ...hidden, signal: controller.signal }),
+						deadline,
+					]);
 					if (result) return result;
 				} catch (error) {
 					// Fail open: log and try the next backend, then give up quietly.

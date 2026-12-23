@@ -10,7 +10,8 @@ export interface DiscordThread {
 export interface DiscordInboundEvent {
 	id: string;
 	guildId: string;
-	parentId: string;
+	/** Discord sends this with component clicks, but not with typed messages. */
+	parentId?: string;
 	threadId: string;
 	authorId: string;
 	bot?: boolean;

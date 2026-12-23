@@ -11,6 +11,7 @@ import type { ModelRegistry } from "../config/model-registry";
 import { resolveRoleSelection } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
 import suggestionSystemPrompt from "../prompts/system/prompt-suggestion-system.md" with { type: "text" };
+import { loadSecretObfuscator } from "../secrets";
 
 const SUGGESTION_SYSTEM_PROMPT = prompt.render(suggestionSystemPrompt);
 
@@ -146,7 +147,10 @@ function extractTranscriptEntry(message: AgentMessage): { role: "User" | "Assist
  * Build a compact recent-conversation transcript for the prediction request.
  * Returns null when there is no user message to predict from.
  */
-export function buildPromptSuggestionContext(messages: AgentMessage[]): string | null {
+export function buildPromptSuggestionContext(
+	messages: AgentMessage[],
+	obfuscateText?: (text: string) => string,
+): string | null {
 	const entries: { role: "User" | "Assistant"; text: string }[] = [];
 	let totalChars = 0;
 	for (let index = messages.length - 1; index >= 0 && entries.length < MAX_CONTEXT_MESSAGES; index--) {
@@ -154,7 +158,9 @@ export function buildPromptSuggestionContext(messages: AgentMessage[]): string |
 		if (!message) continue;
 		const entry = extractTranscriptEntry(message);
 		if (!entry) continue;
-		const text = entry.text.length > MAX_MESSAGE_CHARS ? `${entry.text.slice(0, MAX_MESSAGE_CHARS)}…` : entry.text;
+		// Hide secrets before the cut, so that no part of one is left at the end.
+		const visible = obfuscateText ? obfuscateText(entry.text) : entry.text;
+		const text = visible.length > MAX_MESSAGE_CHARS ? `${visible.slice(0, MAX_MESSAGE_CHARS)}…` : visible;
 		if (totalChars + text.length > MAX_CONTEXT_CHARS && entries.length > 0) break;
 		entries.push({ role: entry.role, text });
 		totalChars += text.length;
@@ -200,7 +206,8 @@ export async function generatePromptSuggestion(
 	currentModel?: Model<Api>,
 	metadataResolver?: (provider: string) => Record<string, unknown> | undefined,
 ): Promise<string | null> {
-	const context = buildPromptSuggestionContext(messages);
+	const obfuscator = await loadSecretObfuscator(settings);
+	const context = buildPromptSuggestionContext(messages, obfuscator && (text => obfuscator.obfuscate(text)));
 	if (!context) return null;
 
 	const model = getSuggestionModel(registry, settings, currentModel);
@@ -248,7 +255,8 @@ export async function generatePromptSuggestion(
 			return null;
 		}
 
-		const suggestion = sanitizePromptSuggestion(extractSuggestionText(response.content));
+		const predicted = extractSuggestionText(response.content);
+		const suggestion = sanitizePromptSuggestion(obfuscator?.deobfuscate(predicted) ?? predicted);
 		const suppressReason = suppressPromptSuggestionReason(suggestion);
 		if (suppressReason) {
 			logger.debug("prompt-suggestion: suppressed", { reason: suppressReason });

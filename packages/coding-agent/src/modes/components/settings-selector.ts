@@ -745,6 +745,8 @@ export interface SettingsCallbacks {
 	getStatusLinePreview?: (width?: number) => string;
 	/** Called when plugins change */
 	onPluginsChanged?: () => void;
+	/** Redraws the panel after a change that no key press caused. */
+	requestRender?: () => void;
 	/** Called when an interactive setting cannot be committed. */
 	onError?: (message: string) => void;
 	/** Called when settings panel is closed */
@@ -1148,6 +1150,7 @@ export class SettingsSelectorComponent extends Container {
 		if (!this.notificationsOperations) return;
 		this.#notificationsEditor = new NotificationsSettingsEditorComponent(this.notificationsOperations, {
 			onCancel: () => this.callbacks.onCancel(),
+			requestRender: () => this.callbacks.requestRender?.(),
 		});
 		this.addChild(this.#notificationsEditor);
 	}

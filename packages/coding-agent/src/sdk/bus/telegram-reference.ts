@@ -15,6 +15,7 @@
  */
 
 import * as fs from "node:fs";
+import { isLoopbackEndpointUrl } from "../loopback-endpoint";
 import {
 	bold,
 	buildCompactChoiceGrid,
@@ -330,7 +331,7 @@ export function readEndpoint(path: string): { url: string; token: string; pid?: 
 		pid?: unknown;
 		stale?: unknown;
 	};
-	if (typeof raw.url !== "string" || typeof raw.token !== "string") {
+	if (!isLoopbackEndpointUrl(raw.url) || typeof raw.token !== "string") {
 		throw new Error(`invalid endpoint file: ${path}`);
 	}
 	return {

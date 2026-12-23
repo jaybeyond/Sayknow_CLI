@@ -46,7 +46,7 @@ def register_cancel_hook(hook: Callable[[], None]) -> None:
     """Arm cancellation for the event currently running on this thread.
 
     Called from the worker thread once it owns a resource that can be safely
-    torn down from outside (e.g. an `RpcClient` whose `.stop()` kills the
+    torn down from outside (e.g. an `AgentClient` whose `.stop()` kills the
     subprocess). Safe to call when no event context is active — no-ops.
     """
     ctx = _current_event.get()

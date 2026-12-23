@@ -32,6 +32,7 @@ import {
 } from "../../skc-runtime/launch-worktree";
 import type { SessionLifecycleMcpServer } from "../acp/mcp";
 import { SdkClient, SdkClientError } from "../client/client";
+import { isLoopbackEndpointUrl } from "../loopback-endpoint";
 import {
 	type LogicalSessionCandidate,
 	listManagedSessionCandidates,
@@ -2223,7 +2224,7 @@ async function currentReadyAuthority(
 			record.endpointMtimeMs !== endpointMetadata.mtimeMs ||
 			endpoint.pid !== expected.pid ||
 			endpoint.sessionId !== id ||
-			typeof endpoint.url !== "string" ||
+			!isLoopbackEndpointUrl(endpoint.url) ||
 			typeof endpoint.token !== "string"
 		)
 			return undefined;

@@ -69,7 +69,7 @@ console.log(
 		),
 		LIVE_BASH_ENV: Bun.env.BASH_ENV ?? null,
 		PROJECT_DYNAMIC_BASH_ENV: projectEnv.dynamic.has("BASH_ENV"),
-		PROJECT_HAS_BASH_ENV_VALUE: Object.hasOwn(projectEnv.values, "BASH_ENV"),
+		PROJECT_HAS_BASH_ENV_VALUE: Boolean(projectEnv.values.BASH_ENV),
 		HOME_OVERRIDE: projectSafeHomeOverride().HOME ?? null,
 		TRUSTED_HOME: trustedHome,
 		SHARED_XDG_CONFIG_HOME: shared.XDG_CONFIG_HOME ?? null,

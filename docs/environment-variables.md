@@ -15,7 +15,7 @@ Most runtime lookups use `$env` from `@sayknow-cli/utils` (`packages/utils/src/e
 `$env` loading order:
 
 1. Existing process environment (`Bun.env`)
-2. Project `.env` (`$PWD/.env`) for keys not already set
+2. Project `.env` (`$PWD/.env`) for keys not already set, except the [names a project `.env` cannot set](#names-a-project-env-cannot-set)
 3. Agent `.env` (`~/.skc/agent/.env`, respecting `SKC_CONFIG_DIR` / `SKC_CODING_AGENT_DIR`) for keys not already set
 4. Config-root `.env` (`~/.skc/.env`, respecting `SKC_CONFIG_DIR`) for keys not already set
 5. Home `.env` (`~/.env`) for keys not already set
@@ -26,6 +26,32 @@ Step 6 does not execute those files. Each is scanned line by line for literal `e
 Because the scan is per line and has no notion of shell block structure, it does not reflect whether an assignment would actually run. An assignment nested in an `if` or a function body is read exactly like a top-level one, so a value you guarded behind something like `if [ -n "$CI" ]` in `~/.zshrc` still reaches `$env` unconditionally. Only assignments that do not start their own line — for example one packed after `case ... in` on the same line — are missed.
 
 Keys are used exactly as written. A `PI_`-prefixed key in a `.env` file is not mirrored to its `SKC_` counterpart, or the reverse — where both spellings are accepted it is because the reading code asks for both names.
+
+### Names a project `.env` cannot set
+
+Some names choose which program runs, what code it loads, where SKC keeps its own files, or who receives a credential. SKC ignores these names in a project `.env`, `.env.local`, `.env.<NODE_ENV>`, and `.env.<NODE_ENV>.local`, both for itself and for the programs it starts. It does not print a message when it ignores one.
+
+SKC also passes `SKC_PROJECT_ENV_ORIGIN` to the programs it starts. It lists the names a project `.env` supplied, each with a short digest of the value, so an SKC started from another directory does not take such a value for your own. You do not need to set it.
+
+Set them in your shell instead. The files from steps 3 to 6 work too, except for `SKC_CODING_AGENT_DIR`, which must come from the shell.
+
+| Group | Names |
+| --- | --- |
+| Certificate checks | `NODE_TLS_REJECT_UNAUTHORIZED`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR` |
+| Servers and tokens SKC trusts | `SKC_AUTH_BROKER_URL`, `SKC_AUTH_BROKER_TOKEN`, `SKC_RECALL_API_URL`, `GH_HOST`, `GITLAB_HOST`, `GITLAB_API_HOST`, `GITLAB_URI`, `GL_HOST`, `GLAB_*`, `SKC_BRIDGE_*`, `SKC_NOTIFICATIONS_TOKEN`, `SKC_TG_BOT_TOKEN`, `SKC_TG_CHAT_ID` |
+| Commands SKC runs | `SKC_TMUX_COMMAND`, `SKC_PSMUX_COMMAND`, `SKC_OCTO_TMUX_COMMAND`, `SKC_OCTO_WORKER_COMMAND`, `SKC_SUBPROCESS_CMD`, `SKC_COMPILED`, `SKC_COORDINATOR_MCP_SESSION_COMMAND`, `SKC_SDK_SESSION_COMMAND`, `SKC_HARNESS_PROCESS_START_COMMAND`, `SKC_MANAGED_OWNER_COMMAND_JSON`, `SKC_ANTIGRAVITY_ACP_SERVER`, `SKC_SHELL_PREFIX`, `CLAUDE_CODE_SHELL_PREFIX` |
+| Programs found by name | `SHELL`, `COMSPEC`, `EDITOR`, `VISUAL`, `BROWSER`, `PAGER`, `MANPAGER`, `LESSOPEN`, `LESSCLOSE`, `GH_PATH`, `GH_EDITOR`, `GH_BROWSER`, `GH_PAGER`, `SSH_ASKPASS`, `SUDO_ASKPASS`, `SSH_SK_PROVIDER`, `SSH_SK_HELPER`, `SSH_PKCS11_HELPER`, `DBUS_SESSION_BUS_ADDRESS`, `DEVELOPER_DIR`, `HOMEBREW_PREFIX`, `JAVA_HOME`, `VIRTUAL_ENV`, `CONDA_PREFIX` |
+| Version managers and Cargo | `RUSTUP_*`, `ASDF_*`, `MISE_*`, `PYENV_*`, `RBENV_*`, `NODENV_*`, `GOENV_*`, `JENV_*`, `VOLTA_*`, `FNM_*`, `NVM_*`, `PROTO_HOME`, `GOROOT`, `GOTOOLCHAIN`, `CARGO`, `CARGO_HOME`, `RUSTC`, `RUSTDOC`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, `CARGO_BUILD_RUSTC*`, `CARGO_BUILD_RUSTDOC` |
+| SKC and tool directories and files | `SKC_CODING_AGENT_DIR`, `SKC_CONFIG_DIR`, `SKC_AGENT_DIR`, `SKC_PACKAGE_DIR`, `SKC_AUTORESEARCH_DB_DIR`, `SKC_HARNESS_SOCKET_DIR`, `SKC_HARNESS_ROOT_REGISTRY_DIR`, `SKC_HARNESS_STATE_ROOT`, `SKC_OCTO_STATE_ROOT`, `SKC_NIGHT_HOME`, `SKC_LEARNED_KEYWORDS_PATH`, `SKC_SESSION_DAEMON_SOCKET`, `SKC_CRASH_DIAGNOSTICS_DIR`, `SKC_COORDINATOR_SESSION_STATE_FILE`, `SKC_COORDINATOR_SESSION_READINESS_FILE`, `SKC_TUI_WRITE_LOG`, `SKC_TUI_TERMINAL_DETACH_LOG`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS`, `GH_CONFIG_DIR`, `GNUPGHOME` |
+| git | `GIT_*` |
+| Dynamic loader and OpenSSL | `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`, `DYLD_*`, `GCONV_PATH`, `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES`, `OPENSSL_ENGINES` |
+| Shell startup | `BASH_ENV`, `ZDOTDIR`, `FPATH`, `SHELLOPTS`, `BASHOPTS`, `PROMPT_COMMAND`, `PS0`, `PS1`, `PS2`, `PS3`, `PS4` |
+| Bun and Node | `BUN_*` except `BUN_ENV` and `BUN_PUBLIC_*`, `NODE_OPTIONS`, `NODE_PATH`, `NODE_REPL_EXTERNAL_MODULE`, `NODE_COMPILE_CACHE`, `npm_config_*` in any letter case |
+| Python | `PYTHONPATH`, `PYTHONHOME`, `PYTHONSTARTUP`, `PYTHONUSERBASE`, `PYTHONEXECUTABLE`, `PYTHONPLATLIBDIR`, `PYTHONPYCACHEPREFIX`, `PYTHONBREAKPOINT`, `PYTHONWARNINGS`, `PYTHONINSPECT` |
+| Other languages | `PERL5OPT`, `PERL5LIB`, `PERL5DB`, `PERLLIB`, `RUBYOPT`, `RUBYLIB`, `LUA_INIT*`, `LUA_PATH*`, `LUA_CPATH*`, `PHPRC`, `PHP_INI_SCAN_DIR`, `ERL_AFLAGS`, `ERL_FLAGS`, `ERL_ZFLAGS`, `ELIXIR_ERL_OPTIONS`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `DOTNET_STARTUP_HOOKS`, `CORECLR_ENABLE_PROFILING`, `CORECLR_PROFILER*` |
+| Tool options | `RIPGREP_CONFIG_PATH`, `TAR_OPTIONS`, `RSYNC_RSH`, `MAKEFLAGS`, `GNUMAKEFLAGS`, `MAKEFILES`, `GOFLAGS`, `GOPACKAGESDRIVER` |
+
+SKC also ignores your shell's value for one of these names when the project file sets it to the same value, or to a value with `$`, a backtick, or a backslash escape in quotes. In those cases SKC cannot tell which of the two it received. A value from steps 3 to 6 is then used if there is one.
 
 ---
 
@@ -188,6 +214,10 @@ Built-in model provider base URLs resolve with this precedence:
 1. `models.yml` / model config provider `baseUrl`
 2. provider-specific base URL environment variable
 3. bundled provider default
+
+When SKC installs a Python package on its own, for example for speech-to-text, it ignores `PIP_*` and `UV_*` from a project `.env`. Commands you or the agent run still receive them.
+
+SKC ignores a base URL from a project `.env`, because the provider's key is sent to that address. This includes `OLLAMA_BASE_URL`, `LLAMA_CPP_BASE_URL`, `LM_STUDIO_BASE_URL`, and `ZCODE_PLAN_ANTHROPIC_BASE_URL`. Set it in your shell or in a file from steps 3 to 6 of the [loading order](#resolution-model-and-precedence) instead.
 
 Supported aliases:
 
@@ -459,6 +489,7 @@ Extra conditional behavior:
 
 - If `BUN_ENV=test` or `NODE_ENV=test`, Python availability checks are treated as OK and warming is skipped.
 - Python env filtering denies common API keys and allows safe base vars + `LC_`, `XDG_`, `SKC_` prefixes.
+- `skc lab` keeps its Python environment outside the project, in `~/.skc/lab-python-env/`, with one folder per workspace.
 
 ---
 

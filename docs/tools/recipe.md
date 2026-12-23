@@ -82,9 +82,9 @@ Resolution rules from `resolveRunnerAndTask()`:
 - Runner detection paths:
   - `just`: requires `just` on `PATH`, a justfile, and successful `just --dump --dump-format=json`.
   - `pkg`: requires a readable root `package.json`; picks a package manager command from lockfiles or `bun` availability; discovers root scripts and workspace package scripts.
-  - `cargo`: requires `cargo` on `PATH`, `Cargo.toml`, and successful `cargo metadata --no-deps --format-version=1`.
+  - `cargo`: requires `cargo` on `PATH`, `Cargo.toml`, and successful `cargo metadata --no-deps --format-version=1 --manifest-path <root>/Cargo.toml`. It runs from the home directory, so the project's `rust-toolchain.toml` and `.cargo/config.toml` do not apply to detection.
   - `make`: requires `make` on `PATH` and a makefile; parses targets statically.
-  - `task`: requires `task` on `PATH`, a Taskfile, and successful `task --list-all --json`.
+  - `task`: requires `task` on `PATH`, a Taskfile, and successful `task --list-all --json --no-status`. `--no-status` keeps older Task releases from running a task's `status:` commands during detection.
 - Execution path:
   - Always the synchronous `bash` call surface from recipe inputs.
   - Bash may still auto-background long-running work if `bash.autoBackground.enabled` and session async job support are enabled.
@@ -95,7 +95,7 @@ Resolution rules from `resolveRunnerAndTask()`:
   - Command execution runs in `session.cwd` or a task-specific relative cwd resolved under it.
   - Bash may allocate output artifacts for truncated command output.
 - Subprocesses / native bindings
-  - Detection may spawn `just --dump --dump-format=json`, `cargo metadata --no-deps --format-version=1`, and `task --list-all --json`.
+  - Detection may spawn `just --dump --dump-format=json`, `cargo metadata --no-deps --format-version=1`, and `task --list-all --json --no-status`.
   - Execution spawns the resolved shell command through `BashTool` / `executeBash()`.
 - Session state (transcript, memory, jobs, checkpoints, registries)
   - Tool availability depends on session settings.

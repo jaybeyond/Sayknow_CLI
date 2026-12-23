@@ -1,9 +1,15 @@
 """Low-level git primitives with ephemeral PAT injection.
 
-The PAT is supplied through `git --config-env=http.extraHeader=ENVVAR`. Git
+The PAT is supplied through `git --config-env=<header key>=ENVVAR`. Git
 expands the env var inside the spawned process; the secret only appears in
 the spawned process's environment, never in argv visible to other UIDs via
 `/proc/<pid>/cmdline`. The env var is wiped from the parent after each call.
+
+The agent can write the config and hooks of the clone pool and of its
+worktree, and git runs the programs named there with its own environment. A
+command that carries the PAT therefore never reads them: it runs in a private
+git dir (`_private_git_dir`) against a remote URL chosen by the caller, and
+`clone` builds the pool out of the agent's reach.
 
 Used by:
 - `skc_bot.sandbox.LocalGitTransport` for in-process git operations when no
@@ -18,12 +24,18 @@ import logging
 import os
 import platform
 import re
+import signal
 import subprocess
-from collections.abc import Mapping
+import tempfile
+import time
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+
+from skc_bot.config import child_environ
 
 log = logging.getLogger(__name__)
 
@@ -52,27 +64,26 @@ def _slot_subprocess_kwargs(slot_uid: int | None) -> dict[str, Any]:
     return {"user": slot_uid, "group": slot_uid, "extra_groups": [_SHARED_SKC_GID], "umask": 0o002}
 
 
-def _append_safe_directory(env: dict[str, str], repo_dir: Path) -> None:
+def _append_config(env: dict[str, str], key: str, value: str) -> None:
     count = int(env.get("GIT_CONFIG_COUNT", "0"))
-    env[f"GIT_CONFIG_KEY_{count}"] = "safe.directory"
-    env[f"GIT_CONFIG_VALUE_{count}"] = str(repo_dir)
+    env[f"GIT_CONFIG_KEY_{count}"] = key
+    env[f"GIT_CONFIG_VALUE_{count}"] = value
     env["GIT_CONFIG_COUNT"] = str(count + 1)
 
 
-def _local_remote_safe_directory(remote_url: str, *, cwd: Path) -> Path | None:
-    """Return a local filesystem remote path that git may need whitelisted."""
-    raw = remote_url.strip()
-    if not raw:
-        return None
-    if raw.startswith("file://"):
-        parsed = urlparse(raw)
-        if parsed.netloc not in ("", "localhost"):
-            return None
-        return Path(parsed.path)
-    if "://" in raw or re.match(r"^[^/\\s]+:", raw):
-        return None
-    path = Path(raw)
-    return path if path.is_absolute() else (cwd / path).resolve()
+def git_env(safe_directory: Path | None = None) -> dict[str, str]:
+    """Environment for the bot's own git commands: no secrets, no prompts, no repository hooks."""
+    env = child_environ()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    _append_config(env, "core.hooksPath", os.devnull)
+    if safe_directory is not None:
+        _append_config(env, "safe.directory", str(safe_directory))
+    return env
+
+
+def github_remote_url(repo: str) -> str:
+    """The only remote a PAT may be sent to for `repo`."""
+    return f"https://github.com/{repo}.git"
 
 
 def redact_credentials(text: str | None) -> str:
@@ -110,14 +121,41 @@ def _basic_auth_header(token: str) -> str:
 
 
 _DEFAULT_GIT_TIMEOUT_SECONDS = 120.0
-"""Hard wall-clock cap on any one `git` invocation. Overridable per-call.
+"""Hard wall-clock cap on any one `git` invocation outside `git_time_limit`.
 
 A hung child (auth prompt, network stall, server-side packfile generation
-that never finishes) MUST NOT pin the calling thread forever — especially
-when the gh-proxy invokes `_run_git` from an executor and bounds its OWN
-wait via `asyncio.wait_for`. The asyncio bound returns control to the
-event loop, but only this `timeout=` + kill below frees the OS process.
+that never finishes) MUST NOT pin the calling thread forever.
 """
+
+_git_deadline: ContextVar[float | None] = ContextVar("skc-bot_git_deadline", default=None)
+
+
+@contextmanager
+def git_time_limit(seconds: float) -> Iterator[None]:
+    """Give all git commands run inside, also through `asyncio.to_thread`, `seconds` in total."""
+    token = _git_deadline.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _git_deadline.reset(token)
+
+
+def _run_process_group(cmd: list[str], *, timeout: float, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """`subprocess.run` whose timeout also kills what `cmd` started.
+
+    git transfers data in child processes. They finish a slow download even
+    after git itself is gone.
+    """
+    with subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, process_group=0, **kwargs
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except BaseException:
+            with suppress(OSError):  # already gone
+                os.killpg(proc.pid, signal.SIGKILL)
+            raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 def _run_git(
@@ -125,41 +163,43 @@ def _run_git(
     *,
     cwd: Path | None,
     token: str | None,
-    extra_env: Mapping[str, str] | None = None,
+    config: Iterable[tuple[str, str]] = (),
     safe_directory: Path | None = None,
     user: int | None = None,
     group: int | None = None,
     extra_groups: list[int] | tuple[int, ...] | None = None,
     umask: int | None = None,
-    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run `git <args>` with optional PAT injection via `--config-env`.
+
+    With a `token`, `cwd` MUST NOT be a repository the agent can write (see
+    the module docstring). The header is limited to github.com. `config`
+    overrides the repository's own settings for this command.
 
     A returncode of 0 returns the populated `CompletedProcess`. Non-zero exit
     returns the same shape; callers either `_check` it or inspect manually
     (e.g. when probing for ref existence). Stdout/stderr are always
     credential-redacted before being returned.
 
-    On `timeout` expiry the child (and any descendants spawned by git's
-    helpers) is killed and `GitCommandError` is raised with a synthetic
-    returncode (124, matching coreutils `timeout`). `None` uses
-    `_DEFAULT_GIT_TIMEOUT_SECONDS`.
+    At the end of the enclosing `git_time_limit`, or after
+    `_DEFAULT_GIT_TIMEOUT_SECONDS` without one, git and its helpers are killed
+    and `GitCommandError` is raised with a synthetic returncode (124, matching
+    coreutils `timeout`).
     """
-    env: dict[str, str] = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    env = git_env(safe_directory)
     if user is not None and _AGENT_HOME.is_dir():
         env["HOME"] = str(_AGENT_HOME)
-    if extra_env:
-        env.update(extra_env)
-    if safe_directory is not None:
-        _append_safe_directory(env, safe_directory)
+    for key, value in config:
+        _append_config(env, key, value)
 
     cmd: list[str] = ["git"]
     if token:
         env[AUTH_ENV_VAR] = _basic_auth_header(token)
-        cmd.extend(["--config-env", f"http.extraHeader={AUTH_ENV_VAR}"])
+        cmd.extend(["--config-env", f"http.https://github.com/.extraHeader={AUTH_ENV_VAR}"])
     cmd.extend(args)
     log.debug("git", extra={"cmd": _redacted_cmd(cmd), "cwd": str(cwd) if cwd else None})
-    effective_timeout = _DEFAULT_GIT_TIMEOUT_SECONDS if timeout is None else timeout
+    deadline = _git_deadline.get()
+    timeout = _DEFAULT_GIT_TIMEOUT_SECONDS if deadline is None else max(0.0, deadline - time.monotonic())
     subprocess_kwargs: dict[str, Any] = {}
     if user is not None:
         subprocess_kwargs["user"] = user
@@ -170,23 +210,13 @@ def _run_git(
     if umask is not None:
         subprocess_kwargs["umask"] = umask
     try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(cwd) if cwd else None,
-            env=env,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=effective_timeout,
-            **subprocess_kwargs,
-        )
+        proc = _run_process_group(cmd, timeout=timeout, cwd=str(cwd) if cwd else None, env=env, **subprocess_kwargs)
     except subprocess.TimeoutExpired as exc:
-        # `subprocess.run` already kills the direct child when the timeout
-        # fires, but we explicitly re-raise as `GitCommandError` so callers
-        # don't have to special-case `TimeoutExpired` alongside the regular
-        # non-zero-exit error path. 124 mirrors GNU `timeout`.
+        # Re-raised as `GitCommandError` so callers don't have to special-case
+        # `TimeoutExpired` alongside the regular non-zero-exit error path. 124
+        # mirrors GNU `timeout`.
         stdout = redact_credentials(exc.stdout or "") if isinstance(exc.stdout, str) else ""
-        stderr_msg = f"git timed out after {effective_timeout:.0f}s: {' '.join(_redacted_cmd(cmd))}"
+        stderr_msg = f"git timed out after {timeout:.0f}s: {' '.join(_redacted_cmd(cmd))}"
         raise GitCommandError(cmd, 124, stdout, stderr_msg) from exc
     if proc.stdout:
         proc.stdout = redact_credentials(proc.stdout)
@@ -218,6 +248,66 @@ def _git_dir(repo_dir: Path) -> Path | None:
     if (repo_dir / "HEAD").exists() and (repo_dir / "objects").is_dir():
         return repo_dir
     return None
+
+
+def _common_git_dir(repo_dir: Path) -> Path:
+    """The git dir that holds objects and refs, also when `repo_dir` is a worktree."""
+    git_dir = _git_dir(repo_dir)
+    if git_dir is None:
+        raise GitCommandError(["git"], 128, "", f"not a git repository: {repo_dir}")
+    try:
+        return (git_dir / (git_dir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+    except FileNotFoundError:
+        return git_dir
+
+
+# Everything the pool's git dir stores except what makes git run programs or
+# connect elsewhere: `config`, `hooks` and `info` stay behind.
+_GIT_DATA = ("objects", "refs", "packed-refs", "logs", "shallow", "worktrees")
+
+
+@contextmanager
+def _private_git_dir(repo_dir: Path) -> Iterator[Path]:
+    """Yield a temporary git dir over the data of `repo_dir`, with a config only we can write.
+
+    Same layout as git's own `contrib/workdir/git-new-workdir`. Slots may read
+    it (a push runs as the slot) but not change it.
+    """
+    common_dir = _common_git_dir(repo_dir)
+    with tempfile.TemporaryDirectory(prefix=f"skc-bot-git-{common_dir.parent.name}-") as tmp:
+        git_dir = Path(tmp)
+        for name in _GIT_DATA:
+            (git_dir / name).symlink_to(common_dir / name)
+        (git_dir / "HEAD").write_text("ref: refs/heads/none\n", encoding="utf-8")
+        (git_dir / "config").write_text("[core]\n\tbare = true\n", encoding="utf-8")
+        git_dir.chmod(0o755)
+        yield git_dir
+
+
+def _remote_config(git_dir: Path, remote_url: str) -> list[tuple[str, str]]:
+    """What `clone` wrote to the pool's config, plus a trusted remote URL."""
+    config = [
+        ("remote.origin.url", remote_url),
+        ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+        ("remote.origin.tagOpt", "--no-tags"),
+        # Detached maintenance would outlive the private git dir. The pool is
+        # still maintained: every `git commit` the agent makes triggers it.
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+    ]
+    if any((git_dir / "objects" / "pack").glob("*.promisor")):
+        config += [("remote.origin.promisor", "true"), ("remote.origin.partialclonefilter", "blob:none")]
+    return config
+
+
+def _resolve_remote_url(repo_dir: Path, remote_url: str | None, token: str | None, **identity: Any) -> str:
+    """`remote_url`, or the repository's own `origin` when there is no PAT to protect."""
+    if remote_url is not None:
+        return remote_url
+    if token:
+        raise ValueError("a token requires an explicit remote_url: the repository's origin is agent-writable")
+    args = ["remote", "get-url", "origin"]
+    return _check(_run_git(args, cwd=repo_dir, token=None, **identity), ["git", *args]).stdout.strip()
 
 
 def _resolve_alternate_path(objects_dir: Path, raw: str) -> Path:
@@ -381,29 +471,34 @@ def _repair_fetch_prune_failure(repo_dir: Path, output: str) -> bool:
 # ---------- Public primitives ----------
 
 
-def clone(
-    target: Path,
-    *,
-    clone_url: str,
-    default_branch: str,
-    token: str | None,
-    safe_directory: Path | None = None,
-) -> None:
-    """Fresh `git clone --filter=blob:none` into `target`."""
+def clone(target: Path, *, clone_url: str, default_branch: str, token: str | None) -> None:
+    """Fresh `git clone --filter=blob:none` into `target`, which must not exist or be empty.
+
+    Agents can write in the pool directory (`target.parent`) but not in the
+    workspace root above it. The clone is built there and moved into place when
+    it is complete.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
-    args = [
-        "clone",
-        "--filter=blob:none",
-        "--no-tags",
-        "--branch",
-        default_branch,
-        clone_url,
-        str(target),
-    ]
-    _check(_run_git(args, cwd=None, token=token, safe_directory=safe_directory), ["git", *args])
+    with tempfile.TemporaryDirectory(prefix=".clone-", dir=target.parent.parent) as tmp:
+        staged = Path(tmp) / target.name
+        args = [
+            "clone",
+            "--filter=blob:none",
+            "--no-tags",
+            "--branch",
+            default_branch,
+            "--",
+            clone_url,
+            str(staged),
+        ]
+        _check(_run_git(args, cwd=None, token=token), ["git", *args])
+        try:
+            staged.rename(target)
+        except OSError as exc:
+            raise GitCommandError(["git", *args], 128, "", f"cannot move the clone to {target}: {exc}") from exc
 
 
-def fetch_prune(repo_dir: Path, *, token: str | None, safe_directory: Path | None = None) -> None:
+def fetch_prune(repo_dir: Path, *, token: str | None, remote_url: str | None = None) -> None:
     """`git fetch --prune origin` on the shared pool clone.
 
     Pool clones are long-lived. If a transient git object alternate leaks into
@@ -414,29 +509,32 @@ def fetch_prune(repo_dir: Path, *, token: str | None, safe_directory: Path | Non
     retry the fetch.
     """
     args = ["fetch", "--prune", "origin"]
+    remote_url = _resolve_remote_url(repo_dir, remote_url, token)
     _prune_missing_alternates(repo_dir)
     last_proc: subprocess.CompletedProcess[str] | None = None
-    for _ in range(_FETCH_PRUNE_REPAIR_ATTEMPTS):
-        proc = _run_git(args, cwd=repo_dir, token=token, safe_directory=safe_directory)
-        if proc.returncode == 0:
-            return
-        last_proc = proc
-        output = f"{proc.stderr}\n{proc.stdout}"
-        if not _repair_fetch_prune_failure(repo_dir, output):
-            _check(proc, ["git", *args])
+    with _private_git_dir(repo_dir) as git_dir:
+        config = _remote_config(git_dir, remote_url)
+        for _ in range(_FETCH_PRUNE_REPAIR_ATTEMPTS):
+            proc = _run_git(args, cwd=git_dir, token=token, config=config)
+            if proc.returncode == 0:
+                return
+            last_proc = proc
+            output = f"{proc.stderr}\n{proc.stdout}"
+            if not _repair_fetch_prune_failure(git_dir, output):
+                _check(proc, ["git", *args])
     assert last_proc is not None
     _check(last_proc, ["git", *args])
 
 
-def fetch_ref(repo_dir: Path, ref: str, *, token: str | None, safe_directory: Path | None = None) -> None:
-    """`git fetch origin <ref>` (best-effort: caller decides to swallow)."""
-    args = ["fetch", "origin", ref]
-    proc = _run_git(args, cwd=repo_dir, token=token, safe_directory=safe_directory)
-    if proc.returncode != 0:
-        log.debug(
-            "fetch_ref non-fatal failure",
-            extra={"ref": ref, "stderr": proc.stderr},
-        )
+def fetch_ref(repo_dir: Path, ref: str, *, token: str | None, remote_url: str | None = None) -> None:
+    """`git fetch origin <ref>`, best-effort: a fetch that fails or times out is only logged."""
+    args = ["fetch", "--", "origin", ref]
+    remote_url = _resolve_remote_url(repo_dir, remote_url, token)
+    with _private_git_dir(repo_dir) as git_dir:
+        try:
+            _check(_run_git(args, cwd=git_dir, token=token, config=_remote_config(git_dir, remote_url)), ["git", *args])
+        except GitCommandError as exc:
+            log.debug("fetch_ref non-fatal failure", extra={"ref": ref, "stderr": exc.stderr})
 
 
 @dataclass(slots=True, frozen=True)
@@ -570,10 +668,11 @@ def push(
     branch: str,
     expected_head: str | None,
     token: str | None,
+    remote_url: str | None = None,
     slot_uid: int | None = None,
     safe_directory: Path | None = None,
 ) -> PushResult:
-    """`git push --force-with-lease=<ref>:<sha> --set-upstream origin <branch>` from `repo_dir`.
+    """`git push --force-with-lease=<ref>:<sha> origin <head>:refs/heads/<branch>` for `repo_dir`.
 
     The lease is pinned to whatever SHA the local `refs/remotes/origin/<branch>`
     currently records — i.e. what the workspace last fetched. The push only
@@ -608,34 +707,26 @@ def push(
             "",
             f"HEAD changed since preflight ({expected_head[:12]} → {head[:12]}); aborting push.",
         )
+    identity: dict[str, Any] = {"safe_directory": git_safe_directory, **slot_kwargs}
+    remote_url = _resolve_remote_url(repo_dir, remote_url, token, **identity)
     # Probe the local remote-tracking ref. Missing → first push; we pin the
     # lease to the empty value so the push only succeeds if origin still has
     # no `<branch>`. Present → pin to that SHA.
     probe = _run_git(
-        ["rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"],
-        cwd=repo_dir,
-        token=None,
-        safe_directory=git_safe_directory,
-        **slot_kwargs,
+        ["rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"], cwd=repo_dir, token=None, **identity
     )
     expected_remote = probe.stdout.strip() if probe.returncode == 0 else ""
-    push_extra_env: dict[str, str] | None = None
-    origin = _run_git(
-        ["remote", "get-url", "origin"], cwd=repo_dir, token=None, safe_directory=git_safe_directory, **slot_kwargs
-    )
-    if origin.returncode == 0:
-        local_remote = _local_remote_safe_directory(origin.stdout, cwd=repo_dir)
-        if local_remote is not None:
-            push_extra_env = {}
-            _append_safe_directory(push_extra_env, local_remote)
     lease = f"--force-with-lease=refs/heads/{branch}:{expected_remote}"
-    args = ["push", lease, "--set-upstream", "origin", branch]
-    _check(
-        _run_git(
-            args, cwd=repo_dir, token=token, extra_env=push_extra_env, safe_directory=git_safe_directory, **slot_kwargs
-        ),
-        ["git", *args],
-    )
+    # The SHA, not the branch name: publish exactly what the caller's gates checked.
+    args = ["push", lease, "origin", f"{head}:refs/heads/{branch}"]
+    with _private_git_dir(repo_dir) as git_dir:
+        config = _remote_config(git_dir, remote_url)
+        proc = _run_git(args, cwd=git_dir, token=token, config=config, safe_directory=git_dir, **slot_kwargs)
+    _check(proc, ["git", *args])
+    # `--set-upstream` would have written to the private config. Best effort: the push is already done.
+    with suppress(GitCommandError):
+        for key, value in (("remote", "origin"), ("merge", f"refs/heads/{branch}")):
+            _run_git(["config", f"branch.{branch}.{key}", value], cwd=repo_dir, token=None, **identity)
     return PushResult(head=head, branch=branch)
 
 
@@ -648,6 +739,9 @@ __all__ = [
     "clone",
     "fetch_prune",
     "fetch_ref",
+    "git_env",
+    "git_time_limit",
+    "github_remote_url",
     "inspect_dirty_state",
     "push",
     "redact_credentials",

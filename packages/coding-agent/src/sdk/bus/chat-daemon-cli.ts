@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import * as path from "node:path";
+import { logger } from "@sayknow-cli/utils";
 import {
 	acquireChatDaemonOwnership,
 	type ChatDaemonKind,
@@ -80,8 +81,10 @@ async function loadConfig(agentDir: string, kind: ChatDaemonKind): Promise<ChatD
 			applicationId: string;
 			guildId: string;
 			parentChannelId: string;
+			authorizedUserId?: string;
 		};
 		const { botToken, applicationId, guildId, parentChannelId } = discord;
+		const authorizedUserId = discord.authorizedUserId?.trim() || undefined;
 		const identity = crypto
 			.createHash("sha256")
 			.update(
@@ -91,7 +94,7 @@ async function loadConfig(agentDir: string, kind: ChatDaemonKind): Promise<ChatD
 			.slice(0, 16);
 		return {
 			identity,
-			notifications: { discord: { botToken, applicationId, guildId, parentChannelId } },
+			notifications: { discord: { botToken, applicationId, guildId, parentChannelId, authorizedUserId } },
 			presentation: { redact: config.redact, verbosity: config.verbosity },
 		};
 	}
@@ -149,17 +152,17 @@ async function loadConfig(agentDir: string, kind: ChatDaemonKind): Promise<ChatD
 const DISABLED_READS_BEFORE_RETIRE = 2;
 
 /**
- * True only when the current config definitely disables this provider:
- * `notifications.enabled: false`, the provider switched off, or a missing
- * config file (the same results that keep a new owner from starting). Read or
- * validation errors (half-written file, incomplete or quarantined provider) are
- * indeterminate and keep the owner serving.
+ * Current config of a running owner. Undefined only when it definitely disables
+ * this provider: `notifications.enabled: false`, the provider switched off, or a
+ * missing config file (the same results that keep a new owner from starting).
+ * Read or validation errors (half-written file, incomplete or quarantined
+ * provider) are indeterminate, reported as null, and keep the owner serving.
  */
-async function configDisablesProvider(agentDir: string, kind: ChatDaemonKind): Promise<boolean> {
+async function readCurrentConfig(agentDir: string, kind: ChatDaemonKind): Promise<ChatDaemonConfig | undefined | null> {
 	try {
-		return (await loadConfig(agentDir, kind)) === undefined;
+		return await loadConfig(agentDir, kind);
 	} catch {
-		return false;
+		return null;
 	}
 }
 
@@ -249,8 +252,19 @@ export async function runChatDaemonInternal(
 		}
 		await runtime.start();
 		let disabledReads = 0;
-		const retireIfDisabled = async (): Promise<void> => {
-			if (!(await configDisablesProvider(agentDir, kind))) {
+		const applyCurrentConfig = async (): Promise<void> => {
+			const current = await readCurrentConfig(agentDir, kind);
+			const provider = config.notifications[kind];
+			if (provider) {
+				// Fail closed: only a valid read that names the user keeps inbound open.
+				const authorizedUserId = current?.notifications[kind]?.authorizedUserId;
+				if (provider.authorizedUserId && !authorizedUserId)
+					logger.warn(
+						`${kind === "discord" ? "Discord" : "Slack"} replies and commands are refused until config.yml is valid and sets notifications.${kind}.authorizedUserId`,
+					);
+				provider.authorizedUserId = authorizedUserId;
+			}
+			if (current !== undefined) {
 				disabledReads = 0;
 				return;
 			}
@@ -265,7 +279,7 @@ export async function runChatDaemonInternal(
 			return (async () => {
 				try {
 					if (!(await renewHeartbeat())) await terminateForLostOwnership();
-					else await retireIfDisabled();
+					else await applyCurrentConfig();
 				} catch (error) {
 					terminalError ??= error;
 					stopping = true;

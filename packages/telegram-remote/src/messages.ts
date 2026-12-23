@@ -65,6 +65,7 @@ export const MESSAGES = {
 	unknownSession: "No such session. Use /sessions to list.",
 	activeTurnExists: "That session has an active turn. Try again later.",
 	backendOffline: "Session backend is offline.",
+	outcomeUnknown: "No answer from the session backend. Check /sessions before trying again.",
 	genericFailure: "Request could not be completed.",
 
 	// Neutral marker when content is intentionally withheld on the PC.

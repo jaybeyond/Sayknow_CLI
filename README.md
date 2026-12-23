@@ -89,6 +89,8 @@ npm install -g sayknow-cli@latest    # or run `skc update` in your terminal
 
 On startup `skc` shows an **Update Available** notice when a newer release exists. Run `skc update` from your **terminal** (not inside an skc session) to fetch it.
 
+> **Untrusted repositories:** Bun reads `bunfig.toml` from the current folder before `skc` starts, and that file can run code. On macOS and Linux an npm or Bun install protects its launcher on its first run, so run `skc --version` once from your home folder after installing. An install you cannot write to, such as one made with `sudo npm install -g`, stays unprotected, and `skc --version` says so. On Windows, use the standalone binary (`install.ps1 -Binary`) for repositories you do not trust.
+
 > **Coming from an older source install?** If you installed earlier by cloning the repo, switch to the npm build once and updates become one-line from then on:
 > ```sh
 > rm -f ~/.local/bin/skc           # remove the old source-linked command

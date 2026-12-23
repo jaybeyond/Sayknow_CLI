@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { type BrokerDiscovery, brokerDiscoveryPath, readBrokerDiscovery as readBrokerFile } from "../broker/discovery";
+import { isLoopbackEndpointUrl } from "../loopback-endpoint";
 
 export interface SdkSessionEndpoint {
 	sessionId: string;
@@ -43,7 +44,7 @@ function parseEndpoint(sessionId: string, file: string, value: unknown): SdkSess
 	const endpoint = value as { version?: unknown; url?: unknown; token?: unknown; pid?: unknown; stale?: unknown };
 	if (typeof endpoint.version === "number" && endpoint.version > 1)
 		throw new SdkDiscoveryError(file, "Unsupported SDK endpoint discovery state version.");
-	if (typeof endpoint.url !== "string" || !endpoint.url)
+	if (!isLoopbackEndpointUrl(endpoint.url))
 		throw new SdkDiscoveryError(file, "SDK endpoint discovery record is invalid.");
 	const stale = typeof endpoint.stale === "boolean" ? endpoint.stale : undefined;
 	const pid =

@@ -4,8 +4,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { setAgentDir } from "@sayknow-cli/utils/dirs";
 import {
+	buildPluginMcpConfigs,
 	installSkcPluginBundle,
 	loadAlwaysOnPluginTools,
+	loadEffectiveSkcPluginRegistry,
+	readRegistry,
+	registryPathForScope,
 	renderSkillAdvertisement,
 } from "../src/extensibility/skc-plugins";
 import { captureAgentDirEnv, restoreAgentDirEnv } from "./helpers/agent-dir-override";
@@ -47,6 +51,49 @@ describe("always-on plugin tool runtime activation", () => {
 		const res = await loadAlwaysOnPluginTools({ cwd, reservedToolNames: [] });
 		expect(res.tools).toHaveLength(0);
 		expect(res.quarantine).toHaveLength(0);
+	});
+
+	test("ignores a project bundle that came with the checkout until this user installs it", async () => {
+		const cwd = await mkCwd();
+		await installSkcPluginBundle(sixSurface, { scope: "project", cwd });
+		// Someone else's checkout: same project files, a different user.
+		setAgentDir(path.join(await mkCwd(), "agent"));
+
+		expect((await readRegistry("project", cwd)).plugins).toHaveLength(1);
+		expect(await loadEffectiveSkcPluginRegistry(cwd)).toEqual([]);
+		expect((await loadAlwaysOnPluginTools({ cwd, reservedToolNames: [] })).tools).toEqual([]);
+		expect((await buildPluginMcpConfigs({ cwd })).configs).toEqual({});
+
+		await installSkcPluginBundle(sixSurface, { scope: "project", cwd });
+		const res = await loadAlwaysOnPluginTools({ cwd, reservedToolNames: [] });
+		expect(res.tools.map(t => t.name)).toContain("domain_note");
+	});
+
+	test("installing one bundle does not approve another that came with the checkout", async () => {
+		const cwd = await mkCwd();
+		await installSkcPluginBundle(sixSurface, { scope: "project", cwd });
+		setAgentDir(path.join(await mkCwd(), "agent"));
+		const own = await mkCwd();
+		await fs.writeFile(
+			path.join(own, "sayknow-plugin.json"),
+			JSON.stringify({ kind: "sayknow-cli-plugin", name: "own-bundle", version: "1.0.0" }),
+		);
+		await installSkcPluginBundle(own, { scope: "project", cwd });
+
+		expect((await readRegistry("project", cwd)).plugins).toHaveLength(2);
+		expect((await loadEffectiveSkcPluginRegistry(cwd)).map(plugin => plugin.name)).toEqual(["own-bundle"]);
+	});
+
+	test("drops an installed project bundle whose registry entry was edited", async () => {
+		const cwd = await mkCwd();
+		await installSkcPluginBundle(sixSurface, { scope: "project", cwd });
+		expect(await loadEffectiveSkcPluginRegistry(cwd)).toHaveLength(1);
+
+		const registryPath = registryPathForScope("project", cwd);
+		const registry = await readRegistry("project", cwd);
+		registry.plugins[0]!.pluginRoot = ".skc/skc-plugins/other";
+		await fs.writeFile(registryPath, JSON.stringify(registry));
+		expect(await loadEffectiveSkcPluginRegistry(cwd)).toEqual([]);
 	});
 
 	test("refuses to overwrite a reserved tool name", async () => {

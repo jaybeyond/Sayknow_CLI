@@ -436,7 +436,7 @@ export function createNotificationsEditorOperations(
 			}
 		},
 
-		preflightProposedIdentity: async (input, signal) => {
+		preflightProposedIdentity: async (input, signal, onPairingCode) => {
 			const token = input.token.consume();
 			const unknownIdentity = { status: "unknown" as const };
 			if (!token.trim()) {
@@ -455,6 +455,9 @@ export function createNotificationsEditorOperations(
 					interactive: false,
 					signal,
 					deps: { fetchImpl: globalThis.fetch },
+					onEvent: event => {
+						if (event.kind === "pairing_code") onPairingCode?.(event.message);
+					},
 				});
 				if (!setup.ok) {
 					return {
@@ -1339,6 +1342,7 @@ export class SelectorController {
 						onPluginsChanged: () => {
 							this.ctx.ui.requestRender();
 						},
+						requestRender: () => this.ctx.ui.requestRender(),
 						onCancel: () => {
 							done();
 							// Restore status line to saved settings

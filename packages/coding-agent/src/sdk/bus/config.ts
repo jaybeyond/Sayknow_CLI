@@ -79,6 +79,7 @@ export interface NotificationSettingsSnapshot {
 		applicationId?: string;
 		guildId?: string;
 		parentChannelId?: string;
+		authorizedUserId?: string;
 	};
 	slack: {
 		botToken?: string;
@@ -184,6 +185,7 @@ export function parseNotificationSettingsSnapshot(rawConfig?: unknown): Notifica
 			applicationId: notificationSettingsString(discord.applicationId),
 			guildId: notificationSettingsString(discord.guildId),
 			parentChannelId: notificationSettingsString(discord.parentChannelId),
+			authorizedUserId: notificationSettingsString(discord.authorizedUserId),
 		},
 		slack: {
 			botToken: notificationSettingsString(slack.botToken),
@@ -212,6 +214,7 @@ export interface NotificationConfig {
 		applicationId?: string;
 		guildId?: string;
 		parentChannelId?: string;
+		authorizedUserId?: string;
 	};
 	slack: {
 		botToken?: string;
@@ -290,6 +293,7 @@ const notificationConfigSchema = z
 						applicationId: z.string().optional(),
 						guildId: z.string().optional(),
 						parentChannelId: z.string().optional(),
+						authorizedUserId: z.string().optional(),
 					})
 					.passthrough()
 					.optional(),

@@ -47,14 +47,17 @@ export const NOTIFICATION_PROTOCOL_VERSION = 3;
  * token and records the rejection for `skc notify health`, so an upgraded host
  * reloads a predecessor that would otherwise poll a revoked token every second.
  * Generation 33 adopts the SKC brand cutover (renamed native crates and `/aside`).
+ * Generation 34 refuses session endpoints that are not on this machine and gives
+ * up on a getUpdates call that is never answered.
  */
-export const DAEMON_GENERATION = 33;
+export const DAEMON_GENERATION = 34;
 
 /**
  * Serving-compatibility boundary for daemon lifecycle requests. Epoch 1 covers
  * all builds published before this field existed; epoch 2 covered generation 29;
  * epoch 3 covered generations 30-31; epoch 4 reloads those predecessors into
- * generation 32 so a revoked bot token stops being polled every second.
+ * generation 32 so a revoked bot token stops being polled every second; epoch 5
+ * reloads predecessors that would still connect to an endpoint on another machine.
  * Bump this to force serving convergence and reload of compatible live predecessors.
  */
-export const SERVING_EPOCH = 4;
+export const SERVING_EPOCH = 5;

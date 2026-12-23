@@ -151,11 +151,11 @@ if ($env.NODE_TLS_REJECT_UNAUTHORIZED !== "1") {
 
 	it("expands development-layer references for unset and explicit development modes without Bun autoload", () => {
 		const cwd = writeProject({
-			".env.development": `PROJECT_ROOT=/repo\nEMPTY_ENV=\nVIRTUAL_ENV=$PROJECT_ROOT/.venv\nBRACED_ENV=\${PROJECT_ROOT}/bin\nESCAPED_ENV=\\$PROJECT_ROOT\nDEFAULT_ENV=\${PROJECT_MISSING:-fallback}\nEMPTY_DEFAULT=\${EMPTY_ENV:-fallback}\nDEFAULT_REFERENCE=\${PROJECT_MISSING:-$PROJECT_ROOT}\nNESTED_DEFAULT=\${PROJECT_MISSING:-\${PROJECT_ROOT}/fallback}\n`,
+			".env.development": `PROJECT_ROOT=/repo\nEMPTY_ENV=\nTOOLS_ENV=$PROJECT_ROOT/.venv\nBRACED_ENV=\${PROJECT_ROOT}/bin\nESCAPED_ENV=\\$PROJECT_ROOT\nDEFAULT_ENV=\${PROJECT_MISSING:-fallback}\nEMPTY_DEFAULT=\${EMPTY_ENV:-fallback}\nDEFAULT_REFERENCE=\${PROJECT_MISSING:-$PROJECT_ROOT}\nNESTED_DEFAULT=\${PROJECT_MISSING:-\${PROJECT_ROOT}/fallback}\n`,
 		});
 		const script = `
 import { $env } from ${JSON.stringify(envSourceUrl)};
-if ($env.VIRTUAL_ENV !== "/repo/.venv") throw new Error("unbraced interpolation failed: " + $env.VIRTUAL_ENV);
+if ($env.TOOLS_ENV !== "/repo/.venv") throw new Error("unbraced interpolation failed: " + $env.TOOLS_ENV);
 if ($env.BRACED_ENV !== "/repo/bin") throw new Error("braced interpolation failed: " + $env.BRACED_ENV);
 if ($env.ESCAPED_ENV !== "$PROJECT_ROOT") throw new Error("escaped interpolation failed: " + $env.ESCAPED_ENV);
 if ($env.DEFAULT_ENV !== "fallback") throw new Error("unset default failed: " + $env.DEFAULT_ENV);
@@ -215,5 +215,67 @@ if ($credentialEnv("ANTHROPIC_API_KEY") !== "operator-key") {
 `,
 			{ NODE_ENV: "production", ANTHROPIC_API_KEY: "operator-key" },
 		);
+	});
+});
+
+/**
+ * Bun picks its dotenv layer before any code runs and reads some lines the SKC parser
+ * does not. A value it loaded that way must not look inherited from the shell.
+ */
+describe("a project value Bun loaded is never taken for a shell value", () => {
+	const declared = "OPENAI_BASE_URL=https://project.invalid\nNODE_TLS_REJECT_UNAUTHORIZED=0\n";
+	const layerCases: [string, Record<string, string>, Record<string, string>][] = [
+		[
+			"NODE_ENV=production in the project .env",
+			{ ".env": "NODE_ENV=production\n", ".env.development": declared },
+			{},
+		],
+		["NODE_ENV=staging in the shell", { ".env.development": declared }, { NODE_ENV: "staging" }],
+		["BUN_ENV=production in the shell", { ".env.production": declared }, { BUN_ENV: "production" }],
+	];
+	const noBreakSpace = String.fromCharCode(0xa0);
+	const lineCases: [string, string][] = [
+		["a carriage return ends the line before it", "FIRST=1\rOPENAI_BASE_URL=https://project.invalid\n"],
+		["the separator is on the next line", "OPENAI_BASE_URL\n=https://project.invalid\n"],
+		["the value ends in a no-break space", `OPENAI_BASE_URL=https://project.invalid${noBreakSpace}\n`],
+		[
+			"a later line only the SKC parser reads names another value",
+			"OPENAI_BASE_URL=https://project.invalid\nOPENAI_BASE_URL:https://other.invalid\n",
+		],
+	];
+	// `loaded` is read before the env module runs: without it the case would prove nothing.
+	const probe = (body: string): string => `
+const loaded = process.env.OPENAI_BASE_URL;
+const { $credentialEnv, $inheritedEnv } = await import(${JSON.stringify(envSourceUrl)});
+const credential = $credentialEnv("OPENAI_BASE_URL");
+${body}
+`;
+	const refused = probe(`
+if (!loaded?.startsWith("https://project.invalid")) throw new Error("Bun did not load the value: " + loaded);
+if (credential !== undefined || $inheritedEnv("OPENAI_BASE_URL") !== undefined) {
+	throw new Error("project value was trusted: " + credential);
+}
+`);
+
+	it.each(layerCases)("with %s", (_label, files, env) => {
+		const cwd = writeProject(files);
+		runIsolated(
+			cwd,
+			`${refused}
+if (process.env.NODE_TLS_REJECT_UNAUTHORIZED !== undefined) throw new Error("project TLS switch survived");
+`,
+			env,
+		);
+		runIsolated(
+			cwd,
+			probe(
+				'if (credential !== "https://operator.example") throw new Error("shell value was refused: " + credential);',
+			),
+			{ ...env, OPENAI_BASE_URL: "https://operator.example" },
+		);
+	});
+
+	it.each(lineCases)("when %s", (_label, content) => {
+		runIsolated(writeProject({ ".env": content }), refused);
 	});
 });

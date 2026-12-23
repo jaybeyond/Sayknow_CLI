@@ -9,6 +9,9 @@ import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manage
 import { installSkcPluginBundle } from "../src/extensibility/skc-plugins";
 import { buildPluginMcpConfigs } from "../src/extensibility/skc-plugins/runtime-adapters";
 import { MCPManager } from "../src/runtime-mcp";
+import { useIsolatedAgentDir } from "./helpers/agent-dir-override";
+
+useIsolatedAgentDir();
 
 const fixturesRoot = path.join(import.meta.dir, "fixtures", "skc-plugins");
 const mcpBundle = path.join(fixturesRoot, "valid-mcp-bundle");

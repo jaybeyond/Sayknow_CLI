@@ -337,6 +337,25 @@ def test_git_pool_metadata_survives_root_push_and_retry_slot(
     assert retry_head != first_head
 
 
+def test_programs_named_in_the_pool_config_run_as_the_slot(slot_tmp_path: Path, upstream_repo: Path) -> None:
+    """Agents can write the pool config, so a new checkout must not run its filters as root."""
+    _require_linux_root_toolchain()
+    workspaces = slot_tmp_path / "workspaces"
+    _ensure_workspace(workspaces, upstream_repo, number=103, slot_uid=_SLOT_ONE)
+    pool_git = workspaces / "_pool" / _REPO.replace("/", "__") / ".git"
+    uids = slot_tmp_path / "uids"
+    uids.touch()
+    uids.chmod(0o666)
+    _git(["config", "--file", str(pool_git / "config"), "filter.probe.smudge", f"id -u >> {uids}; cat"], slot_tmp_path)
+    (pool_git / "info").mkdir(exist_ok=True)
+    (pool_git / "info" / "attributes").write_text("* filter=probe\n", encoding="utf-8")
+
+    second = _ensure_workspace(workspaces, upstream_repo, number=104, slot_uid=_SLOT_TWO)
+
+    assert (second.repo_dir / "package.json").is_file()
+    assert set(uids.read_text(encoding="utf-8").split()) == {str(_SLOT_TWO)}
+
+
 def _prepare_shared_natives_cache(slot_tmp_path: Path) -> NativesCache:
     """Provision `/data/cache/skc-natives` shape (root:skc, setgid 2770)."""
     cache_root = slot_tmp_path / "cache" / "skc-natives"

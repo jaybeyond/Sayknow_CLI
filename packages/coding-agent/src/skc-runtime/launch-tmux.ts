@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { VERSION } from "@sayknow-cli/utils/dirs";
 import { safeStderrWrite } from "@sayknow-cli/utils/safe-stderr";
 import type { Args } from "../cli/args";
+import { BUN_ISOLATION_ARGS } from "../cli/bun-launch";
 import { tmuxRuntimeSessionPath } from "./session-layout";
 import { SKC_COORDINATOR_SESSION_ID_ENV, SKC_COORDINATOR_SESSION_STATE_FILE_ENV } from "./session-state-sidecar";
 import {
@@ -293,7 +294,7 @@ function resolveCurrentSkcCommand(context: CommandResolutionContext): string[] {
 		? entrypoint
 		: pathModule.resolve(context.cwd, entrypoint);
 	if (entrypoint.endsWith(".ts") || entrypoint.endsWith(".js") || entrypoint.endsWith(".mjs")) {
-		return [context.execPath, resolvedEntrypoint];
+		return [context.execPath, ...BUN_ISOLATION_ARGS, resolvedEntrypoint];
 	}
 	return [resolvedEntrypoint];
 }

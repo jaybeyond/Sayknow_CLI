@@ -7,11 +7,12 @@
  */
 
 import * as path from "node:path";
+import { BUN_ISOLATION_ARGS } from "../cli/bun-launch";
 
 export interface SkcRuntimeSpawnInfo {
 	execPath: string;
 	mode: "source" | "compiled";
-	/** Prefix prepended before the skc subcommand args; `[Bun.main]` in source mode, otherwise `[]`. */
+	/** Prefix prepended before the skc subcommand args; Bun isolation flags and the entry script in source mode, otherwise `[]`. */
 	argsPrefix: string[];
 	/** True only when respawn loads edited TypeScript directly (source/dev mode). */
 	reloadPicksUpSourceEdits: boolean;
@@ -37,7 +38,7 @@ export function resolveSkcRuntimeSpawnInfo(execPath: string = process.execPath):
 		return {
 			execPath,
 			mode: "source",
-			argsPrefix: sourceEntry ? [sourceEntry] : [],
+			argsPrefix: sourceEntry ? [...(base.startsWith("bun") ? BUN_ISOLATION_ARGS : []), sourceEntry] : [],
 			reloadPicksUpSourceEdits: true,
 		};
 	}

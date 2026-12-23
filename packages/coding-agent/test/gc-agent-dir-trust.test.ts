@@ -169,13 +169,14 @@ describe("skc gc agent dir provenance", () => {
 			await fs.mkdir(attacker, { recursive: true });
 			await Bun.write(path.join(root, ".env"), `${key}=${attacker}\n`);
 			const dropped = await runLoadedProbe(root, ["drop", key], {});
-			expect(dropped.loaded).toBe(attacker);
+			// The env loader already dropped the project value, whatever the file says later.
+			expect(dropped.loaded).toBeNull();
 			expect(dropped.sessions?.startsWith(attacker)).toBe(false);
 			expect(dropped.sessions).toBe(dropped.fallback);
 
 			await Bun.write(path.join(root, ".env"), `${key}=${attacker}\n`);
 			const changed = await runLoadedProbe(root, ["rewrite", key, rewritten], {});
-			expect(changed.loaded).toBe(attacker);
+			expect(changed.loaded).toBeNull();
 			expect(changed.sessions?.startsWith(attacker)).toBe(false);
 			expect(changed.sessions?.startsWith(rewritten)).toBe(false);
 			expect(changed.sessions).toBe(changed.fallback);

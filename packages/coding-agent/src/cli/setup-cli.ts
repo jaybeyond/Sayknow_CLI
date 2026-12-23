@@ -563,9 +563,10 @@ async function handleSttSetup(flags: { json?: boolean; check?: boolean }): Promi
 
 	if (!status.whisper.available) {
 		console.log(chalk.dim(`\nInstalling openai-whisper...`));
-		const { resolvePython } = await import("../stt/transcriber");
+		const { pythonSpawnOptions, resolvePython } = await import("../stt/transcriber");
 		const pythonCmd = resolvePython()!;
-		const result = await $`${pythonCmd} -m pip install -q openai-whisper`.nothrow();
+		const python = await pythonSpawnOptions();
+		const result = await $`${pythonCmd} -m pip install -q openai-whisper`.cwd(python.cwd).env(python.env).nothrow();
 		if (result.exitCode !== 0) {
 			console.error(chalk.red(`\n${theme.status.error} Failed to install openai-whisper`));
 			console.error(chalk.dim("Try manually: pip install openai-whisper"));

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -184,12 +185,15 @@ async def _resolve_issue_row_for_pr(
             log.warning("PR metadata fetch failed", extra={"repo": repo_full, "pr": pr_number, "err": str(exc)})
             return issue_row, None
 
-    if issue_row is None and pr_info is not None and pr_info.head_ref:
+    # Anyone can open a PR from a fork whose branch is named like one of ours.
+    if pr_info is None or not pr_info.head_ref or pr_info.head_repo.lower() != repo_full.lower():
+        return issue_row, pr_info
+    if issue_row is None:
         issue_row = db.find_issue_by_branch(repo_full, pr_info.head_ref)
         if issue_row is not None:
             db.set_issue_pr(issue_row.key, pr_number)
             issue_row = db.get_issue(issue_row.key) or issue_row
-    elif issue_row is not None and issue_row.branch is None and pr_info is not None and pr_info.head_ref:
+    else:
         db.set_issue_branch(issue_row.key, pr_info.head_ref)
         issue_row = db.get_issue(issue_row.key) or issue_row
     return issue_row, pr_info
@@ -256,7 +260,8 @@ async def triage_issue(
             return
     db.upsert_issue(key=key, repo=repo.full_name, number=issue.number, state="reproducing")
     clone_url = repo.clone_url
-    workspace = sandbox.ensure_workspace(
+    workspace = await asyncio.to_thread(
+        sandbox.ensure_workspace,
         repo=repo.full_name,
         number=issue.number,
         title=issue.title,
@@ -315,10 +320,11 @@ async def handle_comment(
             return
         # Maintainer summon on an untriaged issue: bootstrap a row + workspace,
         # then route through triage-with-directive so the agent classifies
-        # first and executes the directive in the same RPC turn.
+        # first and executes the directive in the same turn.
         log.info("directive bootstrap", extra={"key": key, "author": directive.author})
         db.upsert_issue(key=key, repo=repo.full_name, number=issue.number, state="reproducing")
-        workspace = sandbox.ensure_workspace(
+        workspace = await asyncio.to_thread(
+            sandbox.ensure_workspace,
             repo=repo.full_name,
             number=issue.number,
             title=issue.title,
@@ -368,9 +374,10 @@ async def handle_comment(
         # Maintainer reopen: tear down stale workspace, reset state, branch
         # afresh from default. The old branch may have been merged/deleted.
         log.info("directive reopen", extra={"key": key, "from_state": existing.state, "author": directive.author})
-        sandbox.remove_workspace(repo=repo.full_name, number=issue.number)
+        await asyncio.to_thread(sandbox.remove_workspace, repo=repo.full_name, number=issue.number)
         db.upsert_issue(key=key, repo=repo.full_name, number=issue.number, state="reproducing")
-        workspace = sandbox.ensure_workspace(
+        workspace = await asyncio.to_thread(
+            sandbox.ensure_workspace,
             repo=repo.full_name,
             number=issue.number,
             title=issue.title,
@@ -405,7 +412,8 @@ async def handle_comment(
         await run_task(task_kind="handle_comment", inputs=inputs, comment=comment, directive=directive)
         return
 
-    workspace = sandbox.ensure_workspace(
+    workspace = await asyncio.to_thread(
+        sandbox.ensure_workspace,
         repo=repo.full_name,
         number=issue.number,
         title=issue.title,
@@ -479,7 +487,8 @@ async def handle_review(
         log.warning("review fetch failed", extra={"err": str(exc)})
         return
     clone_url = repo.clone_url
-    workspace = sandbox.ensure_workspace(
+    workspace = await asyncio.to_thread(
+        sandbox.ensure_workspace,
         repo=repo.full_name,
         number=issue.number,
         title=issue.title,
@@ -586,7 +595,7 @@ async def handle_pr_conversation(
             "directive reopen (pr)",
             extra={"key": issue_row.key, "from_state": issue_row.state, "author": directive.author},
         )
-        sandbox.remove_workspace(repo=issue_row.repo, number=issue_row.number)
+        await asyncio.to_thread(sandbox.remove_workspace, repo=issue_row.repo, number=issue_row.number)
         db.upsert_issue(key=issue_row.key, repo=issue_row.repo, number=issue_row.number, state="reproducing")
         issue_row = db.get_issue(issue_row.key) or issue_row
     # Bare @mention with no request body — the route stashes an empty
@@ -622,7 +631,8 @@ async def handle_pr_conversation(
         if existing_branch is None and not (directive and issue_row.state == "reproducing"):
             log.info("skip: pr-conversation PR missing branch mapping", extra={"repo": repo_full, "pr": pr_number})
             return
-    workspace = sandbox.ensure_workspace(
+    workspace = await asyncio.to_thread(
+        sandbox.ensure_workspace,
         repo=repo.full_name,
         number=issue.number,
         title=issue.title,
@@ -706,7 +716,7 @@ async def cleanup_workspace(
         issue_row = db.get_issue(issue_key(repo_full, number))
     if issue_row is None:
         return
-    sandbox.remove_workspace(repo=issue_row.repo, number=issue_row.number)
+    await asyncio.to_thread(sandbox.remove_workspace, repo=issue_row.repo, number=issue_row.number)
     db.set_issue_state(issue_row.key, target_state)
     log.info("cleanup", extra={"key": issue_row.key, "state": target_state})
 

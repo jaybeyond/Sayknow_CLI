@@ -150,6 +150,14 @@ jobs:
          - run: bun run test:py-sdk
          - run: bun run ci:test:py-sdk-build
            if: ${{ matrix.python-version == '3.12' }}
+         # skc-bot runs on 3.12 in its image and needs 3.11+. The compile check
+         # also covers files that no test imports.
+         - name: skc-bot compile check and tests
+           if: ${{ matrix.python-version == '3.12' }}
+           run: |
+              python -m compileall -q python/skc-rpc python/skc-bot/src python/skc-bot/tests
+              bun run skc-bot:install
+              bun run test:py
 
    main_shards:
       name: test-shard / ${{ matrix.key }}

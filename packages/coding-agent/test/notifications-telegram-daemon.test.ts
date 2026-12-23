@@ -19,6 +19,7 @@ import {
 	type NotificationEndpointFileIdentity,
 	releaseDaemonTransitionLock,
 } from "../src/sdk/bus/notification-service";
+import { NotificationOperatorRuntime } from "../src/sdk/bus/operator-runtime";
 import { RateLimitPool } from "../src/sdk/bus/rate-limit-pool";
 import { deliverRichWithFallback } from "../src/sdk/bus/rich-render";
 import {
@@ -2896,13 +2897,14 @@ describe("telegram daemon", () => {
 			}),
 		);
 	}
-	test("keeps wire protocol 3 while generation 32 adds the rejected-token poll pause", () => {
+	test("keeps wire protocol 3 while generation 34 refuses endpoints on other machines", () => {
 		expect(NOTIFICATION_PROTOCOL_VERSION).toBe(3);
 		// Generation 29 adds structural serving safeguards; generation 30 adds
 		// capability-versioned tool activity; generation 31 adds the Windows
 		// cooperative control stop; generation 32 pauses polling on a rejected
-		// bot token, all without changing the wire protocol.
-		expect(DAEMON_GENERATION).toBe(33);
+		// bot token; generation 34 refuses endpoints that are not on this
+		// machine, all without changing the wire protocol.
+		expect(DAEMON_GENERATION).toBe(34);
 	});
 	test.each([
 		"1",
@@ -7142,6 +7144,40 @@ describe("telegram daemon", () => {
 		]);
 	});
 
+	test("remembers the results of the last 1,000 selected acknowledgements", async () => {
+		FakeWs.instances = [];
+		const agentDir = tempAgentDir();
+		const bot = new FakeBotApi();
+		const daemon = new TelegramNotificationDaemon({
+			settings: setPrivateAgentDir(settings(agentDir), agentDir),
+			ownerId: "owner",
+			botToken: "tok",
+			chatId: "42",
+			botApi: bot,
+			WebSocketImpl: FakeWs as never,
+		});
+		daemon.connectSession("S", "ws://s", "ts");
+		const session = daemon.sessions.get("S")!;
+		const acknowledge = async (commitKey: string, deadlineAt: number): Promise<unknown> => {
+			await daemon.handleSessionMessage(session, {
+				type: "ask_selected_ack_request",
+				mode: "live",
+				requestId: `ack-${commitKey}`,
+				commitKey,
+				actionId: "gone",
+				deadlineAt,
+			});
+			return JSON.parse(FakeWs.instances[0]!.sent.at(-1)!).outcome;
+		};
+		const expired = { status: "failed", reason: "expired" };
+		for (let index = 0; index <= 1_000; index++)
+			expect(await acknowledge(`commit-${index}`, Date.now() - 1)).toEqual(expired);
+
+		expect((daemon as unknown as { selectedAckCache: Map<string, unknown> }).selectedAckCache.size).toBe(1_000);
+		expect(await acknowledge("commit-1", Date.now() + 8_000)).toEqual(expired);
+		expect(await acknowledge("commit-1000", Date.now() + 8_000)).toEqual(expired);
+	});
+
 	test("reports an ambiguous Selected send failure after one application attempt", async () => {
 		FakeWs.instances = [];
 		class FailingSelectedBotApi extends FakeBotApi {
@@ -8572,7 +8608,7 @@ describe("telegram daemon", () => {
 		};
 
 		// Session A exists from the start so the run loop reaches the long-poll branch.
-		await writeEndpoint(path.join(agentDir, "cwd-a"), "A", "ws://a");
+		await writeEndpoint(path.join(agentDir, "cwd-a"), "A", "ws://127.0.0.1:1");
 
 		// getUpdates blocks (simulating the 25s long-poll) until released, so the
 		// run loop's own scanRoots call cannot pick up session B.
@@ -8619,7 +8655,7 @@ describe("telegram daemon", () => {
 
 		// Session B starts AFTER the loop is blocked in the long-poll. The scan timer
 		// (not the long-poll-gated loop scan) must connect it promptly.
-		await writeEndpoint(path.join(agentDir, "cwd-b"), "B", "ws://b");
+		await writeEndpoint(path.join(agentDir, "cwd-b"), "B", "ws://127.0.0.1:2");
 		await until(() => daemon.sessions.has("B"));
 		expect(daemon.sessions.has("B")).toBe(true);
 
@@ -8649,7 +8685,7 @@ describe("telegram daemon", () => {
 		await registerNotificationRoot({ settings: s, cwd: path.join(agentDir, "cwd-a"), sessionId: "A" });
 		const endpointDir = path.join(agentDir, "cwd-a", ".skc", "state", "sdk");
 		fs.mkdirSync(endpointDir, { recursive: true });
-		fs.writeFileSync(path.join(endpointDir, "A.json"), JSON.stringify({ url: "ws://a", token: "tok" }));
+		fs.writeFileSync(path.join(endpointDir, "A.json"), JSON.stringify({ url: "ws://127.0.0.1:1", token: "tok" }));
 
 		const watchTimers = new Map<number, () => void>();
 		let nextWatchTimer = 1;
@@ -8783,7 +8819,7 @@ describe("telegram daemon connection-drop resilience", () => {
 		const roots = JSON.parse(fs.readFileSync(daemonPaths(agentDir).roots, "utf8")) as { roots: string[] };
 		const endpointDir = path.join(roots.roots[0]!, "sdk");
 		fs.mkdirSync(endpointDir, { recursive: true });
-		fs.writeFileSync(path.join(endpointDir, "S.json"), JSON.stringify({ url: "ws://s", token: "ts" }));
+		fs.writeFileSync(path.join(endpointDir, "S.json"), JSON.stringify({ url: "ws://127.0.0.1:1", token: "ts" }));
 
 		let now = 0;
 		const liveness: Array<() => void> = [];
@@ -8857,7 +8893,7 @@ describe("telegram daemon connection-drop resilience", () => {
 		const roots = JSON.parse(fs.readFileSync(daemonPaths(agentDir).roots, "utf8")) as { roots: string[] };
 		const endpointDir = path.join(roots.roots[0]!, "sdk");
 		fs.mkdirSync(endpointDir, { recursive: true });
-		fs.writeFileSync(path.join(endpointDir, "S.json"), JSON.stringify({ url: "ws://s", token: "ts" }));
+		fs.writeFileSync(path.join(endpointDir, "S.json"), JSON.stringify({ url: "ws://127.0.0.1:1", token: "ts" }));
 
 		let now = 0;
 		const bot = new FakeBotApi();
@@ -10487,6 +10523,48 @@ test("threaded mode off: multiple sessions share a single fallback notice", asyn
 	expect(sends.filter(c => String(c.body.text).includes(THREADED_FALLBACK_NOTICE))).toHaveLength(1);
 });
 
+test("threaded mode off: only the last 1,000 ended sessions are remembered and a connected one is never forgotten", async () => {
+	FakeWs.instances = [];
+	const agentDir = tempAgentDir();
+	const sent: string[] = [];
+	const daemon = new TelegramNotificationDaemon({
+		settings: settings(agentDir),
+		ownerId: "owner",
+		botToken: "tok",
+		chatId: "42",
+		botApi: { call: async () => ({ ok: true, result: true }) },
+		WebSocketImpl: FakeWs as never,
+	});
+	const internal = daemon as unknown as {
+		flatIdentitySent: Set<string>;
+		pairedChatIsPrivate(): Promise<boolean>;
+		notifyThreadedFallback(): Promise<void>;
+		submitPool(item: { sessionId: string }): boolean;
+		flushPool(): Promise<void>;
+		deliverFlatFallback(sessionId: string, send: Record<string, unknown>): Promise<void>;
+	};
+	internal.pairedChatIsPrivate = async () => true;
+	internal.notifyThreadedFallback = async () => {};
+	internal.submitPool = item => {
+		sent.push(item.sessionId);
+		return true;
+	};
+	internal.flushPool = async () => {};
+	const identity = { method: "sendMessage", lane: "finalized", text: "header", identity: true };
+
+	daemon.connectSession("connected", "ws://connected", "tok");
+	for (const sessionId of ["connected", ...Array.from({ length: 1_001 }, (_, index) => `ended-${index}`)])
+		await internal.deliverFlatFallback(sessionId, identity);
+
+	expect(internal.flatIdentitySent.size).toBe(1_000);
+	expect(internal.flatIdentitySent.has("connected")).toBe(true);
+	expect([...internal.flatIdentitySent].at(1)).toBe("ended-2");
+	sent.length = 0;
+	await internal.deliverFlatFallback("connected", identity);
+	await internal.deliverFlatFallback("ended-1000", identity);
+	expect(sent).toEqual([]);
+});
+
 test("threaded mode off: image_attachment uploads flat without message_thread_id", async () => {
 	const agentDir = tempAgentDir();
 	const bot = new FakeBotApi();
@@ -11328,7 +11406,10 @@ test("session_closed tombstones its endpoint generation so scans do not recreate
 	await registerNotificationRoot({ settings: s, cwd, sessionId: "S" });
 	const endpointDir = path.join(cwd, ".skc", "state", "sdk");
 	fs.mkdirSync(endpointDir, { recursive: true });
-	fs.writeFileSync(path.join(endpointDir, "S.json"), JSON.stringify({ url: "ws://live", token: "ts", pid: 4242 }));
+	fs.writeFileSync(
+		path.join(endpointDir, "S.json"),
+		JSON.stringify({ url: "ws://127.0.0.1:1", token: "ts", pid: 4242 }),
+	);
 
 	const bot = new FakeBotApi();
 	const daemon = new TelegramNotificationDaemon({
@@ -11387,7 +11468,10 @@ test("session_closed tombstones its endpoint generation so scans do not recreate
 	expect(FakeWs.instances).toHaveLength(1);
 	expect(bot.calls.some(c => c.method === "createForumTopic")).toBe(false);
 
-	fs.writeFileSync(path.join(endpointDir, "S.json"), JSON.stringify({ url: "ws://resumed", token: "ts2", pid: 4242 }));
+	fs.writeFileSync(
+		path.join(endpointDir, "S.json"),
+		JSON.stringify({ url: "ws://127.0.0.1:2", token: "ts2", pid: 4242 }),
+	);
 	await daemon.scanRoots();
 	expect(FakeWs.instances).toHaveLength(2);
 	FakeWs.instances[1]!.dispatchEvent(new Event("open"));
@@ -11934,7 +12018,10 @@ describe("telegram daemon reconnect reconciliation", () => {
 			const roots = JSON.parse(fs.readFileSync(daemonPaths(agentDir).roots, "utf8")) as { roots: string[] };
 			const dir = path.join(roots.roots[0]!, "sdk");
 			fs.mkdirSync(dir, { recursive: true });
-			fs.writeFileSync(path.join(dir, `${sessionId}.json`), JSON.stringify({ url: "ws://s", token: "ts" }));
+			fs.writeFileSync(
+				path.join(dir, `${sessionId}.json`),
+				JSON.stringify({ url: "ws://127.0.0.1:1", token: "ts" }),
+			);
 		})();
 	}
 
@@ -12085,7 +12172,7 @@ describe("telegram daemon reconnect answer routing", () => {
 		const roots = JSON.parse(fs.readFileSync(daemonPaths(agentDir).roots, "utf8")) as { roots: string[] };
 		const dir = path.join(roots.roots[0]!, "sdk");
 		fs.mkdirSync(dir, { recursive: true });
-		fs.writeFileSync(path.join(dir, "S.json"), JSON.stringify({ url: "ws://s", token: "ts" }));
+		fs.writeFileSync(path.join(dir, "S.json"), JSON.stringify({ url: "ws://127.0.0.1:1", token: "ts" }));
 
 		let now = 0;
 		const liveness: Array<() => void> = [];
@@ -12234,6 +12321,40 @@ test("TelegramUpdatePoller logs getUpdates failures only on transition and repor
 	} finally {
 		errorSpy.mockRestore();
 		infoSpy.mockRestore();
+	}
+});
+
+test("TelegramUpdatePoller gives up on a poll that is never answered, while a stop still ends it at once", async () => {
+	const deadline = new AbortController();
+	const timeoutSpy = spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+	const sleeps: number[] = [];
+	const runtime = new NotificationOperatorRuntime();
+	spyOn(runtime, "sleep").mockImplementation(async ms => void sleeps.push(ms));
+	const poller = new TelegramUpdatePoller({
+		botApi: {
+			call: (_method, _body, opts) =>
+				new Promise((_resolve, reject) => {
+					opts?.signal?.addEventListener("abort", () => reject(opts.signal?.reason), { once: true });
+				}),
+		},
+		runtime,
+		backoff: { next: () => 500, reset() {} },
+		processUpdate: async () => "consumed",
+	});
+	try {
+		const stop = new AbortController();
+		const unanswered = poller.pollOnceResult(stop.signal);
+		deadline.abort(new DOMException("The operation timed out.", "TimeoutError"));
+		expect(await unanswered).toMatchObject({ kind: "getUpdates_failed" });
+		expect(timeoutSpy).toHaveBeenCalledWith(55_000);
+		expect(sleeps).toEqual([1_000]);
+
+		const stopped = poller.pollOnceResult(stop.signal);
+		stop.abort();
+		expect(await stopped).toEqual({ kind: "aborted" });
+		expect(sleeps).toEqual([1_000]);
+	} finally {
+		timeoutSpy.mockRestore();
 	}
 });
 
@@ -12806,7 +12927,10 @@ test("a fresh daemon scanRoots reconnects an existing session endpoint", async (
 	await registerNotificationRoot({ settings: s, cwd, sessionId: "live-session" });
 	const endpointDir = path.join(cwd, ".skc", "state", "sdk");
 	fs.mkdirSync(endpointDir, { recursive: true });
-	fs.writeFileSync(path.join(endpointDir, "live-session.json"), JSON.stringify({ url: "ws://live", token: "tok" }));
+	fs.writeFileSync(
+		path.join(endpointDir, "live-session.json"),
+		JSON.stringify({ url: "ws://127.0.0.1:1", token: "tok" }),
+	);
 	const daemon = new TelegramNotificationDaemon({
 		settings: s,
 		ownerId: "owner",
@@ -12817,7 +12941,7 @@ test("a fresh daemon scanRoots reconnects an existing session endpoint", async (
 	});
 	await daemon.scanRoots();
 	expect(daemon.sessions.has("live-session")).toBe(true);
-	expect(FakeWs.instances.some(ws => ws.url.startsWith("ws://live"))).toBe(true);
+	expect(FakeWs.instances.some(ws => ws.url.startsWith("ws://127.0.0.1:1"))).toBe(true);
 });
 
 test("connectSession does not create a Telegram topic before an outbound frame", async () => {
@@ -12894,7 +13018,7 @@ test("identity_header lazily creates a topic and applies its resolved name", asy
 	expect(bot.calls.find(c => c.method === "editForumTopic")).toBeUndefined();
 });
 
-test("scanRoots connects only live endpoints (skips stale + dead-PID records)", async () => {
+test("scanRoots connects only live loopback endpoints (skips stale, dead-PID and remote records)", async () => {
 	FakeWs.instances = [];
 	const agentDir = tempAgentDir();
 	const s = setPrivateAgentDir(settings(agentDir), agentDir);
@@ -12902,14 +13026,26 @@ test("scanRoots connects only live endpoints (skips stale + dead-PID records)", 
 	await registerNotificationRoot({ settings: s, cwd, sessionId: "live" });
 	await registerNotificationRoot({ settings: s, cwd, sessionId: "stale" });
 	await registerNotificationRoot({ settings: s, cwd, sessionId: "dead" });
+	await registerNotificationRoot({ settings: s, cwd, sessionId: "a-remote" });
 	const endpointDir = path.join(cwd, ".skc", "state", "sdk");
 	fs.mkdirSync(endpointDir, { recursive: true });
-	fs.writeFileSync(path.join(endpointDir, "live.json"), JSON.stringify({ url: "ws://live", token: "t", pid: 4242 }));
+	fs.writeFileSync(
+		path.join(endpointDir, "live.json"),
+		JSON.stringify({ url: "ws://127.0.0.1:1", token: "t", pid: 4242 }),
+	);
 	fs.writeFileSync(
 		path.join(endpointDir, "stale.json"),
-		JSON.stringify({ url: "ws://stale", token: "t", pid: 4242, stale: true }),
+		JSON.stringify({ url: "ws://127.0.0.1:2", token: "t", pid: 4242, stale: true }),
 	);
-	fs.writeFileSync(path.join(endpointDir, "dead.json"), JSON.stringify({ url: "ws://dead", token: "t", pid: 999999 }));
+	fs.writeFileSync(
+		path.join(endpointDir, "dead.json"),
+		JSON.stringify({ url: "ws://127.0.0.1:3", token: "t", pid: 999999 }),
+	);
+	// Sorts first, so rejecting it must not stop the scan before the live record.
+	fs.writeFileSync(
+		path.join(endpointDir, "a-remote.json"),
+		JSON.stringify({ url: "ws://sdk.example.test:1", token: "t", pid: 4242 }),
+	);
 	const daemon = new TelegramNotificationDaemon({
 		settings: s,
 		ownerId: "owner",
@@ -12924,7 +13060,8 @@ test("scanRoots connects only live endpoints (skips stale + dead-PID records)", 
 	expect(daemon.sessions.has("live")).toBe(true);
 	expect(daemon.sessions.has("stale")).toBe(false);
 	expect(daemon.sessions.has("dead")).toBe(false);
-	expect(FakeWs.instances.every(ws => ws.url.startsWith("ws://live"))).toBe(true);
+	expect(daemon.sessions.has("a-remote")).toBe(false);
+	expect(FakeWs.instances.every(ws => ws.url.startsWith("ws://127.0.0.1:1"))).toBe(true);
 });
 
 test("scanRoots reaps stale and dead-PID session topics after the orphan grace window", async () => {
@@ -12938,9 +13075,12 @@ test("scanRoots reaps stale and dead-PID session topics after the orphan grace w
 	fs.mkdirSync(endpointDir, { recursive: true });
 	fs.writeFileSync(
 		path.join(endpointDir, "stale.json"),
-		JSON.stringify({ url: "ws://stale", token: "t", stale: true }),
+		JSON.stringify({ url: "ws://127.0.0.1:2", token: "t", stale: true }),
 	);
-	fs.writeFileSync(path.join(endpointDir, "dead.json"), JSON.stringify({ url: "ws://dead", token: "t", pid: 999999 }));
+	fs.writeFileSync(
+		path.join(endpointDir, "dead.json"),
+		JSON.stringify({ url: "ws://127.0.0.1:3", token: "t", pid: 999999 }),
+	);
 	fs.mkdirSync(daemonPaths(agentDir).dir, { recursive: true });
 	fs.writeFileSync(
 		path.join(daemonPaths(agentDir).dir, "telegram-topics.json"),
@@ -12952,8 +13092,8 @@ test("scanRoots reaps stale and dead-PID session topics after the orphan grace w
 					createdAt: 0,
 					name: "stale",
 					chatId: "42",
-					endpointKey: "ws://stale",
-					endpointDigest: endpointAuthorityDigest("ws://stale", "t"),
+					endpointKey: "ws://127.0.0.1:2",
+					endpointDigest: endpointAuthorityDigest("ws://127.0.0.1:2", "t"),
 					endpointGeneration: 1,
 				},
 				dead: {
@@ -12962,8 +13102,8 @@ test("scanRoots reaps stale and dead-PID session topics after the orphan grace w
 					createdAt: 0,
 					name: "dead",
 					chatId: "42",
-					endpointKey: "ws://dead",
-					endpointDigest: endpointAuthorityDigest("ws://dead", "t"),
+					endpointKey: "ws://127.0.0.1:3",
+					endpointDigest: endpointAuthorityDigest("ws://127.0.0.1:3", "t"),
 					endpointGeneration: 1,
 				},
 			},
@@ -18752,7 +18892,7 @@ describe("telegram daemon /aside reservation and capability boundaries", () => {
 		fs.mkdirSync(endpointDir, { recursive: true });
 		fs.writeFileSync(
 			path.join(endpointDir, "B.json"),
-			JSON.stringify({ url: "ws://dead-b", token: "dead", stale: true }),
+			JSON.stringify({ url: "ws://127.0.0.1:1", token: "dead", stale: true }),
 		);
 		const bot = new FakeBotApi();
 		const initial = recoveryDaemon(agentDir, bot);
@@ -19308,11 +19448,12 @@ test("Telegram Bot API 429 cooldown clamps malformed retry_after values and does
 // ---------------------------------------------------------------------------
 
 describe("PR #3186 blockers", () => {
-	test("serving epoch 4 replaces earlier-epoch daemons via isCurrentCompatibleOwner", () => {
+	test("serving epoch 5 replaces earlier-epoch daemons via isCurrentCompatibleOwner", () => {
 		// Epoch 1: legacy daemon states that never published servingEpoch.
 		// Epoch 4 reloads epoch-3 daemons; 0.7.14 and earlier among them poll a
 		// rejected bot token every second until the generation 32 poller replaces them.
-		expect(SERVING_EPOCH).toBe(4);
+		// Epoch 5 reloads epoch-4 daemons, which still connect to an endpoint on another machine.
+		expect(SERVING_EPOCH).toBe(5);
 		const freshInput = (servingEpoch?: number) => {
 			const state: DaemonState = {
 				pid: 999,
@@ -19340,13 +19481,14 @@ describe("PR #3186 blockers", () => {
 		};
 		// Epoch undefined (epoch 1) — not compatible.
 		expect(isCurrentCompatibleOwner(freshInput(undefined))).toBe(false);
-		// Epochs 2 and 3 — not compatible with epoch 4.
+		// Epochs 2 to 4 — not compatible with epoch 5.
 		expect(isCurrentCompatibleOwner(freshInput(2))).toBe(false);
 		expect(isCurrentCompatibleOwner(freshInput(3))).toBe(false);
-		// Epoch 4 — compatible.
-		expect(isCurrentCompatibleOwner(freshInput(4))).toBe(true);
-		// Future epoch 5 — still compatible (>= check).
+		expect(isCurrentCompatibleOwner(freshInput(4))).toBe(false);
+		// Epoch 5 — compatible.
 		expect(isCurrentCompatibleOwner(freshInput(5))).toBe(true);
+		// Future epoch 6 — still compatible (>= check).
+		expect(isCurrentCompatibleOwner(freshInput(6))).toBe(true);
 	});
 
 	test("visible v1 starts are terminated with terminalization on policy transition", async () => {

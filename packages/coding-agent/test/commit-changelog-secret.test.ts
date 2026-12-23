@@ -4,6 +4,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Api, AssistantMessage, Model } from "@sayknow-cli/ai";
 import * as aiCore from "@sayknow-cli/ai";
+import * as utils from "@sayknow-cli/utils";
+import { runCommitCommand } from "../src/commit";
+import * as modelSelection from "../src/commit/model-selection";
+import { ModelRegistry } from "../src/config/model-registry";
+import { Settings } from "../src/config/settings";
+import * as sdk from "../src/sdk";
+import { AuthStorage } from "../src/session/auth-storage";
 
 const SECRET = "sk-ant-SKCCANARY-changelog-0123456789abcdef";
 const GOOGLE_KEY = `AIza${"S".repeat(35)}`;
@@ -126,5 +133,59 @@ describe("runChangelogFlow changelog persistence", () => {
 		expect(changelog).toContain("- document loader [REDACTED_TOKEN]");
 		expect(staged).toContain("- document loader [REDACTED_TOKEN]");
 		expect(changelog).toContain("- existing safe entry");
+	});
+});
+
+describe("legacy commit with secrets.enabled", () => {
+	it("hides configured secrets in every model request", async () => {
+		const secret = "orchid-lantern-42";
+		const cwd = await initRepo();
+		const identity = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
+		await runGit(cwd, [...identity, "commit", "-m", `use ${secret}`]);
+		await fs.writeFile(path.join(cwd, "src", "config.ts"), `export const login = "${secret}";\n`);
+		await runGit(cwd, ["add", "--", "src/config.ts"]);
+
+		const settings = Settings.isolated({ "secrets.enabled": true });
+		const authStorage = await AuthStorage.create(path.join(cwd, "auth.db"));
+		const requests: string[] = [];
+		const replies: Record<string, Record<string, unknown>> = {
+			create_changelog_entries: { entries: {} },
+			create_conventional_analysis: { type: "chore", scope: null, details: [], issue_refs: [] },
+			create_commit_summary: { summary: "rotated the deploy value" },
+		};
+		vi.spyOn(utils, "getProjectDir").mockReturnValue(cwd);
+		vi.spyOn(Settings, "init").mockResolvedValue(settings);
+		vi.spyOn(settings, "getAgentDir").mockReturnValue(cwd);
+		vi.spyOn(sdk, "discoverAuthStorage").mockResolvedValue(authStorage);
+		vi.spyOn(ModelRegistry.prototype, "refresh").mockResolvedValue(undefined);
+		vi.spyOn(modelSelection, "resolvePrimaryModel").mockResolvedValue({ model, apiKey: "test" });
+		vi.spyOn(modelSelection, "resolveSecondaryCommitModel").mockResolvedValue({ model, apiKey: "test" });
+		vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		vi.spyOn(aiCore, "completeSimple").mockImplementation(async (_model, context) => {
+			requests.push(JSON.stringify(context.messages));
+			const name = context.tools?.[0]?.name ?? "";
+			return {
+				...assistantMessage({}),
+				content: [{ type: "toolCall", id: name, name, arguments: replies[name] ?? {} }],
+			};
+		});
+		process.env.COMMIT_OUTBOUND_TOKEN = secret;
+		try {
+			await runCommitCommand({
+				legacy: true,
+				dryRun: true,
+				noChangelog: false,
+				push: false,
+				context: `log in with ${secret}`,
+			});
+		} finally {
+			delete process.env.COMMIT_OUTBOUND_TOKEN;
+			vi.restoreAllMocks();
+			authStorage.close();
+		}
+
+		expect(requests).toHaveLength(3);
+		for (const request of requests) expect(request).not.toContain(secret);
+		expect(requests.filter(request => request.includes("#SKC1_"))).toHaveLength(3);
 	});
 });

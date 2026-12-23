@@ -1,8 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { logger } from "@sayknow-cli/utils";
 import { ensureBroker } from "../broker/ensure";
 import { type IndexedSession, SessionIndex } from "../broker/session-index";
 import { SdkClient, SdkClientError } from "../client/client";
-import { readSdkBrokerDiscovery, readSdkSessionEndpoint, type SdkSessionEndpoint } from "../client/discovery";
+import {
+	readSdkBrokerDiscovery,
+	readSdkSessionEndpoint,
+	SdkDiscoveryError,
+	type SdkSessionEndpoint,
+} from "../client/discovery";
 
 import { createDiscordAdapter, createSlackAdapter } from "./chat-adapters";
 import { type ChatTransport, projectChatCommandOutcome, sendAuthorizedChatOperation } from "./chat-command-policy";
@@ -18,7 +24,14 @@ import { SlackProvider, type SlackProviderClient } from "./slack-provider";
 export interface ChatDaemonRuntimeConfig {
 	identity: string;
 	notifications: {
-		discord?: { botToken: string; applicationId: string; guildId: string; parentChannelId: string };
+		discord?: {
+			botToken: string;
+			applicationId: string;
+			guildId: string;
+			parentChannelId: string;
+			/** The worker updates this in place on every config re-read. Unset refuses all inbound. */
+			authorizedUserId?: string;
+		};
 		slack?: { botToken: string; appToken: string; workspaceId: string; channelId: string; authorizedUserId?: string };
 	};
 	presentation?: { redact: boolean; verbosity: "lean" | "verbose" };
@@ -113,7 +126,9 @@ export class ChatDaemonRuntime {
 	#stopTimer: (() => void) | undefined;
 	readonly #pending = new Set<Promise<void>>();
 	readonly #frameTails = new Map<string, Promise<void>>();
-	#reconcileTail: Promise<void> = Promise.resolve();
+	#reconciling: Promise<void> | undefined;
+	/** Live sessions whose last attach failed, so each is logged once rather than on every pass. */
+	readonly #unattachable = new Set<string>();
 
 	#discord: DiscordNotificationDaemon | undefined;
 	#slack: SlackNotificationDaemon | undefined;
@@ -132,6 +147,10 @@ export class ChatDaemonRuntime {
 		if (this.input.kind === "discord") {
 			const config = this.input.config.notifications.discord;
 			if (!config) throw new Error("Discord chat daemon provider configuration is unavailable.");
+			if (!config.authorizedUserId)
+				logger.warn(
+					"Discord replies and commands are refused because notifications.discord.authorizedUserId is not set",
+				);
 			const provider = (
 				this.deps.createDiscordProvider ??
 				((value: NonNullable<ChatDaemonRuntimeConfig["notifications"]["discord"]>) =>
@@ -151,6 +170,7 @@ export class ChatDaemonRuntime {
 				guildId: config.guildId,
 				parentChannelId: config.parentChannelId,
 				provider,
+				authorizeActor: actorId => config.authorizedUserId === actorId,
 				resolveEndpoint: async sessionId => this.#discordEndpoint(sessionId),
 				onCommand: async (sessionId, content, endpoint, idempotencyKey) => {
 					const attached = this.#sessions.get(sessionId);
@@ -246,28 +266,43 @@ export class ChatDaemonRuntime {
 		}
 	}
 
+	/** Joins a pass already in flight: queueing one per tick would grow without bound behind a slow session. */
 	#serialReconcile(): Promise<void> {
-		const task = this.#reconcileTail
-			.catch(() => undefined)
-			.then(async () => {
-				try {
-					await this.reconcile();
-					this.#reconcileReady = true;
-					this.deps.onReconciled?.();
-				} catch (error) {
-					this.#reconcileReady = false;
-					throw error;
-				}
-			});
-		this.#reconcileTail = task;
-		return task;
+		this.#reconciling ??= (async () => {
+			try {
+				await this.reconcile();
+				this.#reconcileReady = true;
+				this.deps.onReconciled?.();
+			} catch (error) {
+				this.#reconcileReady = false;
+				throw error;
+			} finally {
+				this.#reconciling = undefined;
+			}
+		})();
+		return this.#reconciling;
 	}
 	private async reconcile(): Promise<void> {
 		await this.#index.open();
 		await this.#index.refresh();
 		const live = this.#index.listSessions().sessions.filter(session => session.live);
 		const ids = new Set(live.map(session => session.sessionId));
-		for (const session of live) await this.attach(session);
+		for (const session of live) {
+			// One unusable session must not keep the others from being served.
+			try {
+				await this.attach(session);
+				this.#unattachable.delete(session.sessionId);
+			} catch (error) {
+				if (this.#unattachable.has(session.sessionId)) continue;
+				this.#unattachable.add(session.sessionId);
+				// Log the code only: connection error text can contain the endpoint token.
+				logger.warn("Chat daemon cannot attach a live session; other sessions are unaffected", {
+					sessionId: session.sessionId,
+					code: error instanceof SdkClientError || error instanceof SdkDiscoveryError ? error.code : "unknown",
+				});
+			}
+		}
+		for (const sessionId of this.#unattachable) if (!ids.has(sessionId)) this.#unattachable.delete(sessionId);
 		for (const [sessionId, attached] of this.#sessions) {
 			if (ids.has(sessionId)) continue;
 			this.#sessions.delete(sessionId);

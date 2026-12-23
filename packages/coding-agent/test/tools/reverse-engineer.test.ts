@@ -71,7 +71,7 @@ describe("reverse_engineer tool", () => {
 		const screenshot = "A".repeat(50_000);
 		const stdout = JSON.stringify({ evidence_id: "ev_1", limitations: ["inert syntax only"], screenshot });
 		const runner = recordingRunner(stdout);
-		const tool = new ReverseEngineerTool(session, { which: npxOnly, run: runner.run });
+		const tool = new ReverseEngineerTool(session, { which: npxOnly, run: runner.run, homeDir: "/home/me" });
 
 		const result = await tool.execute("c", {
 			op: "run",
@@ -83,6 +83,9 @@ describe("reverse_engineer tool", () => {
 			[
 				"npx",
 				"-y",
+				// Keeps the project's .npmrc and node_modules out of the package lookup.
+				"--prefix",
+				"/home/me",
 				`rea-agents@${REA_VERSION}`,
 				"analyze-javascript-application",
 				"/apps/notes; rm -rf /",
@@ -150,7 +153,7 @@ describe("reverse_engineer tool", () => {
 		const tool = new ReverseEngineerTool(await createSession(), { which: npxOnly, run: runner.run });
 		const result = await tool.execute("c", { op: "help", command: "analyze" });
 
-		expect(runner.calls.map(argv => argv.slice(3))).toEqual([
+		expect(runner.calls.map(argv => argv.slice(argv.indexOf(`rea-agents@${REA_VERSION}`) + 1))).toEqual([
 			["analyze", "--help"],
 			["analyze", "--schema", "--format", "json"],
 		]);

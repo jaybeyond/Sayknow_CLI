@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 
 import pytest
@@ -68,6 +69,17 @@ def _seed(db: Database, *, close_at: str = "2000-01-01T00:00:00.000000Z") -> Non
         issue_author="alice",
         close_at=close_at,
     )
+
+
+async def test_tick_claims_due_rows_off_the_event_loop(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    def claim(**_kwargs: object) -> list[object]:
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        return []
+
+    monkeypatch.setattr(db, "claim_due_closures", claim)
+    scheduler = AutocloseScheduler(settings=_settings(), db=db, github=_FakeGitHub())  # type: ignore[arg-type]
+    assert await scheduler.tick() == {"closed": 0, "cancelled": 0, "retried": 0}
 
 
 async def test_tick_closes_when_no_author_downvote(db: Database) -> None:

@@ -27,9 +27,11 @@ async function hasTaskfile(cwd: string): Promise<boolean> {
 	return false;
 }
 
-async function listTaskfileTasks(cwd: string): Promise<RunnerTask[] | null> {
+async function listTaskfileTasks(task: string, cwd: string): Promise<RunnerTask[] | null> {
 	try {
-		const proc = Bun.spawn(["task", "--list-all", "--json"], {
+		// Task 3.44 and older run every task's `status:` commands for a JSON listing. This
+		// probe runs when a session opens, before the user chose to run anything.
+		const proc = Bun.spawn([task, "--list-all", "--json", "--no-status"], {
 			cwd,
 			stdin: "ignore",
 			stdout: "pipe",
@@ -59,9 +61,10 @@ export const taskRunner: TaskRunner = {
 	label: "Task",
 	async detect(cwd: string): Promise<DetectedRunner | null> {
 		try {
-			if (!$which("task")) return null;
+			const task = $which("task");
+			if (!task) return null;
 			if (!(await hasTaskfile(cwd))) return null;
-			const tasks = await listTaskfileTasks(cwd);
+			const tasks = await listTaskfileTasks(task, cwd);
 			if (!tasks || tasks.length === 0) return null;
 			return { id: "task", label: "Task", commandPrefix: "task", tasks };
 		} catch (err) {

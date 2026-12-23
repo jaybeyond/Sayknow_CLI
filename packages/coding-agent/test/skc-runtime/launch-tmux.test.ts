@@ -24,6 +24,7 @@ import {
 	reserveIdentityCreate,
 } from "@sayknow-cli/coding-agent/skc-runtime/tmux-owner-isolation";
 import { setAgentDir } from "@sayknow-cli/utils/dirs";
+import { BUN_ISOLATION_ARGS } from "../../src/cli/bun-launch";
 import { captureAgentDirEnv, restoreAgentDirEnv } from "../helpers/agent-dir-override";
 
 function args(overrides: Partial<Args> = {}): Args {
@@ -230,7 +231,10 @@ describe("default SKC tmux launch", () => {
 		expect(plan.sessionName.startsWith(SKC_TMUX_SESSION_PREFIX)).toBe(true);
 		expect(plan.tmuxCommand).toBe("tmux");
 		expect(plan.newSessionArgs.slice(0, 6)).toEqual(["new-session", "-d", "-s", plan.sessionName, "-c", "/repo"]);
-		expect(plan?.innerCommand).toContain("'/bin/bun' '/repo/packages/coding-agent/src/cli.ts' 'hello world'");
+		const isolation = BUN_ISOLATION_ARGS.map(arg => `'${arg}'`).join(" ");
+		expect(plan?.innerCommand).toContain(
+			`'/bin/bun' ${isolation} '/repo/packages/coding-agent/src/cli.ts' 'hello world'`,
+		);
 		expect(plan?.innerCommand).not.toContain("'--tmux'");
 		expect(plan.innerCommand).toContain("SKC_COORDINATOR_SESSION_ID=");
 		expect(plan.innerCommand).toContain("SKC_COORDINATOR_SESSION_STATE_FILE=");

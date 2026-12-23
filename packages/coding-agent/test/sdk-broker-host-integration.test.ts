@@ -23,7 +23,10 @@ test("broker preserves host registration endpoint metadata across heartbeats", a
 	const stateRoot = path.join(agentDir, "state");
 	const endpointPath = path.join(stateRoot, "sdk", "live.json");
 	await fs.mkdir(path.dirname(endpointPath), { recursive: true });
-	await fs.writeFile(endpointPath, JSON.stringify({ sessionId: "live", pid: process.pid, token: "session-secret" }));
+	await fs.writeFile(
+		endpointPath,
+		JSON.stringify({ sessionId: "live", pid: process.pid, url: "ws://127.0.0.1:1", token: "session-secret" }),
+	);
 	const endpointMtimeMs = (await fs.stat(endpointPath)).mtimeMs;
 	const broker = new Broker({ agentDir });
 	await broker.start();
@@ -34,13 +37,16 @@ test("broker preserves host registration endpoint metadata across heartbeats", a
 		await busIndex.append(event("host_heartbeat", "live", stateRoot));
 		expect(await broker.handleRequest("session.get_endpoint", { sessionId: "live", endpointGeneration: 1 })).toEqual({
 			ok: true,
-			result: { sessionId: "live", pid: process.pid, token: "session-secret" },
+			result: { sessionId: "live", pid: process.pid, url: "ws://127.0.0.1:1", token: "session-secret" },
 		});
 		expect(await broker.handleRequest("session.list", {})).toMatchObject({
 			ok: true,
 			result: { indexSeq: 3, sessions: [{ sessionId: "live", live: true, endpointMtimeMs }] },
 		});
-		await fs.writeFile(endpointPath, JSON.stringify({ sessionId: "live", pid: process.pid, token: "replaced" }));
+		await fs.writeFile(
+			endpointPath,
+			JSON.stringify({ sessionId: "live", pid: process.pid, url: "ws://127.0.0.1:1", token: "replaced" }),
+		);
 		expect(await broker.handleRequest("session.get_endpoint", { sessionId: "live", endpointGeneration: 1 })).toEqual({
 			ok: false,
 			error: { code: "endpoint_stale", message: "session endpoint is stale" },

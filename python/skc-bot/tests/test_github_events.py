@@ -26,6 +26,8 @@ def test_verify_signature_rejects_missing_header() -> None:
     assert not verify_signature("shh", b"{}", None)
     assert not verify_signature("shh", b"{}", "")
     assert not verify_signature("shh", b"{}", "md5=deadbeef")
+    # Not hex at all: a rejected signature, not a TypeError from compare_digest.
+    assert not verify_signature("shh", b"{}", "sha256=\N{SNOWMAN}")
 
 
 def test_verify_signature_rejects_wrong_secret() -> None:
@@ -425,7 +427,7 @@ def test_extract_mention_returns_none_without_mention() -> None:
 
 
 def test_extract_mention_is_case_insensitive() -> None:
-    assert extract_mention("yo @ROBOSKC-BOT", "skc-bot-bot") == "yo"
+    assert extract_mention("yo @SKC-BOT-BOT", "skc-bot-bot") == "yo"
 
 
 def test_extract_mention_respects_hyphen_word_boundary() -> None:

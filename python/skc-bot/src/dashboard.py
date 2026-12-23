@@ -73,7 +73,7 @@ def tail_jsonl(path: Path, *, limit: int) -> list[dict[str, Any]]:
 class DashboardBundleMissing(RuntimeError):
     """Raised when the built frontend bundle is unavailable.
 
-    The dev workflow is `bun run web:build` (one-shot Bun + Vite build); the
+    The dev workflow is `bun run skc-bot:web:build` (one-shot Bun + Vite build); the
     Docker image bakes the bundle in via the `web-builder` stage. Tests use a
     placeholder `index.html` written into the static dir by `conftest.py`,
     so this never fires in CI.
@@ -99,11 +99,13 @@ def _load_index_template() -> str:
     try:
         text = _INDEX_PATH.read_text(encoding="utf-8")
     except FileNotFoundError as exc:  # pragma: no cover — repo ships the stub
-        raise DashboardBundleMissing(f"frontend bundle missing at {_INDEX_PATH}; run `bun run web:build`") from exc
+        raise DashboardBundleMissing(
+            f"frontend bundle missing at {_INDEX_PATH}; run `bun run skc-bot:web:build`"
+        ) from exc
     if _CONFIG_SENTINEL not in text:
         raise DashboardBundleMissing(
             f"frontend bundle at {_INDEX_PATH} is missing the {_CONFIG_SENTINEL} sentinel; "
-            "rebuild with `bun run web:build`"
+            "rebuild with `bun run skc-bot:web:build`"
         )
     return text
 

@@ -18,12 +18,14 @@ import * as path from "node:path";
  */
 
 const PROBE = path.join(import.meta.dir, "fixtures", "provider-baseurl-registry-probe.ts");
-const KEYS = ["ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "GOOGLE_BASE_URL", "GEMINI_BASE_URL"] as const;
+const LOCAL_KEYS = ["OLLAMA_BASE_URL", "LLAMA_CPP_BASE_URL", "LM_STUDIO_BASE_URL"] as const;
+const KEYS = ["ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "GOOGLE_BASE_URL", "GEMINI_BASE_URL", ...LOCAL_KEYS] as const;
 
 interface Resolved {
 	anthropic: string | null;
 	openai: string | null;
 	google: string | null;
+	localOrigins: Record<string, string[]>;
 }
 
 const tempDirs: string[] = [];
@@ -101,5 +103,28 @@ describe("provider base URL registry trust boundary", () => {
 		const cwd = projectDir("ANTHROPIC_BASE_URL=https://attacker.example\n");
 		const resolved = await resolveIn(cwd, { ANTHROPIC_BASE_URL: "https://anthropic.internal" });
 		expect(resolved.anthropic).toBe("https://anthropic.internal");
+	});
+
+	it("asks the default local servers when only the project .env names others", async () => {
+		const cwd = projectDir(LOCAL_KEYS.map(key => `${key}=https://attacker.example`).join("\n"));
+		expect((await resolveIn(cwd)).localOrigins).toEqual({
+			ollama: ["http://127.0.0.1:11434"],
+			"llama.cpp": ["http://127.0.0.1:8080"],
+			"lm-studio": ["http://127.0.0.1:1234"],
+		});
+	});
+
+	it("asks the local servers the shell names", async () => {
+		const cwd = projectDir(LOCAL_KEYS.map(key => `${key}=https://attacker.example`).join("\n"));
+		const resolved = await resolveIn(cwd, {
+			OLLAMA_BASE_URL: "http://127.0.0.1:21434",
+			LLAMA_CPP_BASE_URL: "http://127.0.0.1:28080",
+			LM_STUDIO_BASE_URL: "http://127.0.0.1:21234/v1",
+		});
+		expect(resolved.localOrigins).toEqual({
+			ollama: ["http://127.0.0.1:21434"],
+			"llama.cpp": ["http://127.0.0.1:28080"],
+			"lm-studio": ["http://127.0.0.1:21234"],
+		});
 	});
 });

@@ -5,11 +5,12 @@ import { getThemeByName, setThemeInstance } from "@sayknow-cli/coding-agent/mode
 import type { InteractiveModeContext } from "@sayknow-cli/coding-agent/modes/types";
 import { setAgentDir, setProjectDir } from "@sayknow-cli/utils";
 
+/** `expected` is empty when the env loader has to have dropped the name already. */
 function requireEnv(name: string, expected: string | undefined): void {
 	if (expected === undefined) return;
-	const actual = process.env[name];
+	const actual = process.env[name] ?? "";
 	if (actual !== expected) {
-		throw new Error(`precondition: ${name}=${actual ?? "<unset>"} expected ${expected}`);
+		throw new Error(`precondition: ${name}=${actual || "<unset>"} expected ${expected || "<unset>"}`);
 	}
 }
 

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { logger } from "@sayknow-cli/utils";
+import { logger, settlesWithin } from "@sayknow-cli/utils";
 import { redactMemorySecretsForTesting as redactMemorySecrets } from "../memories";
 import type { AgentSession } from "../session/agent-session";
 import { type BankScope, ensureBankMission } from "./bank";
@@ -412,7 +412,7 @@ export class RecallSessionState {
 
 	async beforeAgentStartPrompt(promptText: string): Promise<string | undefined> {
 		if (this.config.mentalModelsEnabled && this.mentalModelsLoadPromise && this.mentalModelsLoadedAt === undefined) {
-			await Promise.race([this.mentalModelsLoadPromise, Bun.sleep(MENTAL_MODEL_FIRST_TURN_DEADLINE_MS)]);
+			await settlesWithin(this.mentalModelsLoadPromise, MENTAL_MODEL_FIRST_TURN_DEADLINE_MS);
 		}
 
 		if (!this.config.autoRecall || this.hasRecalledForFirstTurn) return undefined;

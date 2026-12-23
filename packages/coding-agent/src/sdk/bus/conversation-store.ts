@@ -5,6 +5,8 @@ import { isProcessIncarnation, processIncarnation } from "../broker/process-inca
 
 export const CONVERSATION_STORE_VERSION = 1;
 export const MAX_DEDUPE_IDS = 128;
+/** How long the mapping of a closed thread is kept. */
+export const CLOSED_CONVERSATION_RETENTION_MS = 90 * 24 * 60 * 60_000;
 
 export interface ConversationRecord {
 	generation: number;
@@ -93,6 +95,7 @@ export class ConversationStore<T extends ConversationRecord> {
 	readonly #sleep: (ms: number) => Promise<void>;
 	readonly #lockTimeoutMs: number;
 	readonly #platform: NodeJS.Platform;
+	readonly #expired: ((record: T) => boolean) | undefined;
 
 	constructor(input: {
 		agentDir: string;
@@ -106,6 +109,8 @@ export class ConversationStore<T extends ConversationRecord> {
 		sleep?: (ms: number) => Promise<void>;
 		lockTimeoutMs?: number;
 		platform?: NodeJS.Platform;
+		/** Every write rewrites the whole file, and leaves out the mappings this accepts. */
+		expired?: (record: T) => boolean;
 	}) {
 		this.#file = conversationStorePath(input.agentDir, input.kind, input.fileName);
 		this.#directory = path.dirname(this.#file);
@@ -117,6 +122,7 @@ export class ConversationStore<T extends ConversationRecord> {
 		this.#sleep = input.sleep ?? (async ms => await Bun.sleep(ms));
 		this.#lockTimeoutMs = input.lockTimeoutMs ?? 1_000;
 		this.#platform = input.platform ?? process.platform;
+		this.#expired = input.expired;
 	}
 
 	get filePath(): string {
@@ -315,6 +321,8 @@ export class ConversationStore<T extends ConversationRecord> {
 	}
 
 	async #persist(document: ConversationStoreDocument<T>): Promise<void> {
+		for (const [key, record] of Object.entries(document.conversations))
+			if (this.#expired?.(record)) delete document.conversations[key];
 		await this.#fs.mkdir(this.#directory, { recursive: true, mode: 0o700 });
 		await this.#fs.chmod(this.#directory, 0o700);
 		const temporary = `${this.#file}.${process.pid}.${randomUUID()}.tmp`;

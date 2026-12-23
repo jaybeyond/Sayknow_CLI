@@ -10,6 +10,9 @@ import {
 	updateRegistry,
 	writeRegistry,
 } from "../src/extensibility/skc-plugins";
+import { useIsolatedAgentDir } from "./helpers/agent-dir-override";
+
+useIsolatedAgentDir();
 
 const tempDirs: string[] = [];
 

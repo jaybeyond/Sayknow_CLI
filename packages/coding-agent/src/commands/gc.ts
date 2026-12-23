@@ -9,6 +9,9 @@ export default class Gc extends Command {
 		prune: Flags.boolean({ description: "Remove stale records (default: report only)", default: false }),
 		force: Flags.boolean({ description: "Alias for --prune (eligible records only)", default: false }),
 		"dry-run": Flags.boolean({ description: "Force report-only mode", default: false }),
+		"sessions-older-than": Flags.string({
+			description: "Also list saved sessions unused for this many days (7 or more); --prune deletes them",
+		}),
 		"repair-session-index": Flags.boolean({
 			description: "Quarantine a corrupt session-index suffix and retain its valid prefix",
 			default: false,
@@ -20,6 +23,8 @@ export default class Gc extends Command {
 		"skc gc --json",
 		"skc gc --prune",
 		"skc gc --prune --json",
+		"skc gc --sessions-older-than 90",
+		"skc gc --sessions-older-than 90 --prune",
 		"skc gc --repair-session-index --json",
 	];
 

@@ -179,6 +179,14 @@ describe("/start-session preset binding", () => {
 			MESSAGES.sessionControlNotPermitted,
 		);
 	});
+
+	test("a start whose answer never came is not reported as a failure", async () => {
+		const gateway = makeGateway();
+		for (const reason of ["coordinator_timeout", "coordinator_process_exited"]) {
+			coordinator.startResult = { ok: false, reason };
+			expect(await gateway.handleMessage(message({ text: "/start-session demo x" }))).toBe(MESSAGES.outcomeUnknown);
+		}
+	});
 });
 
 describe("/stop confirmation gating", () => {

@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { logger } from "@sayknow-cli/utils";
 import { skcPluginProjectRoot, skcPluginUserRoot } from "./paths";
 import { SkcPluginLoadError, type SkcPluginRegistry, type SkcPluginRegistryEntry, type SkcPluginScope } from "./types";
 
 const REGISTRY_FILENAME = "registry.json";
+const APPROVALS_FILENAME = "project-approvals.json";
 const LOCK_FILENAME = "registry.lock";
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_RETRY_MS = 50;
@@ -115,24 +117,75 @@ export async function withRegistryLock<T>(scope: SkcPluginScope, cwd: string, fn
 	}
 }
 
-/**
- * Lock-free atomic write (temp+fsync+rename). Only call while already holding
- * the per-scope registry lock via withRegistryLock.
- */
-export async function writeRegistryUnlocked(registry: SkcPluginRegistry, cwd: string): Promise<void> {
-	const registryPath = registryPathForScope(registry.scope, cwd);
-	await fs.mkdir(path.dirname(registryPath), { recursive: true });
-	const sorted: SkcPluginRegistry = { ...registry, plugins: sortRegistryEntries(registry.plugins) };
-	const text = `${JSON.stringify(sorted, null, 2)}\n`;
-	const tmpPath = `${registryPath}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
+async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> {
+	await fs.mkdir(path.dirname(filePath), { recursive: true });
+	const tmpPath = `${filePath}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
 	const handle = await fs.open(tmpPath, "w");
 	try {
-		await handle.writeFile(text);
+		await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`);
 		await handle.sync();
 	} finally {
 		await handle.close();
 	}
-	await fs.rename(tmpPath, registryPath);
+	await fs.rename(tmpPath, filePath);
+}
+
+/** Digest of a whole entry: paths, MCP commands, and file hashes included. */
+function entryDigest(entry: SkcPluginRegistryEntry): string {
+	return createHash("sha256").update(JSON.stringify(entry)).digest("hex");
+}
+
+/** Project registry root → digests of the entries this user installed there. */
+type ProjectApprovals = Record<string, string[]>;
+
+/** Kept in the user's own directory: a checkout can ship a registry, but not this file. */
+export function projectApprovalsPath(): string {
+	return path.join(skcPluginUserRoot(), APPROVALS_FILENAME);
+}
+
+async function readProjectApprovals(): Promise<ProjectApprovals> {
+	try {
+		return JSON.parse(await fs.readFile(projectApprovalsPath(), "utf8")) as ProjectApprovals;
+	} catch (error) {
+		if (!isEnoent(error)) logger.warn("Ignoring unreadable SKC plugin approvals", { error: String(error) });
+		return {};
+	}
+}
+
+/** Entries of a project registry that were installed by this user, not delivered with the checkout. */
+export async function approvedProjectEntries(
+	cwd: string,
+	entries: SkcPluginRegistryEntry[],
+): Promise<SkcPluginRegistryEntry[]> {
+	if (entries.length === 0) return [];
+	const root = await fs.realpath(skcPluginProjectRoot(cwd));
+	const approved = (await readProjectApprovals())[root] ?? [];
+	return entries.filter(entry => approved.includes(entryDigest(entry)));
+}
+
+/**
+ * Lock-free atomic write (temp+fsync+rename). Only call while already holding
+ * the per-scope registry lock via withRegistryLock.
+ *
+ * Writing a project registry approves what the write adds or changes. An entry that
+ * was already there without approval came with the checkout and stays unapproved.
+ */
+export async function writeRegistryUnlocked(registry: SkcPluginRegistry, cwd: string): Promise<void> {
+	const sorted: SkcPluginRegistry = { ...registry, plugins: sortRegistryEntries(registry.plugins) };
+	let unapproved = new Set<string>();
+	if (registry.scope === "project") {
+		const current = (await readRegistry("project", cwd)).plugins;
+		const approved = new Set(await approvedProjectEntries(cwd, current));
+		unapproved = new Set(current.filter(entry => !approved.has(entry)).map(entryDigest));
+	}
+	await writeJsonAtomic(registryPathForScope(registry.scope, cwd), sorted);
+	if (registry.scope !== "project") return;
+	const root = await fs.realpath(skcPluginProjectRoot(cwd));
+	await withRegistryLock("user", cwd, async () => {
+		const approvals = await readProjectApprovals();
+		approvals[root] = sorted.plugins.map(entryDigest).filter(digest => !unapproved.has(digest));
+		await writeJsonAtomic(projectApprovalsPath(), approvals);
+	});
 }
 
 /**
@@ -163,11 +216,20 @@ export async function updateRegistry(
 }
 
 /**
- * Effective registry for a cwd: user + project entries in deterministic order.
+ * Effective registry for a cwd: user + approved project entries in deterministic order.
+ *
+ * A bundle's tools, hooks, and MCP servers run when a session starts, so a registry
+ * that merely came with a checkout must not reach this list.
  */
 export async function loadEffectiveSkcPluginRegistry(cwd: string): Promise<SkcPluginRegistryEntry[]> {
 	const [user, project] = await Promise.all([readRegistry("user", cwd), readRegistry("project", cwd)]);
-	return sortRegistryEntries([...user.plugins, ...project.plugins]);
+	const approved = await approvedProjectEntries(cwd, project.plugins);
+	if (approved.length < project.plugins.length) {
+		logger.warn("Skipping project SKC plugins that were not installed by this user", {
+			plugins: project.plugins.filter(entry => !approved.includes(entry)).map(entry => entry.name),
+		});
+	}
+	return sortRegistryEntries([...user.plugins, ...approved]);
 }
 
 export function registryEntryFingerprint(entry: SkcPluginRegistryEntry): string {

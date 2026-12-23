@@ -27,6 +27,23 @@ import { runTelegramSetup, type TelegramSetupPreflight } from "../src/sdk/bus/te
 
 type FakeCall = { method: string; body: Record<string, unknown> };
 
+/** Everything setup has shown, so a fake user answers with the code on screen as a real one would. */
+let shown = "";
+const shownCode = (): string =>
+	shown
+		.match(/\/start ([0-9a-f]+)\n/g)
+		?.at(-1)
+		?.slice("/start ".length)
+		.trim() ?? "none";
+const privateMessage = (updateId: number, chatId: number, text?: string) => ({
+	update_id: updateId,
+	message: { chat: { id: chatId, type: "private" }, text },
+});
+const pairingUpdate = (updateId: number, chatId: number) => () => ({
+	ok: true,
+	result: [privateMessage(updateId, chatId, `/start ${shownCode()}`)],
+});
+
 function makeFetch(results: Record<string, unknown[]>): { fetchImpl: typeof fetch; calls: FakeCall[] } {
 	const calls: FakeCall[] = [];
 	const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -35,12 +52,12 @@ function makeFetch(results: Record<string, unknown[]>): { fetchImpl: typeof fetc
 		const body = init?.body ? JSON.parse(String(init.body)) : {};
 		calls.push({ method, body });
 		const queue = results[method] ?? [];
+		const queued = queue.shift();
 		const payload =
-			queue.length > 0
-				? queue.shift()
-				: method === "getChat"
-					? { ok: true, result: { id: body.chat_id, type: "private" } }
-					: { ok: true, result: [] };
+			(typeof queued === "function" ? queued() : queued) ??
+			(method === "getChat"
+				? { ok: true, result: { id: body.chat_id, type: "private" } }
+				: { ok: true, result: [] });
 		return new Response(JSON.stringify(payload), {
 			status: (payload as { ok?: boolean }).ok === false ? 400 : 200,
 			headers: { "content-type": "application/json" },
@@ -61,7 +78,9 @@ async function captureOutput(run: () => Promise<void>): Promise<{ stdout: string
 	let stdout = "";
 	let stderr = "";
 	process.stdout.write = ((chunk: string | Uint8Array): boolean => {
-		stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+		const text = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+		stdout += text;
+		shown += text;
 		return true;
 	}) as typeof process.stdout.write;
 	process.stderr.write = ((chunk: string | Uint8Array): boolean => {
@@ -198,10 +217,7 @@ describe("notify setup cli", () => {
 		const settings = setupSettings();
 		const { fetchImpl } = makeFetch({
 			getMe: [{ ok: true, result: { id: 1, username: "bot" } }],
-			getUpdates: [
-				{ ok: true, result: [] },
-				{ ok: true, result: [{ update_id: 10, message: { chat: { id: 987654321, type: "private" } } }] },
-			],
+			getUpdates: [{ ok: true, result: [] }, pairingUpdate(10, 987654321)],
 		});
 
 		const { stdout } = await captureOutput(() =>
@@ -234,7 +250,10 @@ describe("notify setup cli", () => {
 				getMe: [{ ok: true, result: { id: 1 } }],
 				getUpdates: [
 					{ ok: true, result: [] },
-					{ ok: true, result: [{ update_id: 1, message: { chat: { id: -100, type } } }] },
+					() => ({
+						ok: true,
+						result: [{ update_id: 1, message: { chat: { id: -100, type }, text: `/start ${shownCode()}` } }],
+					}),
 				],
 			});
 
@@ -265,7 +284,7 @@ describe("notify setup cli", () => {
 			getMe: [{ ok: true, result: { id: 1 } }],
 			getUpdates: [
 				{ ok: true, result: [{ update_id: 41, message: { chat: { id: 111, type: "private" } } }] },
-				{ ok: true, result: [{ update_id: 42, message: { chat: { id: 222, type: "private" } } }] },
+				pairingUpdate(42, 222),
 			],
 		});
 
@@ -760,10 +779,7 @@ test("injected setup preflight overrides ambient foreign daemon state", async ()
 		Object.defineProperty(settings, "getAgentDir", { configurable: true, value: () => agentDir });
 		const allowed = makeFetch({
 			getMe: [{ ok: true, result: { id: 1 } }],
-			getUpdates: [
-				{ ok: true, result: [] },
-				{ ok: true, result: [{ update_id: 1, message: { chat: { id: 123, type: "private" } } }] },
-			],
+			getUpdates: [{ ok: true, result: [] }, pairingUpdate(1, 123)],
 		});
 		let ambientPidAliveCalls = 0;
 
@@ -845,10 +861,7 @@ test("ambient setup preflight accepts only matching canonical daemon provenance"
 			Object.defineProperty(settings, "getAgentDir", { configurable: true, value: () => agentDir });
 			const daemonCalls = makeFetch({
 				getMe: [{ ok: true, result: { id: 1 } }],
-				getUpdates: [
-					{ ok: true, result: [] },
-					{ ok: true, result: [{ update_id: 1, message: { chat: { id: 123, type: "private" } } }] },
-				],
+				getUpdates: [{ ok: true, result: [] }, pairingUpdate(1, 123)],
 			});
 			const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
 				const response = await daemonCalls.fetchImpl(url, init);
@@ -897,10 +910,7 @@ test("ambient setup preflight accepts only matching canonical daemon provenance"
 });
 
 function privateUpdates(chatId = 555111): unknown[] {
-	return [
-		{ ok: true, result: [] },
-		{ ok: true, result: [{ update_id: 7, message: { chat: { id: chatId, type: "private" } } }] },
-	];
+	return [{ ok: true, result: [] }, pairingUpdate(7, chatId)];
 }
 
 function makePrompt(answers: string[]): { prompt: (message: string) => Promise<string>; asked: string[] } {
@@ -1338,7 +1348,7 @@ describe("shared Telegram setup poller-contention policy", () => {
 			getMe: [{ ok: true, result: userOn }],
 			getUpdates: [
 				{ ok: true, result: [{ update_id: 41, message: { chat: { id: 111, type: "private" } } }] },
-				{ ok: true, result: [{ update_id: 42, message: { chat: { id: 222, type: "private" } } }] },
+				pairingUpdate(42, 222),
 			],
 		});
 		let revalidations = 0;
@@ -1353,12 +1363,153 @@ describe("shared Telegram setup poller-contention policy", () => {
 			pollTimeoutMs: 50,
 			pollIntervalMs: 0,
 			deps: { fetchImpl },
+			onEvent: event => {
+				shown += event.message;
+			},
 		});
 		expect(revalidations).toBe(2);
 		expect(result).toMatchObject({ ok: true, chatId: "222", pairingSource: "discovered" });
 		expect(calls.filter(call => call.method === "getUpdates")).toHaveLength(2);
 		expect(calls.filter(call => call.method === "getUpdates")[1]?.body.offset).toBe(42);
 	});
+
+	test("pairs only the private chat that sends the code setup shows", async () => {
+		const settings = setupSettings();
+		const { fetchImpl } = makeFetch({
+			getMe: [{ ok: true, result: { id: 1, username: "pair_bot" } }],
+			getUpdates: [
+				{ ok: true, result: [] },
+				() => ({
+					ok: true,
+					result: [
+						privateMessage(1, 666, "hello"),
+						privateMessage(2, 666, "/start"),
+						privateMessage(3, 666, "/start 0000000000"),
+						privateMessage(4, 666),
+					],
+				}),
+				pairingUpdate(5, 222),
+			],
+		});
+		const { stdout, stderr } = await captureOutput(() =>
+			runTelegramSetupWithAttachedDaemon(
+				{ action: "setup", rawArgs: [] },
+				{ fetchImpl, settings, setupToken: token, pollTimeoutMs: 50, pollIntervalMs: 0, setupPreflight: {} },
+			),
+		);
+		expect(getNotificationConfig(settings).chatId).toBe("222");
+		expect(shownCode()).toMatch(/^[0-9a-f]{10}$/);
+		expect(stdout).toContain(`https://t.me/pair_bot?start=${shownCode()}\n`);
+		expect(stderr.match(/without the pairing code/g)).toHaveLength(1);
+	});
+
+	test("shows a new code each run and no link for an unusable bot name", async () => {
+		const codes = new Set<string>();
+		for (const username of ["pair_bot", "bot\u001b[2J/evil", undefined]) {
+			const start = shown.length;
+			const { fetchImpl } = makeFetch({
+				getMe: [{ ok: true, result: { id: 1, username } }],
+				getUpdates: privateUpdates(),
+			});
+			const result = await runTelegramSetup({
+				token,
+				preflight: {},
+				revalidatePreflight: async () => ({}),
+				interactive: false,
+				pollTimeoutMs: 50,
+				pollIntervalMs: 0,
+				deps: { fetchImpl },
+				onEvent: event => {
+					shown += event.message;
+				},
+			});
+			expect(result).toMatchObject({ ok: true, chatId: "555111" });
+			expect(shown.slice(start).includes("https://t.me/")).toBe(username === "pair_bot");
+			expect(shown.slice(start)).not.toContain("\u001b");
+			codes.add(shownCode());
+		}
+		expect(codes.size).toBe(3);
+	});
+
+	test.each([
+		["as the link sends it", (code: string) => `/start ${code}`, true],
+		["typed in capitals with stray spaces", (code: string) => ` /start   ${code.toUpperCase()} `, true],
+		["without the command", (code: string) => code, false],
+		["with a longer code", (code: string) => `/start ${code}0`, false],
+		["with a shorter code", (code: string) => `/start ${code.slice(1)}`, false],
+		["with trailing text", (code: string) => `/start ${code} ${code}`, false],
+	] as const)("handles the pairing code %s", async (_name, text, accepted) => {
+		const { fetchImpl } = makeFetch({
+			getMe: [{ ok: true, result: { id: 1 } }],
+			getUpdates: [
+				{ ok: true, result: [] },
+				() => ({ ok: true, result: [privateMessage(1, 222, text(shownCode()))] }),
+			],
+		});
+		const result = await runTelegramSetup({
+			token,
+			preflight: {},
+			revalidatePreflight: async () => ({}),
+			interactive: false,
+			pollTimeoutMs: 5,
+			pollIntervalMs: 1,
+			deps: { fetchImpl },
+			onEvent: event => {
+				shown += event.message;
+			},
+		});
+		expect(result).toMatchObject(
+			accepted
+				? { ok: true, chatId: "222" }
+				: { ok: false, detail: "Timed out waiting for a private Telegram message with the pairing code." },
+		);
+	});
+
+	test.each([
+		"sdk/bus/telegram-cli.ts",
+		"notifications/telegram-cli.ts",
+	])("the reference client %s pairs with the same code", async entry => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "skc-telegram-cli-pairing-"));
+		const endpointFile = path.join(root, "session.json");
+		fs.writeFileSync(endpointFile, JSON.stringify({ url: "ws://127.0.0.1:1", token: "endpoint-token" }));
+		let output = "";
+		let polls = 0;
+		const api = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				const method = new URL(request.url).pathname.split("/").at(-1);
+				if (method === "getMe") return Response.json({ ok: true, result: { id: 1, username: "pair_bot" } });
+				if (method !== "getUpdates") return Response.json({ ok: true, result: {} });
+				polls++;
+				if (polls === 1) return Response.json({ ok: true, result: [privateMessage(1, 111, "stale")] });
+				const text = `/start ${/start=([0-9a-f]+)/.exec(output)?.[1]}`;
+				const group = { update_id: 2, message: { chat: { id: -100, type: "group" }, text } };
+				if (polls === 2) return Response.json({ ok: true, result: [group, privateMessage(3, 666, "hello")] });
+				return Response.json({ ok: true, result: polls === 3 ? [privateMessage(4, 222, text)] : [] });
+			},
+		});
+		const args = ["--bot-token", token, "--endpoint-file", endpointFile, "--api-base", api.url.origin];
+		const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "src", entry), ...args], {
+			env: { ...process.env, HOME: root, TMPDIR: root, SKC_CODING_AGENT_DIR: path.join(root, "agent") },
+			stdout: "ignore",
+			stderr: "pipe",
+		});
+		try {
+			const decoder = new TextDecoder();
+			for await (const chunk of child.stderr) {
+				output += decoder.decode(chunk, { stream: true });
+				if (output.includes("bridging")) break;
+			}
+			expect(output).toContain("<-> Telegram chat 222\n");
+			expect(output).not.toContain(token);
+		} finally {
+			child.kill("SIGKILL");
+			await child.exited;
+			api.stop(true);
+			fs.rmSync(root, { force: true, recursive: true });
+		}
+	}, 30_000);
 
 	test("AbortSignal cancels setup before any Bot API request", async () => {
 		const controller = new AbortController();

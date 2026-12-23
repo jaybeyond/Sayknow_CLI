@@ -55,6 +55,7 @@ export interface NotifyCommandArgs {
 	discordApplicationId?: string;
 	discordGuildId?: string;
 	discordParentChannelId?: string;
+	discordAuthorizedUserId?: string;
 	slackBotToken?: string;
 	slackAppToken?: string;
 	slackWorkspaceId?: string;
@@ -111,6 +112,7 @@ export function parseNotifyArgs(args: string[]): NotifyCommandArgs | undefined {
 			"--discord-application-id",
 			"--discord-guild-id",
 			"--discord-parent-channel-id",
+			"--discord-authorized-user-id",
 			"--slack-bot-token",
 			"--slack-app-token",
 			"--slack-workspace-id",
@@ -140,6 +142,9 @@ export function parseNotifyArgs(args: string[]): NotifyCommandArgs | undefined {
 			...(flag("--discord-guild-id") ? { discordGuildId: flag("--discord-guild-id") } : {}),
 			...(flag("--discord-parent-channel-id")
 				? { discordParentChannelId: flag("--discord-parent-channel-id") }
+				: {}),
+			...(flag("--discord-authorized-user-id")
+				? { discordAuthorizedUserId: flag("--discord-authorized-user-id") }
 				: {}),
 			...(flag("--slack-bot-token") ? { slackBotToken: flag("--slack-bot-token") } : {}),
 			...(flag("--slack-app-token") ? { slackAppToken: flag("--slack-app-token") } : {}),
@@ -272,19 +277,28 @@ async function runDiscordSetup(cmd: NotifyCommandArgs, deps: NotifyCommandDeps):
 		false,
 		deps,
 	);
+	const authorizedUserId = cmd.discordAuthorizedUserId?.trim() || undefined;
 	const settings = await getSettings(deps);
 	const patches: SettingsAtomicPatch[] = [
 		{ path: "notifications.discord.botToken", op: "set", value: botToken },
 		{ path: "notifications.discord.applicationId", op: "set", value: applicationId },
 		{ path: "notifications.discord.guildId", op: "set", value: guildId },
 		{ path: "notifications.discord.parentChannelId", op: "set", value: parentChannelId },
+		authorizedUserId === undefined
+			? { path: "notifications.discord.authorizedUserId", op: "unset" }
+			: { path: "notifications.discord.authorizedUserId", op: "set", value: authorizedUserId },
 		{ path: "notifications.enabled", op: "set", value: true },
 	];
 	if (cmd.redact) patches.push({ path: "notifications.redact", op: "set", value: true });
 	await settings.commitAtomicBatch(patches);
 	const daemon = await ensureConfiguredProviderDaemon("discord", settings, deps);
 	process.stdout.write(
-		`Discord notifications enabled. botToken=${maskToken(botToken)} applicationId=${applicationId} guildId=${guildId} parentChannelId=${parentChannelId} daemon=${daemon}\n`,
+		`Discord notifications enabled. botToken=${maskToken(botToken)} applicationId=${applicationId} guildId=${guildId} parentChannelId=${parentChannelId} authorizedUserId=${authorizedUserId ?? "(unset; inbound denied)"} daemon=${daemon}\n`,
+	);
+	process.stdout.write(
+		authorizedUserId === undefined
+			? "Discord replies and commands are refused until notifications.discord.authorizedUserId is set.\n"
+			: "A running Discord daemon applies the authorized user within a few seconds. Messages sent before then are refused.\n",
 	);
 }
 
@@ -622,7 +636,7 @@ ${chalk.bold("Interactive path:")}
 
 ${chalk.bold("Usage:")}
   ${APP_NAME} notify setup [telegram]
-  ${APP_NAME} notify setup discord --discord-bot-token <token> --discord-application-id <id> --discord-guild-id <id> --discord-parent-channel-id <id>
+  ${APP_NAME} notify setup discord --discord-bot-token <token> --discord-application-id <id> --discord-guild-id <id> --discord-parent-channel-id <id> [--discord-authorized-user-id <id>]
   ${APP_NAME} notify setup slack --slack-bot-token <token> --slack-app-token <token> --slack-workspace-id <id> --slack-channel-id <id> [--slack-authorized-user-id <id>]
   ${APP_NAME} notify status
   ${APP_NAME} notify health [--probe]
@@ -639,7 +653,7 @@ ${chalk.bold("Subcommands:")}
 ${chalk.bold("Examples:")}
   ${APP_NAME} notify setup
   ${APP_NAME} notify setup --token <botToken> --chat-id <chatId> [--redact]
-  ${APP_NAME} notify setup discord --discord-bot-token <token> --discord-application-id <id> --discord-guild-id <id> --discord-parent-channel-id <id>
+  ${APP_NAME} notify setup discord --discord-bot-token <token> --discord-application-id <id> --discord-guild-id <id> --discord-parent-channel-id <id> [--discord-authorized-user-id <id>]
   ${APP_NAME} notify setup slack --slack-bot-token <token> --slack-app-token <token> --slack-workspace-id <id> --slack-channel-id <id> [--slack-authorized-user-id <id>]
   ${APP_NAME} notify status
   ${APP_NAME} notify health --probe

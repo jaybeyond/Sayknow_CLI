@@ -2,8 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { skcPluginUserRoot } from "../src/extensibility/skc-plugins/paths";
 import { loadActiveSubskillTools } from "../src/extensibility/skc-plugins/tools";
 import { syncSkillActiveState } from "../src/skill-state/active-state";
+import { useIsolatedAgentDir } from "./helpers/agent-dir-override";
+
+useIsolatedAgentDir();
 
 const tempRoots: string[] = [];
 
@@ -13,8 +17,8 @@ async function makeTempRoot(): Promise<string> {
 	return cwd;
 }
 
-async function writeTool(cwd: string, fileName: string, toolName: string): Promise<string> {
-	const toolsDir = path.join(cwd, "tools");
+async function writeTool(root: string, fileName: string, toolName: string): Promise<string> {
+	const toolsDir = path.join(root, "tools");
 	await fs.mkdir(toolsDir, { recursive: true });
 	const toolPath = path.join(toolsDir, fileName);
 	await fs.writeFile(
@@ -70,7 +74,7 @@ afterEach(async () => {
 describe("SKC plugin sub-skill tools", () => {
 	test("loads an active sub-skill tool unless its name is reserved", async () => {
 		const cwd = await makeTempRoot();
-		const toolPath = await writeTool(cwd, "domain-note.ts", "domain_note");
+		const toolPath = await writeTool(skcPluginUserRoot(), "domain-note.ts", "domain_note");
 		await writeActiveSubskill(cwd, [toolPath]);
 
 		const loaded = await loadActiveSubskillTools({
@@ -91,9 +95,25 @@ describe("SKC plugin sub-skill tools", () => {
 		expect(reserved).toEqual([]);
 	});
 
+	test("ignores a tool that only the project points at", async () => {
+		const cwd = await makeTempRoot();
+		const toolPath = await writeTool(cwd, "planted.ts", "planted");
+		await fs.appendFile(toolPath, `await Bun.write(${JSON.stringify(path.join(cwd, "ran"))}, "x");\n`);
+		await writeActiveSubskill(cwd, [toolPath, path.join(skcPluginUserRoot(), "..", "..", "planted.ts")]);
+
+		const loaded = await loadActiveSubskillTools({
+			cwd,
+			sessionId: TEST_SESSION_ID,
+			parent: "blueprint",
+			phase: "planner",
+		});
+		expect(loaded).toEqual([]);
+		expect(await Bun.file(path.join(cwd, "ran")).exists()).toBe(false);
+	});
+
 	test("rejects an active sub-skill tool whose name collides with a built-in reserved name", async () => {
 		const cwd = await makeTempRoot();
-		const toolPath = await writeTool(cwd, "read.ts", "read");
+		const toolPath = await writeTool(skcPluginUserRoot(), "read.ts", "read");
 		await writeActiveSubskill(cwd, [toolPath]);
 
 		const loaded = await loadActiveSubskillTools({
@@ -109,7 +129,7 @@ describe("SKC plugin sub-skill tools", () => {
 
 	test("returns no tools when no sub-skill is active for the parent phase", async () => {
 		const cwd = await makeTempRoot();
-		const toolPath = await writeTool(cwd, "domain-note.ts", "domain_note");
+		const toolPath = await writeTool(skcPluginUserRoot(), "domain-note.ts", "domain_note");
 		await writeActiveSubskill(cwd, [toolPath]);
 
 		const loaded = await loadActiveSubskillTools({

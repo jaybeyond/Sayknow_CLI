@@ -9,6 +9,11 @@ import {
 
 export const CHAT_EFFECT_JOURNAL_VERSION = 1;
 export const MAX_TERMINAL_CHAT_EFFECTS = 128;
+/**
+ * Longest wait between passes over effects that stay undelivered. Every pass repeats the provider calls of
+ * each such effect, and Discord blocks an address after 10,000 rejected requests in ten minutes.
+ */
+export const MAX_CHAT_EFFECT_RETRY_DELAY_MS = 30_000;
 
 export function chatEffectJournalPath(agentDir: string, transport: "discord" | "slack"): string {
 	return conversationStorePath(agentDir, transport, "effects.json");

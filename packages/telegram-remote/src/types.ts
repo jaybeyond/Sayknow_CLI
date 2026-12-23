@@ -294,12 +294,20 @@ export interface CoordinatorClient {
 	close?(): Promise<void>;
 }
 
+/** Outcome of one outbound message. */
+export interface SendResult {
+	ok: boolean;
+	retryAfterMs?: number;
+	/** Telegram refused this message for this chat, so sending it again cannot work. */
+	rejected?: boolean;
+}
+
 /** Telegram transport port. The real adapter long-polls the Bot API. */
 export interface TelegramTransport {
 	/** Run the receive loop, replying with the handler's returned reply. */
 	run(onUpdate: (update: IncomingUpdate) => Promise<OutgoingReply | string>): Promise<void>;
-	/** Stop the receive loop. */
+	/** Stop the receive loop without waiting for a running long poll. */
 	stop(): void;
 	/** Optional outbound send port for notifier-driven messages. */
-	send?(message: { chatId: string; reply: ChatReply }): Promise<{ ok: boolean; retryAfterMs?: number }>;
+	send?(message: { chatId: string; reply: ChatReply }): Promise<SendResult>;
 }

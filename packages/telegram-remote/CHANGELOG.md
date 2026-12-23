@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Polling waits at least two seconds after Telegram returns an error instead of retrying at once.
+- Requests no longer hang for minutes when Telegram does not answer.
+- Failed notifications are retried with a pause and are no longer sent twice to chats that already had them.
+
 ## [0.9.16] - 2026-12-23
 
 ## [0.8.0] - 2026-11-29

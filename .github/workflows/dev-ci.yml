@@ -574,6 +574,12 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
           cache-workspace-crates: true
+      # The runner's own python3 is 3.10; skc-bot and skc-rpc need 3.11+.
+      # 3.12 is what the bot's image runs.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        if: ${{ startsWith(matrix.key, 'skc-bot-') }}
+        with:
+          python-version: "3.12"
       - name: Cache bun dependencies
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:

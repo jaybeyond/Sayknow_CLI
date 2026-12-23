@@ -31,6 +31,7 @@ import readPathTemplate from "../prompts/memories/read-path.md" with { type: "te
 import stageOneInputTemplate from "../prompts/memories/stage_one_input.md" with { type: "text" };
 import stageOneSystemTemplate from "../prompts/memories/stage_one_system.md" with { type: "text" };
 import unavailableTemplate from "../prompts/memories/unavailable.md" with { type: "text" };
+import { loadSecretObfuscator, type SecretObfuscator } from "../secrets";
 import type { AgentSession } from "../session/agent-session";
 import {
 	claimStage1Jobs,
@@ -467,6 +468,7 @@ async function runPhase1(options: MemoryRunOptions): Promise<void> {
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 		};
 
+		const obfuscator = await loadSecretObfuscator(session.settings, cwd);
 		await runWithConcurrency(claims, config.stage1Concurrency, async claim => {
 			const result = await runStage1Job({
 				claim,
@@ -476,6 +478,7 @@ async function runPhase1(options: MemoryRunOptions): Promise<void> {
 				config,
 				metadata: session.agent?.metadataForProvider(phase1Model.provider),
 				scoped,
+				obfuscator,
 			});
 			// A late provider response must not record an output or a failure for a cancelled turn.
 			if (memoryRunEnded(scoped)) return;
@@ -631,6 +634,7 @@ async function runPhase2(options: MemoryRunOptions): Promise<void> {
 				}, config.phase2HeartbeatSeconds * 1000);
 
 		try {
+			const obfuscator = await loadSecretObfuscator(session.settings, cwd);
 			const consolidated = await runConsolidationModel({
 				memoryRoot,
 				model: phase2Model,
@@ -638,6 +642,7 @@ async function runPhase2(options: MemoryRunOptions): Promise<void> {
 				metadata: session.agent?.metadataForProvider(phase2Model.provider),
 				inputRows: scoped ? outputs : undefined,
 				scoped,
+				obfuscator,
 			});
 			if (memoryRunEnded(scoped)) return;
 			if (scoped) {
@@ -844,6 +849,7 @@ async function runStage1Job(options: {
 	config: MemoryRuntimeConfig;
 	metadata?: Record<string, unknown>;
 	scoped?: ScopedMemoryContext;
+	obfuscator: SecretObfuscator | undefined;
 }): Promise<
 	| {
 			kind: "output";
@@ -858,7 +864,7 @@ async function runStage1Job(options: {
 		if (options.scoped && !(await isOwnedRollout(options.scoped, claim.rolloutPath))) return { kind: "no_output" };
 		const rolloutRaw = await Bun.file(claim.rolloutPath).text();
 		const persisted = extractPersistableMessages(rolloutRaw);
-		const serializedItems = JSON.stringify(persisted);
+		const serializedItems = JSON.stringify(options.obfuscator?.obfuscateObject(persisted) ?? persisted);
 		const budgetTokens = Math.min(
 			config.phase1InputTokenLimit,
 			Math.floor(modelMaxTokens * config.rolloutPayloadPercent),
@@ -1008,6 +1014,7 @@ async function runConsolidationModel(options: {
 	apiKey: string;
 	metadata?: Record<string, unknown>;
 	scoped?: ScopedMemoryContext;
+	obfuscator: SecretObfuscator | undefined;
 	inputRows?: Stage1OutputRow[];
 }): Promise<{
 	memoryMd: string;
@@ -1031,7 +1038,8 @@ async function runConsolidationModel(options: {
 				.join("\n\n")
 		: await readRolloutSummaries(memoryRoot);
 	const reasoning = clampThinkingLevelForModel(model, Effort.Low);
-	const { input, maxTokens } = buildPhase2Request(model, rawMemories, rolloutSummaries, reasoning);
+	const hide = (text: string): string => options.obfuscator?.obfuscate(text) ?? text;
+	const { input, maxTokens } = buildPhase2Request(model, hide(rawMemories), hide(rolloutSummaries), reasoning);
 
 	if (memoryRunEnded(options.scoped)) throw new Error("Scoped memory turn ended");
 	const response = await untilAborted(options.scoped?.signal, () =>

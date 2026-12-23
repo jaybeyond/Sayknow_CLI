@@ -4,7 +4,7 @@ import type { AgentToolResult } from "@sayknow-cli/agent-core";
 import type { ImageContent, TextContent } from "@sayknow-cli/ai";
 import { htmlToMarkdown } from "@sayknow-cli/natives";
 import { type Component, Text } from "@sayknow-cli/tui";
-import { ptree, truncate } from "@sayknow-cli/utils";
+import { ptree, truncate, untilAborted } from "@sayknow-cli/utils";
 import type { Settings } from "../config/settings";
 import type { RenderResultOptions } from "../extensibility/custom-tools/types";
 import { type Theme, theme } from "../modes/theme/theme";
@@ -538,11 +538,16 @@ async function parseFeedToMarkdown(content: string, maxItems = 10): Promise<stri
 
 export async function renderHtmlToText(
 	html: string,
+	timeout: number,
 	signal?: AbortSignal,
 ): Promise<{ content: string; ok: boolean; method: string }> {
 	try {
 		signal?.throwIfAborted();
-		const content = await htmlToMarkdown(html, { cleanContent: true });
+		// ponytail: a few KB of nested <pre> can take many seconds. This stops waiting, but the
+		// native thread runs to its end; fix the converter if such pages turn out to be common.
+		const content = await untilAborted(ptree.combineSignals(signal, timeout * 1000), () =>
+			htmlToMarkdown(html, { cleanContent: true }),
+		);
 		if (content.trim().length > 100 && !isLowQualityOutput(content)) {
 			return { content, ok: true, method: "native" };
 		}
@@ -1035,7 +1040,7 @@ async function renderUrl(
 		}
 
 		// 5E: Render only the bytes already fetched above.
-		const htmlResult = await renderHtmlToText(rawContent, signal);
+		const htmlResult = await renderHtmlToText(rawContent, timeout, signal);
 		if (!htmlResult.ok) {
 			notes.push("native HTML rendering failed");
 			const insane = await tryInsaneFallback({ url, finalUrl, timeout, raw, settings, signal, fetchedAt, notes });

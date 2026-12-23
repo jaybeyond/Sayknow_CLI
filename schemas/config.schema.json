@@ -45,6 +45,10 @@
 						"disabled"
 					],
 					"default": "copy-retain"
+				},
+				"idleCloseHours": {
+					"type": "number",
+					"default": 24
 				}
 			},
 			"additionalProperties": false
@@ -151,6 +155,9 @@
 							"type": "string"
 						},
 						"channelId": {
+							"type": "string"
+						},
+						"authorizedUserId": {
 							"type": "string"
 						}
 					},

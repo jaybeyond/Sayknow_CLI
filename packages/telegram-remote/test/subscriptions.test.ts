@@ -57,6 +57,19 @@ describe("SubscriptionStore", () => {
 		expect((await readState(filePath)).watchCursor).toBe(10);
 	});
 
+	test("a chat command and the notifier can save at the same moment", async () => {
+		const filePath = await tempFile();
+		const store = await SubscriptionStore.load({ filePath, now: () => 1_000 });
+
+		await Promise.all([
+			store.setCursor(10),
+			store.follow({ sessionId: "session-a", chatId: "chat-1", userId: null }),
+			store.setCursor(11),
+		]);
+
+		expect(await readState(filePath)).toMatchObject({ watchCursor: 11, subscriptions: [{ sessionId: "session-a" }] });
+	});
+
 	test("fails closed on corrupted state", async () => {
 		const filePath = await tempFile();
 		await writeFile(filePath, "not json", "utf8");

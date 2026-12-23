@@ -11,6 +11,7 @@ import type { ModelRegistry } from "../config/model-registry";
 import { resolveModelRoleValue } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
 import commitSystemPrompt from "../prompts/system/commit-message-system.md" with { type: "text" };
+import { loadSecretObfuscator } from "../secrets";
 import { toReasoningEffort } from "../thinking";
 
 const COMMIT_SYSTEM_PROMPT = prompt.render(commitSystemPrompt);
@@ -86,7 +87,10 @@ export async function generateCommitMessage(
 		return null;
 	}
 
-	const cleanDiff = filterDiffNoise(diff);
+	// The reply becomes a commit message, so placeholders in it are never restored.
+	const obfuscator = await loadSecretObfuscator(settings);
+	const filteredDiff = filterDiffNoise(diff);
+	const cleanDiff = obfuscator?.obfuscate(filteredDiff) ?? filteredDiff;
 	const truncatedDiff =
 		cleanDiff.length > MAX_DIFF_CHARS ? `${cleanDiff.slice(0, MAX_DIFF_CHARS)}\n… (truncated)` : cleanDiff;
 	if (!truncatedDiff.trim()) {

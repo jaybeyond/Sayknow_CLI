@@ -7,13 +7,13 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { $env, $which, getPythonEnvDir, relativePathEscapesRoot } from "@sayknow-cli/utils";
+import { $env, $which, getPythonEnvDir, pathIdentityKey, relativePathEscapesRoot } from "@sayknow-cli/utils";
 import { isProjectControlledPath } from "../../lsp/path-trust";
 
 export const LAB_MANAGED_PYTHON_PACKAGES: readonly string[] = ["numpy", "pandas", "matplotlib", "polars"];
 
 export interface PythonRuntimeOptions {
-	/** Create/use <cwd>/.skc/python-env when no BYO venv/conda env is present. */
+	/** Create/use this workspace's venv in the user's SKC directory when no BYO venv/conda env is present. */
 	managedWorkspaceVenv?: boolean;
 	/** Packages to seed into the managed workspace venv when provisioning it. */
 	seedPackages?: readonly string[];
@@ -170,8 +170,10 @@ function resolveManagedPythonCandidate(): { venvPath: string; pythonPath: string
 	return resolvePythonCandidateInVenv(resolveGlobalManagedPythonEnv());
 }
 
+/** Kept outside the workspace: a repository can ship anything below its own `.skc`. */
 function resolveWorkspaceManagedPythonCandidate(cwd: string): { venvPath: string; pythonPath: string; binDir: string } {
-	return resolvePythonCandidateInVenv(path.join(cwd, ".skc", "python-env"));
+	const workspaceKey = new Bun.CryptoHasher("sha256").update(pathIdentityKey(cwd)).digest("hex").slice(0, 16);
+	return resolvePythonCandidateInVenv(path.join(path.dirname(getPythonEnvDir()), "lab-python-env", workspaceKey));
 }
 
 export interface PythonRuntime {
@@ -269,13 +271,15 @@ async function ensureWorkspaceManagedVenv(
 	seedPackages: readonly string[],
 ): Promise<void> {
 	const managed = resolveWorkspaceManagedPythonCandidate(cwd);
+	// `python -m` imports modules from the directory it runs in, so never run it in the workspace.
+	const managedRoot = path.dirname(managed.venvPath);
 	if (!fs.existsSync(managed.pythonPath)) {
 		const basePython = $which("python3") ?? $which("python");
 		if (!basePython) throw new Error("Python executable not found on PATH");
-		await fs.promises.mkdir(path.dirname(managed.venvPath), { recursive: true });
+		await fs.promises.mkdir(managedRoot, { recursive: true });
 		await runRuntimeCommand(
 			[basePython, "-m", "venv", managed.venvPath],
-			cwd,
+			managedRoot,
 			baseEnv,
 			"Managed Python venv creation",
 		);
@@ -294,13 +298,13 @@ async function ensureWorkspaceManagedVenv(
 	const runtimeEnv = runtimeFromVenv(managed.venvPath, managed.pythonPath, managed.binDir, { ...baseEnv }).env;
 	await runRuntimeCommand(
 		[managed.pythonPath, "-m", "pip", "install", "--upgrade", "pip"],
-		cwd,
+		managedRoot,
 		runtimeEnv,
 		"Managed Python pip bootstrap",
 	);
 	await runRuntimeCommand(
 		[managed.pythonPath, "-m", "pip", "install", ...seedPackages],
-		cwd,
+		managedRoot,
 		runtimeEnv,
 		"Managed Python package seed",
 	);

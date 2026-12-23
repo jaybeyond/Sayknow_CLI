@@ -33,6 +33,7 @@
 
 import { filterProcessEnv, isMacOSMallocStackLoggingEnvName } from "@sayknow-cli/utils/env";
 import type { Subprocess } from "bun";
+import { BUN_ISOLATION_ARGS } from "./bun-launch";
 
 /** Loop guard set on the scrubbed re-exec so it never re-execs itself again. */
 export const MALLOC_ENV_REEXEC_GUARD = "SKC_MALLOC_ENV_REEXEC";
@@ -69,7 +70,7 @@ export function shouldReexecForMacOSMallocEnv(
  *   (`/$bunfs/…` on POSIX, `B:\~BUN\…` on Windows), which must be dropped — the
  *   executable re-embeds its own entry. Re-run `[exe, ...userArgs]`.
  * - Source / dev-link run: argv[1] is the on-disk script that must be passed
- *   back to the interpreter. Re-run `[interpreter, script, ...userArgs]`.
+ *   back to the interpreter. Re-run `[interpreter, ...isolation flags, script, ...userArgs]`.
  */
 export function buildMallocReexecArgv(argv: readonly string[], execPath: string): string[] {
 	const entry = argv[1];
@@ -78,7 +79,7 @@ export function buildMallocReexecArgv(argv: readonly string[], execPath: string)
 	if (isCompiledEntry) {
 		return [execPath, ...argv.slice(2)];
 	}
-	return [execPath, ...argv.slice(1)];
+	return [execPath, ...BUN_ISOLATION_ARGS, ...argv.slice(1)];
 }
 
 /** One-time, human-actionable notice naming the detected vars and their permanent fix. */

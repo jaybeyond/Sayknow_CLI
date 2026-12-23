@@ -122,6 +122,21 @@ describe("dev-ci canonical-plan workflow contract", () => {
 		expect(workflow).toContain("CI_DEV_DARWIN_ARM64_TAB_WORKER_SMOKE_RESULT");
 		expect(workflow).toContain("CI_DEV_DARWIN_ARM64_TAB_WORKER_SMOKE_REQUIRED");
 	});
+	test("runs every skc-bot shard on the Python version the bot needs, not the runner's own 3.10", async () => {
+		const workflow = await Bun.file(path.join(import.meta.dir, "..", ".github", "workflows", "dev-ci.yml")).text();
+		const shardJob = workflow.slice(workflow.indexOf("  affected-shards:\n"), workflow.indexOf("  affected-evidence-producer:\n"));
+		const setup = shardJob.indexOf(
+			"actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5\n        if: ${{ startsWith(matrix.key, 'skc-bot-') }}\n        with:\n          python-version: \"3.12\"",
+		);
+		expect(setup).toBeGreaterThan(-1);
+		expect(setup).toBeLessThan(shardJob.indexOf("name: Run affected task shard"));
+
+		const changedPaths = ["python/skc-bot/src/server.py", "python/skc-rpc/src/skc_rpc/client.py"];
+		for (const plan of [planTasks(changedPaths, packages), planTargetedTasks(changedPaths, packages, [])]) {
+			const pythonTasks = plan.filter(task => task.command.join(" ").includes("python3 "));
+			expect(pythonTasks.map(task => task.key)).toEqual(["skc-bot-lint", "skc-bot-test"]);
+		}
+	});
 
 	test("routes the Windows session-path regression suite onto windows-latest and requires it", async () => {
 		const workflow = await Bun.file(path.join(import.meta.dir, "..", ".github", "workflows", "dev-ci.yml")).text();
@@ -732,7 +747,7 @@ describe("--matrix-json and --task CLI fan-out", () => {
 		const vendored = await runScript(["--matrix-json"], "crates/brush-core-vendored/src/lib.rs");
 		expect(vendored.exitCode).toBe(0);
 		const vendoredKeys = (JSON.parse(vendored.stdout.trim()) as Array<{ key: string }>).map(entry => entry.key);
-		expect(vendoredKeys.filter(key => key.startsWith("cargo-build:"))).toHaveLength(5);
+		expect(vendoredKeys.filter(key => key.startsWith("cargo-build:"))).toHaveLength(6);
 		expect(vendoredKeys.some(key => key.includes("brush"))).toBe(false);
 	});
 
@@ -762,7 +777,7 @@ describe("--matrix-json and --task CLI fan-out", () => {
 			expect(exitCode).toBe(0);
 			const entries = JSON.parse(stdout.trim()) as Array<{ key: string }>;
 			expect(entries.filter(entry => entry.key.startsWith("ts-build:")).map(entry => entry.key)).toHaveLength(3);
-			expect(entries.filter(entry => entry.key.startsWith("cargo-build:")).map(entry => entry.key)).toHaveLength(5);
+			expect(entries.filter(entry => entry.key.startsWith("cargo-build:")).map(entry => entry.key)).toHaveLength(6);
 			expect(entries.filter(entry => entry.key === "native-linux-x64")).toHaveLength(1);
 		}
 	});
@@ -1088,7 +1103,7 @@ test("tab-worker graph changes always include install-methods and are Darwin rel
 		const liveShard = entries.find(entry => entry.key === "test:packages/coding-agent/test/lab-live-model-e2e.test.ts");
 		expect(liveShard).toEqual({
 			key: "test:packages/coding-agent/test/lab-live-model-e2e.test.ts",
-			identity: "legacy:dGVzdDpwYWNrYWdlcy9jb2RpbmctYWdlbnQvdGVzdC9ybG0tbGl2ZS1tb2RlbC1lMmUudGVzdC50cw:Lg",
+			identity: "legacy:dGVzdDpwYWNrYWdlcy9jb2RpbmctYWdlbnQvdGVzdC9sYWItbGl2ZS1tb2RlbC1lMmUudGVzdC50cw:Lg",
 			description: "Test packages/coding-agent/test/lab-live-model-e2e.test.ts",
 			command: ["bun", "test", "packages/coding-agent/test/lab-live-model-e2e.test.ts"],
 			cwd: undefined,

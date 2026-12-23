@@ -14,11 +14,11 @@ services:
       # pi root: gives the web-builder stage access to the workspace
       # bun.lock + catalog (web/package.json refs `catalog:` versions).
       # python/skc-bot/data and pi-root excludes are filtered via
-      # Dockerfile.skc_bot.dockerignore at the context root.
+      # Dockerfile.skc-bot.dockerignore at the context root.
       context: ../..
       dockerfile: Dockerfile.skc-bot
       args:
-        # Tag of the pre-built pi-base image produced by `bun run pi:image`
+        # Tag of the pre-built pi-base image produced by `bun run skc:image`
         # (sources: pi root /Dockerfile). Override per-environment as needed.
         SKC_BASE: sayknow-cli/skc:dev
     image: skc-bot:dev
@@ -34,6 +34,8 @@ services:
       # gh-proxy container over the internal-only network.
       SKC_BOT_GH_PROXY_URL: http://gh-proxy:8081
       SKC_BOT_GH_PROXY_HMAC_KEY: ${SKC_BOT_GH_PROXY_HMAC_KEY:?SKC_BOT_GH_PROXY_HMAC_KEY must be set in .env}
+      # Same value as in gh-proxy below: the orchestrator waits longer than this.
+      SKC_BOT_GH_PROXY_GIT_TIMEOUT_SECONDS: ${SKC_BOT_GH_PROXY_GIT_TIMEOUT_SECONDS:-120}
 
       # --- webhook + identity ---
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?GITHUB_WEBHOOK_SECRET must be set in .env}
@@ -53,7 +55,7 @@ services:
       SKC_BOT_MAX_CONCURRENCY: ${SKC_BOT_MAX_CONCURRENCY:-8}
       SKC_BOT_TASK_TIMEOUT_SECONDS: ${SKC_BOT_TASK_TIMEOUT_SECONDS:-2400}
       SKC_BOT_TASK_TIMEOUT_HARD_GRACE_SECONDS: ${SKC_BOT_TASK_TIMEOUT_HARD_GRACE_SECONDS:-60}
-      SKC_BOT_REQUEST_TIMEOUT_SECONDS: ${SKC_BOT_REQUEST_TIMEOUT_SECONDS:-120}
+      SKC_BOT_RETENTION_DAYS: ${SKC_BOT_RETENTION_DAYS:-30}
       SKC_BOT_RATE_LIMIT_WINDOW_SECONDS: ${SKC_BOT_RATE_LIMIT_WINDOW_SECONDS:-3600}
       SKC_BOT_RATE_LIMIT_DEFAULT: ${SKC_BOT_RATE_LIMIT_DEFAULT:-3}
       SKC_BOT_RATE_LIMIT_CONTRIBUTOR: ${SKC_BOT_RATE_LIMIT_CONTRIBUTOR:-10}
@@ -70,6 +72,10 @@ services:
       SKC_BOT_LOG_DIR: /data/logs
       SKC_BOT_BIND_HOST: ${SKC_BOT_BIND_HOST:-0.0.0.0}
       SKC_BOT_BIND_PORT: ${SKC_BOT_BIND_PORT:-8080}
+      # Must stay the same value as the host address in `ports:` below. The
+      # server cannot see how its port is published, and without
+      # SKC_BOT_REPLAY_TOKEN it serves dashboard data only on loopback.
+      SKC_BOT_CONTAINER_PUBLISH_HOST: ${SKC_BOT_PUBLISH_HOST:-127.0.0.1}
       SKC_ROOT: /work/skc
     depends_on:
       gh-proxy:
@@ -83,7 +89,24 @@ services:
       - default
       - skc_bot_internal
     volumes:
-      - ${SKC_ROOT:-../..}:/work/skc:ro
+      # Only what the `skc` shim runs. The agent subprocess can read every
+      # mount, and the rest of the checkout can hold secrets: the root `.env`,
+      # `.git`, `.skc`, and this project's own `.env` (GITHUB_TOKEN included).
+      # entrypoint.sh refuses to start if a package still has a `.env`.
+      # Without `create_host_path: false` a missing directory would be created
+      # on the host as root.
+      - type: bind
+        source: ${SKC_ROOT:-../..}/packages
+        target: /work/skc/packages
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${SKC_ROOT:-../..}/node_modules
+        target: /work/skc/node_modules
+        read_only: true
+        bind:
+          create_host_path: false
       - skc_bot_data:/data
       # Host agent config is mounted read-only under /srv/agent-home-stage
       # with host-controlled permissions. The entrypoint copies it into
@@ -94,7 +117,7 @@ services:
       - ${HOME}/.agent/AGENT.md:/srv/agent-home-stage/.agent/AGENTS.md:ro
       - ${HOME}/.agent/rules:/srv/agent-home-stage/.agent/rules:ro
     ports:
-      - "0.0.0.0:6543:8080"
+      - "${SKC_BOT_PUBLISH_HOST:-127.0.0.1}:6543:8080"
 
   # ───────────────────────────────────────────────────────────────────────────
   # gh-proxy
@@ -116,6 +139,8 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:?GITHUB_TOKEN must be set in .env}
       # Shared with the orchestrator: HMAC verification key.
       SKC_BOT_GH_PROXY_HMAC_KEY: ${SKC_BOT_GH_PROXY_HMAC_KEY:?SKC_BOT_GH_PROXY_HMAC_KEY must be set in .env}
+      # gh-proxy kills a clone, fetch or push that takes longer than this.
+      SKC_BOT_GH_PROXY_GIT_TIMEOUT_SECONDS: ${SKC_BOT_GH_PROXY_GIT_TIMEOUT_SECONDS:-120}
       # The proxy reuses the SandboxManager pool layout under /data/workspaces.
       SKC_BOT_WORKSPACE_ROOT: /data/workspaces
       SKC_BOT_SQLITE_PATH: /data/skc_bot.sqlite
@@ -141,7 +166,7 @@ services:
       - skc_bot_data:/data
 
 networks:
-  # External-facing bridge: webhook ingress (8080) and the orchestrator's
+  # External-facing bridge: webhook ingress (6543 -> 8080) and the orchestrator's
   # outbound path to the host LLM gateway via extra_hosts.
   default: {}
   # Orchestrator <-> gh-proxy only. internal: true means no egress and no

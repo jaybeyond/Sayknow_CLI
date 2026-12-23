@@ -1,5 +1,5 @@
 import { detectRecordingTools } from "./recorder";
-import { resolvePython } from "./transcriber";
+import { pythonSpawnOptions, resolvePython } from "./transcriber";
 
 const isWindows = process.platform === "win32";
 
@@ -21,6 +21,7 @@ export async function checkDependencies(): Promise<STTDependencyStatus> {
 	let whisperAvailable = false;
 	if (pythonCmd) {
 		const check = Bun.spawnSync([pythonCmd, "-c", "import whisper"], {
+			...(await pythonSpawnOptions()),
 			stdout: "pipe",
 			stderr: "pipe",
 		});

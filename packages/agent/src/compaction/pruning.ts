@@ -528,7 +528,7 @@ interface StalenessIndex {
  * - a `read` result is stale when a later non-error edit/write touches its file.
  * The most recent result per target is never stale.
  */
-function buildStalenessIndex(entries: SessionEntry[]): StalenessIndex {
+function buildStalenessIndex(entries: readonly SessionEntry[]): StalenessIndex {
 	const callsById = new Map<string, ToolCall>();
 	for (const entry of entries) {
 		if (entry.type !== "message") continue;
@@ -735,7 +735,7 @@ interface ToolOutputPruneCandidate {
  * reset without rewriting history.
  */
 function collectToolOutputPruneCandidates(
-	entries: SessionEntry[],
+	entries: readonly SessionEntry[],
 	config: PruneConfig,
 ): { candidates: ToolOutputPruneCandidate[]; tokensSaved: number } {
 	let accumulatedTokens = 0;
@@ -819,7 +819,7 @@ export function listPrunableToolOutputs(
  * caller sees the same gate the real prune enforces.
  */
 export function estimateToolOutputPruneSavings(
-	entries: SessionEntry[],
+	entries: readonly SessionEntry[],
 	config: PruneConfig = DEFAULT_PRUNE_CONFIG,
 	options: PruneToolOutputsOptions = {},
 ): { prunableCount: number; tokensSaved: number } {

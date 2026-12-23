@@ -1,8 +1,10 @@
 import { parentPort } from "node:worker_threads";
+import { followLiveEnv } from "@sayknow-cli/utils/live-env";
 import type { Transport, WorkerInbound, WorkerOutbound } from "./tab-protocol";
 import { WorkerCore } from "./tab-worker";
 
 if (!parentPort) throw new Error("tab-worker-entry: missing parentPort");
+followLiveEnv();
 const port = parentPort;
 port.once("message", bootstrap => {
 	if (!isBootstrap(bootstrap)) {

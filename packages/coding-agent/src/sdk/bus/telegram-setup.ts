@@ -5,6 +5,7 @@
  * never writes settings or renders output: callers provide UI callbacks and
  * persist a successful result only after the returned result is complete.
  */
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -14,7 +15,8 @@ import { tokenFingerprint } from "./config";
 import { sanitizeDiagnostic } from "./notification-service";
 
 export const DEFAULT_TELEGRAM_SETUP_API_BASE = "https://api.telegram.org";
-export const DEFAULT_TELEGRAM_SETUP_POLL_TIMEOUT_MS = 60_000;
+/** Long enough to find the bot on a phone and type the pairing code. */
+export const DEFAULT_TELEGRAM_SETUP_POLL_TIMEOUT_MS = 120_000;
 export const DEFAULT_TELEGRAM_SETUP_POLL_INTERVAL_MS = 1_000;
 
 export type TelegramThreadedModeState = "enabled" | "disabled" | "unknown";
@@ -59,6 +61,7 @@ export type TelegramSetupPollingPolicy =
 export type TelegramSetupEvent =
 	| { kind: "token_validated"; message: string }
 	| { kind: "threaded_mode_guidance"; message: string }
+	| { kind: "pairing_code"; message: string }
 	| { kind: "rejected_chat"; message: string };
 
 export interface TelegramSetupSuccess {
@@ -148,6 +151,7 @@ interface TelegramUpdate {
 			id?: unknown;
 			type?: unknown;
 		};
+		text?: unknown;
 	};
 }
 
@@ -406,13 +410,29 @@ async function getUpdates(input: {
 	return result as TelegramUpdate[];
 }
 
+function pairingInstructions(code: string, botUsername: string | undefined, timeoutMs: number): string {
+	// The username comes from the Bot API: only a plain one may reach the link and the terminal.
+	const link = /^\w+$/.test(botUsername ?? "")
+		? `open this link and press Start:\nhttps://t.me/${botUsername}?start=${code}\nor `
+		: "";
+	return `To pair, ${link}send the bot this message from your private chat:\n/start ${code}\nThe code works once and expires in ${Math.ceil(timeoutMs / 1_000)} seconds.\n`;
+}
+
+/** Telegram sends the link's code as `/start <code>`, the same text a user types by hand. */
+function carriesPairingCode(text: unknown, code: string): boolean {
+	const sent = typeof text === "string" ? /^\/start\s+([0-9a-f]+)$/i.exec(text.trim())?.[1]?.toLowerCase() : undefined;
+	return sent?.length === code.length && timingSafeEqual(Buffer.from(sent), Buffer.from(code));
+}
+
+/** Anyone can message a bot, so only the private chat that sends this run's one-time code is paired. */
 async function discoverPrivateTelegramChat(input: {
 	token: string;
+	botUsername?: string;
 	deps: TelegramSetupDeps;
 	pollTimeoutMs: number;
 	pollIntervalMs: number;
 	signal?: AbortSignal;
-	onRejectedChat?: (type: string) => void;
+	onEvent?: (event: TelegramSetupEvent) => void;
 }): Promise<TelegramPrivateChatValidationResult> {
 	const token = input.token.trim();
 	try {
@@ -425,6 +445,11 @@ async function discoverPrivateTelegramChat(input: {
 		const deadline = clock.now() + timeoutMs;
 		const maxAttempts = Math.max(1, Math.ceil(timeoutMs / Math.max(intervalMs, 1)) + 1);
 		let sawRejectedChatType: string | undefined;
+		let sawPrivateChatWithoutCode = false;
+		// 40 random bits: one window reads about 12,000 messages at most, and a person has to type this.
+		const code = randomBytes(5).toString("hex");
+		// Shown only after the discard above, so a quick reply is never thrown away as stale.
+		input.onEvent?.({ kind: "pairing_code", message: pairingInstructions(code, input.botUsername, timeoutMs) });
 
 		for (let attempt = 0; attempt < maxAttempts && clock.now() <= deadline; attempt++) {
 			assertNotAborted(input.signal);
@@ -434,11 +459,20 @@ async function discoverPrivateTelegramChat(input: {
 				const chat = update.message?.chat;
 				if (!chat) continue;
 				if (chat.type === "private" && (typeof chat.id === "number" || typeof chat.id === "string")) {
-					return { ok: true, chatId: String(chat.id) };
+					if (carriesPairingCode(update.message?.text, code)) return { ok: true, chatId: String(chat.id) };
+					if (!sawPrivateChatWithoutCode)
+						input.onEvent?.({
+							kind: "rejected_chat",
+							message: "Ignored a private message without the pairing code.\n",
+						});
+					sawPrivateChatWithoutCode = true;
 				}
 				if (chat.type === "group" || chat.type === "supergroup" || chat.type === "channel") {
 					sawRejectedChatType = chat.type;
-					input.onRejectedChat?.(chat.type);
+					input.onEvent?.({
+						kind: "rejected_chat",
+						message: `Rejected ${chat.type} chat. Pairing requires a private Telegram chat with the bot.\n`,
+					});
 				}
 			}
 			if (attempt + 1 >= maxAttempts) break;
@@ -450,10 +484,10 @@ async function discoverPrivateTelegramChat(input: {
 			return failure(
 				token,
 				"error",
-				`Pairing rejected ${sawRejectedChatType} chat; message the bot from a private chat.`,
+				`Pairing rejected ${sawRejectedChatType} chat; send the pairing code from a private chat.`,
 			);
 		}
-		return failure(token, "error", "Timed out waiting for a private Telegram message to pair notifications.");
+		return failure(token, "error", "Timed out waiting for a private Telegram message with the pairing code.");
 	} catch (error) {
 		if (isAbortError(error)) return failure(token, "aborted", "Telegram setup cancelled.");
 		if (error instanceof Error && /\b409\b|\bconflict\b/i.test(error.message)) {
@@ -545,7 +579,7 @@ export async function runTelegramSetup(input: RunTelegramSetupInput): Promise<Te
 	if (!tokenValidation.ok) return tokenValidation;
 	input.onEvent?.({
 		kind: "token_validated",
-		message: "Token validated. Message your bot now from the private Telegram chat to pair notifications.\n",
+		message: "Token validated.\n",
 	});
 
 	const threadedMode = await verifyThreadedMode({
@@ -615,15 +649,12 @@ export async function runTelegramSetup(input: RunTelegramSetupInput): Promise<Te
 					);
 				return await discoverPrivateTelegramChat({
 					token,
+					botUsername: tokenValidation.bot.username,
 					deps: input.deps,
 					pollTimeoutMs: input.pollTimeoutMs ?? DEFAULT_TELEGRAM_SETUP_POLL_TIMEOUT_MS,
 					pollIntervalMs: input.pollIntervalMs ?? DEFAULT_TELEGRAM_SETUP_POLL_INTERVAL_MS,
 					signal: input.signal,
-					onRejectedChat: type =>
-						input.onEvent?.({
-							kind: "rejected_chat",
-							message: `Rejected ${type} chat. Pairing requires a private Telegram chat with the bot.\n`,
-						}),
+					onEvent: input.onEvent,
 				});
 			} catch (error) {
 				return isAbortError(error)

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TelegramRemoteNotifier } from "../src/notifier";
 import { STATE_FILE_NAME, SubscriptionStore } from "../src/subscriptions";
-import type { ChatReply, CoordinationStatus, SessionStatus, WatchEventsResult } from "../src/types";
+import type { ChatReply, CoordinationStatus, SendResult, SessionStatus, WatchEventsResult } from "../src/types";
 import { FakeCoordinatorClient } from "./helpers";
 
 function statusFor(sessionId = "sess-1", status: SessionStatus = "blocked", name = "Safe Name"): CoordinationStatus {
@@ -33,10 +33,9 @@ function result(events: WatchEventsResult["events"], latestSeq = events.at(-1)?.
 	return { ok: true, events, latestSeq, timedOut: false };
 }
 
-function makeOutbound(script: Array<{ ok: boolean; retryAfterMs?: number }> = []) {
+function makeOutbound(script: SendResult[] = []) {
 	return {
 		sends: [] as Array<{ chatId: string; reply: ChatReply }>,
-		sleeps: [] as number[],
 		async send(message: { chatId: string; reply: ChatReply }) {
 			this.sends.push(message);
 			return script.shift() ?? { ok: true };
@@ -45,7 +44,7 @@ function makeOutbound(script: Array<{ ok: boolean; retryAfterMs?: number }> = []
 }
 
 async function runOnce(notifier: TelegramRemoteNotifier): Promise<void> {
-	await (notifier as unknown as { pollDrain(timeoutMs: number): Promise<boolean> }).pollDrain(1);
+	await (notifier as unknown as { pollDrain(timeoutMs: number): Promise<void> }).pollDrain(1);
 }
 
 describe("TelegramRemoteNotifier", () => {
@@ -234,25 +233,28 @@ describe("TelegramRemoteNotifier", () => {
 		expect(Object.keys(persisted).sort()).toEqual(["subscriptions", "version", "watchCursor"]);
 	});
 
-	test("retry_after coalesces to digest and sleeps before retry", async () => {
+	test("retry_after coalesces to digest and is never cut short", async () => {
 		const { store } = await makeStore();
 		await store.follow({ sessionId: "sess-1", chatId: "100", userId: "100" });
 		const coordinator = new FakeCoordinatorClient();
 		coordinator.status = statusFor();
 		coordinator.watchScript = [result([{ seq: 1, kind: "session.state_changed", sessionId: "sess-1" }])];
-		const outbound = makeOutbound([{ ok: false, retryAfterMs: 42 }, { ok: true }]);
-		await runOnce(
-			new TelegramRemoteNotifier({
-				coordinator,
-				outbound,
-				subscriptions: store,
-				renderCard: card,
-				sleep: async ms => {
-					outbound.sleeps.push(ms);
-				},
-			}),
-		);
-		expect(outbound.sleeps).toEqual([42]);
+		const outbound = makeOutbound([{ ok: false, retryAfterMs: 42_000 }, { ok: true }]);
+		let now = 0;
+		const notifier = new TelegramRemoteNotifier({
+			coordinator,
+			outbound,
+			subscriptions: store,
+			renderCard: card,
+			now: () => now,
+		});
+		await runOnce(notifier);
+		now = 41_999;
+		await runOnce(notifier);
+		expect(outbound.sends).toHaveLength(1);
+		now = 42_000;
+		await runOnce(notifier);
+		expect(outbound.sends).toHaveLength(2);
 		expect(outbound.sends.at(-1)?.reply.text).toContain("Session updates:");
 		expect(store.getCursor()).toBe(1);
 	});
@@ -289,6 +291,150 @@ describe("TelegramRemoteNotifier", () => {
 		const serialized = JSON.stringify(outbound.sends);
 		expect(serialized).not.toContain("SECRET");
 		expect(logs.join("\n")).not.toContain("SECRET");
+	});
+
+	describe("while one follower chat cannot be reached", () => {
+		async function setup(answer: SendResult) {
+			const { store } = await makeStore();
+			await store.follow({ sessionId: "sess-1", chatId: "100", userId: "100" });
+			await store.follow({ sessionId: "sess-1", chatId: "200", userId: "200" });
+			let seq = 0;
+			const events: WatchEventsResult["events"] = [];
+			const news = (count = 1): void => {
+				for (let index = 0; index < count; index++)
+					events.push({ seq: ++seq, kind: "session.state_changed", sessionId: "sess-1" });
+			};
+			const waits: Array<number | undefined> = [];
+			const coordinator = new FakeCoordinatorClient();
+			coordinator.status = statusFor();
+			coordinator.watchEvents = async input => {
+				waits.push(input.timeoutMs);
+				return result(events.filter(event => event.seq > input.afterSeq).slice(0, input.limit));
+			};
+			const answers = new Map([["200", answer]]);
+			const sentTo: string[] = [];
+			const logs: Array<[string, unknown]> = [];
+			const clock = { now: 0 };
+			const notifier = new TelegramRemoteNotifier({
+				coordinator,
+				outbound: {
+					async send({ chatId }) {
+						sentTo.push(chatId);
+						return answers.get(chatId) ?? { ok: true };
+					},
+				},
+				subscriptions: store,
+				renderCard: card,
+				now: () => clock.now,
+				logger: (event, fields) => logs.push([event, fields]),
+			});
+			const sends = (chatId: string): number => sentTo.filter(id => id === chatId).length;
+			return { store, coordinator, news, waits, answers, logs, clock, notifier, sends };
+		}
+
+		test("retries only that chat, with growing pauses", async () => {
+			const fixture = await setup({ ok: false });
+			fixture.news();
+			const attemptsAt: number[] = [];
+			for (; fixture.clock.now <= 36_000; fixture.clock.now += 500) {
+				const before = fixture.sends("200");
+				await runOnce(fixture.notifier);
+				if (fixture.sends("200") > before) attemptsAt.push(fixture.clock.now);
+			}
+			expect(attemptsAt).toEqual([0, 1_000, 3_000, 7_000, 15_000, 25_000, 35_000]);
+			expect(fixture.sends("100")).toBe(1);
+			// The stored cursor waits, so a restart does not lose the message.
+			expect(fixture.store.getCursor()).toBe(0);
+
+			fixture.answers.clear();
+			fixture.clock.now = 45_000;
+			await runOnce(fixture.notifier);
+			expect(fixture.sends("200")).toBe(8);
+			expect(fixture.sends("100")).toBe(1);
+			expect(fixture.store.getCursor()).toBe(1);
+		});
+
+		test("the others get every later event at once, however many there are", async () => {
+			const fixture = await setup({ ok: false });
+			fixture.news();
+			await runOnce(fixture.notifier);
+			expect(fixture.sends("100")).toBe(1);
+
+			// More than one page of events, all behind the one that could not be delivered.
+			fixture.news(250);
+			await runOnce(fixture.notifier);
+			expect(fixture.sends("100")).toBe(2);
+			fixture.coordinator.status = statusFor("sess-1", "waiting_for_input");
+			fixture.news();
+			await runOnce(fixture.notifier);
+			expect(fixture.sends("100")).toBe(3);
+			expect(fixture.sends("200")).toBe(1);
+		});
+
+		test("the long poll ends in time for the next attempt", async () => {
+			const fixture = await setup({ ok: false, retryAfterMs: 1_200 });
+			fixture.news();
+			await runOnce(fixture.notifier);
+			fixture.clock.now = 300;
+			const poll = fixture.notifier as unknown as { pollDrain(timeoutMs: number): Promise<void> };
+			await poll.pollDrain(25_000);
+			expect(fixture.waits.at(-1)).toBe(900);
+		});
+
+		test("gives up on it after about an hour and says so", async () => {
+			const fixture = await setup({ ok: false });
+			fixture.news();
+			for (; fixture.store.getCursor() === 0 && fixture.clock.now < 10 * 3_600_000; fixture.clock.now += 10_000)
+				await runOnce(fixture.notifier);
+			expect(fixture.clock.now).toBeGreaterThan(3_000_000);
+			expect(fixture.clock.now).toBeLessThan(4_000_000);
+			expect(fixture.store.getCursor()).toBe(1);
+			expect(fixture.logs).toEqual([["notification_dropped", { chat: "200", reason: "unreachable", sessions: 1 }]]);
+
+			// Later news starts over.
+			fixture.answers.clear();
+			fixture.news();
+			const before = fixture.sends("200");
+			await runOnce(fixture.notifier);
+			expect(fixture.sends("200")).toBe(before + 1);
+		});
+
+		test("a message Telegram rejects for that chat is dropped with a log line, not retried", async () => {
+			const fixture = await setup({ ok: false, rejected: true });
+			fixture.news();
+			for (; fixture.clock.now <= 60_000; fixture.clock.now += 10_000) await runOnce(fixture.notifier);
+			expect(fixture.sends("100")).toBe(1);
+			expect(fixture.sends("200")).toBe(1);
+			expect(fixture.store.getCursor()).toBe(1);
+			expect(fixture.logs).toEqual([["notification_dropped", { chat: "200", reason: "rejected", sessions: 1 }]]);
+		});
+	});
+
+	test("a coordinator outage is logged once and polled with growing pauses", async () => {
+		const { store } = await makeStore();
+		const coordinator = new FakeCoordinatorClient();
+		coordinator.watchEvents = async input => ({
+			ok: false,
+			reason: "coordinator_unreachable",
+			events: [],
+			latestSeq: input.afterSeq,
+			timedOut: false,
+		});
+		const sleeps: number[] = [];
+		const logs: string[] = [];
+		const notifier = new TelegramRemoteNotifier({
+			coordinator,
+			outbound: makeOutbound(),
+			subscriptions: store,
+			renderCard: card,
+			sleep: async ms => {
+				sleeps.push(ms);
+			},
+			logger: (event, fields) => logs.push(`${event} ${fields?.reason}`),
+		});
+		for (let attempt = 0; attempt < 6; attempt++) await runOnce(notifier);
+		expect(sleeps).toEqual([1_000, 2_000, 4_000, 8_000, 10_000, 10_000]);
+		expect(logs).toEqual(["watch_failed coordinator_unreachable"]);
 	});
 
 	test("multi-chat partial delivery does not advance cursor and replays after restart", async () => {

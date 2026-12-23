@@ -1152,6 +1152,49 @@ describe("SlackNotificationDaemon fake-provider acceptance", () => {
 		});
 	});
 
+	it("drops the mapping of a thread closed 90 days ago and keeps all others", async () => {
+		await withDaemon(async (daemon, _fake, _injected, _setEndpointGeneration, agentDir) => {
+			const store = new ConversationStore<SlackConversation>({ agentDir, kind: "slack" });
+			const seed = async (sessionId: string, days: number, fields: Partial<SlackConversation>) =>
+				await store.write(`T1:C1:intent:${sessionId}`, undefined, {
+					generation: 1,
+					state: "closed_marker",
+					teamId: "T1",
+					channelId: "C1",
+					rootTs: `9.${sessionId}`,
+					sessionId,
+					endpointGeneration: 1,
+					updatedAt: Date.now() - days * 24 * 60 * 60_000,
+					seenEventIds: [],
+					seenContextIds: [],
+					seenRetryKeys: [],
+					seenInteractionIds: [],
+					...fields,
+				});
+			await seed("closed-long-ago", 91, {});
+			await seed("closed-lately", 89, {});
+			await seed("unfinished", 91, {
+				inboundDispatches: [
+					{
+						key: "event",
+						eventId: "event",
+						interactionId: "event",
+						retryKey: "event",
+						kind: "command",
+						endpointGeneration: 1,
+						effectId: "effect",
+						idempotencyKey: "effect",
+					},
+				],
+			});
+			await seed("active", 400, { state: "active" });
+
+			await daemon.postRoot("session", "open");
+			const kept = Object.values((await store.load()).conversations).map(record => record.sessionId);
+			expect(kept).toEqual(["closed-lately", "unfinished", "active", "session"]);
+		});
+	});
+
 	it("keeps the root stable for replayed readiness and supersedes only the current generation", async () => {
 		await withDaemon(async (daemon, fake, _injected, setEndpointGeneration) => {
 			const original = await daemon.postRoot("session", "root");
@@ -1729,6 +1772,42 @@ describe("SlackNotificationDaemon fake-provider acceptance", () => {
 					}
 					ambiguousAttempts++;
 					throw new ChatDeliveryError("ambiguous");
+				},
+			},
+		);
+	});
+
+	it("retries a command its session cannot take at growing intervals, then delivers it once", async () => {
+		let attempts = 0;
+		let reachable = false;
+		const delivered = Promise.withResolvers<string>();
+		await withDaemon(
+			async daemon => {
+				await daemon.start();
+				const root = await daemon.postRoot("session", "root");
+				await daemon.handleEnvelope(
+					messageEnvelope("waiting-envelope", "waiting-event", root.rootTs!, {
+						clientMsgId: "waiting-message",
+						text: "/sdk query waiting {}",
+					}),
+				);
+				// Doubling from 25ms fits at most six tries into this window; a fixed 25ms delay fits many more.
+				await Bun.sleep(600);
+				expect(attempts).toBeGreaterThan(1);
+				expect(attempts).toBeLessThanOrEqual(7);
+
+				reachable = true;
+				expect(await delivered.promise).toContain("waiting");
+				const deliveredAt = attempts;
+				await Bun.sleep(100);
+				expect(attempts).toBe(deliveredAt);
+			},
+			{
+				onCommand: async (_sessionId, content) => {
+					attempts++;
+					if (!reachable) throw new ChatDeliveryError("pre_send");
+					delivered.resolve(content);
+					return true;
 				},
 			},
 		);

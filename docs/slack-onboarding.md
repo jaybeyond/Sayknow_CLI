@@ -31,7 +31,7 @@ API calls.
 - `--slack-channel-id`
 - `--slack-authorized-user-id` for the single Slack user authorized to submit replies and `/sdk` commands
 
-Without `--slack-authorized-user-id`, the adapter remains outbound-only: every inbound envelope is acknowledged but denied before it can create a durable claim or reach an SDK endpoint. The user ID is an identifier, not a secret. It also accepts `--redact`. Provide secret values from an approved local secret mechanism, not shell history, committed configuration, tickets, screenshots, or chat. Setup writes:
+Without `--slack-authorized-user-id`, the adapter remains outbound-only: every inbound envelope is acknowledged but denied before it can create a durable claim or reach an SDK endpoint. The user ID is an identifier, not a secret. A running daemon rereads it every few seconds, so changing or removing it takes effect without a restart. It also accepts `--redact`. Provide secret values from an approved local secret mechanism, not shell history, committed configuration, tickets, screenshots, or chat. Setup writes:
 
 - `notifications.enabled = true`
 - `notifications.slack.botToken`

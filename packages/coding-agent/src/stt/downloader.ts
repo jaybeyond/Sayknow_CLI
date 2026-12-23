@@ -1,6 +1,6 @@
 import { $which, logger } from "@sayknow-cli/utils";
 import { $ } from "bun";
-import { resolvePython } from "./transcriber";
+import { pythonSpawnOptions, resolvePython } from "./transcriber";
 
 export interface DownloadProgress {
 	stage: string;
@@ -46,7 +46,9 @@ async function ensurePythonWhisper(options?: EnsureOptions): Promise<void> {
 	}
 
 	// Check if whisper module is already importable
+	const python = await pythonSpawnOptions();
 	const check = Bun.spawnSync([pythonCmd, "-c", "import whisper"], {
+		...python,
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -55,7 +57,11 @@ async function ensurePythonWhisper(options?: EnsureOptions): Promise<void> {
 	options?.onProgress?.({ stage: "Installing openai-whisper (this may take a few minutes)..." });
 	logger.debug("Installing openai-whisper via pip");
 
-	const install = await $`${pythonCmd} -m pip install -q openai-whisper`.quiet().nothrow();
+	const install = await $`${pythonCmd} -m pip install -q openai-whisper`
+		.cwd(python.cwd)
+		.env(python.env)
+		.quiet()
+		.nothrow();
 	if (install.exitCode !== 0) {
 		const stderr = install.stderr.toString().trim();
 		throw new Error(`Failed to install openai-whisper: ${stderr.split("\n").pop()}`);

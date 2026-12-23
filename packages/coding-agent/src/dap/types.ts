@@ -485,8 +485,8 @@ export interface DapAdapterConfig {
 	attachDefaults?: Record<string, unknown>;
 	/** "stdio" (default): communicate via stdin/stdout pipes.
 	 *  "socket": adapter uses a network socket instead of stdio.
-	 *  On Linux, connects via a unix domain socket.
-	 *  On macOS, the adapter dials into a local TCP listener (--client-addr). */
+	 *  On macOS and Linux, connects via a unix domain socket.
+	 *  On Windows, the adapter dials into a local TCP listener (--client-addr). */
 	connectMode?: "stdio" | "socket";
 }
 

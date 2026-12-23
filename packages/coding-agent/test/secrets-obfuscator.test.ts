@@ -6,8 +6,9 @@ import { describe, expect, it, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { Message } from "@sayknow-cli/ai";
 import { createSecretObfuscator, loadSecrets } from "../src/secrets";
-import { deobfuscateSessionContext, SecretObfuscator } from "../src/secrets/obfuscator";
+import { deobfuscateSessionContext, obfuscateMessages, SecretObfuscator } from "../src/secrets/obfuscator";
 import { compileSecretRegex } from "../src/secrets/regex";
 import {
 	associateSessionMessageEntryId,
@@ -239,6 +240,72 @@ describe("deobfuscateSessionContext", () => {
 		expect(getSessionMessageEntryId(resultMessage)).toBe("entry-2");
 		expect(getSessionMessageViewportAnchorId(resultMessage)).toBe("live-anchor-2");
 	});
+
+	it("restores text and tool arguments but keeps reasoning and provider data as they were received", () => {
+		const obfuscator = new SecretObfuscator([{ type: "plain", content: "deploy-secret" }], TEST_KEY);
+		const token = obfuscator.obfuscate("deploy-secret");
+		const thinking = { type: "thinking", thinking: `use ${token}`, thinkingSignature: `{"summary":"${token}"}` };
+		const message = {
+			role: "assistant",
+			content: [
+				thinking,
+				{ type: "text", text: `use ${token}` },
+				{ type: "toolCall", id: "call-1", name: "bash", arguments: { command: `login ${token}` } },
+			],
+			providerPayload: { items: [{ text: token }] },
+		};
+		const context = { messages: [message] } as unknown as SessionContext;
+
+		const [restored] = deobfuscateSessionContext(context, obfuscator).messages;
+		expect(restored as unknown).toEqual({
+			...message,
+			content: [
+				thinking,
+				{ type: "text", text: "use deploy-secret" },
+				{ type: "toolCall", id: "call-1", name: "bash", arguments: { command: "login deploy-secret" } },
+			],
+		});
+	});
+});
+
+describe("obfuscateMessages", () => {
+	const secret = "deploy-secret-4166";
+
+	it("hides nested tool arguments and string content without changing the stored messages", () => {
+		const obfuscator = new SecretObfuscator([{ type: "plain", content: secret }], TEST_KEY);
+		const toolArguments = { command: `login ${secret}`, env: { list: [secret, 7, null] } };
+		const messages = [
+			{ role: "user", content: `log in with ${secret}`, timestamp: 1 },
+			{
+				role: "assistant",
+				content: [
+					{ type: "text", text: `using ${secret}` },
+					{ type: "toolCall", id: "call-1", name: "bash", arguments: toolArguments },
+				],
+			},
+		] as unknown as Message[];
+		const stored = structuredClone(messages);
+
+		const sent = obfuscateMessages(obfuscator, messages);
+		expect(JSON.stringify(sent)).not.toContain(secret);
+		expect(messages).toEqual(stored);
+		expect(obfuscator.deobfuscateObject(sent)).toEqual(stored);
+	});
+
+	it("passes messages without a secret through unchanged", () => {
+		const obfuscator = new SecretObfuscator([{ type: "plain", content: secret }], TEST_KEY);
+		const messages = [
+			{ role: "user", content: "list the files", timestamp: 1 },
+			{
+				role: "assistant",
+				content: [{ type: "toolCall", id: "call-1", name: "bash", arguments: { command: "ls", limit: 5 } }],
+			},
+		] as unknown as Message[];
+
+		const sent = obfuscateMessages(obfuscator, messages);
+		expect(sent[0]).toBe(messages[0]);
+		expect(sent[1]).toBe(messages[1]);
+	});
 });
 
 describe("SecretObfuscator single-pass equivalence", () => {
@@ -467,6 +534,22 @@ describe("SecretObfuscator authenticated placeholders", () => {
 			TEST_KEY,
 		);
 		expect(forward.obfuscate("first-secret")).toBe(reversed.obfuscate("first-secret"));
+	});
+
+	it("does not hide part of a placeholder again when a pattern matches inside it", () => {
+		const obfuscator = new SecretObfuscator(
+			[
+				{ type: "plain", content: "first-secret" },
+				{ type: "regex", content: "\\w{12,}" },
+			],
+			TEST_KEY,
+		);
+		const text = "send first-secret and abcdef1234567890";
+		const hidden = obfuscator.obfuscate(text);
+		expect(hidden).not.toContain("first-secret");
+		expect(hidden).not.toContain("abcdef1234567890");
+		expect(obfuscator.obfuscate(hidden)).toBe(hidden);
+		expect(obfuscator.deobfuscate(hidden)).toBe(text);
 	});
 
 	it("reverses regex discoveries only in their originating instance", () => {

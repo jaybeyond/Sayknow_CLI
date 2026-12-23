@@ -1,13 +1,23 @@
 /**
- * Minimal fake Coordinator MCP stdio server for exercising the real
- * McpStdioCoordinatorClient subprocess + JSON-RPC framing. Mirrors the wire
- * shape of the real coordinator: newline-delimited JSON-RPC, tool results
- * wrapped as `{ content: [{ type: "text", text: JSON.stringify(payload) }] }`.
+ * Fake Coordinator MCP stdio server for exercising the real McpStdioCoordinatorClient
+ * subprocess + JSON-RPC framing. The tools are fake; the protocol in front of them is
+ * the coordinator's own Code Mode handler, so a call the real server refuses is refused here.
+ *
+ * Every start and every tool call is appended to `FAKE_COORDINATOR_LOG`. The prompts `crash`
+ * and `freeze` make the process die or stop answering after the call has been logged.
  */
-interface JsonRpcRequest {
-	id?: number | string | null;
-	method?: string;
-	params?: { name?: string; arguments?: Record<string, unknown> };
+import { appendFileSync } from "node:fs";
+import {
+	buildCodeModeCatalogEntries,
+	type CodeModeJsonRpcRequest,
+	createCodeModeMcpHandler,
+} from "@sayknow-cli/coding-agent/code-mode-mcp/index";
+
+const LONG_ANSWER = "x".repeat(8_000);
+
+function log(entry: Record<string, unknown>): void {
+	const file = process.env.FAKE_COORDINATOR_LOG;
+	if (file) appendFileSync(file, `${JSON.stringify(entry)}\n`);
 }
 
 function toolPayload(name: string, args: Record<string, unknown>): Record<string, unknown> {
@@ -18,19 +28,32 @@ function toolPayload(name: string, args: Record<string, unknown>): Record<string
 				sessions: [{ session_id: "sess-1", branch: "main" }],
 				session_states: [
 					{ session_id: "sess-1", state: "running", live: true, updated_at: "2026-06-15T00:00:00.000Z" },
+					{ session_id: "sess-closed", state: "completed", updated_at: "2026-06-14T00:00:00.000Z" },
 				],
-				turns: [{ session_id: "sess-1", status: "active", turn_id: "turn-1" }],
+				// Finished turns are never removed and carry their whole answer.
+				turns: [
+					{ session_id: "sess-1", status: "active", turn_id: "turn-1", updated_at: "2026-06-15T00:00:00.000Z" },
+					...Array.from({ length: 50 }, (_, index) => ({
+						session_id: index % 2 ? "sess-1" : "sess-closed",
+						status: "completed",
+						turn_id: `turn-old-${index}`,
+						updated_at: `2026-06-14T00:00:${String(index).padStart(2, "0")}.000Z`,
+						final_response: { text: LONG_ANSWER },
+					})),
+				],
 			};
 		case "skc_coordinator_start_session":
 			if (args.allow_mutation !== true) {
 				return { ok: false, reason: "coordinator_mutation_call_not_allowed:sessions" };
 			}
+			if (typeof args.idempotency_key !== "string") {
+				return { ok: false, error: { code: "invalid_request", message: "idempotency_key is required." } };
+			}
+			if (args.prompt === "crash") process.exit(1);
+			if (args.prompt === "freeze") while (true) Bun.sleepSync(1_000);
 			return { ok: true, session: { session_id: "sess-new" } };
 		case "skc_coordinator_report_status":
-			if (args.allow_mutation !== true) {
-				return { ok: false, reason: "coordinator_mutation_call_not_allowed:reports" };
-			}
-			return { ok: true, report: { status: args.status, turn_id: args.turn_id ?? null } };
+			return { ok: false, reason: "coordinator_mutation_class_disabled:reports" };
 		case "skc_coordinator_watch_events":
 			if (
 				args.after_seq !== 7 ||
@@ -65,35 +88,19 @@ function toolPayload(name: string, args: Record<string, unknown>): Record<string
 	}
 }
 
-function respond(request: JsonRpcRequest): unknown {
-	const id = request.id ?? null;
-	if (request.method === "initialize") {
-		return { jsonrpc: "2.0", id, result: { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: {} } };
-	}
-	if (request.method === "tools/call") {
-		const payload = toolPayload(request.params?.name ?? "", request.params?.arguments ?? {});
-		return {
-			jsonrpc: "2.0",
-			id,
-			result: { content: [{ type: "text", text: JSON.stringify(payload) }], isError: payload.ok === false },
-		};
-	}
-	return { jsonrpc: "2.0", id, error: { code: -32601, message: `unknown_method:${request.method}` } };
-}
+const handler = createCodeModeMcpHandler({
+	serverName: "fake-coordinator",
+	getCatalog: () => ({ tools: buildCodeModeCatalogEntries([]), internalUrlSchemes: [], hasInternalUrls: false }),
+	callTool: async (name, args) => {
+		log({ call: name, args });
+		const payload = toolPayload(name, args);
+		return { text: JSON.stringify(payload), details: payload, isError: payload.ok === false };
+	},
+});
 
-let buffer = "";
-for await (const chunk of process.stdin) {
-	buffer += Buffer.from(chunk).toString("utf8");
-	let newline = buffer.indexOf("\n");
-	while (newline >= 0) {
-		const line = buffer.slice(0, newline).trim();
-		buffer = buffer.slice(newline + 1);
-		if (line.length > 0) {
-			const request = JSON.parse(line) as JsonRpcRequest;
-			if (request.id !== undefined && request.id !== null) {
-				process.stdout.write(`${JSON.stringify(respond(request))}\n`);
-			}
-		}
-		newline = buffer.indexOf("\n");
-	}
+log({ started: process.pid });
+if (process.env.FAKE_COORDINATOR_BROKEN) process.exit(1);
+for await (const line of console) {
+	const request = JSON.parse(line) as CodeModeJsonRpcRequest;
+	process.stdout.write(`${JSON.stringify(await handler.handleJsonRpc(request))}\n`);
 }

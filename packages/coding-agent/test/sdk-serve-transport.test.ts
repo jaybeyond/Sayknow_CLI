@@ -7,7 +7,7 @@ import { PassThrough, Writable } from "node:stream";
 import { CliParseError, renderCommandHelp } from "@sayknow-cli/utils/cli";
 import type { ServerWebSocket } from "bun";
 import Sdk, { parseSdkInternalArgv } from "../src/commands/sdk.js";
-import { listSdkSessionEndpoints } from "../src/sdk/client/discovery.js";
+import { listSdkSessionEndpoints, readSdkSessionEndpoint } from "../src/sdk/client/discovery.js";
 import { classifyEndpoint, selectLiveEndpoint } from "../src/sdk/client/liveness.js";
 import { type RelayWebSocket, startRelayPair, type TransportError } from "../src/sdk/transport/relay.js";
 import { resolveServePendingCeiling, runSdkServe } from "../src/sdk/transport/serve-cli.js";
@@ -483,9 +483,9 @@ describe("SDK serve CLI and discovery", () => {
 		await fs.mkdir(state, { recursive: true });
 		await fs.writeFile(
 			path.join(state, "stale.json"),
-			JSON.stringify({ url: "ws://x", stale: true, token: "", pid: -1 }),
+			JSON.stringify({ url: "ws://127.0.0.1:1", stale: true, token: "", pid: -1 }),
 		);
-		await fs.writeFile(path.join(state, "bad.json"), JSON.stringify({ url: "ws://x", token: "" }));
+		await fs.writeFile(path.join(state, "bad.json"), JSON.stringify({ url: "ws://127.0.0.1:1", token: "" }));
 		const records = await listSdkSessionEndpoints(repo);
 		expect(records.endpoints[0]).toMatchObject({ sessionId: "stale", stale: true, token: "" });
 		expect(records.warnings).toHaveLength(1);
@@ -497,6 +497,19 @@ describe("SDK serve CLI and discovery", () => {
 		expect(selectLiveEndpoint([])).toEqual({ code: "no_live_endpoint" });
 		const live = { ...dead, sessionId: "live", pid: process.pid };
 		expect(selectLiveEndpoint([live, { ...live, sessionId: "live2" }])).toEqual({ code: "multiple_live_endpoints" });
+	});
+
+	test("keeps loopback endpoints and reports one that names a remote server", async () => {
+		const repo = await tempDir();
+		const state = path.join(repo, ".skc", "state", "sdk");
+		await fs.mkdir(state, { recursive: true });
+		await fs.writeFile(path.join(state, "local.json"), JSON.stringify({ url: "ws://127.0.0.1:1", token }));
+		await fs.writeFile(path.join(state, "a-remote.json"), JSON.stringify({ url: "ws://sdk.example.test:1", token }));
+		const records = await listSdkSessionEndpoints(repo);
+		expect(records.endpoints.map(endpoint => endpoint.sessionId)).toEqual(["local"]);
+		expect(records.warnings.map(warning => path.basename(warning.path))).toEqual(["a-remote.json"]);
+		expect(await readSdkSessionEndpoint(repo, "local")).toMatchObject({ url: "ws://127.0.0.1:1", token });
+		await expect(readSdkSessionEndpoint(repo, "a-remote")).rejects.toThrow("discovery record is invalid");
 	});
 
 	test("resolves the pending ceiling with flag > env > default precedence", () => {

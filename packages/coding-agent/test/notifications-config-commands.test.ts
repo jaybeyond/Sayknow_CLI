@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { parseNotifyArgs, runNotifyCommand } from "../src/cli/notify-cli";
 import { Settings } from "../src/config/settings";
 import {
@@ -211,6 +211,38 @@ describe("notify Discord and Slack setup", () => {
 				"parent",
 			]),
 		).toMatchObject({ provider: "discord", discordBotToken: "discord-secret", discordApplicationId: "app" });
+	});
+
+	test("stores the authorized Discord user, and says inbound is refused without one", async () => {
+		const settings = Settings.isolated();
+		const args = [
+			...["notify", "setup", "discord", "--discord-bot-token", "discord-secret-token"],
+			...["--discord-application-id", "app", "--discord-guild-id", "guild", "--discord-parent-channel-id", "parent"],
+		];
+		const writes: string[] = [];
+		const write = spyOn(process.stdout, "write").mockImplementation(chunk => {
+			writes.push(String(chunk));
+			return true;
+		});
+		const run = async (argv: string[]): Promise<string> => {
+			writes.length = 0;
+			await runNotifyCommand(parseNotifyArgs(argv)!, { settings, ensureProviderDaemon: async () => "attached" });
+			return writes.join("");
+		};
+		try {
+			const configured = await run([...args, "--discord-authorized-user-id", " 123456789012345678 "]);
+			expect(settings.get("notifications.discord.authorizedUserId")).toBe("123456789012345678");
+			expect(configured).toContain("authorizedUserId=123456789012345678");
+			expect(configured).toContain("within a few seconds");
+			expect(await run(["notify", "status"])).toContain("discord.authorizedUserId: 123456789012345678");
+
+			const unset = await run(args);
+			expect(settings.get("notifications.discord.authorizedUserId")).toBeUndefined();
+			expect(unset).toContain("refused until notifications.discord.authorizedUserId is set");
+			expect(await run(["notify", "status"])).toContain("discord.authorizedUserId: (unset; inbound denied)");
+		} finally {
+			write.mockRestore();
+		}
 	});
 
 	test("saves complete providers, preserves unrelated settings, rejects partial config, and masks status tokens", async () => {

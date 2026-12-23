@@ -5,12 +5,25 @@ import platform
 import signal
 import stat
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from skc_bot.git_ops import GitCommandError
+from skc_bot.config import SECRET_ENV_KEYS
+from skc_bot.git_ops import (
+    GitCommandError,
+    _run_git,
+    _run_process_group,
+    clone,
+    fetch_prune,
+    fetch_ref,
+    git_time_limit,
+)
 from skc_bot.sandbox import (
+    LocalGitTransport,
     SandboxManager,
     Workspace,
     _chown_workspace,
@@ -25,6 +38,7 @@ from skc_bot.sandbox import (
     make_branch,
     rename_workspace_branch,
     workspace_key,
+    write_workspace_file,
 )
 
 
@@ -193,7 +207,7 @@ def test_rename_workspace_branch_runs_git_as_slot_when_permissions_active(
 
     monkeypatch.setattr("skc_bot.sandbox.platform.system", lambda: "Linux")
     monkeypatch.setattr("skc_bot.sandbox.os.geteuid", lambda: 0)
-    monkeypatch.setattr("skc_bot.sandbox.subprocess.run", fake_run)
+    monkeypatch.setattr("skc_bot.git_ops._run_process_group", fake_run)
     monkeypatch.setattr("skc_bot.sandbox._share_git_metadata_with_slots", lambda _repo_dir, _slot_uid: None)
 
     new_branch = rename_workspace_branch(ws, "fix-json-bom", slot_uid=2004)
@@ -391,6 +405,16 @@ def test_ensure_workspace_creates_worktree(tmp_path: Path, upstream_repo: Path) 
     assert ws.context_dir.is_dir()
     assert ws.repro_dir.is_dir()
     assert ws.artifacts_dir.is_dir()
+
+    session_log = ws.repo_dir / ".skc" / "_session-1" / "token-log.jsonl"
+    session_log.parent.mkdir(parents=True)
+    session_log.write_text("{}\n")
+    (ws.repo_dir / ".skc" / "skills.md").write_text("part of the repository\n")
+    _git(["add", "-A"], cwd=ws.repo_dir)
+    staged = subprocess.run(
+        ["git", "-C", str(ws.repo_dir), "diff", "--cached", "--name-only"], capture_output=True, text=True, check=True
+    )
+    assert staged.stdout.split() == [".skc/skills.md"]
 
 
 def test_chown_workspace_noops_when_not_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -665,6 +689,15 @@ def test_prepare_slot_runtime_env_returns_workspace_private_paths_without_chown(
     assert calls == []
 
 
+def _record_fchown(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int, int]]:
+    """Pretend to be root on Linux; record `(inode, uid, gid)` instead of changing owners."""
+    calls: list[tuple[int, int, int]] = []
+    monkeypatch.setattr("skc_bot.sandbox.platform.system", lambda: "Linux")
+    monkeypatch.setattr("skc_bot.sandbox.os.geteuid", lambda: 0)
+    monkeypatch.setattr("skc_bot.sandbox.os.fchown", lambda fd, uid, gid: calls.append((os.fstat(fd).st_ino, uid, gid)))
+    return calls
+
+
 def test_share_git_metadata_keeps_pool_writable_for_retry_slot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo_dir = tmp_path / "workspaces" / "octo__widget__43" / "repo"
     repo_dir.mkdir(parents=True)
@@ -695,11 +728,10 @@ def test_share_git_metadata_keeps_pool_writable_for_retry_slot(tmp_path: Path, m
     index_file = git_dir / "index"
     index_file.write_text("index\n", encoding="utf-8")
     index_file.chmod(0o600)
+    info_dir = common_dir / "info"
+    info_dir.mkdir(mode=0o755)
 
-    chowns: list[tuple[Path, int, int]] = []
-    monkeypatch.setattr("skc_bot.sandbox.platform.system", lambda: "Linux")
-    monkeypatch.setattr("skc_bot.sandbox.os.geteuid", lambda: 0)
-    monkeypatch.setattr("skc_bot.sandbox.os.chown", lambda path, uid, gid: chowns.append((Path(path), uid, gid)))
+    chowns = _record_fchown(monkeypatch)
 
     _share_git_metadata_with_slots(repo_dir, 2002)
 
@@ -710,7 +742,92 @@ def test_share_git_metadata_keeps_pool_writable_for_retry_slot(tmp_path: Path, m
     assert ref_file.stat().st_mode & stat.S_IWGRP
     assert log_file.stat().st_mode & stat.S_IWGRP
     assert index_file.stat().st_mode & stat.S_IWGRP
-    assert (git_dir, -1, 2000) in chowns
+    assert info_dir.stat().st_mode & stat.S_IWGRP
+    assert (git_dir.stat().st_ino, -1, 2000) in chowns
+
+
+def _pool_with_outside_tree(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A workspace, its pool git dir, and a private tree that looks like a git dir."""
+    repo_dir = tmp_path / "workspaces" / "octo__widget__43" / "repo"
+    repo_dir.mkdir(parents=True)
+    common_dir = tmp_path / "workspaces" / "_pool" / "octo__widget" / ".git"
+    outside = tmp_path / "outside"
+    for root in (common_dir, outside):
+        for name in ("refs", "logs"):
+            (root / name).mkdir(parents=True)
+            (root / name / "file").write_text("data\n", encoding="utf-8")
+            (root / name / "file").chmod(0o600)
+        (root / "config").write_text("data\n", encoding="utf-8")
+        (root / "config").chmod(0o600)
+    return repo_dir, common_dir, outside
+
+
+def _modes(root: Path) -> dict[str, int]:
+    return {str(p.relative_to(root)): stat.S_IMODE(p.stat().st_mode) for p in [root, *root.rglob("*")]}
+
+
+def test_share_git_metadata_uses_the_pool_not_the_worktree_pointer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent owns `.git` in its worktree, so it must not pick the tree that root opens up."""
+    repo_dir, common_dir, outside = _pool_with_outside_tree(tmp_path)
+    (repo_dir / ".git").write_text(f"gitdir: {outside}\n", encoding="utf-8")
+    before = _modes(outside)
+    _record_fchown(monkeypatch)
+
+    _share_git_metadata_with_slots(repo_dir, 2002)
+
+    assert _modes(outside) == before
+    assert (common_dir / "config").stat().st_mode & stat.S_IWGRP
+
+
+@pytest.mark.parametrize("linked", ["_pool/octo__widget", "_pool/octo__widget/.git", "_pool/octo__widget/.git/refs"])
+def test_share_git_metadata_does_not_follow_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str) -> None:
+    """Every name in the pool can be replaced by an agent, so root follows none of them."""
+    repo_dir, _, outside = _pool_with_outside_tree(tmp_path)
+    target = outside / "refs" if linked.endswith("refs") else outside
+    if linked == "_pool/octo__widget":
+        (outside / ".git").mkdir()
+        for name in ("refs", "logs", "config"):
+            (outside / name).rename(outside / ".git" / name)
+    path = tmp_path / "workspaces" / linked
+    path.rename(tmp_path / "moved-away")
+    path.symlink_to(target, target_is_directory=True)
+    before = _modes(outside)
+    _record_fchown(monkeypatch)
+
+    _share_git_metadata_with_slots(repo_dir, 2002)
+
+    assert _modes(outside) == before
+
+
+def test_write_workspace_file_replaces_a_link_instead_of_following_it(tmp_path: Path) -> None:
+    ws = _workspace(tmp_path / "ws")
+    ws.artifacts_dir.mkdir(parents=True)
+    outside = tmp_path / "outside.json"
+    outside.write_text("untouched", encoding="utf-8")
+    target = ws.artifacts_dir / "pr.json"
+    target.symlink_to(outside)
+
+    write_workspace_file(ws, target, "first", slot_uid=None)
+    write_workspace_file(ws, target, "second", slot_uid=None)
+
+    assert outside.read_text(encoding="utf-8") == "untouched"
+    assert not target.is_symlink()
+    assert target.read_text(encoding="utf-8") == "second"
+
+
+def test_write_workspace_file_refuses_a_linked_directory(tmp_path: Path) -> None:
+    ws = _workspace(tmp_path / "ws")
+    ws.root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    ws.artifacts_dir.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(OSError):
+        write_workspace_file(ws, ws.artifacts_dir / "pr.json", "text", slot_uid=None)
+
+    assert list(outside.iterdir()) == []
 
 
 def test_ensure_workspace_refreshes_permissions_for_retry_slot_and_session(
@@ -768,7 +885,7 @@ def test_ensure_workspace_refreshes_permissions_for_retry_slot_and_session(
         (ws1.repo_dir, 2002),
         (ws1.repo_dir, 2002),
     ]
-    assert chowns == [(ws1.root, 2001), (ws1.root, 2002)]
+    assert chowns == [(ws1.root, 2001), (ws1.root, 2001), (ws1.root, 2002)]
 
 
 def test_ensure_workspace_preserves_checked_out_branch_on_replay(tmp_path: Path, upstream_repo: Path) -> None:
@@ -783,7 +900,7 @@ def test_ensure_workspace_preserves_checked_out_branch_on_replay(tmp_path: Path,
         author_name="skc-bot-bot",
         author_email="skc-bot-bot@example.invalid",
     )
-    renamed = "farm/abc12345/renamed"
+    renamed = f"{ws1.branch.rpartition('/')[0]}/renamed"
     _git(["-C", str(ws1.repo_dir), "branch", "-m", ws1.branch, renamed], cwd=ws1.repo_dir.parent)
 
     ws2 = mgr.ensure_workspace(
@@ -798,6 +915,58 @@ def test_ensure_workspace_preserves_checked_out_branch_on_replay(tmp_path: Path,
     )
 
     assert ws2.branch == renamed
+
+
+@pytest.mark.parametrize("left_on", ["main", "farm/0badc0de/other-issue"])
+def test_ensure_workspace_does_not_adopt_another_branch(tmp_path: Path, upstream_repo: Path, left_on: str) -> None:
+    """The push tool publishes `workspace.branch`, so the agent must not choose it by checking something out."""
+    mgr = SandboxManager(tmp_path / "workspaces")
+    kwargs = {
+        "repo": "octo/widget",
+        "number": 46,
+        "title": "retry me",
+        "clone_url": str(upstream_repo),
+        "default_branch": "main",
+        "author_name": "skc-bot-bot",
+        "author_email": "skc-bot-bot@example.invalid",
+    }
+    ws = mgr.ensure_workspace(**kwargs)
+    _git(["checkout", "--ignore-other-worktrees", "-B", left_on], cwd=ws.repo_dir)
+
+    assert mgr.ensure_workspace(**kwargs).branch == ws.branch
+    assert mgr.ensure_workspace(existing_branch=ws.branch, **kwargs).branch == ws.branch
+
+
+def test_workspace_changes_run_one_at_a_time(tmp_path: Path, upstream_repo: Path) -> None:
+    """Tasks call this from threads, and all workspaces of a repository share one pool."""
+    active: list[str] = []
+    overlaps: list[list[str]] = []
+
+    class SlowTransport(LocalGitTransport):
+        def fetch_base_ref(self, *, repo: str, pool_dir: Path, ref: str) -> None:
+            active.append(ref)
+            time.sleep(0.05)
+            overlaps.append(list(active))
+            active.remove(ref)
+
+    mgr = SandboxManager(tmp_path / "workspaces", transport=SlowTransport(token=None))
+
+    def set_up(number: int) -> Workspace:
+        return mgr.ensure_workspace(
+            repo="octo/widget",
+            number=number,
+            title=f"issue {number}",
+            clone_url=str(upstream_repo),
+            default_branch="main",
+            author_name="skc-bot-bot",
+            author_email="skc-bot-bot@example.invalid",
+        )
+
+    with ThreadPoolExecutor(max_workers=3) as threads:
+        workspaces = list(threads.map(set_up, [50, 51, 52]))
+
+    assert overlaps == [["main"]] * 3
+    assert all((ws.repo_dir / "README.md").is_file() for ws in workspaces)
 
 
 def test_ensure_workspace_runs_existing_worktree_git_as_slot_after_chown(
@@ -835,7 +1004,7 @@ def test_ensure_workspace_runs_existing_worktree_git_as_slot_after_chown(
 
     monkeypatch.setattr("skc_bot.sandbox.platform.system", lambda: "Linux")
     monkeypatch.setattr("skc_bot.sandbox.os.geteuid", lambda: 0)
-    monkeypatch.setattr("skc_bot.sandbox.subprocess.run", fake_run)
+    monkeypatch.setattr("skc_bot.git_ops._run_process_group", fake_run)
     monkeypatch.setattr("skc_bot.sandbox._chown_workspace", record_chown)
     monkeypatch.setattr("skc_bot.sandbox._share_git_metadata_with_slots", lambda _repo_dir, _slot_uid: None)
 
@@ -854,7 +1023,7 @@ def test_ensure_workspace_runs_existing_worktree_git_as_slot_after_chown(
     assert events[0] == ("chown", 2002)
     assert ("symbolic-ref", 2002) in events
     assert events.index(("chown", 2002)) < events.index(("symbolic-ref", 2002))
-    assert events.count(("config", 2002)) == 2
+    assert events.count(("config", 2002)) == 3
     worktree_git = [kwargs for cmd, kwargs in git_calls if cmd[:2] in (["git", "symbolic-ref"], ["git", "config"])]
     assert worktree_git
     assert all(kwargs["user"] == 2002 and kwargs["group"] == 2002 for kwargs in worktree_git)
@@ -887,7 +1056,44 @@ def test_ensure_workspace_invokes_slot_chown(
         author_email="skc-bot-bot@example.invalid",
     )
 
-    assert calls == [(ws.root, 2001)]
+    # Before the checkout, which runs as the slot, and after it to normalize modes.
+    assert calls == [(ws.root, 2001), (ws.root, 2001)]
+
+
+def test_ensure_workspace_runs_every_pool_command_as_the_slot(
+    tmp_path: Path, upstream_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`git worktree add` runs filters and hooks from a config the agents can write."""
+    mgr = SandboxManager(tmp_path / "workspaces")
+    kwargs = {
+        "repo": "octo/widget",
+        "title": "t",
+        "clone_url": str(upstream_repo),
+        "default_branch": "main",
+        "author_name": "skc-bot-bot",
+        "author_email": "skc-bot-bot@example.invalid",
+    }
+    mgr.ensure_workspace(number=48, **kwargs)
+    marker = tmp_path / "hook-ran"
+    hook = mgr.pool_path("octo/widget") / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n", encoding="utf-8")
+    hook.chmod(0o755)
+    users: list[tuple[str, object]] = []
+
+    def record_run_git(args: list[str], *, user: int | None = None, **rest: Any) -> subprocess.CompletedProcess[str]:
+        users.append((args[0], user))
+        return _run_git(args, **rest)
+
+    monkeypatch.setattr("skc_bot.sandbox._run_git", record_run_git)
+    monkeypatch.setattr("skc_bot.sandbox._slot_subprocess_kwargs", lambda uid: {"user": uid})
+
+    ws = mgr.ensure_workspace(number=49, slot_uid=2002, **kwargs)
+
+    assert (ws.repo_dir / "README.md").read_text(encoding="utf-8") == "hello\n"
+    assert not marker.exists()
+    assert {name for name, _ in users} >= {"remote", "rev-parse", "worktree", "config"}
+    assert {user for _, user in users} == {2002}
 
 
 def test_ensure_workspace_provisions_and_slot_owns_runtime_dirs(
@@ -1045,13 +1251,9 @@ def test_redact_credentials_strips_userinfo() -> None:
 
 def test_git_command_error_redacts_url_in_args_and_stderr(tmp_path: Path) -> None:
     """An ENOENT-style git failure on a credentialed clone URL must not echo the token."""
-    import pytest as _pytest
-
-    from skc_bot.sandbox import _run
-
     cred_url = "https://bot:ghp_abc123secret@example.invalid/o/r.git"
-    with _pytest.raises(Exception) as exc:
-        _run(["git", "clone", cred_url, str(tmp_path / "out")])
+    with pytest.raises(GitCommandError) as exc:
+        clone(tmp_path / "out", clone_url=cred_url, default_branch="main", token=None)
     text = str(exc.value)
     assert "ghp_abc123secret" not in text
     assert "bot" not in text or "https://bot:" not in text
@@ -1097,6 +1299,86 @@ def test_ensure_workspace_rewrites_credentialed_origin(tmp_path: Path, upstream_
         check=True,
     ).stdout.strip()
     assert url == str(upstream_repo)
+
+
+def test_clone_is_out_of_the_agents_reach_until_complete(
+    tmp_path: Path, upstream_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Agents can write in the pool directory, and git reads the new clone's config while it holds the PAT."""
+    pool = tmp_path / "workspaces" / "_pool"
+    pool.mkdir(parents=True)
+    during: list[tuple[list[Path], int]] = []
+
+    def record_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        proc = _run_process_group(cmd, **kwargs)
+        during.append((list(pool.iterdir()), stat.S_IMODE(Path(cmd[-1]).parent.stat().st_mode)))
+        return proc
+
+    monkeypatch.setattr("skc_bot.git_ops._run_process_group", record_run)
+
+    clone(pool / "octo__widget", clone_url=str(upstream_repo), default_branch="main", token=None)
+
+    assert during == [([], 0o700)]
+    assert (pool / "octo__widget" / "README.md").read_text(encoding="utf-8") == "hello\n"
+    assert [p.name for p in pool.parent.iterdir()] == ["_pool"]
+
+
+def test_clone_does_not_replace_existing_content(tmp_path: Path, upstream_repo: Path) -> None:
+    target = tmp_path / "workspaces" / "_pool" / "octo__widget"
+    target.mkdir(parents=True)
+    (target / "kept").touch()
+
+    with pytest.raises(GitCommandError, match="cannot move the clone"):
+        clone(target, clone_url=str(upstream_repo), default_branch="main", token=None)
+
+    assert [p.name for p in target.iterdir()] == ["kept"]
+
+
+def test_fetch_keeps_a_partial_clone_partial(tmp_path: Path, upstream_repo: Path) -> None:
+    """The pool is cloned without blobs; later fetches must not download them all."""
+    _git(["-C", str(upstream_repo), "config", "uploadpack.allowFilter", "true"], cwd=tmp_path)
+    _git(["-C", str(upstream_repo), "config", "uploadpack.allowAnySHA1InWant", "true"], cwd=tmp_path)
+    url = f"file://{upstream_repo}"
+    pool = tmp_path / "pool"
+    clone(pool, clone_url=url, default_branch="main", token=None)
+    seed = tmp_path / "seed"
+    (seed / "later.txt").write_text("later\n", encoding="utf-8")
+    _git(["-C", str(seed), "add", "."], cwd=tmp_path)
+    _git(["-C", str(seed), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "later"], cwd=tmp_path)
+    _git(["-C", str(seed), "push", "origin", "main"], cwd=tmp_path)
+
+    fetch_prune(pool, token=None, remote_url=url)
+
+    listed = subprocess.run(
+        ["git", "-C", str(pool), "rev-list", "--objects", "--missing=print", "origin/main"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    assert any(line.startswith("?") for line in listed)
+    # A checkout still gets the missing blob on demand.
+    _git(["-C", str(pool), "worktree", "add", "--detach", str(tmp_path / "wt"), "origin/main"], cwd=tmp_path)
+    assert (tmp_path / "wt" / "later.txt").read_text(encoding="utf-8") == "later\n"
+
+
+def test_fetch_ref_takes_a_leading_dash_as_a_ref(tmp_path: Path, upstream_repo: Path) -> None:
+    """Head branch names come from GitHub; one that looks like an option must not become one."""
+    seed = tmp_path / "seed"
+    _git(["-C", str(seed), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "2"], tmp_path)
+    _git(["-C", str(seed), "push", "origin", "main"], cwd=tmp_path)
+    pool = tmp_path / "pool"
+    clone(pool, clone_url=str(upstream_repo), default_branch="main", token=None)
+
+    fetch_ref(pool, "--depth=1", token=None)
+
+    assert not (pool / ".git" / "shallow").exists()
+
+
+def test_token_requires_an_explicit_remote(tmp_path: Path, upstream_repo: Path) -> None:
+    pool = tmp_path / "pool"
+    clone(pool, clone_url=str(upstream_repo), default_branch="main", token=None)
+    with pytest.raises(ValueError, match="remote_url"):
+        fetch_prune(pool, token="t")
 
 
 def test_push_force_with_lease_succeeds_after_local_amend(tmp_path: Path, upstream_repo: Path) -> None:
@@ -1187,8 +1469,8 @@ def test_push_force_with_lease_refuses_when_origin_moved(tmp_path: Path, upstrea
 def test_run_git_injects_safe_directory_and_subprocess_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from skc_bot.git_ops import _run_git
-
+    for name in SECRET_ENV_KEYS:
+        monkeypatch.setenv(name, "secret-value")
     captured: dict[str, object] = {}
 
     def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -1196,7 +1478,7 @@ def test_run_git_injects_safe_directory_and_subprocess_identity(
         captured.update(kwargs)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr("skc_bot.git_ops.subprocess.run", fake_run)
+    monkeypatch.setattr("skc_bot.git_ops._run_process_group", fake_run)
 
     _run_git(
         ["status"],
@@ -1211,39 +1493,47 @@ def test_run_git_injects_safe_directory_and_subprocess_identity(
 
     env = captured["env"]
     assert isinstance(env, dict)
-    assert env["GIT_CONFIG_COUNT"] == "1"
-    assert env["GIT_CONFIG_KEY_0"] == "safe.directory"
-    assert env["GIT_CONFIG_VALUE_0"] == "/x"
+    config = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+    assert config == {"core.hooksPath": os.devnull, "safe.directory": "/x"}
+    assert "secret-value" not in env.values()
+    assert env["PATH"] == os.environ["PATH"]
     assert captured["user"] == 2001
     assert captured["group"] == 2001
     assert captured["extra_groups"] == [2000]
     assert captured["umask"] == 0o002
 
 
-def test_run_git_kills_hung_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A `git` invocation that hangs past the timeout must be killed and
-    raised as `GitCommandError(124)` rather than pinning the calling
-    thread. The proxy already bounds the async caller via
-    `asyncio.wait_for`, but the OS process only goes away because of this
-    timeout."""
-    from skc_bot.git_ops import GitCommandError, _run_git
+def _wait_until_gone(pid: int) -> None:
+    """An orphan disappears once init has reaped it, shortly after it was killed."""
+    deadline = time.monotonic() + 5.0
+    with pytest.raises(ProcessLookupError):
+        while time.monotonic() < deadline:
+            os.kill(pid, 0)
+            time.sleep(0.01)
 
+
+def test_run_git_kills_hung_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `git` invocation that hangs past the time limit must be killed and
+    raised as `GitCommandError(124)` rather than pinning the calling
+    thread. The limit covers all commands of one operation together, and
+    the kill covers the helpers in which git transfers data."""
     fakebin = tmp_path / "bin"
     fakebin.mkdir()
     fake_git = fakebin / "git"
-    # Use `exec /bin/sleep 30` so the kill from `subprocess.run`'s timeout
-    # actually terminates the wait — `sh` with a non-exec `sleep` would
-    # keep the parent alive on SIGTERM, and the absolute path means the
-    # shim doesn't depend on PATH (we point PATH at fakebin so `git`
-    # itself resolves to our shim).
-    fake_git.write_text("#!/bin/sh\nexec /bin/sleep 30\n")
+    helper_pid = tmp_path / "helper.pid"
+    # Absolute path: PATH points at fakebin so `git` resolves to this shim.
+    fake_git.write_text(f'#!/bin/sh\n/bin/sleep 30 &\necho $! > "{helper_pid}"\nwait\n')
     fake_git.chmod(0o755)
     monkeypatch.setenv("PATH", str(fakebin))
 
-    with pytest.raises(GitCommandError) as exc:
-        _run_git(["status"], cwd=tmp_path, token=None, timeout=0.5)
-    assert exc.value.returncode == 124
-    assert "timed out" in exc.value.stderr.lower()
+    with git_time_limit(1.4):
+        for seconds in (1, 0):  # rounded; the second command has nothing left
+            with pytest.raises(GitCommandError) as exc:
+                _run_git(["status"], cwd=tmp_path, token=None)
+            assert exc.value.returncode == 124
+            assert f"timed out after {seconds}s" in exc.value.stderr
+            if seconds:
+                _wait_until_gone(int(helper_pid.read_text()))
 
 
 # ---------------------------------------------------------------------------
@@ -1325,6 +1615,37 @@ def test_ensure_workspace_populates_from_natives_cache(tmp_path: Path, upstream_
     cached_node = cache.entry_dir("octo/widget", key) / node_name
     ws2_node = native_dir2 / node_name
     assert cached_node.stat().st_ino == ws2_node.stat().st_ino
+
+
+def test_ensure_workspace_does_not_populate_through_a_link(tmp_path: Path, upstream_repo: Path) -> None:
+    """On resume the agent may have replaced the directory that root writes to and chowns."""
+    from skc_bot.natives_cache import NativesCache, compute_key, target_triple
+
+    cache = NativesCache(tmp_path / "natives-cache")
+    mgr = SandboxManager(tmp_path / "workspaces", natives_cache=cache)
+    kwargs = {
+        "repo": "octo/widget",
+        "number": 13,
+        "title": "resumed",
+        "clone_url": str(upstream_repo),
+        "default_branch": "main",
+        "author_name": "skc-bot-bot",
+        "author_email": "skc-bot-bot@example.invalid",
+    }
+    ws = mgr.ensure_workspace(**kwargs)
+    native_dir = _seed_native_dir(ws.repo_dir)
+    (native_dir / f"skc_natives.{target_triple()}.node").write_bytes(b"ELFx")
+    for name in ("index.d.ts", "index.js", "embedded-addon.js"):
+        (native_dir / name).write_text("x\n")
+    assert cache.capture("octo/widget", compute_key(ws.repo_dir), native_dir) is not None
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    native_dir.rename(tmp_path / "moved-away")
+    native_dir.symlink_to(outside, target_is_directory=True)
+
+    assert mgr.ensure_workspace(**kwargs).repo_dir == ws.repo_dir
+
+    assert list(outside.iterdir()) == []
 
 
 def test_ensure_workspace_cache_miss_is_silent_noop(tmp_path: Path, upstream_repo: Path) -> None:

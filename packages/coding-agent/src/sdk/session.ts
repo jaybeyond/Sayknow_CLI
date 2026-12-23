@@ -27,7 +27,16 @@ import {
 	prewarmOpenAICodexResponses,
 } from "@sayknow-cli/ai/providers/openai-codex-responses";
 import type { Component } from "@sayknow-cli/tui";
-import { $flag, getAgentDir, getProjectDir, logger, postmortem, prompt, Snowflake } from "@sayknow-cli/utils";
+import {
+	$flag,
+	getAgentDir,
+	getProjectDir,
+	logger,
+	postmortem,
+	prompt,
+	Snowflake,
+	settlesWithin,
+} from "@sayknow-cli/utils";
 import {
 	ANTIGRAVITY_ACP_API,
 	ANTIGRAVITY_ACP_PROVIDER_ID,
@@ -142,6 +151,7 @@ import { SYNTHESIZED_ON_RESUME_DETAIL } from "../session/auto-resume";
 import { type CustomMessage, convertToLlm, SKILL_PROMPT_MESSAGE_TYPE } from "../session/messages";
 import type { DetectedLanguage } from "../session/response-language";
 import { createReadonlySessionManager, SessionManager } from "../session/session-manager";
+import { getBranchForInternalRead } from "../session/session-manager-internal";
 import { formatNoModelsAvailableFallback } from "../setup/model-onboarding-guidance";
 import { createVoyageVerificationDispatch } from "../skc-runtime/voyage-runtime";
 import { isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
@@ -1263,7 +1273,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		const existingSession = logger.time("loadSessionContext", () =>
 			deobfuscateSessionContext(sessionManager.buildSessionContext(), obfuscator),
 		);
-		const existingBranch = logger.time("getSessionBranch", () => sessionManager.getBranch());
+		const existingBranch = logger.time("getSessionBranch", () => getBranchForInternalRead(sessionManager));
 		const hasExistingSession = existingBranch.length > 0;
 		const hasThinkingEntry = existingBranch.some(entry => entry.type === "thinking_level_change");
 		const hasServiceTierEntry = existingBranch.some(entry => entry.type === "service_tier_change");
@@ -1484,22 +1494,13 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		// will re-race the same promise through its own withDeadline path. Background
 		// work continues so caches still warm.
 		const raceWithDeadline = async <T>(name: string, work: Promise<T>): Promise<T | undefined> => {
-			let timedOut = false;
-			const result = await Promise.race([
-				work,
-				Bun.sleep(STARTUP_SCAN_DEADLINE_MS).then(() => {
-					timedOut = true;
-					return undefined;
-				}),
-			]);
-			if (timedOut) {
-				logger.warn("Startup scan exceeded deadline; deferring to system prompt fallback", {
-					name,
-					timeoutMs: STARTUP_SCAN_DEADLINE_MS,
-					cwd,
-				});
-			}
-			return result;
+			if (await settlesWithin(work, STARTUP_SCAN_DEADLINE_MS)) return work;
+			logger.warn("Startup scan exceeded deadline; deferring to system prompt fallback", {
+				name,
+				timeoutMs: STARTUP_SCAN_DEADLINE_MS,
+				cwd,
+			});
+			return undefined;
 		};
 		const [contextFiles, resolvedWorkspaceTree] = await Promise.all([
 			contextFilesPromise,

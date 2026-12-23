@@ -57,7 +57,7 @@ packages/ai/test/.temp-images/
 python/skc-rpc/src/skc_rpc.egg-info/
 python/skc-bot/data/
 python/skc-bot/.cache/
-python/skc-bot/src/skc-bot/static/
+python/skc-bot/src/static/
 python/skc-bot/web/dist/
 
 # Scratch files the repo creates ad-hoc.
@@ -67,12 +67,12 @@ out.html
 pi-*.html
 
 # Secrets. Should never be in the image regardless.
-.env
+**/.env*
 
-# SkcBot-only excludes. Natives + wheel + python + bun + rustup all come
+# SkcBot-only excludes. Natives + python + bun + rustup all come
 # from SKC_BASE; the web-builder stage only needs root manifests + the
-# python/skc-bot/web tree; the runtime stage only COPYs python/skc-bot/
-# pyproject + src + entrypoint. Everything below is dead weight in the
+# python/skc-bot/web tree; the runtime stage only COPYs python/skc-rpc/ and
+# python/skc-bot/ pyproject + src + entrypoint. Everything below is dead weight in the
 # skc-bot build context.
 crates/
 docs/

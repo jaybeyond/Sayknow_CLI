@@ -3,6 +3,7 @@
  * `gc-runtime.ts`; this module owns the human-readable grouped report.
  */
 
+import { formatBytes } from "@sayknow-cli/utils";
 import type { GcRecord, GcReport, GcStore } from "./gc-runtime";
 import { GC_STORES } from "./gc-runtime";
 
@@ -13,6 +14,7 @@ const STORE_HEADINGS: Record<GcStore, string> = {
 	tmux_sessions: "Tmux sessions",
 	registry_entries: "Harness-root registry entries",
 	local_roots: "Session local roots",
+	sessions: "Old saved sessions",
 };
 
 function actionLabel(record: GcRecord): string {
@@ -49,9 +51,10 @@ export function buildGcReportText(report: GcReport): string {
 
 	for (const store of GC_STORES) {
 		const records = report.stores[store];
-		lines.push(`${STORE_HEADINGS[store]} (${records.length})`);
+		const bytes = records.reduce((sum, record) => sum + (record.removable ? (record.bytes ?? 0) : 0), 0);
+		lines.push(`${STORE_HEADINGS[store]} (${records.length}${bytes > 0 ? `, ${formatBytes(bytes)} removable` : ""})`);
 		if (records.length === 0) {
-			lines.push("  (none)");
+			lines.push(store === "sessions" ? "  (none listed; pass --sessions-older-than <days> to check)" : "  (none)");
 		} else {
 			for (const record of records) lines.push(renderRecord(record));
 		}

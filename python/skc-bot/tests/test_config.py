@@ -64,6 +64,14 @@ def test_allowlist_csv_parsing(monkeypatch: pytest.MonkeyPatch, env: dict[str, s
     assert cfg.repo_allowlist == frozenset({"alpha/one", "beta/two", "gamma/three"})
 
 
+@pytest.mark.parametrize("secret", ["", "   "])
+def test_blank_webhook_secret_is_rejected(monkeypatch: pytest.MonkeyPatch, env: dict[str, str], secret: str) -> None:
+    """An HMAC with an empty key can be computed by anyone."""
+    monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", secret)
+    with pytest.raises(ValidationError, match="GITHUB_WEBHOOK_SECRET"):
+        Settings()  # type: ignore[call-arg]
+
+
 def test_blank_replay_token_treated_as_disabled(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
     monkeypatch.setenv("SKC_BOT_REPLAY_TOKEN", "")
     reset_settings_cache()

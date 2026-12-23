@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
+from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from pathlib import Path
 
 import httpx
@@ -16,8 +19,24 @@ from skc_bot.dashboard import tail_jsonl
 from skc_bot.db import Database, close_database, get_database, issue_key
 from skc_bot.github_client import GitHubClient
 from skc_bot.manual_triage import InvalidIssueRef, ManualTriageTimeout, await_terminal_state, parse_issue_ref
+from skc_bot.queue import WorkerPool
 from skc_bot.sandbox import LocalGitTransport
-from skc_bot.server import create_app
+from skc_bot.server import _build_orchestrator, create_app
+
+
+@pytest.fixture(autouse=True)
+def _paused_dispatcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep queued rows queued.
+
+    The app's lifespan starts the real dispatcher. It would claim the rows
+    these tests seed and fail them against the fake gh-proxy, before or after
+    the assertion depending on timing.
+    """
+
+    async def start(_self: WorkerPool) -> None:
+        return None
+
+    monkeypatch.setattr(WorkerPool, "start", start)
 
 
 def _seed_db(settings: Settings) -> None:
@@ -57,6 +76,13 @@ def _seed_db(settings: Settings) -> None:
         pr_number=42,
     )
     db.set_issue_classification(issue_key("octo/widget", 3), "bug")
+
+
+def test_git_requests_outlast_the_limit_gh_proxy_puts_on_git(settings: Settings) -> None:
+    settings.gh_proxy_git_timeout_seconds = 600.0
+    _, transport = _build_orchestrator(settings)
+    wait = transport._timeout.read
+    assert wait is not None and wait > 600.0
 
 
 def test_index_serves_dashboard_html(settings: Settings) -> None:
@@ -131,9 +157,136 @@ def test_dashboard_read_apis_accept_configured_replay_token(
         close_database()
 
 
+def _ping_headers(body: bytes) -> dict[str, str]:
+    return _signed_headers("test-webhook-secret", body, event="ping", delivery="ping-1")
+
+
+@pytest.mark.parametrize(
+    ("bind_host", "publish_host", "base_url", "expected"),
+    [
+        # docker-compose.yml default: 0.0.0.0 in the container, published on 127.0.0.1.
+        ("0.0.0.0", "127.0.0.1", "http://localhost:6543", 200),
+        ("127.0.0.1", "", "http://127.0.0.1:8080", 200),
+        ("::1", "", "http://[::1]:8080", 200),
+        # Reachable from other hosts: a loopback Host header must not help.
+        ("0.0.0.0", "", "http://localhost:8080", 403),
+        ("0.0.0.0", "0.0.0.0", "http://localhost:6543", 403),
+        ("0.0.0.0", "192.0.2.10", "http://127.0.0.1:6543", 403),
+        # Loopback-only server addressed by another name (tunnel, DNS rebinding).
+        ("0.0.0.0", "127.0.0.1", "http://bot.example.com", 403),
+        ("127.0.0.1", "", "http://localhost.example.com:8080", 403),
+    ],
+)
+def test_dashboard_data_without_token_is_loopback_only(
+    env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    bind_host: str,
+    publish_host: str,
+    base_url: str,
+    expected: int,
+) -> None:
+    monkeypatch.setenv("SKC_BOT_BIND_HOST", bind_host)
+    monkeypatch.setenv("SKC_BOT_CONTAINER_PUBLISH_HOST", publish_host)
+    cfg = Settings()  # type: ignore[call-arg]
+    cfg.ensure_paths()
+    app = create_app(cfg)
+    try:
+        with TestClient(app, base_url=base_url) as client:
+            for path in ("/api/status", "/api/logs", "/events", "/issues"):
+                resp = client.get(path, headers={"X-Forwarded-For": "127.0.0.1", "X-Real-IP": "127.0.0.1"})
+                assert resp.status_code == expected, path
+            # Webhooks, health checks and the page itself never depend on this rule.
+            body = b'{"zen":"ok"}'
+            hook = client.post("/webhook/github", content=body, headers=_ping_headers(body))
+            assert hook.status_code == 202
+            for path in ("/healthz", "/readyz", "/"):
+                assert client.get(path).status_code == 200, path
+    finally:
+        close_database()
+
+
+def test_shared_env_file_cannot_claim_a_loopback_publish(env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """`SKC_BOT_PUBLISH_HOST` steers compose only; a bare `skc-bot serve` on 0.0.0.0 stays closed."""
+    monkeypatch.setenv("SKC_BOT_BIND_HOST", "0.0.0.0")
+    monkeypatch.setenv("SKC_BOT_PUBLISH_HOST", "127.0.0.1")
+    assert Settings().is_loopback_only is False  # type: ignore[call-arg]
+
+
+def test_non_ascii_credentials_are_rejected_not_an_error(env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    _enable_replay(monkeypatch)
+    cfg = Settings()  # type: ignore[call-arg]
+    cfg.ensure_paths()
+    app = create_app(cfg)
+    try:
+        with TestClient(app) as client:
+            headers: dict[str, str | bytes] = {"X-Skc-Bot-Replay-Token": b"tok\xe9n"}
+            for path in ("/api/status", "/events"):
+                assert client.get(path, headers=headers).status_code == 401, path
+            assert client.post("/replay?delivery_id=x", headers=headers).status_code == 401
+            hook = client.post(
+                "/webhook/github",
+                content=b"{}",
+                headers={
+                    "X-GitHub-Event": "ping",
+                    "X-GitHub-Delivery": "ping-1",
+                    "X-Hub-Signature-256": b"sha256=\xe9",
+                },
+            )
+            assert hook.status_code == 401
+    finally:
+        close_database()
+
+
+def test_oversized_request_body_is_refused_before_it_is_buffered(
+    env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("skc_bot.server._MAX_BODY_BYTES", 1024)
+    token = _enable_replay(monkeypatch)
+    cfg = Settings()  # type: ignore[call-arg]
+    cfg.ensure_paths()
+    app = create_app(cfg)
+    pulled = 0
+
+    def endless() -> Iterator[bytes]:
+        nonlocal pulled
+        while pulled < 1000:
+            pulled += 1
+            yield b"x" * 512
+
+    try:
+        with TestClient(app) as client:
+            ok = b'{"zen":"ok"}'
+            assert client.post("/webhook/github", content=ok, headers=_ping_headers(ok)).status_code == 202
+            big = b"x" * 1025
+            for path, headers in (
+                ("/webhook/github", _ping_headers(big)),
+                ("/api/trigger", {"X-Skc-Bot-Replay-Token": token, "Content-Type": "application/json"}),
+                ("/api/cancel", {"Content-Type": "application/json"}),
+            ):
+                assert client.post(path, content=big, headers=headers).status_code == 413, path
+            # No Content-Length to trust: chunked upload.
+            assert client.post("/webhook/github", content=endless(), headers=_ping_headers(b"")).status_code == 413
+    finally:
+        close_database()
+
+
+def test_list_endpoints_clamp_the_limit(settings: Settings) -> None:
+    app = create_app(settings)
+    with TestClient(app, base_url="http://localhost") as client:
+        _seed_db(settings)
+        db = get_database(settings.sqlite_path)
+        for number in (10, 11):
+            db.upsert_issue(key=issue_key("octo/widget", number), repo="octo/widget", number=number, state="new")
+        # SQLite reads a negative LIMIT as "no limit".
+        assert len(client.get("/events?limit=-1").json()["events"]) == 1
+        assert len(client.get("/issues?limit=-1").json()["issues"]) == 1
+        assert len(client.get("/events?limit=2").json()["events"]) == 2
+    close_database()
+
+
 def test_api_status_reports_runtime_counts_and_inflight(settings: Settings) -> None:
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost") as client:
         _seed_db(settings)
         resp = client.get("/api/status")
     close_database()
@@ -178,7 +331,7 @@ def test_api_status_reports_current_issue_event_state(settings: Settings) -> Non
     app = create_app(settings)
     fixed = issue_key("octo/widget", 44)
     failed = issue_key("octo/widget", 69)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost") as client:
         db = get_database(settings.sqlite_path)
         db.upsert_issue(key=fixed, repo="octo/widget", number=44, state="closed", pr_number=1084)
         db.upsert_issue(key=failed, repo="octo/widget", number=69, state="reproducing")
@@ -233,9 +386,61 @@ def test_api_status_reports_current_issue_event_state(settings: Settings) -> Non
     assert issues[failed]["latest_event"]["state"] == "failed"
 
 
+@pytest.mark.parametrize("path", ["/events", "/issues", "/api/logs"])
+def test_polled_reads_stay_off_the_event_loop(settings: Settings, monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    """Every open dashboard re-reads up to 2 MiB of log every few seconds."""
+    reads: list[str] = []
+
+    def read(*_args: object, **_kwargs: object) -> list[object]:
+        _assert_off_event_loop()
+        reads.append(path)
+        return []
+
+    monkeypatch.setattr("skc_bot.server.tail_jsonl", read)
+    monkeypatch.setattr(Database, "list_events", read)
+    monkeypatch.setattr(Database, "list_issues", read)
+    with TestClient(create_app(settings), base_url="http://localhost") as client:
+        assert client.get(path).status_code == 200
+    close_database()
+    assert reads == [path]
+
+
+class _OffLoopLock:
+    """A database lock that refuses to be taken on the event loop."""
+
+    def __init__(self, lock: AbstractContextManager[object]) -> None:
+        self._lock = lock
+
+    def __enter__(self) -> None:
+        _assert_off_event_loop()
+        self._lock.__enter__()
+
+    def __exit__(self, *exc: object) -> None:
+        self._lock.__exit__(*exc)
+
+
+def test_status_and_webhooks_wait_for_the_database_off_the_event_loop(
+    rate_limited_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_db(rate_limited_settings)
+    db = get_database(rate_limited_settings.sqlite_path)
+    with TestClient(create_app(rate_limited_settings), base_url="http://localhost") as client:
+        monkeypatch.setattr(db, "_lock", _OffLoopLock(db._lock))  # noqa: SLF001
+        assert client.get("/api/status").status_code == 200
+        opened = [_post_issue_opened(client, delivery=f"d-{i}", user="stranger", number=i) for i in range(1, 4)]
+        assert [response.json()["state"] for response in opened] == ["queued", "queued", "skipped"]
+        for response in (
+            client.post("/webhook/github", content=b"{}", headers=_ping_headers(b"{}")),  # skipped
+            _post_pr_issue_comment(client, delivery="d-pr", user="other", pr_number=7),  # looks up the issue of the PR
+            _post_issues_closed(client, delivery="d-closed", issue_number=1),  # cancels a pending closure
+        ):
+            assert response.status_code == 202
+    close_database()
+
+
 def test_api_logs_returns_empty_when_file_missing(settings: Settings) -> None:
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost") as client:
         resp = client.get("/api/logs?limit=10")
     close_database()
     assert resp.status_code == 200
@@ -261,7 +466,7 @@ def test_api_logs_tails_jsonl_file(settings: Settings) -> None:
     log_path.write_text("\n".join(json.dumps(p) for p in payloads) + "\n", encoding="utf-8")
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost") as client:
         resp = client.get("/api/logs?limit=2")
     close_database()
 
@@ -277,7 +482,7 @@ def test_api_logs_tails_jsonl_file(settings: Settings) -> None:
 
 def test_api_logs_limit_is_clamped(settings: Settings) -> None:
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost") as client:
         too_low = client.get("/api/logs?limit=0").json()
         too_high = client.get("/api/logs?limit=99999").json()
     close_database()
@@ -1572,6 +1777,12 @@ def test_webhook_maintainer_bypasses_rate_limit(
 # -------- handler-level: bootstrap + reopen ----------------------------
 
 
+def _assert_off_event_loop() -> None:
+    """A clone can take minutes. On the loop it would stall webhooks and the running agents' host tools."""
+    with pytest.raises(RuntimeError):
+        asyncio.get_running_loop()
+
+
 class _RecordingSandbox:
     """Stand-in for SandboxManager: records calls, hands back a fake Workspace."""
 
@@ -1595,6 +1806,7 @@ class _RecordingSandbox:
         author_email: str = "",
         slot_uid: int | None = None,
     ):
+        _assert_off_event_loop()
         self.ensure_calls.append(
             {
                 "repo": repo,
@@ -1625,12 +1837,13 @@ class _RecordingSandbox:
         )
 
     def remove_workspace(self, *, repo: str, number: int) -> None:
+        _assert_off_event_loop()
         self.remove_calls.append((repo, number))
 
 
 @pytest.fixture
 def stub_run_task(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
-    """Capture run_task invocations instead of spinning up RpcClient."""
+    """Capture run_task invocations instead of spinning up AgentClient."""
     captured: list[dict] = []
 
     async def _stub(**kwargs):
@@ -1714,7 +1927,12 @@ async def test_handle_pr_conversation_unmapped_bot_pr_uses_pr_branch(
     payload = {
         "action": "created",
         "issue": {"number": 900, "pull_request": {"url": "https://api.github.com/repos/octo/widget/pulls/900"}},
-        "comment": {"user": {"login": "jaybeyond"}, "body": "please fix", "id": 10, "created_at": "2026-05-15T00:00:00Z"},
+        "comment": {
+            "user": {"login": "jaybeyond"},
+            "body": "please fix",
+            "id": 10,
+            "created_at": "2026-05-15T00:00:00Z",
+        },
         "repository": {"full_name": "octo/widget"},
     }
     await tasks.handle_pr_conversation(
@@ -1831,7 +2049,12 @@ async def test_handle_pr_conversation_repairs_missing_pr_mapping_from_branch(
     payload = {
         "action": "created",
         "issue": {"number": 900, "pull_request": {"url": "https://api.github.com/repos/octo/widget/pulls/900"}},
-        "comment": {"user": {"login": "jaybeyond"}, "body": "please fix", "id": 11, "created_at": "2026-05-15T00:00:00Z"},
+        "comment": {
+            "user": {"login": "jaybeyond"},
+            "body": "please fix",
+            "id": 11,
+            "created_at": "2026-05-15T00:00:00Z",
+        },
         "repository": {"full_name": "octo/widget"},
     }
     await tasks.handle_pr_conversation(
@@ -1858,6 +2081,102 @@ async def test_handle_pr_conversation_repairs_missing_pr_mapping_from_branch(
     assert row is not None
     assert row.pr_number == 900
     close_database()
+
+
+async def test_fork_pr_with_our_branch_name_does_not_take_over_the_issue(settings: Settings) -> None:
+    """Branch names are public, and closing the mapped PR deletes the issue's workspace."""
+    from skc_bot import tasks
+    from skc_bot.github_client import PullRequestInfo
+
+    db = get_database(settings.sqlite_path)
+    branch = "farm/abc12345/fix-flaky-parser"
+    db.upsert_issue(key="octo/widget#42", repo="octo/widget", number=42, state="opened", branch=branch, pr_number=90)
+
+    class ForkPr:
+        async def get_pull_request(self, repo_full: str, number: int) -> PullRequestInfo:
+            return PullRequestInfo(
+                repo=repo_full,
+                number=number,
+                html_url="",
+                head_ref=branch,
+                base_ref="main",
+                state="open",
+                author="mallory",
+                head_repo="mallory/widget",
+            )
+
+    row, pr = await tasks._resolve_issue_row_for_pr(  # noqa: SLF001
+        db=db, github=ForkPr(), repo_full="octo/widget", pr_number=900
+    )
+    issue = db.get_issue("octo/widget#42")
+    close_database()
+
+    assert row is None
+    assert pr is not None and not tasks._can_handle_pr_directly(settings=settings, repo_full="octo/widget", pr=pr)  # noqa: SLF001
+    assert issue is not None and issue.pr_number == 90
+
+
+async def test_handle_review_continues_on_the_recorded_branch(
+    settings: Settings, tmp_path: Path, stub_run_task
+) -> None:
+    from skc_bot import tasks
+    from skc_bot.github_client import IssueInfo, RepoInfo
+
+    sandbox = _RecordingSandbox(tmp_path)
+    db = get_database(settings.sqlite_path)
+    branch = "farm/abc12345/fix-flaky-parser"
+    db.upsert_issue(key="octo/widget#42", repo="octo/widget", number=42, state="opened", branch=branch, pr_number=90)
+
+    class GitHub:
+        async def get_repo(self, repo_full: str) -> RepoInfo:
+            return RepoInfo(full_name=repo_full, default_branch="main", clone_url="", private=False)
+
+        async def get_issue(self, repo_full: str, number: int) -> IssueInfo:
+            return IssueInfo(
+                repo=repo_full,
+                number=number,
+                title="Parser is flaky",
+                body="",
+                state="open",
+                author="alice",
+                labels=(),
+                is_pull_request=False,
+            )
+
+    await tasks.handle_review(
+        settings=settings,
+        db=db,
+        github=GitHub(),
+        git_transport=LocalGitTransport(token=None),
+        sandbox=sandbox,
+        payload={"pull_request": {"number": 90}, "repository": {"full_name": "octo/widget"}, "comment": {}},
+        delivery_id="test-review",
+    )
+    close_database()
+
+    assert [call["existing_branch"] for call in sandbox.ensure_calls] == [branch]
+    assert [call["task_kind"] for call in stub_run_task] == ["handle_review"]
+
+
+async def test_cleanup_workspace_removes_the_workspace_of_a_closed_issue(settings: Settings, tmp_path: Path) -> None:
+    from skc_bot import tasks
+
+    sandbox = _RecordingSandbox(tmp_path)
+    db = get_database(settings.sqlite_path)
+    db.upsert_issue(key="octo/widget#42", repo="octo/widget", number=42, state="opened")
+
+    await tasks.cleanup_workspace(
+        settings=settings,
+        db=db,
+        sandbox=sandbox,
+        payload={"issue": {"number": 42}, "repository": {"full_name": "octo/widget"}},
+        target_state="closed",
+    )
+    issue = db.get_issue("octo/widget#42")
+    close_database()
+
+    assert sandbox.remove_calls == [("octo/widget", 42)]
+    assert issue is not None and issue.state == "closed"
 
 
 async def test_handle_comment_directive_bootstraps_untriaged_issue(

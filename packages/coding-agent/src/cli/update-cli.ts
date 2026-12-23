@@ -6,6 +6,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { $which, APP_NAME, isEnoent, VERSION } from "@sayknow-cli/utils";
@@ -78,7 +79,7 @@ export function parseUpdateArgs(args: string[]): { force: boolean; check: boolea
 async function getBunGlobalBinDir(): Promise<string | undefined> {
 	if (!$which("bun")) return undefined;
 	try {
-		const result = await $`bun pm bin -g`.quiet().nothrow();
+		const result = await $`bun pm bin -g`.cwd(os.homedir()).quiet().nothrow();
 		if (result.exitCode !== 0) return undefined;
 		const output = result.text().trim();
 		return output.length > 0 ? output : undefined;
@@ -346,7 +347,7 @@ async function verifyInstalledVersion(expectedVersion: string): Promise<Installe
 	const ompPath = resolveSkcPath();
 	if (!ompPath) return { ok: false };
 	try {
-		const result = await $`${ompPath} --version`.quiet().nothrow();
+		const result = await $`${ompPath} --version`.cwd(os.homedir()).quiet().nothrow();
 		if (result.exitCode !== 0) return { ok: false, path: ompPath };
 		const output = result.text().trim();
 		// Output format: "skc/X.Y.Z"
@@ -364,7 +365,7 @@ async function verifyInstalledRuntime(expectedVersion: string): Promise<Installe
 		return versionResult;
 	}
 	try {
-		const smokeResult = await $`${versionResult.path} --smoke-test`.quiet().nothrow();
+		const smokeResult = await $`${versionResult.path} --smoke-test`.cwd(os.homedir()).quiet().nothrow();
 		if (smokeResult.exitCode === 0) {
 			return versionResult;
 		}
@@ -817,7 +818,8 @@ async function updateViaBun(expectedVersion: string): Promise<void> {
 	await updateViaPackageManager({
 		managerName: "bun",
 		expectedVersion,
-		runInstall: async version => await $`bun install -g ${PACKAGE}@${version}`.nothrow(),
+		// Bun applies the working directory's bunfig.toml (registry, preload) to global installs.
+		runInstall: async version => await $`bun install -g ${PACKAGE}@${version}`.cwd(os.homedir()).nothrow(),
 		verifyInstalledRuntime,
 	});
 }
@@ -827,7 +829,7 @@ async function updateViaNpm(packageName: string, expectedVersion: string): Promi
 	await updateViaPackageManager({
 		managerName: "npm",
 		expectedVersion,
-		runInstall: async version => await $`npm install -g ${packageName}@${version}`.nothrow(),
+		runInstall: async version => await $`npm install -g ${packageName}@${version}`.cwd(os.homedir()).nothrow(),
 		verifyInstalledRuntime,
 	});
 }

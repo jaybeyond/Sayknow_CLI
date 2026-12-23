@@ -144,6 +144,40 @@ async function captureError(promise: Promise<unknown>): Promise<Error> {
 	throw new Error("Expected promise to reject");
 }
 
+function frame(message: unknown): string {
+	const body = JSON.stringify(message);
+	return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+}
+
+/** A real DapClient whose adapter side is driven by the test. */
+function fakePeer() {
+	const written: string[] = [];
+	const sink = {
+		write: (data: string) => written.push(data),
+		flush: () => undefined,
+	};
+	const child = { stdin: sink, stdout: new ReadableStream<Uint8Array>(), exitCode: null };
+	const owner = { child, dispose: async () => {}, awaitExit: async () => ({ exited: true, code: 0 }) };
+	let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+	const readable = new ReadableStream<Uint8Array>({
+		start(value) {
+			controller = value;
+		},
+	});
+	const client = new DapClient(STDIO_ADAPTER, "/tmp", owner as unknown as OwnedProcess, { readable, writeSink: sink });
+	void client.startMessageReader();
+	const send = (raw: string) => controller?.enqueue(new TextEncoder().encode(raw));
+	return {
+		client,
+		send,
+		sendMessage: (message: unknown) => send(frame(message)),
+		responses: () =>
+			written
+				.map(data => JSON.parse(data.slice(data.indexOf("\r\n\r\n") + 4)) as { type: string })
+				.filter(message => message.type === "response"),
+	};
+}
+
 afterEach(async () => {
 	await disposeAllOwnedProcesses();
 });
@@ -274,29 +308,122 @@ describe("DAP lifecycle behavior", () => {
 		}
 	});
 
-	it.skipIf(process.platform !== "linux")("socket-mode Unix startup failure unlinks the temporary .sock", async () => {
-		const cwd = await tempDir("skc-dap-unix-socket-timeout-");
-		try {
-			const script = path.join(cwd, "adapter.ts");
-			const socketPathMarker = path.join(cwd, "socket-path");
+	it.skipIf(process.platform === "win32")(
+		"socket-mode startup failure removes the temporary socket directory",
+		async () => {
+			const cwd = await tempDir("skc-dap-unix-socket-timeout-");
+			try {
+				const script = path.join(cwd, "adapter.ts");
+				const socketPathMarker = path.join(cwd, "socket-path");
 
-			await Bun.write(
-				script,
-				`const listen = process.argv.find(arg => arg.startsWith("--listen=unix:"));\nif (!listen) throw new Error("missing listen arg");\nconst socketPath = listen.slice("--listen=unix:".length);\nawait Bun.write(${JSON.stringify(socketPathMarker)}, socketPath);\nawait Bun.write(socketPath, "not a socket");\nsetInterval(() => {}, 1000);\n`,
-			);
+				await Bun.write(
+					script,
+					`const listen = process.argv.find(arg => arg.startsWith("--listen=unix:"));\nif (!listen) throw new Error("missing listen arg");\nconst socketPath = listen.slice("--listen=unix:".length);\nawait Bun.write(${JSON.stringify(socketPathMarker)}, socketPath);\nawait Bun.write(socketPath, "not a socket");\nsetInterval(() => {}, 1000);\n`,
+				);
 
-			await expect(
-				DapClient.spawn({
-					adapter: { ...SOCKET_ADAPTER, args: [script] },
-					cwd,
-				}),
-			).rejects.toThrow();
+				await expect(
+					DapClient.spawn({
+						adapter: { ...SOCKET_ADAPTER, args: [script] },
+						cwd,
+					}),
+				).rejects.toThrow();
 
-			const socketPath = await Bun.file(socketPathMarker).text();
-			expect(await Bun.file(socketPath).exists()).toBe(false);
-		} finally {
-			await fs.rm(cwd, { recursive: true, force: true });
-		}
+				const socketPath = await Bun.file(socketPathMarker).text();
+				await expect(fs.stat(path.dirname(socketPath))).rejects.toThrow(/ENOENT/);
+			} finally {
+				await fs.rm(cwd, { recursive: true, force: true });
+			}
+		},
+		15_000,
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"socket-mode adapters are reached through a socket only this user can open",
+		async () => {
+			const cwd = await tempDir("skc-dap-unix-socket-private-");
+			try {
+				const script = path.join(cwd, "adapter.ts");
+				const report = path.join(cwd, "report.json");
+				await Bun.write(
+					script,
+					`import * as fs from "node:fs";
+import * as path from "node:path";
+const listen = process.argv.find(arg => arg.startsWith("--listen=unix:"));
+if (!listen) throw new Error("missing listen arg");
+const socketPath = listen.slice("--listen=unix:".length);
+const dir = fs.statSync(path.dirname(socketPath));
+fs.writeFileSync(${JSON.stringify(report)}, JSON.stringify({ dir: path.dirname(socketPath), mode: dir.mode & 0o777, uid: dir.uid }));
+Bun.listen({
+	unix: socketPath,
+	socket: {
+		data(socket) {
+			const body = JSON.stringify({ seq: 1, type: "response", request_seq: 1, success: true, command: "initialize", body: { supportsConfigurationDoneRequest: true } });
+			socket.write("Content-Length: " + Buffer.byteLength(body) + "\\r\\n\\r\\n" + body);
+		},
+	},
+});
+`,
+				);
+
+				const client = await DapClient.spawn({ adapter: { ...SOCKET_ADAPTER, args: [script] }, cwd });
+				try {
+					expect(await client.initialize({ adapterID: "fake" }, undefined, 5_000)).toEqual({
+						supportsConfigurationDoneRequest: true,
+					});
+					const { dir, mode, uid } = await Bun.file(report).json();
+					expect(mode).toBe(0o700);
+					expect(uid).toBe(process.getuid?.());
+					await expect(fs.stat(dir)).rejects.toThrow(/ENOENT/);
+				} finally {
+					await client.dispose();
+				}
+			} finally {
+				await fs.rm(cwd, { recursive: true, force: true });
+			}
+		},
+		15_000,
+	);
+
+	it("reads Content-Length only from the start of a header line", async () => {
+		const peer = fakePeer();
+		const pending = peer.client.initialize({ adapterID: "fake" }, undefined, 5_000);
+		const body = JSON.stringify({
+			seq: 1,
+			type: "response",
+			request_seq: 1,
+			success: true,
+			command: "initialize",
+			body: { supportsConfigurationDoneRequest: true },
+		});
+		peer.send(`X-Note: Content-Length: 2\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+		expect(await pending).toEqual({ supportsConfigurationDoneRequest: true });
+	});
+
+	it("refuses adapter requests until initialize has completed", async () => {
+		const peer = fakePeer();
+		const ran: unknown[] = [];
+		peer.client.onReverseRequest("runInTerminal", args => {
+			ran.push(args);
+			return { processId: 1 };
+		});
+		const pending = peer.client.initialize({ adapterID: "fake" }, undefined, 5_000);
+		peer.sendMessage({ seq: 1, type: "request", command: "runInTerminal", arguments: { args: ["early"] } });
+		await Bun.sleep(0);
+		expect(ran).toEqual([]);
+		expect(peer.responses()).toMatchObject([{ request_seq: 1, success: false }]);
+
+		// A real adapter's request can share a chunk with its initialize response.
+		peer.send(
+			frame({ seq: 2, type: "response", request_seq: 1, success: true, command: "initialize", body: {} }) +
+				frame({ seq: 3, type: "request", command: "runInTerminal", arguments: { args: ["ok"] } }),
+		);
+		await pending;
+		await Bun.sleep(0);
+		expect(ran).toEqual([{ args: ["ok"] }]);
+		expect(peer.responses()).toMatchObject([
+			{ request_seq: 1, success: false },
+			{ request_seq: 3, success: true, body: { processId: 1 } },
+		]);
 	});
 
 	it.skipIf(process.platform === "win32")(

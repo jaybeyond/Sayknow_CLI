@@ -158,3 +158,47 @@ export function startSessionHostGuard(
 		clear(timer);
 	};
 }
+
+/** How often a session host checks whether anything still uses its session. */
+export const SESSION_HOST_IDLE_CHECK_MS = 60_000;
+
+/**
+ * Close a detached session host once nothing has used its session for `idleMs`.
+ * Idle time is counted in checks, not wall-clock time: a laptop that slept all
+ * weekend must not wake up to a closed session, and an attached editor needs a
+ * moment after waking to renew its lease. The transcript stays, so the session
+ * can still be resumed. Returns a function that stops the watch.
+ */
+export function startSessionHostIdleClose(options: {
+	idleMs: number;
+	/** Work in progress, or a client attached. Sampled on every check. */
+	inUse: () => boolean;
+	/** Reports activity between checks, such as a turn shorter than one interval. */
+	onActivity: (listener: () => void) => () => void;
+	onIdle: () => void;
+	intervalMs?: number;
+	setInterval?: typeof setInterval;
+	clearInterval?: typeof clearInterval;
+}): () => void {
+	const testInterval = Number(process.env.SKC_SDK_TEST_HOST_GUARD_MS);
+	const intervalMs =
+		options.intervalMs ??
+		(Number.isFinite(testInterval) && testInterval > 0 ? testInterval : SESSION_HOST_IDLE_CHECK_MS);
+	const set = options.setInterval ?? setInterval;
+	const clear = options.clearInterval ?? clearInterval;
+	let idleFor = 0;
+	const unsubscribe = options.onActivity(() => {
+		idleFor = 0;
+	});
+	const stop = () => {
+		clear(timer);
+		unsubscribe();
+	};
+	const timer = set(() => {
+		idleFor = options.inUse() ? 0 : idleFor + intervalMs;
+		if (idleFor < options.idleMs) return;
+		stop();
+		options.onIdle();
+	}, intervalMs);
+	return stop;
+}

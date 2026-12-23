@@ -1,10 +1,29 @@
+import { logger } from "@sayknow-cli/utils";
 import type { DiscordInboundEvent, DiscordMessageComponent, DiscordProvider, DiscordThread } from "./discord-provider";
 
 const API_BASE = "https://discord.com/api/v10";
 const GATEWAY_INTENTS = 1 + 512 + 32_768;
 const MAX_RATE_LIMIT_RETRIES = 2;
+/** A request that Discord holds back for longer fails instead of waiting. */
+const MAX_RATE_LIMIT_WAIT_MS = 60_000;
 const NONCE_PREFIX = "<!-- skc-thread-nonce:";
 const INVALID_SESSION_RECONNECT_DELAY_MS = 1_000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const HELLO_TIMEOUT_MS = 30_000;
+const MIN_RECONNECT_DELAY_MS = 250;
+const MAX_RECONNECT_DELAY_MS = 30_000;
+/** A connection that lasted this long was working, so its loss starts over at the shortest delay. */
+const STABLE_CONNECTION_MS = 60_000;
+/** Discord closes with these for a bad token, shard or intent setup: reconnecting cannot help until that is fixed. */
+const REFUSED_CLOSE_CODES = new Set([4_004, 4_010, 4_011, 4_012, 4_013, 4_014]);
+/** Every try spends one of the bot's 1,000 daily logins, and Discord resets the token when they run out. */
+const REFUSED_RECONNECT_DELAY_MS = 5 * 60_000;
+/** Discord ends the session on 1000 and 1001. After any other code the next connection can resume it. */
+const RESUMABLE_CLOSE_CODE = 4_000;
+/** Discord closes with these when the session cannot be resumed: a wrong sequence, or it timed out. */
+const LOST_SESSION_CLOSE_CODES = new Set([4_007, 4_009]);
+const MAX_EVENT_RETRIES = 3;
+const EVENT_RETRY_DELAY_MS = 1_000;
 
 const NONCE_SUFFIX = " -->";
 
@@ -58,6 +77,10 @@ export class DiscordLiveProvider implements DiscordProvider {
 	#gatewayError: Error | undefined;
 	#gatewayReady = false;
 	#awaitingHeartbeatAck = false;
+	#connectedAt = 0;
+	#shortConnections = 0;
+	/** When Discord takes the next request again, by method and path. Only set for requests that failed. */
+	readonly #limitedUntil = new Map<string, number>();
 
 	constructor(options: DiscordLiveProviderOptions) {
 		this.applicationId = options.applicationId;
@@ -234,6 +257,7 @@ export class DiscordLiveProvider implements DiscordProvider {
 		if (!this.#stopped) return;
 		this.#onEvent = onEvent;
 		this.#stopped = false;
+		this.#shortConnections = 0;
 		try {
 			const me = await this.#request("/users/@me");
 			const id = this.#string(me, "id");
@@ -271,12 +295,28 @@ export class DiscordLiveProvider implements DiscordProvider {
 		this.#gatewayError = undefined;
 		this.#gatewayReady = false;
 		this.#awaitingHeartbeatAck = false;
+		this.#connectedAt = this.#now();
+		// The heartbeat replaces this timer once Discord says hello. Nothing else ends a connection
+		// that is never answered: Bun does not time out a WebSocket handshake.
+		this.#heartbeat = this.#setInterval(
+			() => socket.close(RESUMABLE_CLOSE_CODE, "no gateway hello"),
+			HELLO_TIMEOUT_MS,
+		);
 		socket.addEventListener("message", event => {
 			void this.#handleGateway(socket, event).catch(error => this.#handleGatewayFailure(socket, error));
 		});
-		socket.addEventListener("close", () => this.#scheduleReconnect(socket));
+		socket.addEventListener("close", event => {
+			const { code } = event as CloseEvent;
+			const refused = REFUSED_CLOSE_CODES.has(code);
+			if (refused)
+				logger.error("Discord refused the gateway connection; check the bot token and its Message Content intent", {
+					code,
+				});
+			if (LOST_SESSION_CLOSE_CODES.has(code)) this.#forgetSession();
+			this.#scheduleReconnect(socket, refused ? REFUSED_RECONNECT_DELAY_MS : undefined);
+		});
 		socket.addEventListener("error", () => {
-			if (socket.readyState !== 3) socket.close();
+			if (socket.readyState !== 3) socket.close(RESUMABLE_CLOSE_CODE, "gateway socket error");
 		});
 	}
 
@@ -310,19 +350,15 @@ export class DiscordLiveProvider implements DiscordProvider {
 		if (frame.op === 9) {
 			// Discord permits a RESUME only when d is exactly true. An invalid
 			// non-resumable session must discard all resume identity before IDENTIFY.
-			if (frame.d !== true) {
-				this.#sequence = null;
-				this.#sessionId = undefined;
-				this.#resumeGatewayUrl = undefined;
-			}
+			if (frame.d !== true) this.#forgetSession();
 			this.#gatewayReady = false;
 			this.#awaitingHeartbeatAck = false;
 			this.#scheduleReconnect(socket, INVALID_SESSION_RECONNECT_DELAY_MS);
-			if (socket.readyState !== 3) socket.close();
+			if (socket.readyState !== 3) socket.close(RESUMABLE_CLOSE_CODE, "invalid session");
 			return;
 		}
 		if (frame.op === 7) {
-			socket.close();
+			socket.close(RESUMABLE_CLOSE_CODE, "reconnect requested");
 			return;
 		}
 		if (frame.op !== 0) return;
@@ -333,10 +369,40 @@ export class DiscordLiveProvider implements DiscordProvider {
 		}
 		if (frame.t === "READY" || frame.t === "RESUMED") this.#gatewayReady = true;
 		const inbound = this.#inbound(frame.t, payload);
-		if (inbound && !inbound.bot && inbound.authorId !== this.#botUserId) await this.#onEvent?.(inbound);
+		if (inbound && !inbound.bot && inbound.authorId !== this.#botUserId) await this.#deliver(inbound);
 	}
+
+	/**
+	 * Hands a failed event over again: a resume starts after the last event received, so Discord will not.
+	 * That cannot run a command twice, because the daemon records an event under its id before it acts on it.
+	 */
+	async #deliver(event: DiscordInboundEvent): Promise<void> {
+		for (let attempt = 0; !this.#stopped; attempt++) {
+			try {
+				return await this.#onEvent?.(event);
+			} catch (error) {
+				if (attempt >= MAX_EVENT_RETRIES) {
+					logger.error("Discord message or answer was dropped after repeated failures", {
+						eventId: event.id,
+						error: String(error),
+					});
+					throw error;
+				}
+				await this.#sleep(EVENT_RETRY_DELAY_MS * 2 ** attempt);
+			}
+		}
+	}
+
+	#forgetSession(): void {
+		this.#sequence = null;
+		this.#sessionId = undefined;
+		this.#resumeGatewayUrl = undefined;
+	}
+
 	#handleGatewayFailure(socket: DiscordGatewaySocket, error: unknown): void {
-		this.#gatewayError = error instanceof Error ? error : new Error("Discord gateway event handler failed");
+		// Only a new connection clears the error, so a late failure must not mark the connection that replaced this one.
+		if (socket === this.#socket)
+			this.#gatewayError = error instanceof Error ? error : new Error("Discord gateway event handler failed");
 		if (socket.readyState !== 3) socket.close(1_011, "gateway handler failed");
 	}
 
@@ -364,25 +430,27 @@ export class DiscordLiveProvider implements DiscordProvider {
 		if (this.#awaitingHeartbeatAck) {
 			this.#gatewayReady = false;
 			this.#gatewayError = new Error("Discord gateway heartbeat ACK timed out");
-			socket.close(4_000, "missed heartbeat ACK");
+			socket.close(RESUMABLE_CLOSE_CODE, "missed heartbeat ACK");
 			return;
 		}
 		this.#awaitingHeartbeatAck = true;
 		socket.send(JSON.stringify({ op: 1, d: this.#sequence }));
 	}
 
-	#scheduleReconnect(socket: DiscordGatewaySocket, minimumDelayMs = 250): void {
+	#scheduleReconnect(socket: DiscordGatewaySocket, minimumDelayMs = MIN_RECONNECT_DELAY_MS): void {
 		if (socket !== this.#socket) return;
 		this.#heartbeat?.cancel();
 		this.#heartbeat = undefined;
 		if (this.#stopped || this.#reconnect) return;
-		const reconnectAt = this.#now() + minimumDelayMs;
+		if (this.#now() - this.#connectedAt >= STABLE_CONNECTION_MS) this.#shortConnections = 0;
+		const backoffMs = Math.min(MAX_RECONNECT_DELAY_MS, MIN_RECONNECT_DELAY_MS * 2 ** this.#shortConnections++);
 		this.#reconnect = this.#setTimeout(
 			() => {
 				this.#reconnect = undefined;
 				this.#connect(this.#resumeGatewayUrl ?? this.#gatewayUrl ?? "wss://gateway.discord.gg");
 			},
-			Math.max(0, reconnectAt - this.#now()),
+			// Spread out, so that bots which lost Discord together do not all come back at the same moment.
+			Math.max(minimumDelayMs, backoffMs) * (1 + Math.random() / 2),
 		);
 	}
 
@@ -416,18 +484,33 @@ export class DiscordLiveProvider implements DiscordProvider {
 		return await this.#requestWithHeaders(path, { "Content-Type": "application/json" }, init);
 	}
 	async #requestWithHeaders(path: string, headers: Record<string, string>, init: RequestInit): Promise<unknown> {
+		const route = `${init.method ?? "GET"} ${path.split("?", 1)[0]}`;
 		for (let attempt = 0; ; attempt++) {
+			if ((this.#limitedUntil.get(route) ?? 0) > this.#now())
+				throw new Error("Discord API rate limit has not expired yet");
 			const mergedHeaders = new Headers(headers);
 			for (const [key, value] of new Headers(init.headers)) mergedHeaders.set(key, value);
-			const response = await this.#fetch(`${this.#apiBaseUrl}${path}`, { ...init, headers: mergedHeaders });
+			const response = await this.#fetch(`${this.#apiBaseUrl}${path}`, {
+				...init,
+				headers: mergedHeaders,
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			});
 			if (response.status !== 429) {
 				if (!response.ok) throw new Error(`Discord API request failed (${response.status})`);
 				return response.status === 204 ? undefined : await response.json();
 			}
-			if (attempt >= MAX_RATE_LIMIT_RETRIES) throw new Error("Discord API rate limit retry exhausted");
-			const limited = this.#record(await response.json());
-			const seconds = this.#number(limited, "retry_after") ?? 1;
-			await this.#sleep(Math.max(0, seconds * 1_000));
+			// A blocked address gets a plain page instead of JSON, with the wait only in the header.
+			const limited = this.#record(await response.json().catch(() => undefined));
+			const seconds = this.#number(limited, "retry_after") ?? (Number(response.headers.get("retry-after")) || 1);
+			const waitMs = Math.max(0, seconds * 1_000);
+			if (attempt >= MAX_RATE_LIMIT_RETRIES || waitMs > MAX_RATE_LIMIT_WAIT_MS) {
+				// Failed effects are retried within seconds, which would be earlier than Discord asked.
+				for (const [limitedRoute, until] of this.#limitedUntil)
+					if (until <= this.#now()) this.#limitedUntil.delete(limitedRoute);
+				this.#limitedUntil.set(route, this.#now() + waitMs);
+				throw new Error("Discord API rate limit retry exhausted");
+			}
+			await this.#sleep(waitMs);
 		}
 	}
 
@@ -479,7 +562,7 @@ export class DiscordLiveProvider implements DiscordProvider {
 			const author = this.#record(data.author);
 			const authorId = this.#string(author, "id");
 			const parentId = this.#parentId(data);
-			if (!id || !guildId || !threadId || !parentId || !authorId) return undefined;
+			if (!id || !guildId || !threadId || !authorId) return undefined;
 			return {
 				id,
 				guildId,

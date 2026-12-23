@@ -3,6 +3,7 @@ import type { ThinkingLevel } from "@sayknow-cli/agent-core";
 import type { Api, Model } from "@sayknow-cli/ai";
 import { logger } from "@sayknow-cli/utils";
 import { CHANGELOG_CATEGORIES } from "../../commit/types";
+import type { SecretObfuscator } from "../../secrets";
 import * as git from "../../utils/git";
 import { detectChangelogBoundaries } from "./detect";
 import { generateChangelogEntries } from "./generate";
@@ -20,6 +21,7 @@ export interface ChangelogFlowInput {
 	stagedFiles: string[];
 	dryRun: boolean;
 	maxDiffChars?: number;
+	obfuscator?: SecretObfuscator;
 	onProgress?: (message: string) => void;
 }
 
@@ -45,8 +47,11 @@ export async function runChangelogFlow({
 	stagedFiles,
 	dryRun,
 	maxDiffChars,
+	obfuscator,
 	onProgress,
 }: ChangelogFlowInput): Promise<string[]> {
+	// The reply is written to a changelog, so placeholders in it are never restored.
+	const hide = (text: string): string => obfuscator?.obfuscate(text) ?? text;
 	if (stagedFiles.length === 0) return [];
 	onProgress?.("Detecting changelog boundaries...");
 	const boundaries = await detectChangelogBoundaries(cwd, stagedFiles);
@@ -55,9 +60,9 @@ export async function runChangelogFlow({
 	const updated: string[] = [];
 	for (const boundary of boundaries) {
 		onProgress?.(`Generating entries for ${boundary.changelogPath}…`);
-		const diff = await git.diff(cwd, { cached: true, files: boundary.files });
+		const diff = hide(await git.diff(cwd, { cached: true, files: boundary.files }));
 		if (!diff.trim()) continue;
-		const stat = await git.diff(cwd, { stat: true, cached: true, files: boundary.files });
+		const stat = hide(await git.diff(cwd, { stat: true, cached: true, files: boundary.files }));
 		const diffForPrompt = truncateDiff(diff, maxDiffChars ?? DEFAULT_MAX_DIFF_CHARS);
 		const changelogContent = await Bun.file(boundary.changelogPath).text();
 		let unreleased: { startLine: number; endLine: number; entries: Record<string, string[]> };
@@ -67,7 +72,7 @@ export async function runChangelogFlow({
 			logger.warn("commit changelog parse skipped", { path: boundary.changelogPath, error: String(error) });
 			continue;
 		}
-		const existingEntries = formatExistingEntries(unreleased.entries);
+		const existingEntries = hide(formatExistingEntries(unreleased.entries));
 		const isPackageChangelog = path.resolve(boundary.changelogPath) !== path.resolve(cwd, "CHANGELOG.md");
 		const generated = await generateChangelogEntries({
 			model,

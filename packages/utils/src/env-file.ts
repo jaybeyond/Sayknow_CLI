@@ -12,6 +12,16 @@ import { isSafeEnvValue } from "./spawn-env";
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
+ * A line Bun itself reads as a declaration: the key, then the text after its
+ * separator. The line parser accepts more (`KEY:value`, or a key after a BOM or
+ * no-break space), so a declaration only it can see must not hide an earlier one.
+ */
+const BUN_DECLARATION = /^[\t\v\f ]*(?:export[\t\v\f ]+)?([\w.-]+)[\t\v\f ]*(?:=|:(?=[\t\v\f ]))([\s\S]*)$/;
+
+/** Bun trims bytes, so it can cut the last character of a value and leave this in its place. */
+const REPLACEMENT_CHARACTER = String.fromCharCode(0xfffd);
+
+/**
  * Strict shell-identifier shape. Used for dotenv keys we accept into
  * `Bun.env` — those should be referenceable as `$NAME` from POSIX shells,
  * so we reject anything outside `[A-Za-z_][A-Za-z0-9_]*`.
@@ -64,9 +74,9 @@ function stripInlineDotenvComment(value: string): string {
 			quote = quote ? undefined : char;
 			continue;
 		}
-		if (char === "#" && !quote) return value.slice(0, i).trimEnd();
+		if (char === "#" && !quote) return value.slice(0, i);
 	}
-	return value.trimEnd();
+	return value;
 }
 
 /**
@@ -165,10 +175,12 @@ export function parseEnvFileContent(content: string): Record<string, string> {
 /**
  * What the caller's checkout declares through its dotenv files.
  *
- * `values` is the merged declaration set, later layers winning. `dynamic` holds
- * the keys whose surviving declaration is one Bun expands at load time, or whose
- * raw text is quoted in a way this line parser does not decode. Provenance
- * refuses those keys instead of comparing a value Bun may have loaded differently.
+ * `values` holds one declaration per key: the one the live environment value could
+ * have come from when any layer has it, else the last one in layer order. So a
+ * caller that compares a live value with `values` sees every declaration.
+ * `dynamic` holds the keys whose surviving declaration is one Bun expands at load
+ * time, or whose raw text this line parser does not decode. Provenance refuses
+ * those keys instead of comparing a value Bun may have loaded differently.
  */
 export interface ProjectEnvSnapshot {
 	values: Record<string, string>;
@@ -193,21 +205,23 @@ export function canonicalEnvKey(name: string): string {
 	return process.platform === "win32" ? name.toUpperCase() : name;
 }
 
+/** `trim()` removes this from a line start, but Bun does not read a key after it. */
+const NO_BREAK_SPACE = String.fromCharCode(0xa0);
+
 /**
- * Keys Bun's dotenv loader accepts that are not shell identifiers. Bun loads
- * names containing `-` or `.` (e.g. `npm_config_node-options`, which npm reads as
- * `node-options`), but the line parser keeps only identifiers, so provenance
- * would never see them. They are refused as dynamic, like a dropped quoted key.
+ * Bun lets a declaration cross line breaks: between the key and its separator,
+ * before an opening quote, and after the `:` of a bare `KEY:` line, whose value is
+ * then the whole next line. Rewrite those onto one line for the line parser. That
+ * next line stays as well, marked as not read by Bun, because SKC still loads it.
  */
-function nonIdentifierDeclarationKeys(content: string): Set<string> {
-	const keys = new Set<string>();
-	for (const line of content.split("\n")) {
-		const trimmed = line.trim();
-		if (!trimmed || trimmed.startsWith("#")) continue;
-		const key = /^(?:export\s+)?([A-Za-z0-9_.-]+)\s*(?:=|:)/.exec(trimmed)?.[1];
-		if (key && !isValidEnvName(key)) keys.add(canonicalEnvKey(key));
-	}
-	return keys;
+function joinSplitDeclarations(content: string): string {
+	return content
+		.replace(/(?<![^\r\n])([\t\v\f ]*(?:export[\t\v\f ]+)?[\w.-]+)[\t\v\f ]*[\r\n][\t\v\f \r\n]*(?=[=:])/g, "$1")
+		.replace(/([=:])[\t\v\f ]*[\r\n][\t\v\f \r\n]*(?=["'`])/g, "$1 ")
+		.replace(
+			/(?<![^\r\n])([\t\v\f ]*(?:export[\t\v\f ]+)?[\w.-]+[\t\v\f ]*:)(?:\n|\r(?!\n))(?=([^\r\n]*))/g,
+			`$1 $2\n${NO_BREAK_SPACE}`,
+		);
 }
 
 /**
@@ -224,7 +238,7 @@ function quotedValueMayContinue(raw: string): boolean {
 	if (opener !== '"' && opener !== "'" && opener !== "`") return false;
 	for (let i = 1; i < value.length; i++) {
 		if (value[i] !== opener || value[i - 1] === "\\") continue;
-		if (/^\s*(?:#.*)?$/.test(value.slice(i + 1))) return false;
+		if (/^[\t\v\f ]*(?:#.*)?$/.test(value.slice(i + 1))) return false;
 	}
 	return true;
 }
@@ -239,24 +253,28 @@ function quotedValueMayContinue(raw: string): boolean {
  * The bytes inside the quotes are not decoded. Every declaration after a quoted
  * value that may continue onto later lines is refused: Bun 1.3 may have read
  * that line as part of the value and kept an earlier declaration of the key.
+ * Bun also loads names that are not shell identifiers (e.g.
+ * `npm_config_node-options`, which npm reads as `node-options`). The line parser
+ * drops those, so they are always refused.
  */
 function quotedDeclarationKeys(content: string): Set<string> {
 	const quoted = new Set<string>();
-	let continued = false;
-	for (const line of content.split("\n")) {
+	// Bun also ends a line at a carriage return on its own, and the line parser does
+	// not. No editor writes that today, so refuse every declaration in such a file.
+	let continued = /\r(?!\n)/.test(content);
+	for (const line of content.split(/[\r\n]/)) {
 		const trimmed = line.trim();
 		if (!trimmed || trimmed.startsWith("#")) continue;
 		const wasContinued = continued;
 		// Any declaration Bun reads can open a value, including a name the line parser drops.
-		const separator = /[=:]/.exec(trimmed);
-		if (separator && quotedValueMayContinue(trimmed.slice(separator.index + 1))) continued = true;
-		// `.` stops at a carriage return, which is why the line parser drops the key.
-		const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|:)\s*([\s\S]*)$/.exec(trimmed);
+		const separator = /[=:]/.exec(line);
+		if (separator && quotedValueMayContinue(line.slice(separator.index + 1))) continued = true;
+		const match = BUN_DECLARATION.exec(line);
 		const key = match?.[1];
-		if (!key || !isValidEnvName(key)) continue;
+		if (!key) continue;
 		const canonical = canonicalEnvKey(key);
-		const comparable = stripInlineDotenvComment(match[2] ?? "");
-		if (wasContinued || rawValueDisagreesWithLineParser(comparable)) quoted.add(canonical);
+		const disagrees = !isValidEnvName(key) || rawValueDisagreesWithLineParser(match[2] ?? "");
+		if (wasContinued || disagrees) quoted.add(canonical);
 		else quoted.delete(canonical);
 	}
 	return quoted;
@@ -291,7 +309,14 @@ function dotenvQuotedLiteral(value: string): string {
 }
 
 function rawValueDisagreesWithLineParser(raw: string): boolean {
-	const trimmed = raw.trim();
+	// The line parser drops a value that holds NUL, and a line that `.` cannot cross.
+	if (raw.includes("\0") || !/^.*$/.test(raw)) return true;
+	const uncommented = stripInlineDotenvComment(raw);
+	const quoted = /["'`]/.test(uncommented);
+	// `trim()` removes a no-break space or BOM that Bun keeps. Next to a quote, that
+	// character decides whether Bun treats the value as quoted.
+	if (quoted && /^[\t\v\f ]*[^\S\t\v\f ]|[^\S\t\v\f ][\t\v\f ]*$/.test(uncommented)) return true;
+	const trimmed = uncommented.trim();
 	const opener = trimmed[0];
 	if (opener === '"' || opener === "'") {
 		const closed = indexOfUnescapedCloser(trimmed, opener);
@@ -300,7 +325,7 @@ function rawValueDisagreesWithLineParser(raw: string): boolean {
 			// Bun 1.4 loads `v`. Neither form can be value-compared safely across both.
 			if (trimmed.slice(closed + 1).trim() !== "") return true;
 			const inner = trimmed.slice(1, closed);
-			if (inner.includes(opener) || inner.includes("`") || inner.includes("\r") || inner.includes("\n")) return true;
+			if (inner.includes(opener) || inner.includes("`")) return true;
 			// Bun turns only `\n` and `\r` into controls inside double quotes.
 			if (opener === '"' && /\\[nr]/.test(inner)) return true;
 			// Provenance trims the snapshot and compares it with Bun's untrimmed runtime value.
@@ -308,7 +333,7 @@ function rawValueDisagreesWithLineParser(raw: string): boolean {
 			return false;
 		}
 	}
-	return /["'`\r]/.test(trimmed);
+	return quoted;
 }
 
 /**
@@ -368,28 +393,36 @@ function readBoundedEnvFile(filePath: string, maxFileBytes: number): { content?:
 	}
 }
 
-export function projectEnvSnapshot(cwd = process.cwd(), options: ProjectEnvSnapshotOptions = {}): ProjectEnvSnapshot {
-	if (
-		options.maxFileBytes !== undefined &&
-		(!Number.isSafeInteger(options.maxFileBytes) || options.maxFileBytes < 0)
-	) {
-		throw new RangeError("maxFileBytes must be a non-negative safe integer");
-	}
-	const files = projectEnvLayerFiles(process.env.NODE_ENV);
+/**
+ * Layers whose values may already be in this process, the one SKC overlays first.
+ *
+ * Bun picks its layer before any code runs, from `BUN_ENV ?? NODE_ENV`: exactly
+ * `production` or `test`, and development for everything else. A project file can
+ * declare both names, so the values visible now do not say which layer Bun read.
+ * Development is therefore always a candidate.
+ */
+function projectEnvLayerCandidates(): Set<string> {
+	const { BUN_ENV: bunEnv, NODE_ENV: nodeEnv } = process.env;
+	const layers = new Set([nodeEnv || "development", "development"]);
+	if (bunEnv === "production" || bunEnv === "test") layers.add(bunEnv);
+	return layers;
+}
+
+function readProjectEnvLayers(cwd: string, files: string[], maxFileBytes: number | undefined): ProjectEnvSnapshot {
 	const values: Record<string, string> = {};
 	const dynamic = new Set<string>();
 	let incomplete = false;
 	for (const file of files) {
 		const filePath = path.join(cwd, file);
 		let content: string;
-		if (options.maxFileBytes === undefined) {
+		if (maxFileBytes === undefined) {
 			try {
 				content = fs.readFileSync(filePath, "utf-8");
 			} catch {
 				continue;
 			}
 		} else {
-			const boundedRead = readBoundedEnvFile(filePath, options.maxFileBytes);
+			const boundedRead = readBoundedEnvFile(filePath, maxFileBytes);
 			if (boundedRead.incomplete) {
 				incomplete = true;
 				continue;
@@ -397,25 +430,52 @@ export function projectEnvSnapshot(cwd = process.cwd(), options: ProjectEnvSnaps
 			if (boundedRead.content === undefined) continue;
 			content = boundedRead.content;
 		}
-		const quoted = quotedDeclarationKeys(content);
+		const text = joinSplitDeclarations(content);
+		const quoted = quotedDeclarationKeys(text);
 		const seen = new Set<string>();
-		for (const [rawKey, value] of Object.entries(parseEnvFileContent(content))) {
-			const key = canonicalEnvKey(rawKey);
-			seen.add(key);
-			values[key] = value;
-			// A quoted declaration Bun may decode differently is refused, same as `$`.
-			// Unquoted values, and one plain pair of quotes, still compare by text.
-			if (quoted.has(key) || /[$`]/.test(value)) dynamic.add(key);
-			else dynamic.delete(key);
+		for (const line of text.split("\n")) {
+			for (const [rawKey, value] of Object.entries(parseEnvFileContent(line))) {
+				const key = canonicalEnvKey(rawKey);
+				seen.add(key);
+				const live = process.env[key];
+				// Bun and this parser can disagree about which declaration wins, so one
+				// that matches the live value stays.
+				if (live === undefined || values[key] !== live) {
+					values[key] = live !== undefined && live.trim() === value.trim() ? live : value;
+				}
+				// A quoted declaration Bun may decode differently is refused, same as `$`.
+				// Unquoted values, and one plain pair of quotes, still compare by text.
+				if (quoted.has(key) || /[$`]/.test(value) || live?.includes(REPLACEMENT_CHARACTER)) dynamic.add(key);
+				else if (BUN_DECLARATION.test(line)) dynamic.delete(key);
+			}
 		}
-		// The line parser drops a key when `.` cannot cross a carriage return, or
-		// when Bun accepts a non-identifier name. Keep that key in the snapshot so
-		// the value Bun loaded is not an override.
-		for (const key of [...quoted, ...nonIdentifierDeclarationKeys(content)]) {
+		// The line parser drops a key when `.` cannot cross its line, or when Bun
+		// accepts a non-identifier name. Keep that key in the snapshot so the value Bun
+		// loaded is not an override.
+		for (const key of quoted) {
 			if (seen.has(key)) continue;
 			values[key] = "";
 			dynamic.add(key);
 		}
 	}
 	return incomplete ? { values, dynamic, incomplete: true } : { values, dynamic };
+}
+
+export function projectEnvSnapshot(cwd = process.cwd(), options: ProjectEnvSnapshotOptions = {}): ProjectEnvSnapshot {
+	if (
+		options.maxFileBytes !== undefined &&
+		(!Number.isSafeInteger(options.maxFileBytes) || options.maxFileBytes < 0)
+	) {
+		throw new RangeError("maxFileBytes must be a non-negative safe integer");
+	}
+	const merged: ProjectEnvSnapshot = { values: {}, dynamic: new Set() };
+	for (const layer of projectEnvLayerCandidates()) {
+		const read = readProjectEnvLayers(cwd, projectEnvLayerFiles(layer), options.maxFileBytes);
+		for (const [key, value] of Object.entries(read.values)) {
+			if (merged.values[key] === undefined || value === process.env[key]) merged.values[key] = value;
+		}
+		for (const key of read.dynamic) merged.dynamic.add(key);
+		if (read.incomplete) merged.incomplete = true;
+	}
+	return merged;
 }

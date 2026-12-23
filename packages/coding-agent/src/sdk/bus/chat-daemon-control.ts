@@ -17,7 +17,14 @@ import type {
 import { resolveSkcRuntimeSpawnInfo } from "../../daemon/runtime";
 import { isProcessIncarnation, processIncarnation } from "../broker/process-incarnation";
 import { unscopedEnvironment } from "../broker/scope";
-import { getNotificationConfig, isDiscordConfigured, isSlackConfigured } from "./config";
+import {
+	getNotificationConfig,
+	isDiscordConfigured,
+	isSlackConfigured,
+	loadNotificationConfigFile,
+	type NotificationSettingsReader,
+	parseNotificationSettingsSnapshot,
+} from "./config";
 
 export type ChatDaemonKind = "discord" | "slack";
 export type ChatDaemonAction = "stop" | "reload";
@@ -40,10 +47,14 @@ export type ChatDaemonAction = "stop" | "reload";
  * retires a running owner once its notifications are definitely disabled.
  * Slack generation 16 reclaims the daemon's own expired root publication lease.
  * Discord generation 16 and Slack generation 17 adopt the SKC native crate cutover.
+ * Discord generation 17 accepts inbound events only from the configured user, so
+ * an upgraded host must replace predecessors that obey anyone in the thread.
+ * Slack generation 18 applies a changed or removed authorized user while running, so
+ * predecessors that keep obeying the user they started with must be replaced.
  */
 export const CHAT_DAEMON_GENERATIONS: Readonly<Record<ChatDaemonKind, number>> = {
-	discord: 16,
-	slack: 17,
+	discord: 17,
+	slack: 18,
 };
 
 export function chatDaemonGeneration(kind: ChatDaemonKind): number {
@@ -268,7 +279,7 @@ export function chatDaemonPaths(
 	};
 }
 
-function identityFor(settings: Settings, kind: ChatDaemonKind): string | undefined {
+function identityFor(settings: NotificationSettingsReader, kind: ChatDaemonKind): string | undefined {
 	const cfg = getNotificationConfig(settings);
 	if (kind === "discord") {
 		if (!isDiscordConfigured(cfg)) return undefined;
@@ -291,6 +302,14 @@ function identityFor(settings: Settings, kind: ChatDaemonKind): string | undefin
 		String(cfg.redact),
 		cfg.verbosity,
 	]);
+}
+
+/** Identity that a daemon started now would publish. */
+function savedIdentity(agentDir: string, kind: ChatDaemonKind): string | undefined {
+	const saved = loadNotificationConfigFile(agentDir);
+	if (saved.status !== "ok") return undefined;
+	const snapshot = parseNotificationSettingsSnapshot(saved.value);
+	return identityFor({ getAgentDir: () => agentDir, getNotificationSettingsSnapshot: () => snapshot }, kind);
 }
 
 function fingerprint(values: string[]): string {
@@ -412,6 +431,8 @@ type ChatDaemonStateClassification =
 	| "newer"
 	| "malformed"
 	| "unauthorized"
+	/** Verified live owner that was started with other settings. It is asked to stop, never signaled. */
+	| "reconfigured"
 	| "stopped";
 
 export class ChatDaemonController implements BuiltInDaemonController {
@@ -457,7 +478,12 @@ export class ChatDaemonController implements BuiltInDaemonController {
 		if (!identity) return "disabled";
 		const existing = await readChatDaemonState(this.settings.getAgentDir(), this.kind);
 		const classification = this.classify(existing, identity);
-		if (classification === "malformed" || classification === "unauthorized")
+		if (
+			classification === "malformed" ||
+			classification === "unauthorized" ||
+			// A session that still holds the settings from before a change must not replace the daemon of the saved ones.
+			(classification === "reconfigured" && savedIdentity(this.settings.getAgentDir(), this.kind) !== identity)
+		)
 			throw new Error(`Unable to replace unauthorized ${this.kind} daemon owner`);
 		if (existing && this.isSignalableMatchingOwner(existing)) {
 			if (classification === "compatible" || classification === "newer") {
@@ -471,7 +497,7 @@ export class ChatDaemonController implements BuiltInDaemonController {
 					throw new Error(`Unable to replace newer ${this.kind} daemon owner; upgrade this controller`);
 				throw new Error(`Unable to replace unhealthy ${this.kind} daemon owner`);
 			}
-			await this.stopForReplacement(existing);
+			await this.stopForReplacement(existing, classification === "reconfigured");
 		}
 		const spawned = await this.spawn();
 		if (spawned) return "owner_spawned";
@@ -532,7 +558,7 @@ export class ChatDaemonController implements BuiltInDaemonController {
 				warnings,
 			);
 		}
-		if (state.identity !== this.identity() || !this.ownsCapturedState(state, before))
+		if (!this.ownsCapturedState(state, before))
 			return this.result(
 				action,
 				false,
@@ -551,9 +577,11 @@ export class ChatDaemonController implements BuiltInDaemonController {
 			incarnation: state.incarnation,
 			createdAt: Date.now(),
 		});
-		if (!(await this.signalIfOwner(state, "SIGTERM"))) return this.ownerChanged(action, requestId, before, warnings);
+		const reconfigured = classification === "reconfigured";
+		if (!reconfigured && !(await this.signalIfOwner(state, "SIGTERM")))
+			return this.ownerChanged(action, requestId, before, warnings);
 		let dead = await this.waitForDeath(state.pid, opts.gracefulTimeoutMs ?? DEFAULT_GRACEFUL_TIMEOUT_MS);
-		if (!dead && opts.force) {
+		if (!dead && opts.force && !reconfigured) {
 			if (!(await this.signalIfOwner(state, "SIGKILL")))
 				return this.ownerChanged(action, requestId, before, warnings);
 			dead = await this.waitForDeath(state.pid, opts.killTimeoutMs ?? DEFAULT_KILL_TIMEOUT_MS);
@@ -564,7 +592,11 @@ export class ChatDaemonController implements BuiltInDaemonController {
 			return this.result(
 				action,
 				false,
-				opts.force ? "old daemon did not exit after SIGKILL" : "old daemon did not exit; rerun with --force",
+				reconfigured
+					? `${this.kind} daemon was started with other settings and did not stop when asked; end process ${state.pid} and try again`
+					: opts.force
+						? "old daemon did not exit after SIGKILL"
+						: "old daemon did not exit; rerun with --force",
 				before,
 				after,
 				warnings,
@@ -635,7 +667,15 @@ export class ChatDaemonController implements BuiltInDaemonController {
 		if (isExactPreUpgradeUnavailableChatDaemonState(state)) return this.alive(state.pid) ? "malformed" : "stopped";
 		if (!hasSafeChatDaemonOwnerShape(state)) return "malformed";
 		if (this.isDefinitelyStoppedState(state)) return "stopped";
-		if (!identity || state.kind !== this.kind || state.identity !== identity) return "unauthorized";
+		if (!identity || state.kind !== this.kind) return "unauthorized";
+		const classification = this.classifyGeneration(state);
+		if (state.identity === identity) return classification;
+		return (classification === "compatible" || classification === "replaceable") &&
+			this.isSignalableMatchingOwner(state)
+			? "reconfigured"
+			: "unauthorized";
+	}
+	private classifyGeneration(state: ChatDaemonState): ChatDaemonStateClassification {
 		if (hasSafeChatDaemonStateShape(state)) {
 			if (state.generation < chatDaemonGeneration(this.kind)) return "replaceable";
 			return state.generation > chatDaemonGeneration(this.kind) ? "newer" : "compatible";
@@ -652,7 +692,7 @@ export class ChatDaemonController implements BuiltInDaemonController {
 		);
 	}
 
-	private async stopForReplacement(state: ChatDaemonState): Promise<void> {
+	private async stopForReplacement(state: ChatDaemonState, reconfigured: boolean): Promise<void> {
 		if (!this.isSignalableMatchingOwner(state)) return;
 
 		const requestId = this.deps.randomId?.() ?? crypto.randomUUID();
@@ -666,10 +706,10 @@ export class ChatDaemonController implements BuiltInDaemonController {
 			createdAt: Date.now(),
 		});
 		try {
-			if (!(await this.signalIfOwner(state, "SIGTERM")))
+			if (!reconfigured && !(await this.signalIfOwner(state, "SIGTERM")))
 				throw new Error(`${this.kind} daemon ownership changed; refusing replacement`);
 			let dead = await this.waitForDeath(state.pid, DEFAULT_GRACEFUL_TIMEOUT_MS);
-			if (!dead) {
+			if (!dead && !reconfigured) {
 				if (!(await this.signalIfOwner(state, "SIGKILL")))
 					throw new Error(`${this.kind} daemon ownership changed; refusing replacement`);
 				dead = await this.waitForDeath(state.pid, DEFAULT_KILL_TIMEOUT_MS);

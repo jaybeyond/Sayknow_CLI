@@ -9,6 +9,8 @@ real skc subprocess; that's covered by the integration smoke test.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+import threading
 
 import pytest
 
@@ -223,6 +225,119 @@ async def test_cancel_unknown_delivery_returns_false(settings: Settings, db: Dat
     # The set still records the request — a later register would fire — but
     # since no worker is armed, the cancel is harmless.
     assert "never-existed" in pool._cancelled  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_busy_issue_does_not_hold_up_the_queue(
+    settings: Settings, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run can take 40 minutes; only events of the same issue may wait for it."""
+    for delivery, number in (("first", 1), ("same-issue", 1), ("other-issue", 2)):
+        db.record_event(
+            delivery_id=delivery,
+            event_type="issues",
+            repo="octo/widget",
+            issue_key=f"octo/widget#{number}",
+            payload={"action": "opened"},
+        )
+    started = {name: asyncio.Event() for name in ("first", "same-issue", "other-issue")}
+    finish_first = asyncio.Event()
+
+    async def dispatch(self: WorkerPool, row: EventRow, *, slot_uid: int | None = None) -> None:
+        started[row.delivery_id].set()
+        if row.delivery_id == "first":
+            await finish_first.wait()
+
+    monkeypatch.setattr(WorkerPool, "_dispatch", dispatch)
+    pool = _make_pool(settings, db)
+    await pool.start()
+    try:
+        # Well below the dispatcher's 10 s poll.
+        await asyncio.wait_for(started["other-issue"].wait(), timeout=3)
+        assert not started["same-issue"].is_set()
+        finish_first.set()
+        await asyncio.wait_for(started["same-issue"].wait(), timeout=3)
+    finally:
+        finish_first.set()
+        await pool.stop(drain_timeout=1)
+    row = db.get_event("same-issue")
+    assert row is not None
+    assert row.attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_idle_dispatcher_deletes_expired_rows(settings: Settings, db: Database) -> None:
+    for index in range(201):  # one more than a batch
+        db.record_event(delivery_id=f"old-{index}", event_type="issues", repo=None, issue_key=None, payload={})
+        db.mark_event(f"old-{index}", "done")
+    db._conn.execute("UPDATE events SET received_at='2020', finished_at='2020'")  # noqa: SLF001
+    pool = _make_pool(settings, db)
+
+    settings.retention_days = 0  # keep forever
+    assert await pool._prune() is False  # noqa: SLF001
+    assert db.event_state_counts()["done"] == 201
+
+    settings.retention_days = 30
+    await pool.start()
+    try:
+        async with asyncio.timeout(3):  # well below the dispatcher's 10 s poll
+            while db.event_state_counts()["done"]:
+                await asyncio.sleep(0.01)
+    finally:
+        await pool.stop()
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_survives_a_failed_prune(
+    settings: Settings, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pruned, dispatched = asyncio.Event(), asyncio.Event()
+
+    async def dispatch(self: WorkerPool, row: EventRow, *, slot_uid: int | None = None) -> None:
+        dispatched.set()
+
+    async def wake_dispatcher() -> None:
+        await pruned.wait()
+        db.record_event(delivery_id="next", event_type="issues", repo=None, issue_key=None, payload={})
+        pool.wake()
+        await dispatched.wait()
+
+    loop = asyncio.get_running_loop()
+
+    def prune(**_kwargs: object) -> int:
+        loop.call_soon_threadsafe(pruned.set)
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(WorkerPool, "_dispatch", dispatch)
+    monkeypatch.setattr(db, "prune", prune)
+    pool = _make_pool(settings, db)
+    await pool.start()
+    try:
+        await asyncio.wait_for(wake_dispatcher(), timeout=3)
+    finally:
+        await pool.stop()
+
+
+@pytest.mark.asyncio
+async def test_running_agents_leave_a_thread_for_cancel_hooks(
+    settings: Settings, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every running agent blocks a thread, and asyncio's default pool has only CPUs + 4."""
+    monkeypatch.setattr("os.cpu_count", lambda: 1)
+    pool = _make_pool(settings, db)
+    await pool.start()
+    agents_done = threading.Event()
+    agents = [asyncio.create_task(asyncio.to_thread(agents_done.wait)) for _ in range(settings.max_concurrency)]
+    await asyncio.sleep(0)
+    cancelled = threading.Event()
+    pool._cancel_hooks["d-stuck"] = cancelled.set  # noqa: SLF001
+    try:
+        assert await asyncio.wait_for(pool.cancel_event("d-stuck"), timeout=3)
+        assert cancelled.is_set()
+    finally:
+        agents_done.set()
+        await asyncio.gather(*agents)
+        await pool.stop()
 
 
 @pytest.mark.asyncio

@@ -208,7 +208,7 @@ async def test_stop_cancels_hookless_inflight_task(settings: Settings, db: Datab
 
     Reproduces the P1 finding: pre-fix, stop()'s kill phase iterated cancel
     hooks only, so an in-flight task without a hook (still waiting on the
-    semaphore or inside RpcClient.__enter__) was left running and could
+    semaphore or inside AgentClient.__enter__) was left running and could
     proceed to spawn a fresh subprocess after stop() returned.
     """
     pool = _make_pool(settings, db)
@@ -219,7 +219,7 @@ async def test_stop_cancels_hookless_inflight_task(settings: Settings, db: Datab
     async def stuck_pre_hook() -> None:
         nonlocal reached_spawn
         pre_hook_started.set()
-        # Simulate waiting on a slow resource (semaphore / RpcClient.__enter__);
+        # Simulate waiting on a slow resource (semaphore / AgentClient.__enter__);
         # we never get a chance to register a cancel hook.
         try:
             await asyncio.sleep(5.0)

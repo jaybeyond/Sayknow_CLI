@@ -135,7 +135,7 @@ describe("telegram daemon self-heal (#2956)", () => {
 		const deadRoot = path.join(deadCwd, ".skc", "state");
 		const sdkDir = path.join(liveRoot, "sdk");
 		fs.mkdirSync(sdkDir, { recursive: true });
-		fs.writeFileSync(path.join(sdkDir, "S.json"), JSON.stringify({ url: "ws://s", token: "ts" }));
+		fs.writeFileSync(path.join(sdkDir, "S.json"), JSON.stringify({ url: "ws://127.0.0.1:1", token: "ts" }));
 		fs.rmSync(deadRoot, { recursive: true, force: true });
 
 		class FakeWs {
@@ -190,7 +190,7 @@ describe("telegram daemon self-heal (#2956)", () => {
 		const liveRoot = path.join(liveCwd, ".skc", "state");
 		const flakyRoot = path.join(flakyCwd, ".skc", "state");
 		for (const root of [liveRoot, flakyRoot]) fs.mkdirSync(path.join(root, "sdk"), { recursive: true });
-		fs.writeFileSync(path.join(liveRoot, "sdk", "S.json"), JSON.stringify({ url: "ws://s", token: "ts" }));
+		fs.writeFileSync(path.join(liveRoot, "sdk", "S.json"), JSON.stringify({ url: "ws://127.0.0.1:1", token: "ts" }));
 
 		class FakeWs {
 			static instances: FakeWs[] = [];

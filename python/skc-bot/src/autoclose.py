@@ -127,7 +127,7 @@ class AutocloseScheduler:
         Returns a counter dict (`closed`, `cancelled`, `retried`) summarizing
         what happened on this tick.
         """
-        rows = self._db.claim_due_closures(now=_utcnow_iso())
+        rows = await asyncio.to_thread(self._db.claim_due_closures, now=_utcnow_iso())
         counts = {"closed": 0, "cancelled": 0, "retried": 0}
         for row in rows:
             outcome = await self._process_row(row)

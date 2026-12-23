@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { readEndpoint as readOlderEndpoint } from "../src/notifications/telegram-reference";
 import {
 	buildActionMarkdown,
 	buildActionMessage,
 	createAliasTable,
 	decodeCallbackData,
 	encodeCallbackData,
+	readEndpoint,
 	routeInboundUpdate,
 	runTelegramReferenceClient,
 	sendTelegramHtmlChunks,
@@ -265,7 +267,7 @@ type ReferenceFetchCall = {
 function createReferenceClientFixture() {
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "skc-telegram-reference-test-"));
 	const endpointFile = path.join(directory, "endpoint.json");
-	fs.writeFileSync(endpointFile, JSON.stringify({ url: "ws://reference.test", token: "discovery token" }));
+	fs.writeFileSync(endpointFile, JSON.stringify({ url: "ws://127.0.0.1:1", token: "discovery token" }));
 
 	const calls: ReferenceFetchCall[] = [];
 	let releasePoll: (() => void) | undefined;
@@ -294,6 +296,22 @@ async function stopReferenceClient(
 	if (client) await client;
 }
 
+test.each([
+	["current", readEndpoint],
+	["older", readOlderEndpoint],
+] as const)("the %s endpoint reader accepts loopback and rejects a remote server", (_name, read) => {
+	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "skc-telegram-endpoint-test-"));
+	const endpointFile = path.join(directory, "endpoint.json");
+	try {
+		fs.writeFileSync(endpointFile, JSON.stringify({ url: "ws://127.0.0.1:1", token: "token", pid: 7, stale: true }));
+		expect(read(endpointFile)).toEqual({ url: "ws://127.0.0.1:1", token: "token", pid: 7, stale: true });
+		fs.writeFileSync(endpointFile, JSON.stringify({ url: "ws://sdk.example.test:1", token: "token", pid: 7 }));
+		expect(() => read(endpointFile)).toThrow("invalid endpoint file");
+	} finally {
+		fs.rmSync(directory, { force: true, recursive: true });
+	}
+});
+
 describe("telegram reference client negotiation", () => {
 	test("sends the protocol-v3 ask-controls ClientHello when the WebSocket opens", async () => {
 		const originalWebSocket = globalThis.WebSocket;
@@ -312,7 +330,7 @@ describe("telegram reference client negotiation", () => {
 			});
 
 			const socket = FakeReferenceWebSocket.instances[0]!;
-			expect(socket.url).toBe("ws://reference.test/?token=discovery%20token");
+			expect(socket.url).toBe("ws://127.0.0.1:1/?token=discovery%20token");
 			socket.emitOpen();
 
 			expect(socket.sent).toHaveLength(1);

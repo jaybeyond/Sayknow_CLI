@@ -142,8 +142,13 @@ def _signed(
     return {HEADER_TIMESTAMP: timestamp, HEADER_SIGNATURE: sig}
 
 
-def _build_app(cfg: Settings, gh_handler: Callable[[httpx.Request], httpx.Response] | None = None):
-    app = create_proxy_app(cfg)
+def _build_app(
+    cfg: Settings,
+    gh_handler: Callable[[httpx.Request], httpx.Response] | None = None,
+    *,
+    upstream: Path | None = None,
+):
+    app = create_proxy_app(cfg) if upstream is None else create_proxy_app(cfg, remote_url=lambda _repo: str(upstream))
     transport = httpx.MockTransport(gh_handler) if gh_handler is not None else None
     app.state.github = GitHubClient(_TOKEN, transport=transport)
     app.state.settings = cfg
@@ -155,36 +160,6 @@ async def _async_client(app) -> httpx.AsyncClient:
         transport=httpx.ASGITransport(app=app),
         base_url="http://proxy.test",
     )
-
-
-def test_read_origin_url_uses_safe_directory_and_slot_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from skc_bot.proxy import server as proxy_server
-
-    captured: dict[str, object] = {}
-    repo_dir = tmp_path / "repo"
-
-    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        captured["cmd"] = cmd
-        captured.update(kwargs)
-        return subprocess.CompletedProcess(cmd, 0, "https://github.com/octo/widget.git\n", "")
-
-    monkeypatch.setattr("skc_bot.proxy.server.subprocess.run", fake_run)
-    monkeypatch.setattr(
-        "skc_bot.proxy.server._slot_subprocess_kwargs",
-        lambda uid: {"user": uid, "group": uid, "extra_groups": [2000], "umask": 0o002},
-    )
-
-    assert proxy_server._read_origin_url(repo_dir, slot_uid=2001) == "https://github.com/octo/widget.git"
-
-    env = captured["env"]
-    assert isinstance(env, dict)
-    assert env["GIT_CONFIG_COUNT"] == "1"
-    assert env["GIT_CONFIG_KEY_0"] == "safe.directory"
-    assert env["GIT_CONFIG_VALUE_0"] == str(repo_dir)
-    assert captured["user"] == 2001
-    assert captured["group"] == 2001
-    assert captured["extra_groups"] == [2000]
-    assert captured["umask"] == 0o002
 
 
 # ============================================================================
@@ -691,8 +666,8 @@ async def test_github_error_passthrough_422(proxy_settings: Settings) -> None:
 
 
 async def test_git_clone_creates_pool_dir(proxy_settings: Settings, upstream_repo: Path) -> None:
-    app = _build_app(proxy_settings)
-    body = b'{"repo":"octo/widget","clone_url":"' + str(upstream_repo).encode() + b'","default_branch":"main"}'
+    app = _build_app(proxy_settings, upstream=upstream_repo)
+    body = b'{"repo":"octo/widget","default_branch":"main"}'
     async with await _async_client(app) as client:
         resp = await client.post(
             "/gh/v1/git/clone",
@@ -718,7 +693,7 @@ async def test_git_fetch_repairs_missing_alternate_and_bad_ref(proxy_settings: S
     alternates = pool_dir / ".git" / "objects" / "info" / "alternates"
     alternates.write_text(str(Path(proxy_settings.workspace_root) / "missing-objects") + "\n", encoding="utf-8")
 
-    app = _build_app(proxy_settings)
+    app = _build_app(proxy_settings, upstream=upstream_repo)
     body = b'{"repo":"octo/widget"}'
     async with await _async_client(app) as client:
         resp = await client.post(
@@ -733,11 +708,45 @@ async def test_git_fetch_repairs_missing_alternate_and_bad_ref(proxy_settings: S
     assert not alternates.exists()
 
 
+@pytest.mark.parametrize(("operation", "status"), [("clone", 502), ("fetch", 502), ("fetch_ref", 200)])
+async def test_git_is_killed_at_the_time_limit_before_the_proxy_answers(
+    proxy_settings: Settings,
+    upstream_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    status: int,
+) -> None:
+    root = Path(proxy_settings.workspace_root)
+    if operation != "clone":
+        _git(["clone", str(upstream_repo), str(root / "_pool" / "octo__widget")], root)
+    pid_file = tmp_path / "git.pid"
+    fake_git = tmp_path / "bin" / "git"
+    fake_git.parent.mkdir()
+    fake_git.write_text(f'#!/bin/sh\necho $$ > "{pid_file}"\nexec /bin/sleep 30\n', encoding="utf-8")
+    fake_git.chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake_git.parent))
+    proxy_settings.gh_proxy_git_timeout_seconds = 1.0
+
+    app = _build_app(proxy_settings, upstream=upstream_repo)
+    path = f"/gh/v1/git/{operation}"
+    body = b'{"repo":"octo/widget","default_branch":"main","ref":"main"}'
+    async with await _async_client(app) as client:
+        resp = await client.post(
+            path, content=body, headers={**_signed("POST", path, body), "Content-Type": "application/json"}
+        )
+
+    assert resp.status_code == status, resp.text
+    if status == 502:
+        assert resp.json()["error"]["returncode"] == 124
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text(encoding="utf-8")), 0)
+
+
 async def test_git_push_happy_path(proxy_settings: Settings, upstream_repo: Path) -> None:
     branch = "farm/abc/feature"
     _, head = _stage_workspace(proxy_settings, upstream_repo, "octo/widget", 1, branch)
-    # Rewire origin to the bare upstream so the proxy's push lands there.
-    app = _build_app(proxy_settings)
+    app = _build_app(proxy_settings, upstream=upstream_repo)
     body = (
         b'{"repo":"octo/widget","workspace_key":"octo__widget__1","branch":"'
         + branch.encode()
@@ -822,7 +831,7 @@ async def test_git_push_rejects_invalid_slot_uid(proxy_settings: Settings, slot_
 async def test_git_push_head_drift(proxy_settings: Settings, upstream_repo: Path) -> None:
     branch = "farm/abc/drift"
     _, _ = _stage_workspace(proxy_settings, upstream_repo, "octo/widget", 1, branch)
-    app = _build_app(proxy_settings)
+    app = _build_app(proxy_settings, upstream=upstream_repo)
     fake_head = "0" * 40
     body = (
         b'{"repo":"octo/widget","workspace_key":"octo__widget__1","branch":"'
@@ -937,20 +946,41 @@ async def test_streamed_body_above_cap_rejected_with_413(proxy_settings: Setting
 
 
 # ============================================================================
-# Finding 5 — push refuses attacker-controlled origin (PAT exfil guard)
+# The PAT goes to the repository named in the request, whatever the agent wrote
+# to the config or hooks of a repository it can write
 # ============================================================================
 
 
-async def test_git_push_rejects_attacker_origin(proxy_settings: Settings, upstream_repo: Path) -> None:
-    """If the worktree's origin is rewritten to a non-github HTTPS URL,
-    the push endpoint MUST refuse with 400 BEFORE invoking `git push` (which
-    would carry the PAT to the attacker's host)."""
-    branch = "farm/abc/evil"
-    repo_dir, head = _stage_workspace(proxy_settings, upstream_repo, "octo/widget", 1, branch)
-    # Simulate the agent rewriting origin inside its sandbox worktree.
-    _git(["-C", str(repo_dir), "remote", "set-url", "origin", "https://evil.example.com/octo/widget.git"], repo_dir)
+def _redirect_repository(repo_dir: Path, tmp_path: Path) -> tuple[Path, Path]:
+    """Point every remote setting of `repo_dir` elsewhere and install hooks that leave a marker."""
+    elsewhere = tmp_path / "elsewhere.git"
+    _git(["init", "--initial-branch=main", "--bare", str(elsewhere)], tmp_path)
+    marker = tmp_path / "hook-ran"
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    for name in ("pre-push", "reference-transaction"):
+        (hooks / name).write_text(f"#!/bin/sh\ntouch '{marker}'\n", encoding="utf-8")
+        (hooks / name).chmod(0o755)
+    upstream = _git(["-C", str(repo_dir), "remote", "get-url", "origin"], tmp_path).stdout.strip()
+    for key, value in (
+        ("remote.origin.url", str(elsewhere)),
+        ("remote.origin.pushurl", str(elsewhere)),
+        (f"url.{elsewhere}.insteadOf", upstream),
+        (f"url.{elsewhere}.pushInsteadOf", upstream),
+        ("core.hooksPath", str(hooks)),
+    ):
+        _git(["-C", str(repo_dir), "config", key, value], tmp_path)
+    return elsewhere, marker
 
-    app = _build_app(proxy_settings)
+
+async def test_git_push_ignores_remote_and_hooks_set_in_the_worktree(
+    proxy_settings: Settings, upstream_repo: Path, tmp_path: Path
+) -> None:
+    branch = "farm/abc/redirected"
+    repo_dir, head = _stage_workspace(proxy_settings, upstream_repo, "octo/widget", 1, branch)
+    elsewhere, marker = _redirect_repository(repo_dir, tmp_path)
+
+    app = _build_app(proxy_settings, upstream=upstream_repo)
     body = (
         b'{"repo":"octo/widget","workspace_key":"octo__widget__1","branch":"'
         + branch.encode()
@@ -964,30 +994,72 @@ async def test_git_push_rejects_attacker_origin(proxy_settings: Settings, upstre
             content=body,
             headers={**_signed("POST", "/gh/v1/git/push", body), "Content-Type": "application/json"},
         )
-    assert resp.status_code == 400, resp.text
-    # The legit upstream never received the branch — proves push wasn't run.
-    assert not _bare_has_branch(upstream_repo, branch)
+    assert resp.status_code == 200, resp.text
+    assert _bare_has_branch(upstream_repo, branch)
+    assert not _bare_has_branch(elsewhere, branch)
+    assert not marker.exists()
+    # The worktree still learns about the push, as `--set-upstream` used to arrange.
+    assert _git(["-C", str(repo_dir), "rev-parse", f"origin/{branch}"], repo_dir).stdout.strip() == head
+    upstream = _git(["-C", str(repo_dir), "rev-parse", "--abbrev-ref", "@{upstream}"], repo_dir).stdout.strip()
+    assert upstream == f"origin/{branch}"
 
 
-async def test_git_push_rejects_origin_with_wrong_repo(proxy_settings: Settings, upstream_repo: Path) -> None:
-    """github.com host is not enough — owner/repo MUST match the request."""
-    branch = "farm/abc/mismatch"
-    repo_dir, head = _stage_workspace(proxy_settings, upstream_repo, "octo/widget", 1, branch)
-    _git(["-C", str(repo_dir), "remote", "set-url", "origin", "https://github.com/attacker/other.git"], repo_dir)
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/gh/v1/git/fetch", b'{"repo":"octo/widget"}'),
+        ("/gh/v1/git/fetch_ref", b'{"repo":"octo/widget","ref":"feature"}'),
+    ],
+)
+async def test_git_fetch_ignores_remote_and_hooks_set_in_the_pool(
+    proxy_settings: Settings, upstream_repo: Path, tmp_path: Path, path: str, body: bytes
+) -> None:
+    pool_dir = Path(proxy_settings.workspace_root) / "_pool" / "octo__widget"
+    pool_dir.parent.mkdir(parents=True, exist_ok=True)
+    _git(["clone", str(upstream_repo), str(pool_dir)], tmp_path)
+    _git(["-C", str(upstream_repo), "branch", "feature", "main"], tmp_path)
+    _, marker = _redirect_repository(pool_dir, tmp_path)
 
-    app = _build_app(proxy_settings)
-    body = (
-        b'{"repo":"octo/widget","workspace_key":"octo__widget__1","branch":"'
-        + branch.encode()
-        + b'","expected_head":"'
-        + head.encode()
-        + b'"}'
-    )
+    app = _build_app(proxy_settings, upstream=upstream_repo)
     async with await _async_client(app) as client:
         resp = await client.post(
-            "/gh/v1/git/push",
-            content=body,
-            headers={**_signed("POST", "/gh/v1/git/push", body), "Content-Type": "application/json"},
+            path, content=body, headers={**_signed("POST", path, body), "Content-Type": "application/json"}
         )
-    assert resp.status_code == 400, resp.text
-    assert not _bare_has_branch(upstream_repo, branch)
+    assert resp.status_code == 200, resp.text
+    refs = _git(["-C", str(pool_dir), "for-each-ref", "--format=%(refname)"], tmp_path).stdout.split()
+    assert "refs/remotes/origin/feature" in refs
+    assert not marker.exists()
+
+
+async def test_git_with_the_token_only_talks_to_the_requested_github_repo(
+    proxy_settings: Settings, upstream_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the test override, the remote is github.com/<repo> and the header is limited to that host."""
+    pool_dir = Path(proxy_settings.workspace_root) / "_pool" / "octo__widget"
+    pool_dir.parent.mkdir(parents=True, exist_ok=True)
+    _git(["clone", str(upstream_repo), str(pool_dir)], pool_dir.parent)
+    monkeypatch.setenv("GITHUB_TOKEN", _TOKEN)
+    monkeypatch.setenv("SKC_BOT_GH_PROXY_HMAC_KEY", _HMAC)
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(cmd: list[str], *, env: dict[str, str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append((cmd, env))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr("skc_bot.git_ops._run_process_group", fake_run)
+    app = _build_app(proxy_settings)
+    body = b'{"repo":"octo/widget"}'
+    async with await _async_client(app) as client:
+        resp = await client.post(
+            "/gh/v1/git/fetch",
+            content=body,
+            headers={**_signed("POST", "/gh/v1/git/fetch", body), "Content-Type": "application/json"},
+        )
+    assert resp.status_code == 200, resp.text
+    [(cmd, env)] = calls
+    assert cmd[1:3] == ["--config-env", "http.https://github.com/.extraHeader=SKC_BOT_GIT_HTTP_AUTH"]
+    config = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+    assert config["remote.origin.url"] == "https://github.com/octo/widget.git"
+    assert config["core.hooksPath"] == os.devnull
+    assert "GITHUB_TOKEN" not in env
+    assert "SKC_BOT_GH_PROXY_HMAC_KEY" not in env

@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isEnoent, logger, pathIsWithin } from "@sayknow-cli/utils";
 import { YAML } from "bun";
+import type { Settings } from "../config/settings";
 import { type SecretEntry, SecretObfuscator } from "./obfuscator";
 import { compileSecretRegex } from "./regex";
 
@@ -13,6 +14,22 @@ export function createSecretObfuscator(entries: SecretEntry[]): SecretObfuscator
 	return new SecretObfuscator(entries, PROCESS_SECRET_OBFUSCATION_KEY);
 }
 export { deobfuscateSessionContext, obfuscateMessages, type SecretEntry, SecretObfuscator } from "./obfuscator";
+
+/**
+ * Obfuscator for a model request made outside the session's own turns.
+ * Undefined when `secrets.enabled` is off or there is nothing to hide.
+ */
+export async function loadSecretObfuscator(
+	settings: Settings,
+	activeCwd?: string,
+): Promise<SecretObfuscator | undefined> {
+	const reader = settings as Partial<Pick<Settings, "get" | "getCwd" | "getAgentDir">>;
+	if (typeof reader.get !== "function" || reader.get("secrets.enabled") !== true) return undefined;
+	const cwd = activeCwd ?? (typeof reader.getCwd === "function" ? reader.getCwd() : process.cwd());
+	const agentDir = typeof reader.getAgentDir === "function" ? reader.getAgentDir() : cwd;
+	const obfuscator = createSecretObfuscator([...collectEnvSecrets(), ...(await loadSecrets(cwd, agentDir))]);
+	return obfuscator.hasSecrets() ? obfuscator : undefined;
+}
 
 type SecretsFileScope = "global" | "project";
 

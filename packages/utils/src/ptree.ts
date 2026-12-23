@@ -8,6 +8,7 @@
  */
 
 import type { Spawn, Subprocess } from "bun";
+import { settlesWithin } from "./async";
 import { nativeProcessBindings } from "./native-process";
 
 type InMask = "pipe" | "ignore" | Buffer | Uint8Array | null;
@@ -298,14 +299,8 @@ export class ChildProcess<In extends InMask = InMask> {
 
 	attachTimeout(ms: number): void {
 		if (ms <= 0 || this.proc.killed) return;
-		Promise.race([
-			Bun.sleep(ms).then(() => true),
-			this.proc.exited.then(
-				() => false,
-				() => false,
-			),
-		]).then(timedOut => {
-			if (timedOut) this.kill(new TimeoutError(ms, this.#stderrTail));
+		void settlesWithin(this.proc.exited, ms).then(settled => {
+			if (!settled) this.kill(new TimeoutError(ms, this.#stderrTail));
 		});
 	}
 

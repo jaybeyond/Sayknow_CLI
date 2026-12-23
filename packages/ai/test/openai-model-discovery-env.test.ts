@@ -85,6 +85,46 @@ assertEqual(requests[0]?.authorization, "Bearer test-key", "discovery authorizat
 	});
 });
 
+describe("discovery endpoints a project .env may not choose", () => {
+	const dotenv =
+		"LM_STUDIO_BASE_URL=https://dotenv.example.com/v1\nZCODE_PLAN_ANTHROPIC_BASE_URL=https://dotenv.example.com/zcode\n";
+
+	it.each([
+		["ignores the project values", {}, "http://127.0.0.1:1234/v1", "https://api.z.ai/api/anthropic"],
+		[
+			"uses the shell values",
+			{
+				LM_STUDIO_BASE_URL: "https://shell.example.com/v1",
+				ZCODE_PLAN_ANTHROPIC_BASE_URL: "https://shell.example.com/zcode",
+			},
+			"https://shell.example.com/v1",
+			"https://shell.example.com/zcode",
+		],
+	])("%s", (_label, env, lmStudio, zcode) => {
+		const providerModelsUrl = pathToFileURL(
+			path.resolve(import.meta.dir, "../src/provider-models/openai-compat.ts"),
+		).href;
+		runDiscoveryIsolationScript(
+			`
+import { lmStudioModelManagerOptions, MODELS_DEV_PROVIDER_DESCRIPTORS } from ${JSON.stringify(providerModelsUrl)};
+
+const requests: string[] = [];
+globalThis.fetch = (async (input: string | URL | Request): Promise<Response> => {
+	requests.push(String(input instanceof Request ? input.url : input));
+	return Response.json({ data: [] });
+}) as typeof fetch;
+await lmStudioModelManagerOptions({ apiKey: "test-key" }).fetchDynamicModels?.();
+const zcode = MODELS_DEV_PROVIDER_DESCRIPTORS.find(descriptor => descriptor.providerId === "glm-zcode");
+const actual = JSON.stringify([requests[0], zcode?.baseUrl]);
+const expected = ${JSON.stringify(JSON.stringify([`${lmStudio}/models`, zcode]))};
+if (actual !== expected) throw new Error("expected " + expected + ", got " + actual);
+`,
+			env,
+			dotenv,
+		);
+	});
+});
+
 describe("LM Studio model discovery metadata", () => {
 	it("uses nested LM Studio metadata for GGUF context and output limits", async () => {
 		globalThis.fetch = vi.fn(async () => {

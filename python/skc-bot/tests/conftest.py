@@ -29,7 +29,7 @@ _PLACEHOLDER_INDEX_HTML = (
 def _ensure_dashboard_bundle() -> None:
     """Guarantee a renderable dashboard bundle for the whole session.
 
-    The real bundle is produced by `bun run web:build`; CI and fresh clones
+    The real bundle is produced by `bun run skc-bot:web:build`; CI and fresh clones
     might not have run it yet. We only synthesise an `index.html` when one
     isn't already present, so a developer's locally-built bundle isn't
     clobbered by the test run.
@@ -39,6 +39,12 @@ def _ensure_dashboard_bundle() -> None:
     if not index.exists():
         index.write_text(_PLACEHOLDER_INDEX_HTML, encoding="utf-8")
     reset_index_cache()
+
+
+@pytest.fixture(autouse=True)
+def _git_stays_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let git reach local paths only, so no test can contact a real remote."""
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
 
 
 @pytest.fixture(autouse=True)
@@ -90,6 +96,7 @@ def _baseline_env(tmp_path: Path) -> dict[str, str]:
         "SKC_BOT_WORKSPACE_ROOT": str(tmp_path / "workspaces"),
         "SKC_BOT_SQLITE_PATH": str(tmp_path / "skc_bot.sqlite"),
         "SKC_BOT_LOG_DIR": str(tmp_path / "logs"),
+        "SKC_BOT_BIND_HOST": "127.0.0.1",
         # Production default is `/data/cache/skc-natives` (provisioned by the
         # container entrypoint). Tests need a writable, isolated path; we also
         # default-disable the cache so its background GC loop doesn't add

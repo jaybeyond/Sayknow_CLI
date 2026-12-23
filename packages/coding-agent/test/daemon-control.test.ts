@@ -183,7 +183,7 @@ describe("daemon runtime detection", () => {
 		expect(source.mode).toBe("source");
 		expect(source.reloadPicksUpSourceEdits).toBe(true);
 		expect(source.warning).toBeUndefined();
-		expect(source.argsPrefix).toHaveLength(1);
+		expect(source.argsPrefix).toHaveLength(1); // no Bun flags for node
 		expect(source.argsPrefix[0]).toEndWith(path.join("packages", "coding-agent", "bin", "skc.js"));
 
 		const compiled = resolveSkcRuntimeSpawnInfo("/opt/skc/skc");
@@ -2387,8 +2387,9 @@ describe("ChatDaemonController ownership safety", () => {
 				},
 			});
 			await expect(controller.ensure()).rejects.toThrow("unauthorized");
-			expect((await controller.stop()).ok).toBe(false);
-			expect((await controller.reload()).ok).toBe(false);
+			// The process of another agent directory never sees the request, so it must not be signaled either.
+			expect((await controller.stop({ force: true, gracefulTimeoutMs: 1 })).ok).toBe(false);
+			expect((await controller.reload({ force: true, gracefulTimeoutMs: 1 })).ok).toBe(false);
 			expect(signals).toEqual([]);
 			expect(spawns).toBe(0);
 		});
@@ -3181,6 +3182,117 @@ describe("runChatDaemonInternal heartbeat ownership", () => {
 			"transport stop failed",
 			"transport stop failed",
 		);
+	});
+});
+
+describe.each(["discord", "slack"] as const)("%s daemon that runs with earlier settings", kind => {
+	const channelKey = kind === "discord" ? "parentChannelId" : "channelId";
+	const provider: Record<string, string> =
+		kind === "discord"
+			? { botToken: "discord-token", applicationId: "app", guildId: "guild" }
+			: { botToken: "xoxb-slack-token", appToken: "xapp-slack-token", workspaceId: "T123" };
+
+	function saveChannel(agentDir: string, channel: string): void {
+		fs.writeFileSync(
+			path.join(agentDir, "config.yml"),
+			JSON.stringify({ notifications: { enabled: true, [kind]: { ...provider, [channelKey]: channel } } }),
+		);
+	}
+
+	/** Each daemon process is played by the real worker loop, which counts as exited once it returns. */
+	function harness() {
+		const agentDir = tempAgentDir();
+		const running = new Map<number, string>();
+		const served: string[] = [];
+		const signals: NodeJS.Signals[] = [];
+		let lastPid = 5_000_000;
+		const pidAlive = (pid: number) => running.has(pid) || pid === process.pid;
+		const pidIncarnation = (pid: number) => running.get(pid) ?? processIncarnation(pid);
+		const controller = (channel: string): ChatDaemonController => {
+			const values = Object.entries({ ...provider, [channelKey]: channel }).map(
+				([key, value]) => [`notifications.${kind}.${key}`, value] as const,
+			);
+			return new ChatDaemonController(
+				setPrivateAgentDir(
+					Settings.isolated({ "notifications.enabled": true, ...Object.fromEntries(values) }) as Settings,
+					agentDir,
+				),
+				kind,
+				{
+					ownerPid: process.pid,
+					pidAlive,
+					pidIncarnation,
+					processReference: testChatProcessReference((_pid, signal) => signals.push(signal)),
+					spawn: (_command, args) => {
+						const pid = ++lastPid;
+						running.set(pid, `linux:${pid}`);
+						const ownerId = args[args.indexOf("--owner-id") + 1]!;
+						void runChatDaemonInternal(kind, ["--agent-dir", agentDir, "--owner-id", ownerId], {
+							processPid: pid,
+							pidAlive,
+							pidIncarnation,
+							createRuntime: ({ config }) => {
+								const { discord, slack } = config.notifications;
+								served.push((discord?.parentChannelId ?? slack?.channelId)!);
+								return { start: async () => {}, stop: async () => {} };
+							},
+						}).finally(() => running.delete(pid));
+						return {};
+					},
+				},
+			);
+		};
+		return { agentDir, running, served, signals, controller };
+	}
+
+	test("restart, setup and stop work after a change and send it no signal", async () => {
+		const { agentDir, running, served, signals, controller } = harness();
+		saveChannel(agentDir, "first");
+		expect(await controller("first").ensure()).toBe("owner_spawned");
+
+		saveChannel(agentDir, "second");
+		expect(await controller("second").reload()).toMatchObject({ ok: true, message: `reloaded ${kind} daemon` });
+		saveChannel(agentDir, "third");
+		expect(await controller("third").ensure()).toBe("owner_spawned");
+		expect(served).toEqual(["first", "second", "third"]);
+		expect(running.size).toBe(1);
+
+		saveChannel(agentDir, "fourth");
+		expect(await controller("fourth").stop()).toMatchObject({ ok: true, message: `stopped ${kind} daemon` });
+		expect(running.size).toBe(0);
+		expect(signals).toEqual([]);
+	});
+
+	test("a session with the settings from before the change does not replace the daemon of the saved ones", async () => {
+		const { agentDir, running, served, controller } = harness();
+		saveChannel(agentDir, "saved");
+		await controller("saved").ensure();
+
+		await expect(controller("earlier").ensure()).rejects.toThrow("unauthorized");
+		expect(await controller("saved").ensure()).toBe("attached");
+		expect(served).toEqual(["saved"]);
+
+		await controller("earlier").stop();
+		expect(running.size).toBe(0);
+	});
+
+	test("a daemon of a newer skc is left alone after a change", async () => {
+		const { agentDir, running, served, controller } = harness();
+		saveChannel(agentDir, "first");
+		await controller("first").ensure();
+		const { state } = chatDaemonPaths(agentDir, kind);
+		const written = JSON.parse(fs.readFileSync(state, "utf8"));
+		fs.writeFileSync(state, JSON.stringify({ ...written, generation: written.generation + 1 }));
+
+		saveChannel(agentDir, "second");
+		await expect(controller("second").ensure()).rejects.toThrow("unauthorized");
+		expect(await controller("second").reload()).toMatchObject({ ok: false });
+		expect(served).toEqual(["first"]);
+		expect(running.size).toBe(1);
+
+		fs.writeFileSync(state, JSON.stringify(written));
+		await controller("second").stop();
+		expect(running.size).toBe(0);
 	});
 });
 

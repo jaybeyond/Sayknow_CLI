@@ -356,8 +356,8 @@ skc notify setup
 ```
 
 The wizard validates the bot token with Telegram, verifies private-chat Threaded
-Mode capability via `getMe.has_topics_enabled`, waits for a private DM to the bot,
-and writes canonical global Settings under `config.yml` in the SKC agent
+Mode capability via `getMe.has_topics_enabled`, waits for a private DM with the
+one-time code it shows, and writes canonical global Settings under `config.yml` in the SKC agent
 directory. It enables:
 
 - `notifications.enabled`
@@ -399,7 +399,8 @@ conflicts.
 
 The trust model is intentionally strict:
 
-- setup pairs exactly one private Telegram chat;
+- setup pairs exactly one private Telegram chat, the one that sends the one-time
+  code setup shows;
 - runtime accepts updates only from that paired chat id;
 - groups, supergroups, channels, and unpaired users never receive session names,
   action ids, pending status, or configuration hints;
@@ -579,7 +580,7 @@ risk). It is hardened around that boundary:
 
 End-to-end manual check once `skc notify setup` has paired your private chat:
 
-1. **Pair + start.** Run `skc notify setup` (BotFather token, DM the bot to pair).
+1. **Pair + start.** Run `skc notify setup` (BotFather token, then open the pairing link it shows).
    Start any SKC session with notifications enabled so the daemon owner is
    running (`skc launch` in a repo, or `SKC_NOTIFICATIONS=1`). The owner starts
    the loopback control endpoint and accepts `/session_*` while running; with zero

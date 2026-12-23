@@ -297,6 +297,12 @@ export const SETTINGS_SCHEMA = {
 		values: ["copy-retain", "disabled"] as const,
 		default: "copy-retain",
 	},
+	/** Hours without use before a background session host closes. `0` keeps it open. */
+	"session.idleCloseHours": {
+		type: "number",
+		default: 24,
+		validate: (value: number) => Number.isFinite(value) && value >= 0,
+	},
 
 	// Notifications (shared daemon with Telegram/Discord/Slack presentation adapters)
 	"notifications.enabled": { type: "boolean", default: false },
@@ -345,6 +351,7 @@ export const SETTINGS_SCHEMA = {
 	"notifications.discord.guildId": { type: "string", default: undefined },
 	"notifications.discord.parentChannelId": { type: "string", default: undefined },
 	"notifications.discord.channelId": { type: "string", default: undefined },
+	"notifications.discord.authorizedUserId": { type: "string", default: undefined },
 	"notifications.slack.botToken": { type: "string", default: undefined },
 	"notifications.slack.appToken": { type: "string", default: undefined },
 	"notifications.slack.workspaceId": { type: "string", default: undefined },

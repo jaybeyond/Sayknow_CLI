@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import stat
 import subprocess
 import threading
 import time
@@ -235,6 +236,65 @@ def test_capture_skips_when_artifacts_incomplete(tmp_path: Path) -> None:
     assert cache.capture(REPO, "k", native_dir) is None
     # And no entry was created.
     assert not cache.entry_dir(REPO, "k").exists()
+
+
+def test_capture_refuses_a_linked_artifact(tmp_path: Path) -> None:
+    """The bot copies as root and hands the copy to other agents, so a link must not be followed."""
+    cache = _cache(tmp_path)
+    native_dir = _populate_built_artifacts(_seed_repo(tmp_path / "ws" / "repo"))
+    private = tmp_path / "private"
+    private.write_text("not for agents", encoding="utf-8")
+    (native_dir / "index.js").unlink()
+    (native_dir / "index.js").symlink_to(private)
+
+    with pytest.raises(OSError):
+        cache.capture(REPO, "k", native_dir)
+
+    assert cache.lookup(REPO, "k") is None
+
+
+def test_populate_refuses_a_linked_cache_file(tmp_path: Path) -> None:
+    """Agents can also write to the shared cache directory."""
+    cache = _cache(tmp_path)
+    stored = cache.capture(REPO, "k", _populate_built_artifacts(_seed_repo(tmp_path / "src" / "repo")))
+    assert stored is not None
+    private = tmp_path / "private"
+    private.write_text("not for agents", encoding="utf-8")
+    (stored / "index.js").unlink()
+    (stored / "index.js").symlink_to(private)
+    native_dir = tmp_path / "ws" / "native"
+
+    with pytest.raises(OSError):
+        cache.populate_workspace(REPO, "k", native_dir)
+
+    assert not (native_dir / "index.js").exists()
+
+
+def test_captured_files_keep_mode_and_mtime(tmp_path: Path) -> None:
+    cache = _cache(tmp_path)
+    native_dir = _populate_built_artifacts(_seed_repo(tmp_path / "ws" / "repo"))
+    source = native_dir / "index.js"
+    source.chmod(0o640)
+    os.utime(source, (1_700_000_000, 1_700_000_000))
+
+    stored = cache.capture(REPO, "k", native_dir)
+
+    assert stored is not None
+    copied = (stored / "index.js").stat()
+    assert (stat.S_IMODE(copied.st_mode), copied.st_mtime) == (0o640, 1_700_000_000)
+
+
+def test_captured_files_are_never_setuid(tmp_path: Path) -> None:
+    """The copy belongs to the bot, which is root in its container, and every agent may run it."""
+    cache = _cache(tmp_path)
+    native_dir = _populate_built_artifacts(_seed_repo(tmp_path / "ws" / "repo"))
+    node = next(native_dir.glob("*.node"))
+    node.chmod(0o4755)
+
+    stored = cache.capture(REPO, "k", native_dir)
+
+    assert stored is not None
+    assert stat.S_IMODE((stored / node.name).stat().st_mode) == 0o755
 
 
 def test_capture_is_idempotent_under_lock(tmp_path: Path) -> None:

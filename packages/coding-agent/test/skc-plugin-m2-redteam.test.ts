@@ -4,6 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { installSkcPluginBundle, readRegistry, SkcPluginLoadError } from "../src/extensibility/skc-plugins";
+import { useIsolatedAgentDir } from "./helpers/agent-dir-override";
+
+useIsolatedAgentDir();
 
 const tempDirs: string[] = [];
 const fixtureRoot = path.join(import.meta.dir, "fixtures", "skc-plugins", "valid-six-surface-bundle");

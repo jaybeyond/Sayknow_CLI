@@ -890,7 +890,7 @@ export interface SessionInfo {
 	/** Working directory where the session was started. Empty string for old sessions. */
 	cwd: string;
 	title?: string;
-	/** Starred for discovery (see session-stars.ts); never affects resolution or retention. */
+	/** Starred for discovery (see session-stars.ts); never affects resolution. */
 	starred: boolean;
 	/** Path to the parent session (if this session was forked). */
 	parentSessionPath?: string;
@@ -1275,7 +1275,7 @@ function normalizeConfiguredModelChainEntry(entry: unknown): ConfiguredModelChai
 	};
 }
 
-export function getLatestCompactionEntry(entries: SessionEntry[]): CompactionEntry | null {
+export function getLatestCompactionEntry(entries: readonly SessionEntry[]): CompactionEntry | null {
 	for (let i = entries.length - 1; i >= 0; i--) {
 		if (entries[i].type === "compaction") {
 			return entries[i] as CompactionEntry;
@@ -4555,6 +4555,16 @@ export class SessionManager {
 	#replayMetadataRevision = 0;
 	#materializedEntriesRevision = -1;
 	#materializedEntriesCache: SessionEntry[] | undefined;
+	#materializedEntriesFrozenRevision = -1;
+	#materializedEntriesFrozenCache: readonly SessionEntry[] | undefined;
+	#materializedBranchCache: readonly SessionEntry[] | undefined;
+	#materializedBranchEntryRevision = -1;
+	#materializedBranchLeafRevision = -1;
+	#materializedBranchReplayMetadataRevision = -1;
+	#materializedBranchFrozenCache: readonly SessionEntry[] | undefined;
+	#materializedBranchFrozenEntryRevision = -1;
+	#materializedBranchFrozenLeafRevision = -1;
+	#materializedBranchFrozenReplayMetadataRevision = -1;
 	#sessionContextCache: SessionContext | undefined;
 	#sessionContextEntryRevision = -1;
 	#sessionContextLeafRevision = -1;
@@ -4570,9 +4580,10 @@ export class SessionManager {
 	#materializedEntriesCachePopulateCount = 0;
 	#pathOnlyContextBuildCount = 0;
 	#internalReadAccess: SessionManagerReadAccess = {
-		getEntries: () => freezeInternalReadSnapshot(this.#getMaterializedEntriesInternal()),
+		getEntries: () => this.#getMaterializedEntriesForInternalRead(),
+		getBranch: (fromId?: string) => this.#getMaterializedBranchForInternalRead(fromId),
 		getSessionContext: () => this.#getSessionContextForRead(),
-		getTree: () => this.#getTree(freezeInternalReadSnapshot(this.#getMaterializedEntriesInternal())),
+		getTree: () => this.#getTree(this.#getMaterializedEntriesForInternalRead()),
 	};
 
 	private constructor(
@@ -4656,6 +4667,16 @@ export class SessionManager {
 	#resetMaterializedCaches(): void {
 		this.#materializedEntriesRevision = -1;
 		this.#materializedEntriesCache = undefined;
+		this.#materializedEntriesFrozenRevision = -1;
+		this.#materializedEntriesFrozenCache = undefined;
+		this.#materializedBranchCache = undefined;
+		this.#materializedBranchEntryRevision = -1;
+		this.#materializedBranchLeafRevision = -1;
+		this.#materializedBranchReplayMetadataRevision = -1;
+		this.#materializedBranchFrozenCache = undefined;
+		this.#materializedBranchFrozenEntryRevision = -1;
+		this.#materializedBranchFrozenLeafRevision = -1;
+		this.#materializedBranchFrozenReplayMetadataRevision = -1;
 	}
 
 	#bumpEntryRevision(): void {
@@ -7705,7 +7726,7 @@ export class SessionManager {
 	 * Scans from root to current leaf for stream_rule_injection entries.
 	 */
 	getInjectedStreamRules(): string[] {
-		const path = this.getBranch();
+		const path = this.#getMaterializedBranchInternal();
 		const ruleNames = new Set<string>();
 		for (const entry of path) {
 			if (entry.type === "stream_rule_injection") {
@@ -8216,6 +8237,80 @@ export class SessionManager {
 			this.#materializedEntriesRevision = this.#entryRevision;
 		}
 		return materializedEntries;
+	}
+
+	#getMaterializedEntriesForInternalRead(): readonly SessionEntry[] {
+		const entries = this.#getMaterializedEntriesInternal();
+		if (process.env.NODE_ENV !== "test" && process.env.NODE_ENV !== "development") return entries;
+		if (
+			this.#materializedEntriesFrozenCache &&
+			this.#materializedEntriesFrozenRevision === this.#entryRevision &&
+			entries === this.#materializedEntriesCache
+		) {
+			return this.#materializedEntriesFrozenCache;
+		}
+		const frozen = freezeInternalReadSnapshot(entries);
+		if (entries === this.#materializedEntriesCache) {
+			this.#materializedEntriesFrozenCache = frozen;
+			this.#materializedEntriesFrozenRevision = this.#entryRevision;
+		}
+		return frozen;
+	}
+
+	#getMaterializedBranchInternal(fromId?: string): readonly SessionEntry[] {
+		const startId = fromId ?? this.#leafId;
+		const isActiveLeaf = fromId === undefined || fromId === this.#leafId;
+		if (
+			isActiveLeaf &&
+			this.#materializedBranchCache &&
+			this.#materializedBranchEntryRevision === this.#entryRevision &&
+			this.#materializedBranchLeafRevision === this.#leafRevision &&
+			this.#materializedBranchReplayMetadataRevision === this.#replayMetadataRevision
+		) {
+			return this.#materializedBranchCache;
+		}
+		// Share the entries snapshot: a second one would hold every externalized text twice.
+		const entries = this.#getMaterializedEntriesInternal();
+		const byId = new Map(entries.map(entry => [entry.id, entry]));
+		const path: SessionEntry[] = [];
+		const visited = new Set<string>();
+		let current = startId ? byId.get(startId) : undefined;
+		while (current) {
+			if (visited.has(current.id)) break;
+			visited.add(current.id);
+			path.push(current);
+			current = current.parentId ? byId.get(current.parentId) : undefined;
+		}
+		path.reverse();
+		if (isActiveLeaf && entries === this.#materializedEntriesCache) {
+			this.#materializedBranchCache = path;
+			this.#materializedBranchEntryRevision = this.#entryRevision;
+			this.#materializedBranchLeafRevision = this.#leafRevision;
+			this.#materializedBranchReplayMetadataRevision = this.#replayMetadataRevision;
+		}
+		return path;
+	}
+
+	#getMaterializedBranchForInternalRead(fromId?: string): readonly SessionEntry[] {
+		const branch = this.#getMaterializedBranchInternal(fromId);
+		if (process.env.NODE_ENV !== "test" && process.env.NODE_ENV !== "development") return branch;
+		if (
+			branch === this.#materializedBranchCache &&
+			this.#materializedBranchFrozenCache &&
+			this.#materializedBranchFrozenEntryRevision === this.#entryRevision &&
+			this.#materializedBranchFrozenLeafRevision === this.#leafRevision &&
+			this.#materializedBranchFrozenReplayMetadataRevision === this.#replayMetadataRevision
+		) {
+			return this.#materializedBranchFrozenCache;
+		}
+		const frozen = freezeInternalReadSnapshot(branch);
+		if (branch === this.#materializedBranchCache) {
+			this.#materializedBranchFrozenCache = frozen;
+			this.#materializedBranchFrozenEntryRevision = this.#entryRevision;
+			this.#materializedBranchFrozenLeafRevision = this.#leafRevision;
+			this.#materializedBranchFrozenReplayMetadataRevision = this.#replayMetadataRevision;
+		}
+		return frozen;
 	}
 
 	getEntries(): SessionEntry[] {

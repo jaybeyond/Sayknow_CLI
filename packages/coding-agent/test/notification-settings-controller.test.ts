@@ -152,7 +152,10 @@ function editorState(): NotificationsEditorState {
 
 function selectorOperations(
 	input: {
-		preflight?: (signal: AbortSignal) => Promise<NotificationsPreflightResult>;
+		preflight?: (
+			signal: AbortSignal,
+			onPairingCode?: (instructions: string) => void,
+		) => Promise<NotificationsPreflightResult>;
 		enableGlobally?: () => Promise<NotificationsMutationResult>;
 	} = {},
 ): NotificationsEditorOperations {
@@ -162,8 +165,8 @@ function selectorOperations(
 		sendTest: async () => ({ ok: true, adapter: "telegram", chatId: "chat", detail: "delivered" }),
 		recover: async () => recovery(),
 		reconnect: async () => "attached",
-		preflightProposedIdentity: async (_input, signal) =>
-			await (input.preflight?.(signal) ??
+		preflightProposedIdentity: async (_input, signal, onPairingCode) =>
+			await (input.preflight?.(signal, onPairingCode) ??
 				Promise.resolve({ status: "cancelled", identity: { status: "absent" }, message: "cancelled" })),
 		commitConfigure: async () => ({ status: "saved", receipt: receipt(), message: "saved" }),
 		saveInactive: async () => ({ status: "saved_inactive", receipt: receipt(), message: "saved" }),
@@ -177,7 +180,7 @@ function selectorOperations(
 	};
 }
 
-function selector(operations: NotificationsEditorOperations): SettingsSelectorComponent {
+function selector(operations: NotificationsEditorOperations, requestRender?: () => void): SettingsSelectorComponent {
 	return new SettingsSelectorComponent(
 		{
 			availableThinkingLevels: [],
@@ -186,7 +189,7 @@ function selector(operations: NotificationsEditorOperations): SettingsSelectorCo
 			availableModelProfiles: [],
 			cwd: "/workspace",
 		},
-		{ onChange: () => {}, onCancel: () => {} },
+		{ onChange: () => {}, onCancel: () => {}, requestRender },
 		operations,
 	);
 }
@@ -654,6 +657,89 @@ describe("notification settings controller adapter", () => {
 });
 
 describe("notification settings selector lifecycle", () => {
+	it("shows the pairing code and then the review without waiting for a key press", async () => {
+		const pairing = deferred<NotificationsPreflightResult>();
+		const showCode: Array<(instructions: string) => void> = [];
+		let redraws = 0;
+		const component = selector(
+			selectorOperations({
+				preflight: (_signal, onPairingCode) => {
+					if (onPairingCode) showCode.push(onPairingCode);
+					return pairing.promise;
+				},
+			}),
+			() => {
+				redraws++;
+			},
+		);
+		const screen = (): string => Bun.stripANSI(component.render(120).join("\n"));
+		const startPairing = (): void => {
+			component.handleInput("\n"); // Configure
+			component.handleInput("\n"); // select Telegram provider
+			component.handleInput("\n"); // no chat ID -> pairing
+			component.handleInput(TOKEN);
+			component.handleInput("\n");
+		};
+		selectNotifications(component);
+		await flush();
+
+		startPairing();
+		component.handleInput("\x1b");
+		const cancelled = redraws;
+		showCode[0]?.("late code for a cancelled setup\n");
+		expect(screen()).not.toContain("late code");
+		expect(redraws).toBe(cancelled);
+		pairing.resolve({
+			status: "ready",
+			identity: { status: "absent" },
+			message: "paired",
+			draft: {
+				chatId: "222",
+				tokenMask: "••••",
+				richEnabled: true,
+				richDraftEnabled: false,
+				streamingEnabled: true,
+			},
+		});
+		await flush();
+		expect(screen()).not.toContain("Review Telegram notification setup");
+
+		startPairing();
+		redraws = 0;
+		showCode[1]?.("To pair, open this link and press Start:\nhttps://t.me/pair_bot?start=0123456789\n");
+		expect(redraws).toBe(1);
+		expect(screen()).toContain("https://t.me/pair_bot?start=0123456789");
+		await flush();
+		expect(redraws).toBe(2);
+		expect(screen()).toContain("Review Telegram notification setup");
+		expect(screen()).toContain("Private chat: 222");
+	});
+
+	it("forwards only the pairing instructions from setup to the editor", async () => {
+		const shown: string[] = [];
+		const operations = createNotificationsEditorOperations(
+			{
+				settings: Settings.isolated(),
+				session: {},
+				sessionManager: { getCwd: () => "/workspace/current", getSessionId: () => "session-current" },
+			} as unknown as NotificationsEditorAdapterContext,
+			{
+				runTelegramSetup: async input => {
+					input.onEvent?.({ kind: "token_validated", message: "Token validated.\n" });
+					input.onEvent?.({ kind: "pairing_code", message: "send /start 0123456789\n" });
+					input.onEvent?.({ kind: "rejected_chat", message: "Rejected group chat.\n" });
+					return { ok: false, status: "error", detail: "Timed out." };
+				},
+			},
+		);
+		await operations.preflightProposedIdentity(
+			{ token: secret() as never, richEnabled: true, richDraftEnabled: false, streamingEnabled: true },
+			new AbortController().signal,
+			instructions => shown.push(instructions),
+		);
+		expect(shown).toEqual(["send /start 0123456789\n"]);
+	});
+
 	it("disposes a cancellable notification editor when switching tabs", async () => {
 		const pairing = deferred<NotificationsPreflightResult>();
 		let pairingSignal: AbortSignal | undefined;

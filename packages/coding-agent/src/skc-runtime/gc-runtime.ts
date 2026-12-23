@@ -27,7 +27,8 @@ export type GcStore =
 	| "file_locks"
 	| "tmux_sessions"
 	| "registry_entries"
-	| "local_roots";
+	| "local_roots"
+	| "sessions";
 
 export const GC_STORES: readonly GcStore[] = [
 	"harness_leases",
@@ -36,6 +37,7 @@ export const GC_STORES: readonly GcStore[] = [
 	"tmux_sessions",
 	"registry_entries",
 	"local_roots",
+	"sessions",
 ] as const;
 
 /** Why a probed pid is kept instead of treated as dead. */
@@ -61,6 +63,8 @@ export interface GcRecord {
 	id: string;
 	path?: string;
 	root?: string;
+	/** Disk space removal would free, for stores that measure it. */
+	bytes?: number;
 	pid?: number;
 	pid_status?: GcPidStatus;
 	/** Store-specific classification label (e.g. "dead", "live", "unclassified", "terminal_lifecycle"). */
@@ -249,10 +253,14 @@ interface ParsedGcArgs {
 	json: boolean;
 	prune: boolean;
 	repairSessionIndex: boolean;
+	sessionsOlderThanDays?: number;
 	help: boolean;
 }
 
 class GcUsageError extends Error {}
+
+/** A session left open in a terminal for a few days must not look abandoned. */
+const MIN_SESSION_AGE_DAYS = 7;
 
 function parseGcArgs(argv: string[]): ParsedGcArgs {
 	let json = false;
@@ -261,7 +269,16 @@ function parseGcArgs(argv: string[]): ParsedGcArgs {
 
 	let dryRun = false;
 	let help = false;
-	for (const arg of argv) {
+	let sessionsOlderThanDays: number | undefined;
+	const args = [...argv];
+	for (let arg = args.shift(); arg !== undefined; arg = args.shift()) {
+		if (arg === "--sessions-older-than" || arg.startsWith("--sessions-older-than=")) {
+			const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : args.shift();
+			if (!value || !/^\d+$/.test(value) || Number(value) < MIN_SESSION_AGE_DAYS)
+				throw new GcUsageError(`sessions_older_than_requires_days:minimum ${MIN_SESSION_AGE_DAYS}`);
+			sessionsOlderThanDays = Number(value);
+			continue;
+		}
 		switch (arg) {
 			case "--json":
 			case "-j":
@@ -290,7 +307,7 @@ function parseGcArgs(argv: string[]): ParsedGcArgs {
 	if (repairSessionIndex && dryRun) throw new GcUsageError("repair_session_index_cannot_combine_with_dry_run");
 	// Explicit --dry-run always wins over --prune/--force.
 	if (dryRun) prune = false;
-	return { json, prune, repairSessionIndex, help };
+	return { json, prune, repairSessionIndex, sessionsOlderThanDays, help };
 }
 
 /**
@@ -437,14 +454,16 @@ export async function runSkcGcCommand(
 		return { stdout: gcHelpText(), stderr: "", status: 0 };
 	}
 
-	const resolvedAdapters = adapters ?? (await defaultGcAdapters());
+	const agentDir = resolveGcAgentDir(env, loadedProjectEnv);
+	const resolvedAdapters = [...(adapters ?? (await defaultGcAdapters()))];
+	if (parsed.sessionsOlderThanDays !== undefined) {
+		const { sessionRetentionGcAdapter } = await import("../session/session-retention-gc");
+		resolvedAdapters.push(sessionRetentionGcAdapter({ agentDir, olderThanDays: parsed.sessionsOlderThanDays }));
+	}
 	const ctx: GcContext = { probe: gcPidProbe, force: parsed.prune, env, cwd };
 	const report = await collectGcReport(resolvedAdapters, ctx, parsed.prune);
 	report.operation = parsed.repairSessionIndex ? "repair_session_index" : parsed.prune ? "prune" : "dry_run";
-	report.session_index = await collectSessionIndexHealth(
-		parsed.repairSessionIndex,
-		resolveGcAgentDir(env, loadedProjectEnv),
-	);
+	report.session_index = await collectSessionIndexHealth(parsed.repairSessionIndex, agentDir);
 	const sessionIndexFailed =
 		report.session_index?.status === "corrupt" ||
 		report.session_index?.status === "unsupported" ||
@@ -459,17 +478,21 @@ export function gcHelpText(): string {
 		"skc gc - garbage-collect stale SKC session/PID records",
 		"",
 		"USAGE",
-		"  $ skc gc [--prune|--force] [--repair-session-index] [--json]",
+		"  $ skc gc [--prune|--force] [--sessions-older-than <days>] [--repair-session-index] [--json]",
 
 		"",
 		"FLAGS",
 		"  --prune, --force  Actually remove stale records (default: dry-run report only)",
 		"  --dry-run         Force report-only mode (overrides --prune/--force)",
 		"  -j, --json        Emit machine-readable JSON",
+		"  --sessions-older-than <days>  Also list saved sessions unused for this many days (7 or more);",
+		"                    with --prune, delete them and their artifacts for good",
 		"  --repair-session-index  Explicitly quarantine a corrupt session-index suffix and retain its valid prefix",
 		"",
 		"Liveness-only: a record is removed only when its owning process is dead",
 		"(ESRCH). Live / permission-denied / unknown processes are always kept.",
+		"Saved sessions are never touched without --sessions-older-than. Starred sessions",
+		"and sessions still open in a running process are kept.",
 		"",
 	].join("\n");
 }

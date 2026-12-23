@@ -12,6 +12,9 @@ import {
 	type SkcPluginRegistryEntry,
 } from "../src/extensibility/skc-plugins";
 import { buildSystemPrompt } from "../src/system-prompt";
+import { useIsolatedAgentDir } from "./helpers/agent-dir-override";
+
+useIsolatedAgentDir();
 
 const fixturesRoot = path.join(import.meta.dir, "fixtures", "skc-plugins");
 const sixSurface = path.join(fixturesRoot, "valid-six-surface-bundle");

@@ -22,7 +22,7 @@ node_modules/
 *.tsbuildinfo
 .vite/
 
-# Frontend bundle. The Vite build (`bun run web:build` / Docker `web-builder`
+# Frontend bundle. The Vite build (`bun run skc-bot:web:build` / Docker `web-builder`
 # stage) writes hashed JS/CSS chunks into `src/static/`. Nothing
 # committed; the test suite synthesises a minimal placeholder via conftest.
 src/static/

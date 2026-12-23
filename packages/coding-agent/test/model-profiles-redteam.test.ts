@@ -63,7 +63,9 @@ describe("model profile red-team schema and catalog cases", () => {
 
 		expect(result.success).toBe(false);
 		if (!result.success) {
-			expect(issuePaths(result.error).some(path => path.includes("profiles.bad.model_mapping.reviewer"))).toBe(true);
+			expect(result.error.issues).toEqual([
+				expect.objectContaining({ path: ["profiles", "bad", "model_mapping"], keys: ["reviewer"] }),
+			]);
 		}
 	});
 

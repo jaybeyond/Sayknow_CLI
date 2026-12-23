@@ -92,6 +92,8 @@ export function createLightweightDaemonSettings(input: {
 					return snapshot.discord.guildId;
 				case "notifications.discord.parentChannelId":
 					return snapshot.discord.parentChannelId;
+				case "notifications.discord.authorizedUserId":
+					return snapshot.discord.authorizedUserId;
 				case "notifications.slack.botToken":
 					return snapshot.slack.botToken;
 				case "notifications.slack.appToken":

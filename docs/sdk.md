@@ -157,6 +157,7 @@ Broker and per-session discovery tokens remain in their authoritative private di
 The broker and session hosts are detached from whoever started them, so each one ends itself when it has nothing to do or no way to keep running:
 
 - **Idle broker.** A broker stops after 30 minutes with no open client connection, no request or lifecycle operation in flight, and no live session host in its index. It releases its discovery file and lock as in a normal stop. Clients call `ensureBroker` before use (the chat daemons start one when the discovery file is missing), so the next request starts a fresh broker.
+- **Unused session host.** A session host closes after `session.idleCloseHours` (default 24) without use. A running turn, a queued message, a background job, a scheduled task, or an attached editor counts as use; a chat daemon that only watches the session does not. The conversation stays saved, so `/session_resume` or `skc --resume` continues it, but its Telegram topic is removed as with any closed session. Time the computer spends asleep is not counted. Set `0` to keep hosts open.
 - **Orphaned session host.** A session host checks every 5 seconds that its ownership marker (`<stateRoot>/sdk/<sessionId>.lifecycle.json`) still names it and that its worktree exists. After three failed checks in a row (the session was deleted, taken over by another spawn, or its whole state root was removed) it shuts down through its normal stop path. Unreadable state for any other reason does not count as a failure.
 - **Vanished source.** A broker or host started from TypeScript source kills itself as soon as its entry script can no longer be read, for example when the external drive holding the checkout is ejected. The native addon is mapped from that checkout, and a call into a page that can no longer be read left the process spinning at 100% CPU inside Bun's fault handler. The broker checks at the start of every heartbeat tick, before the tick's native calls; a session host checks on its 5-second guard, so a host that calls native code in between can still be caught first. No cleanup runs in that case; readers already treat discovery files and markers whose pid is gone as stale. Compiled binaries run from Bun's virtual filesystem and are not affected.
 
@@ -566,7 +567,8 @@ conflicts.
 
 The trust model is intentionally strict:
 
-- setup pairs exactly one private Telegram chat;
+- setup pairs exactly one private Telegram chat, the one that sends the one-time
+  code setup shows;
 - runtime accepts updates only from that paired chat id;
 - groups, supergroups, channels, and unpaired users never receive session names,
   action ids, pending status, or configuration hints;
@@ -636,6 +638,7 @@ notifications:
     applicationId: "<Discord application id>"
     guildId: "<Discord guild id>"
     parentChannelId: "<Discord parent channel id>"
+    authorizedUserId: "<Discord user id authorized for inbound replies and commands>"
   slack:
     botToken: "<local Slack bot token>"
     appToken: "<local Slack app-level token>"
@@ -753,7 +756,7 @@ risk). It is hardened around that boundary:
 
 End-to-end manual check once `skc notify setup` has paired your private chat:
 
-1. **Pair + start.** Run `skc notify setup` (BotFather token, DM the bot to pair).
+1. **Pair + start.** Run `skc notify setup` (BotFather token, then open the pairing link it shows).
    Start any SKC session with notifications enabled so the daemon owner is
    running (`skc launch` in a repo, or `SKC_NOTIFICATIONS=1`). The owner starts
    the loopback control endpoint and accepts `/session_*` while running; with zero

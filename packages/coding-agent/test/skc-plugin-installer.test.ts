@@ -10,6 +10,9 @@ import {
 	readRegistry,
 	SkcPluginLoadError,
 } from "../src/extensibility/skc-plugins";
+import { useIsolatedAgentDir } from "./helpers/agent-dir-override";
+
+useIsolatedAgentDir();
 
 const fixturesRoot = path.join(import.meta.dir, "fixtures", "skc-plugins");
 const sixSurface = path.join(fixturesRoot, "valid-six-surface-bundle");

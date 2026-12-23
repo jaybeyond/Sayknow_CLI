@@ -10,9 +10,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getConfigRootDir, isCompiledBinary, logger } from "@sayknow-cli/utils";
+import { BUN_ISOLATION_ARGS } from "../cli/bun-launch";
 import { settings as globalSettings, type Settings } from "./settings";
 import type { TelegramSettings } from "./settings-schema";
-import { telegramSettingsToEnv, validateTelegramSettings } from "./telegram-env-bridge";
+import { telegramGatewayEnv, validateTelegramSettings } from "./telegram-env-bridge";
 
 /**
  * The startup command runs against an explicit Settings instance (tests and
@@ -57,7 +58,7 @@ function resolveGatewayCommand(): { cmd: string; args: string[] } {
 		return { cmd: "skc-telegram-remote", args: [] };
 	}
 	const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../telegram-remote/src/cli.ts");
-	return { cmd: process.execPath, args: ["run", cliPath] };
+	return { cmd: process.execPath, args: [...BUN_ISOLATION_ARGS, cliPath] };
 }
 
 function isAlreadyRunning(pidFile: string): boolean {
@@ -93,7 +94,6 @@ export async function maybeAutostartTelegramRemote(settings: TelegramSettingsSou
 		return;
 	}
 
-	const env = telegramSettingsToEnv(config);
 	const { cmd, args } = resolveGatewayCommand();
 	const logDir = path.join(configRoot, "logs");
 	fs.mkdirSync(logDir, { recursive: true });
@@ -101,7 +101,9 @@ export async function maybeAutostartTelegramRemote(settings: TelegramSettingsSou
 
 	try {
 		const proc = Bun.spawn([cmd, ...args], {
-			env: { ...process.env, ...env },
+			// The gateway reads its environment as is, and Bun would load `.env` and `bunfig.toml` from the project.
+			cwd: configRoot,
+			env: telegramGatewayEnv(config),
 			stdio: ["ignore", logFd, logFd],
 			detached: true,
 		});

@@ -14,8 +14,25 @@ if (!scratch) throw new Error("probe requires a scratch directory argument");
 const authStorage = await AuthStorage.create(path.join(scratch, "probe-auth.db"));
 const registry = new ModelRegistry(authStorage, path.join(scratch, "models.json"));
 
+// The local servers SKC finds without configuration, by the origin discovery asks.
+const requested: string[] = [];
+globalThis.fetch = Object.assign(
+	async (input: string | URL | Request): Promise<Response> => {
+		requested.push(new URL(input instanceof Request ? input.url : input).origin);
+		return new Response(null, { status: 404 });
+	},
+	{ preconnect: globalThis.fetch.preconnect },
+);
+const localOrigins: Record<string, string[]> = {};
+for (const provider of ["ollama", "llama.cpp", "lm-studio"]) {
+	requested.length = 0;
+	await registry.refreshProvider(provider, "online");
+	localOrigins[provider] = [...new Set(requested)];
+}
+
 console.log(
 	JSON.stringify({
+		localOrigins,
 		anthropic: registry.getProviderBaseUrl("anthropic") ?? null,
 		openai: registry.getProviderBaseUrl("openai") ?? null,
 		google: registry.getProviderBaseUrl("google") ?? null,

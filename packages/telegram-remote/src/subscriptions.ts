@@ -87,6 +87,7 @@ export class SubscriptionStore {
 	readonly #maxSubscriptions: number;
 	readonly #now: () => number;
 	#state: SubscriptionStoreState;
+	#writing: Promise<void> = Promise.resolve();
 
 	private constructor(options: Required<SubscriptionStoreOptions>, state: SubscriptionStoreState) {
 		this.#filePath = options.filePath;
@@ -198,7 +199,13 @@ export class SubscriptionStore {
 		return true;
 	}
 
-	private async persist(): Promise<void> {
+	/** One write at a time: chat commands and the notifier both change the state and share the temporary file. */
+	private persist(): Promise<void> {
+		this.#writing = this.#writing.catch(() => undefined).then(() => this.write());
+		return this.#writing;
+	}
+
+	private async write(): Promise<void> {
 		this.pruneExpired();
 		this.enforceMaxSubscriptions();
 		const state: SubscriptionStoreState = {

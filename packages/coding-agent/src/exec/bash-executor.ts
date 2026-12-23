@@ -5,7 +5,7 @@
  */
 import * as fs from "node:fs/promises";
 import { executeShell, type MinimizerOptions, Shell } from "@sayknow-cli/natives";
-import { postmortem } from "@sayknow-cli/utils";
+import { postmortem, settlesWithin } from "@sayknow-cli/utils";
 import { projectDeclaredSpawnHookNames, stripProjectSpawnHooks } from "@sayknow-cli/utils/shell-config";
 import { Settings, type ShellMinimizerSettings } from "../config/settings";
 import { formatCrashDiagnosticNotice, writeCrashReport } from "../debug/crash-diagnostics";
@@ -278,15 +278,9 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		abortDeferred.resolve("abort");
 	};
 	const awaitAbortCleanup = async (runPromise: Promise<unknown>): Promise<boolean> => {
-		const settled = await Promise.race([
-			runPromise.then(
-				() => true,
-				() => true,
-			),
-			Bun.sleep(CANCEL_CLEANUP_WAIT_MS).then(() => false),
-		]);
+		const settled = await settlesWithin(runPromise, CANCEL_CLEANUP_WAIT_MS);
 		if (abortPromise) {
-			await Promise.race([abortPromise.catch(() => undefined), Bun.sleep(CANCEL_CLEANUP_WAIT_MS)]);
+			await settlesWithin(abortPromise, CANCEL_CLEANUP_WAIT_MS);
 		}
 		return settled;
 	};

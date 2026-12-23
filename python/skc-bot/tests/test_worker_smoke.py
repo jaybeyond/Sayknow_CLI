@@ -5,7 +5,7 @@ SKC_BOT_SKC_COMMAND). Spins up:
 
 - a local bare git repo with a trivial failing test,
 - a fake GitHub API via httpx.MockTransport that records comments + PRs,
-- a real `skc --mode rpc` subprocess driven by `worker.run_task`.
+- a real `skc` subprocess driven by `worker.run_task`.
 
 Asserts that triage_issue produces:
 - at least one issue comment,
@@ -78,6 +78,7 @@ def test_triage_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("GITHUB_TOKEN", "")
     monkeypatch.setenv("GITHUB_WEBHOOK_SECRET", "secret")
     monkeypatch.setenv("SKC_BOT_BOT_LOGIN", "skc-bot-bot")
+    monkeypatch.setenv("SKC_BOT_GIT_AUTHOR_EMAIL", "bot@example.invalid")
     monkeypatch.setenv("SKC_BOT_REPO_ALLOWLIST", "octo/widget")
     monkeypatch.setenv("SKC_BOT_WORKSPACE_ROOT", str(tmp_path / "workspaces"))
     monkeypatch.setenv("SKC_BOT_SQLITE_PATH", str(tmp_path / "skc_bot.sqlite"))
@@ -130,6 +131,10 @@ def test_triage_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
             }
             comments.append(comment)
             return httpx.Response(201, json=comment)
+        if method == "POST" and path == "/repos/octo/widget/issues/1/labels":
+            return httpx.Response(200, json=[{"name": name} for name in json.loads(request.content)["labels"]])
+        if method == "GET" and path == "/repos/octo/widget/issues/1/timeline":
+            return httpx.Response(200, json=[])
         if method == "POST" and path == "/repos/octo/widget/pulls":
             body = json.loads(request.content)
             pr = {
@@ -199,3 +204,5 @@ def test_triage_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     )
     assert any(r.startswith("refs/heads/farm/") for r in refs.stdout.splitlines()), refs.stdout
     assert comments, "expected at least one comment"
+    published = _git(bare, "ls-tree", "-r", "--name-only", prs[0]["head"]["ref"]).stdout.split()
+    assert not [path for path in published if path.startswith(".skc/")], published

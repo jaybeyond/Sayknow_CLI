@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { type NativeRetainedBrokerPublication, retainBrokerPublication } from "@sayknow-cli/natives";
+import { isLoopbackEndpointUrl } from "../loopback-endpoint";
 import { processIncarnation } from "./process-incarnation";
 import { brokerRoot } from "./scope";
 import { assertSupportedStateVersion, SDK_STATE_VERSION } from "./state-version";
@@ -217,6 +218,7 @@ export async function readBrokerDiscovery(
 			d.version !== SDK_STATE_VERSION ||
 			d.protocolVersion !== 3 ||
 			d.host !== "127.0.0.1" ||
+			!isLoopbackEndpointUrl(d.url) ||
 			!d.token ||
 			!Number.isSafeInteger(d.pid) ||
 			d.pid <= 0 ||

@@ -4,6 +4,10 @@ import { join } from "node:path";
 import type { AgentMessage } from "@sayknow-cli/agent-core";
 import * as ai from "@sayknow-cli/ai";
 import { type Api, getBundledModel, type Model } from "@sayknow-cli/ai";
+import { createDecisionService } from "../src/decisions";
+import type { DecisionRequest } from "../src/decisions/types";
+import { generateCommitMessage } from "../src/utils/commit-message-generator";
+import { generatePromptSuggestion } from "../src/utils/prompt-suggestion";
 import * as titleGenerator from "../src/utils/title-generator";
 
 const { generateSessionTitle } = titleGenerator;
@@ -218,5 +222,70 @@ describe("session title secret outbound", () => {
 				expect(redacted).not.toContain(prefix);
 			}
 		}
+	});
+});
+
+describe("background request secret outbound", () => {
+	it("hides a secret from the prompt suggestion request and restores it in the suggestion", async () => {
+		process.env[TOKEN_NAME] = TOKEN;
+		const selected = model();
+		const completeSimple = vi.spyOn(ai, "completeSimple").mockImplementation(async (_model, context) => {
+			const placeholder = /#SKC1_[^#]+#/.exec(JSON.stringify(context.messages))?.[0];
+			return { stopReason: "stop", content: [{ type: "text", text: `revoke ${placeholder}` }] } as never;
+		});
+		// The second secret starts before the per-message cap and ends after it.
+		const messages = [`rotate ${TOKEN}`, `${"a".repeat(1490)}${TOKEN}`].map(
+			content => ({ role: "user", content, timestamp: 0 }) as AgentMessage,
+		);
+
+		const suggestion = await generatePromptSuggestion(messages, registry(selected), settings(true));
+		expect(outbound(completeSimple)).not.toContain(TOKEN.slice(0, 10));
+		expect(suggestion).toBe(`revoke ${TOKEN}`);
+	});
+
+	it("hides a secret in the diff sent for a commit message", async () => {
+		process.env[TOKEN_NAME] = TOKEN;
+		const selected = model();
+		const completeSimple = vi.spyOn(ai, "completeSimple").mockResolvedValue({
+			stopReason: "stop",
+			content: [{ type: "text", text: "chore: rotate the deploy value" }],
+		} as never);
+		const diff = `diff --git a/app.env b/app.env\n@@ -1 +1 @@\n-DEPLOY=old\n+DEPLOY=${TOKEN}\n`;
+
+		const message = await generateCommitMessage(diff, registry(selected), settings(true));
+		expect(message).toBe("chore: rotate the deploy value");
+		expect(outbound(completeSimple)).not.toContain(TOKEN);
+		expect(outbound(completeSimple)).toContain("DEPLOY=#SKC1_");
+	});
+
+	it("hides secrets in the state and questions of a typed decision without changing the request", async () => {
+		process.env[TOKEN_NAME] = TOKEN;
+		const request: DecisionRequest = {
+			state: { prompt: `rotate ${TOKEN}`, steps: [TOKEN] },
+			questions: { route: { type: "choice", instructions: `for ${TOKEN}`, criteria: { yes: TOKEN, none: "no" } } },
+		};
+		const original = structuredClone(request);
+		const received: DecisionRequest[] = [];
+		const decide = (hideSecrets: boolean) =>
+			createDecisionService({
+				enabled: true,
+				registry: {} as never,
+				settings: settings(hideSecrets),
+				backends: [
+					{
+						name: "stub",
+						decide: async seen => {
+							received.push(seen);
+							return null;
+						},
+					},
+				],
+			}).decide(request);
+
+		await decide(true);
+		await decide(false);
+		expect(JSON.stringify(received[0])).not.toContain(TOKEN);
+		expect(received[1]).toMatchObject(original);
+		expect(request).toEqual(original);
 	});
 });

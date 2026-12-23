@@ -1,6 +1,7 @@
 import process from "node:process";
 
 import { $pickenv } from "@sayknow-cli/utils";
+import { BUN_ISOLATION_ARGS } from "../cli/bun-launch";
 
 interface SkcCommand {
 	cmd: string;
@@ -19,7 +20,7 @@ export function resolveSkcCommand(): SkcCommand {
 
 	const entry = process.argv[1];
 	if (entry && (entry.endsWith(".ts") || entry.endsWith(".js"))) {
-		return { cmd: process.execPath, args: [entry], shell: false };
+		return { cmd: process.execPath, args: [...BUN_ISOLATION_ARGS, entry], shell: false };
 	}
 
 	return { cmd: DEFAULT_CMD, args: [], shell: DEFAULT_SHELL };

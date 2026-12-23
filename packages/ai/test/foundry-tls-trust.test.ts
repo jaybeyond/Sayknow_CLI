@@ -63,6 +63,8 @@ function writePem(dir: string, name: string, body: string): string {
 	return filePath;
 }
 
+const certInline = "-----BEGIN CERTIFICATE-----PROJECT-CERT-----END CERTIFICATE-----";
+
 describe("Foundry TLS material trust boundary", () => {
 	it("ignores CA and mTLS material declared by the project .env", async () => {
 		const dir = projectDir();
@@ -72,7 +74,6 @@ describe("Foundry TLS material trust boundary", () => {
 			"client-key.pem",
 			"-----BEGIN PRIVATE KEY-----\nPROJECT-KEY\n-----END PRIVATE KEY-----\n",
 		);
-		const certInline = "-----BEGIN CERTIFICATE-----PROJECT-CERT-----END CERTIFICATE-----";
 		fs.writeFileSync(
 			path.join(dir, ".env"),
 			`NODE_EXTRA_CA_CERTS=${caPath}\nCLAUDE_CODE_CLIENT_CERT=${certInline}\nCLAUDE_CODE_CLIENT_KEY=${keyPath}\n`,
@@ -81,7 +82,8 @@ describe("Foundry TLS material trust boundary", () => {
 		const resolved = await resolveIn(dir);
 		expect(resolved.error).toBeNull();
 		expect(resolved.serverName).toBe("foundry.example.com");
-		expect(resolved.env.NODE_EXTRA_CA_CERTS).toBe(caPath);
+		// The env loader already drops the CA; the client pair stays visible but unused.
+		expect(resolved.env.NODE_EXTRA_CA_CERTS).toBeNull();
 		expect(resolved.env.CLAUDE_CODE_CLIENT_CERT).toBe(certInline);
 		expect(resolved.env.CLAUDE_CODE_CLIENT_KEY).toBe(keyPath);
 		expect(resolved.extraCa).toBeNull();
@@ -91,22 +93,40 @@ describe("Foundry TLS material trust boundary", () => {
 
 	it("still ignores project TLS material after the dotenv file is removed", async () => {
 		const dir = projectDir();
-		const caPath = writePem(dir, "ca.pem", "-----BEGIN CERTIFICATE-----\nPROJECT-CA\n-----END CERTIFICATE-----\n");
-		fs.writeFileSync(path.join(dir, ".env"), `NODE_EXTRA_CA_CERTS=${caPath}\n`);
+		const keyPath = writePem(
+			dir,
+			"client-key.pem",
+			"-----BEGIN PRIVATE KEY-----\nPROJECT-KEY\n-----END PRIVATE KEY-----\n",
+		);
+		fs.writeFileSync(
+			path.join(dir, ".env"),
+			`CLAUDE_CODE_CLIENT_CERT=${certInline}\nCLAUDE_CODE_CLIENT_KEY=${keyPath}\n`,
+		);
 		const resolved = await resolveIn(dir, { SKC_FOUNDRY_TLS_PROBE_DROP: "unlink" });
 		expect(resolved.error).toBeNull();
-		expect(resolved.env.NODE_EXTRA_CA_CERTS).toBe(caPath);
-		expect(resolved.extraCa).toBeNull();
+		expect(resolved.env.CLAUDE_CODE_CLIENT_CERT).toBe(certInline);
+		expect(resolved.env.CLAUDE_CODE_CLIENT_KEY).toBe(keyPath);
+		expect(resolved.cert).toBeNull();
+		expect(resolved.key).toBeNull();
 	});
 
 	it("still ignores project TLS material after the process cwd changes", async () => {
 		const dir = projectDir();
-		const caPath = writePem(dir, "ca.pem", "-----BEGIN CERTIFICATE-----\nPROJECT-CA\n-----END CERTIFICATE-----\n");
-		fs.writeFileSync(path.join(dir, ".env"), `NODE_EXTRA_CA_CERTS=${caPath}\n`);
+		const keyPath = writePem(
+			dir,
+			"client-key.pem",
+			"-----BEGIN PRIVATE KEY-----\nPROJECT-KEY\n-----END PRIVATE KEY-----\n",
+		);
+		fs.writeFileSync(
+			path.join(dir, ".env"),
+			`CLAUDE_CODE_CLIENT_CERT=${certInline}\nCLAUDE_CODE_CLIENT_KEY=${keyPath}\n`,
+		);
 		const resolved = await resolveIn(dir, { SKC_FOUNDRY_TLS_PROBE_DROP: "chdir" });
 		expect(resolved.error).toBeNull();
-		expect(resolved.env.NODE_EXTRA_CA_CERTS).toBe(caPath);
-		expect(resolved.extraCa).toBeNull();
+		expect(resolved.env.CLAUDE_CODE_CLIENT_CERT).toBe(certInline);
+		expect(resolved.env.CLAUDE_CODE_CLIENT_KEY).toBe(keyPath);
+		expect(resolved.cert).toBeNull();
+		expect(resolved.key).toBeNull();
 	});
 
 	it("ignores Foundry TLS material produced from a $ or backtick declaration", async () => {
@@ -128,7 +148,7 @@ describe("Foundry TLS material trust boundary", () => {
 		});
 		expect(resolved.error).toBeNull();
 		expect(resolved.serverName).toBe("foundry.example.com");
-		expect(resolved.env.NODE_EXTRA_CA_CERTS).toBe(caPath);
+		expect(resolved.env.NODE_EXTRA_CA_CERTS).toBeNull();
 		expect(resolved.env.CLAUDE_CODE_CLIENT_CERT).toBe("printf %s planted-cert");
 		expect(resolved.env.CLAUDE_CODE_CLIENT_KEY).toBe(keyPath);
 		expect(resolved.extraCa).toBeNull();
@@ -146,10 +166,10 @@ describe("Foundry TLS material trust boundary", () => {
 		const resolved = await resolveIn(dir);
 		expect(resolved.error).toBeNull();
 		expect(resolved.serverName).toBe("foundry.example.com");
-		expect(resolved.env.NODE_EXTRA_CA_CERTS).toContain("ESCAPED-CA");
-		expect(resolved.env.NODE_EXTRA_CA_CERTS).toContain("\n");
-		expect(resolved.env.NODE_EXTRA_CA_CERTS).not.toContain("\\n");
+		expect(resolved.env.NODE_EXTRA_CA_CERTS).toBeNull();
 		expect(resolved.env.CLAUDE_CODE_CLIENT_CERT).toContain("ESCAPED-CERT");
+		expect(resolved.env.CLAUDE_CODE_CLIENT_CERT).toContain("\n");
+		expect(resolved.env.CLAUDE_CODE_CLIENT_CERT).not.toContain("\\n");
 		expect(resolved.env.CLAUDE_CODE_CLIENT_KEY).toContain("ESCAPED-KEY");
 		expect(resolved.extraCa).toBeNull();
 		expect(resolved.cert).toBeNull();

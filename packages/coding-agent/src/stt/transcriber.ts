@@ -1,4 +1,7 @@
-import { $which, logger } from "@sayknow-cli/utils";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { $which, getAgentDir, logger } from "@sayknow-cli/utils";
+import { userPackageInstallEnv } from "@sayknow-cli/utils/shell-config";
 import transcribeScript from "./transcribe.py" with { type: "text" };
 
 export interface TranscribeOptions {
@@ -17,6 +20,17 @@ export function resolvePython(): string | null {
 		if ($which(cmd)) return cmd;
 	}
 	return null;
+}
+
+/**
+ * Where every speech-to-text Python process runs. `python -c` and `python -m` put the
+ * working directory first on the import path, so running in the project would let it
+ * supply `whisper`, `numpy` or `pip`.
+ */
+export async function pythonSpawnOptions(): Promise<{ cwd: string; env: Record<string, string> }> {
+	const cwd = getAgentDir();
+	await fs.mkdir(cwd, { recursive: true, mode: 0o700 });
+	return { cwd, env: userPackageInstallEnv() };
 }
 
 /**
@@ -41,7 +55,9 @@ export async function transcribe(audioPath: string, options?: TranscribeOptions)
 
 	logger.debug("Transcribing with Python whisper", { pythonCmd, audioPath, modelName, language });
 
-	const proc = Bun.spawn([pythonCmd, "-c", transcribeScript, audioPath, modelName, language], {
+	// Python runs in another directory, so a relative recording path is resolved first.
+	const proc = Bun.spawn([pythonCmd, "-c", transcribeScript, path.resolve(audioPath), modelName, language], {
+		...(await pythonSpawnOptions()),
 		stdout: "pipe",
 		stderr: "pipe",
 	});

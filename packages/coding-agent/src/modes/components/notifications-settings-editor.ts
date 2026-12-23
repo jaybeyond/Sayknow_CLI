@@ -114,6 +114,8 @@ export interface NotificationsEditorOperations {
 	preflightProposedIdentity(
 		input: NotificationsEditorSetupInput,
 		signal: AbortSignal,
+		/** Receives what the user must do in Telegram to prove which chat is theirs. */
+		onPairingCode?: (instructions: string) => void,
 	): Promise<NotificationsPreflightResult>;
 	/** Atomically persists a prepared Telegram configuration and returns its CAS-backed receipt. */
 	commitConfigure(draft: PreparedTelegramConfiguration): Promise<NotificationsConfigureCommitResult>;
@@ -135,6 +137,8 @@ export interface NotificationsEditorOperations {
 
 export interface NotificationsSettingsEditorCallbacks {
 	onCancel?: () => void;
+	/** Redraws after a change that no key press caused. */
+	requestRender?: () => void;
 }
 
 type EditorMode =
@@ -559,6 +563,11 @@ export class NotificationsSettingsEditorComponent implements Component, Focusabl
 						streamingEnabled: preferences.streamingEnabled,
 					},
 					signal,
+					instructions => {
+						if (signal.aborted) return;
+						this.#status = `PENDING: ${instructions}`;
+						this.callbacks.requestRender?.();
+					},
 				),
 			result => {
 				this.#tokenInput.clear();
@@ -613,6 +622,7 @@ export class NotificationsSettingsEditorComponent implements Component, Focusabl
 				this.#status = "ERROR: Cancellable notification operation failed safely; retry when ready.";
 			} finally {
 				if (this.#cancellableWork === pending) this.#cancellableWork = undefined;
+				this.callbacks.requestRender?.();
 			}
 		})();
 		this.#cancellableWork = pending;
@@ -958,7 +968,9 @@ export class NotificationsSettingsEditorComponent implements Component, Focusabl
 				id: "external",
 				label: "Discord (managed elsewhere)",
 				description:
-					"Discord credentials are configured by the Discord provider integration, not this Telegram setup flow.",
+					this.#state.status.discord.configured && !this.#state.status.discord.authorizedUserId
+						? "Discord replies and commands are refused until notifications.discord.authorizedUserId is set."
+						: "Discord credentials are configured by the Discord provider integration, not this Telegram setup flow.",
 			},
 			{
 				id: "external",
@@ -1165,7 +1177,7 @@ export class NotificationsSettingsEditorComponent implements Component, Focusabl
 			lines,
 			validating
 				? "Validating the supplied private-chat destination. This is cancellable and has not changed configuration."
-				: "Discovering a private chat when polling is safe. A live same-token daemon reuses and validates its stored chat without polling. This is cancellable and has not changed configuration.",
+				: "Pairing with the private chat that sends a one-time code, when polling is safe. A live same-token daemon reuses and validates its stored chat without polling. This is cancellable and has not changed configuration.",
 			width,
 			"muted",
 		);

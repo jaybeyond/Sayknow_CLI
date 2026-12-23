@@ -220,7 +220,8 @@ function deriveSession(session: RawRecord, sessionStates: RawRecord[], turns: Ra
 	return {
 		sessionId: shortSessionId(sessionId),
 		name: deriveName(session, sessionId, branch),
-		status: deriveStatus(sessionState, activeTurn, latestTurn),
+		// Sessions started outside the coordinator have no state, only the liveness on the session itself.
+		status: session.live === false ? "dead" : deriveStatus(sessionState, activeTurn, latestTurn),
 		branch,
 		lastActivityAt: deriveLastActivity(session, sessionState),
 		sessionState,

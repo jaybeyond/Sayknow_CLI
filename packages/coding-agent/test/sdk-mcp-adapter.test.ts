@@ -115,7 +115,7 @@ test("MCP lifecycle responses never expose broker endpoint credentials", async (
 			incarnation,
 			host: "127.0.0.1",
 			port: 1,
-			url: "ws://broker.example.test",
+			url: "ws://127.0.0.1:1",
 			token: "broker-discovery-secret",
 			startedAt: Date.now(),
 			heartbeatAt: Date.now(),

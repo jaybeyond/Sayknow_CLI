@@ -50,3 +50,25 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string,
 
 	return wrapped;
 }
+
+/**
+ * Whether `work` settles, either way, within `ms`.
+ *
+ * Racing against `Bun.sleep` instead leaves the sleep running after `work` is done, and the
+ * process cannot exit until it ends.
+ */
+export async function settlesWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
+	const { promise: expired, resolve } = Promise.withResolvers<false>();
+	const timer = setTimeout(resolve, Math.min(ms, 2 ** 31 - 1), false);
+	try {
+		return await Promise.race([
+			work.then(
+				() => true,
+				() => true,
+			),
+			expired,
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}

@@ -7,6 +7,7 @@ import type {
 	IncomingUpdate,
 	OutgoingReply,
 	ReportStatusResult,
+	SendResult,
 	StartSessionResult,
 	TelegramTransport,
 	WatchEventsInput,
@@ -67,7 +68,7 @@ export function replyText(reply: OutgoingReply | string): string {
 export class FakeTransport implements TelegramTransport {
 	sent: Array<{ chatId: string | null; reply: OutgoingReply | string; text: string }> = [];
 	outbound: Array<{ chatId: string; reply: import("../src/types").ChatReply }> = [];
-	sendScript: Array<{ ok: boolean; retryAfterMs?: number }> = [];
+	sendScript: SendResult[] = [];
 	constructor(private readonly inbox: IncomingUpdate[]) {}
 
 	async run(onUpdate: (update: IncomingUpdate) => Promise<OutgoingReply | string>): Promise<void> {
@@ -77,10 +78,7 @@ export class FakeTransport implements TelegramTransport {
 		}
 	}
 
-	async send(message: {
-		chatId: string;
-		reply: import("../src/types").ChatReply;
-	}): Promise<{ ok: boolean; retryAfterMs?: number }> {
+	async send(message: { chatId: string; reply: import("../src/types").ChatReply }): Promise<SendResult> {
 		this.outbound.push(message);
 		return this.sendScript.shift() ?? { ok: true };
 	}

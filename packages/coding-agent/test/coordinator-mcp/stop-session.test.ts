@@ -72,7 +72,7 @@ async function createServer(
 		pid: process.pid,
 		host: "127.0.0.1",
 		port: 1,
-		url: "ws://sdk.example.test",
+		url: "ws://127.0.0.1:1",
 		token: "test-token",
 		startedAt: Date.now(),
 		heartbeatAt: Date.now(),

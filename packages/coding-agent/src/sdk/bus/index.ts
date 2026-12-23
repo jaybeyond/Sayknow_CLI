@@ -3035,6 +3035,9 @@ export function createNotificationsExtension(
 		  }
 		| undefined;
 	let extensionShuttingDown = false;
+	if (lifecycleStartupCapability)
+		lifecycleStartupCapability.hasAttachedClient = () =>
+			[...runtimes.values()].some(runtime => runtime.host.reverse.hasActiveLease);
 
 	async function ensureTelegramOwner(
 		settings: Settings,

@@ -41,6 +41,10 @@ Identity is platform-specific:
 
 The default managed writer creates new data only in v2 scopes. It never writes new legacy-layout data. `--session-dir` is an explicit storage/lookup override and is not a request to derive the default managed scope.
 
+### Deleting old sessions
+
+SKC never deletes saved sessions on its own. `skc gc --sessions-older-than <days>` lists sessions whose transcript and artifacts have not changed for that many days (7 or more) and the space they use; adding `--prune` deletes them for good. Starred sessions and sessions a running process still serves are kept, and nothing is deleted when the star list or the session index cannot be read.
+
 ### Legacy migration and retention
 
 Legacy encoded directories are discovered only after validating each candidate's header and workspace identity. With `session.directoryMigration: "copy-retain"` (the default), an eligible legacy session is copied into the v2 scope without replacing an existing destination; the legacy source is retained. Set `session.directoryMigration: "disabled"` to leave legacy candidates unmigrated. Migration is lazy and guarded by a managed lock, binding checks, no-follow/owner-only path checks, and source identity validation; conflicts, unsafe artifacts, or changed sources fail rather than guessing.

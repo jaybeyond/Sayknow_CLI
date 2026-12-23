@@ -8,6 +8,7 @@ export const sessionManagerReadCapability: unique symbol = Symbol("SessionManage
 
 export interface SessionManagerReadAccess {
 	getEntries(): readonly SessionEntry[];
+	getBranch(fromId?: string): readonly SessionEntry[];
 	getSessionContext(): Readonly<SessionContext>;
 	getTree(): SessionTreeNode[];
 }
@@ -22,6 +23,10 @@ function access(manager: SessionManager): SessionManagerReadAccess {
 
 export function getEntriesForInternalRead(manager: SessionManager): readonly SessionEntry[] {
 	return access(manager).getEntries();
+}
+
+export function getBranchForInternalRead(manager: SessionManager, fromId?: string): readonly SessionEntry[] {
+	return access(manager).getBranch(fromId);
 }
 
 export function getSessionContextForInternalRead(manager: SessionManager): Readonly<SessionContext> {

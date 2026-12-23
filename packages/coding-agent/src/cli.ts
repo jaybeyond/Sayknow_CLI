@@ -7,6 +7,7 @@
 import { Args, type CliConfig, Command, type CommandEntry, Flags, run } from "@sayknow-cli/utils/cli";
 import { APP_NAME, formatBunRuntimeError, MIN_BUN_VERSION, VERSION } from "@sayknow-cli/utils/dirs";
 import { isMacOSMallocStackLoggingEnvName } from "@sayknow-cli/utils/spawn-env";
+import { isolateInstalledLauncher, isUnisolatedLauncher } from "./cli/bun-launch";
 
 const THINKING_EFFORT_OPTIONS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 const MANAGED_OWNER_SUPERVISOR_ARG = "--internal-managed-owner-supervisor";
@@ -43,7 +44,14 @@ export const commands: CommandEntry[] = [
 	{ name: "config", load: () => import("./commands/config").then(m => m.default) },
 	{ name: "stats", load: () => import("./commands/stats").then(m => m.default) },
 	{ name: "notify", load: () => import("./commands/notify").then(m => m.default) },
-	{ name: "sdk", load: () => import("./commands/sdk").then(m => m.default) },
+	{
+		name: "sdk",
+		load: () => import("./commands/sdk").then(m => m.default),
+		dispatch: (argv, context) =>
+			import("./commands/sdk-help").then(m =>
+				m.dispatchSdkCommand(argv, context, () => import("./commands/sdk").then(mod => mod.default)),
+			),
+	},
 	{ name: "daemon", load: () => import("./commands/daemon").then(m => m.default) },
 	{ name: "serve", load: () => import("./commands/serve").then(m => m.default) },
 	{ name: "web-search", aliases: ["q"], load: () => import("./commands/web-search").then(m => m.default) },
@@ -384,8 +392,18 @@ export function routeRootArgv(argv: readonly string[]): string[] {
 
 /** Run the CLI with the given argv (no `process.argv` prefix). */
 export async function runCli(argv: string[]): Promise<void> {
+	// Ahead of the re-exec below: its child runs with the isolation flags and would look protected.
+	const entry = process.argv[1];
+	if (entry && isUnisolatedLauncher(entry)) {
+		const isolation = await isolateInstalledLauncher(entry);
+		if (isolation === "failed" && (argv[0] === "--version" || argv[0] === "-v"))
+			process.stderr.write(
+				"Warning: skc could not protect its launcher, so a bunfig.toml in the folder you start it from can run code. " +
+					"Install skc as your own user instead of root, or use the standalone binary, before you open untrusted repositories.\n",
+			);
+	}
 	// macOS malloc-env launch boundary. Re-exec once with a scrubbed environment
-	// BEFORE any fast path or subprocess spawn, so the startup env snapshot Bun hands
+	// BEFORE any fast path or other subprocess spawn, so the startup env snapshot Bun hands
 	// to every child lane (Bun.spawn defaults, node:child_process, native PTY, tmux
 	// owner, plugin installs, subagents) is clean. This runs ahead of the
 	// tmux-owner-isolation and notify-daemon fast paths so those lanes execute inside

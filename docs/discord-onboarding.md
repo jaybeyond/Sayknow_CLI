@@ -23,6 +23,10 @@ and interactions. Do not grant Administrator merely to make setup work. Keep
 the bot and parent channel private to people permitted to see local session
 metadata.
 
+If Discord refuses the connection, for example because the Message Content intent
+is off, the daemon logs the close code and tries again every five minutes. After
+turning the intent on, run `skc daemon restart discord` to reconnect right away.
+
 ## Configure the adapter
 
 `skc notify setup discord` is non-interactive. It requires these flags:
@@ -31,6 +35,11 @@ metadata.
 - `--discord-application-id`
 - `--discord-guild-id`
 - `--discord-parent-channel-id`
+
+Add `--discord-authorized-user-id` to name the one Discord user who may reply,
+press buttons, and send `/sdk` commands. Without it the adapter only sends
+notifications and refuses everything that comes in. The user ID is an
+identifier, not a secret.
 
 It also accepts `--redact`. Supply secret flag values from an approved local
 secret mechanism rather than placing them in shell history, files committed to
@@ -41,10 +50,41 @@ the repository, chat transcripts, or screenshots. The setup command writes:
 - `notifications.discord.applicationId`
 - `notifications.discord.guildId`
 - `notifications.discord.parentChannelId`
+- `notifications.discord.authorizedUserId` when given
 - `notifications.redact = true` when requested
 
 `skc notify status` shows configured Discord identifiers and masks token values.
 It must not be used as a way to recover a token.
+
+## Choose who may reply
+
+Only the user in `notifications.discord.authorizedUserId` can control a session.
+Everyone else in the channel is refused, whatever their Discord role.
+
+If you set up Discord before this setting existed, replies and commands stay
+refused until you add it; notifications are not affected. Nothing in Discord
+explains why. `skc notify status` shows
+`discord.authorizedUserId: (unset; inbound denied)`, and the daemon logs a
+warning when it starts. A daemon left running from the older version still
+accepts anyone who can post in the thread until you start a session with the new
+version or run `skc daemon restart discord`.
+
+To find your ID, turn on Developer Mode in Discord's advanced settings, then
+right-click your name and choose **Copy User ID**. Set or change it with:
+
+```sh
+skc config set notifications.discord.authorizedUserId 123456789012345678
+```
+
+A running daemon applies the change within a few seconds, without a restart. It
+refuses messages from the new user until then, so send those again. Removing the
+setting refuses everyone, including replies that were already waiting. The same
+happens while `config.yml` is unreadable or invalid, until the daemon can read it
+again.
+
+If you edit `config.yml` by hand, keep the ID in quotes. Discord IDs are too long
+to store as a plain YAML number, and an unquoted one makes the notification
+settings invalid.
 
 ## Threads, resume, and replies
 
@@ -60,8 +100,9 @@ opaque correlation marker and never contains credentials.
 When a session is archived, the daemon archives its thread. On resume it first
 tries to unarchive that thread. If Discord refuses unarchive, the daemon creates
 a replacement thread and marks the old mapping superseded. Inbound events from a
-superseded thread, stale endpoint generation, unknown route, bot author, or
-missing local endpoint fail closed and are not routed to a session.
+superseded thread, stale endpoint generation, unknown route, bot author, anyone
+but the authorized user, or a missing local endpoint fail closed and are not
+routed to a session.
 
 Reply controls carry the session endpoint generation. Discord interaction IDs
 and event IDs are deduplicated locally. A reply is sent to the loopback SDK only;
@@ -84,7 +125,7 @@ control are out of scope.
 
 The shipped acceptance coverage uses an injectable fake Discord provider. It
 covers uncertain create reconciliation, durable restart behavior, archive/
-unarchive-or-replacement resume, stale/superseded inbound rejection, permission
-and rate-limit failure paths, and disconnect handling. It deliberately does not
-require live Discord credentials, a live guild, or live-provider end-to-end
-tests.
+unarchive-or-replacement resume, stale/superseded and unauthorized inbound
+rejection, permission and rate-limit failure paths, and disconnect handling. It
+deliberately does not require live Discord credentials, a live guild, or
+live-provider end-to-end tests.

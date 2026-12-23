@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
 import threading
 from pathlib import Path
 from typing import Any
@@ -120,9 +122,9 @@ def test_repo_command_env_scrubs_secrets_and_uses_workspace_cache(
     finally:
         _stop_loop(loop, thread)
 
-    assert env["GITHUB_TOKEN"] == ""
-    assert env["GITHUB_WEBHOOK_SECRET"] == ""
-    assert env["SKC_BOT_GH_PROXY_HMAC_KEY"] == ""
+    assert "GITHUB_TOKEN" not in env
+    assert "GITHUB_WEBHOOK_SECRET" not in env
+    assert "SKC_BOT_GH_PROXY_HMAC_KEY" not in env
     assert env["BUN_INSTALL_CACHE_DIR"] == str(bindings.workspace.root / ".skc-xdg" / "cache" / "bun-install")
     assert env["XDG_CACHE_HOME"] == str(bindings.workspace.root / ".skc-xdg" / "cache")
     assert env["TMPDIR"] == str(bindings.workspace.root / ".skc-tmp")
@@ -382,9 +384,11 @@ def test_repro_record_writes_transcript(db: Database, tmp_path: Path) -> None:
 
 
 def test_repro_record_chowns_to_slot_when_root(db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    chowns: list[tuple[Path, int, int]] = []
-    monkeypatch.setattr(host_tools, "_slot_permissions_active", lambda slot_uid: slot_uid is not None)
-    monkeypatch.setattr("skc_bot.host_tools.os.chown", lambda path, uid, gid: chowns.append((Path(path), uid, gid)))
+    chowns: list[tuple[int, int, int]] = []
+    monkeypatch.setattr("skc_bot.sandbox._slot_permissions_active", lambda slot_uid: slot_uid is not None)
+    monkeypatch.setattr(
+        "skc_bot.sandbox.os.fchown", lambda fd, uid, gid: chowns.append((os.fstat(fd).st_ino, uid, gid))
+    )
 
     bindings, loop, t = _bindings(db, tmp_path, httpx.MockTransport(lambda r: httpx.Response(500)), slot_uid=2001)
     try:
@@ -401,7 +405,24 @@ def test_repro_record_chowns_to_slot_when_root(db: Database, tmp_path: Path, mon
         assert result == "recorded"
         files = list(bindings.workspace.repro_dir.iterdir())
         assert len(files) == 1
-        assert chowns == [(files[0], 2001, 2001)]
+        assert chowns == [(files[0].stat().st_ino, 2001, 2001)]
+    finally:
+        _stop_loop(loop, t)
+
+
+def test_repro_record_does_not_write_through_a_link(db: Database, tmp_path: Path) -> None:
+    """The bot writes the record as root into a directory the agent owns."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    bindings, loop, t = _bindings(db, tmp_path, httpx.MockTransport(lambda r: httpx.Response(500)))
+    repro_dir = bindings.workspace.repro_dir
+    shutil.rmtree(repro_dir, ignore_errors=True)
+    repro_dir.symlink_to(outside, target_is_directory=True)
+    try:
+        tool = next(x for x in build(bindings) if x.name == "repro_record")
+        with pytest.raises(OSError):
+            tool.execute({"title": "t", "command": "x", "output": "y", "exit_code": 1}, _ctx())
+        assert list(outside.iterdir()) == []
     finally:
         _stop_loop(loop, t)
 

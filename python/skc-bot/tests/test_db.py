@@ -4,7 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from skc_bot.db import Database, iso_seconds_ago, issue_key
+from skc_bot.db import Database, EventState, iso_seconds_ago, issue_key
 
 
 def test_record_event_dedupes_by_delivery(db: Database) -> None:
@@ -53,6 +53,40 @@ def test_claim_next_event_singleton_under_contention(db: Database) -> None:
     # Each delivery id should appear exactly once.
     assert sorted(winners) == [f"d-{i}" for i in range(5)]
     assert all(db.get_event(f"d-{i}").state == "running" for i in range(5))
+
+
+def test_claim_next_event_skips_busy_issues(db: Database) -> None:
+    for delivery, key in (("a1", "o/r#1"), ("a2", "o/r#1"), ("b1", "o/r#2"), ("no-issue", None)):
+        db.record_event(delivery_id=delivery, event_type="issues", repo="o/r", issue_key=key, payload={})
+
+    first = db.claim_next_event({"o/r#1"})
+    assert first is not None
+    assert (first.delivery_id, first.state, first.attempts) == ("b1", "running", 1)
+    assert db.claim_next_event({"o/r#1", "no-issue"}) is None
+    # A skipped event was not touched, and it is still the oldest.
+    second = db.claim_next_event()
+    assert second is not None
+    assert (second.delivery_id, second.attempts) == ("a1", 1)
+
+
+def test_dashboard_queries_do_not_read_the_whole_events_table(db: Database) -> None:
+    """Event rows carry webhook payloads, and every open dashboard polls these every few seconds."""
+    queries: list[str] = []
+    db._conn.set_trace_callback(queries.append)  # noqa: SLF001
+    db.list_events(limit=25)
+    db.latest_events_for_issues(["o/r#1", "o/r#2"])
+    db.event_state_counts()
+    db.latest_issue_event_state_counts()
+    db.list_running_events()
+    db.claim_next_event()
+    db.prune(days=30, rate_limit_window_seconds=3600.0)
+    db._conn.set_trace_callback(None)  # noqa: SLF001
+
+    selects = [query for query in queries if "SELECT" in query]
+    assert len(selects) == 10
+    for query in selects:
+        plan = [row["detail"] for row in db._conn.execute(f"EXPLAIN QUERY PLAN {query}")]  # noqa: SLF001
+        assert [step for step in plan if step.startswith("SCAN") and "INDEX" not in step] == [], query
 
 
 def test_requeue_event_can_be_restricted_by_source_state(db: Database) -> None:
@@ -430,6 +464,67 @@ def test_count_submissions_since_respects_window(db: Database) -> None:
     # Future cutoff means the just-inserted row is *before* the window.
     future = iso_seconds_ago(-60)
     assert db.count_submissions_since("alice", future) == 0
+
+
+# -------- retention ----------------------------------------------------
+
+
+def _add_event(db: Database, delivery: str, state: EventState, received: float, finished: float | None = None) -> None:
+    """Insert an event that arrived and finished that many days ago."""
+    db.record_event(delivery_id=delivery, event_type="issues", repo="o/r", issue_key="o/r#1", payload={}, state=state)
+    db._conn.execute(  # noqa: SLF001
+        "UPDATE events SET received_at=?, finished_at=? WHERE delivery_id=?",
+        (iso_seconds_ago(received * 86400), finished and iso_seconds_ago(finished * 86400), delivery),
+    )
+
+
+def test_prune_deletes_only_what_nothing_needs(db: Database) -> None:
+    _add_event(db, "done-old", "done", 40, 31)
+    _add_event(db, "failed-old", "failed", 40, 31)
+    _add_event(db, "skipped-old", "skipped", 31)
+    kept = ["queued-old", "requeued-old", "running-old", "retried-lately", "done-lately"]
+    _add_event(db, "queued-old", "queued", 40)
+    _add_event(db, "requeued-old", "queued", 40, 31)
+    _add_event(db, "running-old", "running", 40)
+    _add_event(db, "retried-lately", "failed", 40, 1)
+    _add_event(db, "done-lately", "done", 29, 29)
+    for days in (31, 29):
+        call = db.log_tool_call(issue_key="o/r#1", tool=f"{days}-days", args={})
+        db._conn.execute(  # noqa: SLF001
+            "UPDATE tool_calls SET ts=? WHERE id=?", (iso_seconds_ago(days * 86400), call)
+        )
+
+    assert db.prune(days=30, rate_limit_window_seconds=3600.0) == 4
+    assert db.prune(days=30, rate_limit_window_seconds=3600.0) == 0
+
+    assert sorted(row.delivery_id for row in db.list_events()) == sorted(kept)
+    assert [row["tool"] for row in db._conn.execute("SELECT tool FROM tool_calls")] == ["29-days"]  # noqa: SLF001
+
+
+def test_prune_keeps_what_a_redelivered_webhook_is_checked_against(db: Database) -> None:
+    """GitHub can send a webhook again for 3 days, however short the retention and the rate limit window are."""
+    for days in (2, 4, 6):
+        _add_event(db, f"{days}-days", "done", days, days)
+        db.record_submission(delivery_id=f"{days}-days", login="u", repo="o/r")
+        db._conn.execute(  # noqa: SLF001
+            "UPDATE submissions SET ts=? WHERE delivery_id=?", (iso_seconds_ago(days * 86400), f"{days}-days")
+        )
+
+    def submissions() -> list[str]:
+        return [row[0] for row in db._conn.execute("SELECT delivery_id FROM submissions ORDER BY ts DESC")]  # noqa: SLF001
+
+    db.prune(days=1, rate_limit_window_seconds=5 * 86400.0)
+    assert [row.delivery_id for row in db.list_events()] == ["2-days"]
+    assert submissions() == ["2-days", "4-days"]  # the limiter still counts the second one
+    db.prune(days=1, rate_limit_window_seconds=3600.0)
+    assert submissions() == ["2-days"]
+
+
+def test_prune_works_in_small_batches(db: Database) -> None:
+    for index in range(5):
+        _add_event(db, f"old-{index}", "done", 40, 40)
+
+    assert [db.prune(days=30, rate_limit_window_seconds=3600.0, limit=2) for _ in range(4)] == [2, 2, 1, 0]
 
 
 # -------- pending_closures ---------------------------------------------

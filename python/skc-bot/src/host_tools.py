@@ -1,4 +1,4 @@
-"""Host tools exposed to the agent through `skc_rpc.host_tool`.
+"""Host tools exposed to the agent through `agent_client.AgentClient`.
 
 The agent uses these for any side effect that touches GitHub, the
 reproduction transcript store, or the orchestrator's bookkeeping.
@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import subprocess
 import time
 from collections.abc import Callable, Mapping
@@ -21,7 +20,7 @@ from typing import Any, NoReturn
 from skc_rpc import HostTool, HostToolContext, RpcCommandError, host_tool
 
 from skc_bot import persona
-from skc_bot.config import Settings
+from skc_bot.config import Settings, child_environ
 from skc_bot.db import Database, issue_key
 from skc_bot.git_ops import GitCommandError, HeadDriftError
 from skc_bot.github_backend import GitHubBackend
@@ -32,22 +31,16 @@ from skc_bot.sandbox import (
     _prepare_slot_runtime_env,
     _safe_directory_env,
     _share_git_metadata_with_slots,
-    _slot_permissions_active,
     _slot_subprocess_kwargs,
     rename_workspace_branch,
     validate_branch_slug,
     workspace_key,
+    write_workspace_file,
 )
 
 log = logging.getLogger(__name__)
 _PRE_PR_FIX_COMMAND = ("bun", "run", "fix")
 _PRE_PR_CHECK_COMMAND = ("bun", "check")
-_REPO_COMMAND_SCRUBBED_ENV_KEYS: tuple[str, ...] = (
-    "GITHUB_TOKEN",
-    "GITHUB_WEBHOOK_SECRET",
-    "SKC_BOT_REPLAY_TOKEN",
-    "SKC_BOT_GH_PROXY_HMAC_KEY",
-)
 _AGENT_HOME = Path("/srv/agent-home")
 _PRE_PR_FIX_TIMEOUT_SECONDS = 600.0
 _PRE_PR_CHECK_TIMEOUT_SECONDS = 600.0
@@ -62,8 +55,8 @@ class AbortController:
     `signal()` is called from the host-tool thread to request an irrecoverable
     teardown of the skc subprocess. The worker pre-populates `stop` with a
     thread-safe terminator (the same one used for queue cancellation and the
-    hard-timeout watchdog), and inspects `triggered` after `prompt_and_wait`
-    unblocks to decide whether the resulting `RpcError` is an intentional
+    hard-timeout watchdog), and inspects `triggered` after `AgentClient.run`
+    unblocks to decide whether the resulting `AgentError` is an intentional
     abort (swallow, mark event `done`) vs an actual failure (propagate).
     """
 
@@ -112,7 +105,7 @@ class ToolBindings:
     slot_uid: int | None = None
     # Set by the worker before launching skc. Carries the abort-task signal
     # back out to the worker; `None` for unit tests that exercise tools
-    # without a live RpcClient.
+    # without a live AgentClient.
     abort: AbortController | None = None
 
     @property
@@ -164,9 +157,7 @@ def _repo_command_env(bindings: ToolBindings) -> dict[str, str]:
     exact same HOME/XDG/TMP/Bun cache paths as the agent process; otherwise
     host-side pre-publish gates validate a different machine than the agent saw.
     """
-    env = os.environ.copy()
-    for key in _REPO_COMMAND_SCRUBBED_ENV_KEYS:
-        env[key] = ""
+    env = child_environ()
     if _AGENT_HOME.is_dir():
         env["HOME"] = str(_AGENT_HOME)
     env.update(_prepare_slot_runtime_env(bindings.workspace, bindings.slot_uid))
@@ -693,8 +684,9 @@ def _build_open_pr(bindings: ToolBindings) -> HostTool[Any, Any]:
             _raise_command(f"GitHub rejected PR: {exc.status} {exc.message}")
         bindings.db.set_issue_pr(bindings.issue_key, pr.number)
         bindings.db.set_issue_state(bindings.issue_key, "opened")
-        artifact = bindings.workspace.artifacts_dir / "pr.json"
-        artifact.write_text(
+        write_workspace_file(
+            bindings.workspace,
+            bindings.workspace.artifacts_dir / "pr.json",
             json.dumps(
                 {
                     "repo": pr.repo,
@@ -705,7 +697,7 @@ def _build_open_pr(bindings: ToolBindings) -> HostTool[Any, Any]:
                 },
                 indent=2,
             ),
-            encoding="utf-8",
+            slot_uid=bindings.slot_uid,
         )
         _audit(bindings, "gh_open_pr", args, result={"pr_number": pr.number, "url": pr.html_url})
         return f"opened #{pr.number}: {pr.html_url}"
@@ -808,19 +800,18 @@ def _build_repro_record(bindings: ToolBindings) -> HostTool[Any, Any]:
         slug = "".join(c if c.isalnum() else "-" for c in title.lower()).strip("-")[:48] or "repro"
         ts = int(time.time())
         target = bindings.workspace.repro_dir / f"{ts}-{slug}.md"
-        target.write_text(
+        # Single-ownership invariant: workspace files belong to the active
+        # slot, so this also hands the file over before the audit row lands
+        # and the agent can edit/delete it.
+        write_workspace_file(
+            bindings.workspace,
+            target,
             f"# {title}\n\n"
             f"- exit_code: {exit_code}\n"
             f"- command:\n\n```\n{command}\n```\n\n"
             f"## Output\n\n```\n{output}\n```\n",
-            encoding="utf-8",
+            slot_uid=bindings.slot_uid,
         )
-        # Single-ownership invariant: workspace files belong to the active
-        # slot. The orchestrator (root) wrote this file directly, so hand it
-        # over before the audit row lands so the agent can edit/delete it.
-        if _slot_permissions_active(bindings.slot_uid):
-            assert bindings.slot_uid is not None
-            os.chown(target, bindings.slot_uid, bindings.slot_uid)
         _audit(bindings, "repro_record", args, result={"path": str(target.relative_to(bindings.workspace.root))})
         return "recorded"
 

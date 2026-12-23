@@ -68,6 +68,11 @@ const RUST_SCOPE_ALLOWLIST: readonly RustScopeEntry[] = [
 		packageName: "brush-builtins",
 		rationale: "Vendored Rust shell builtin dependency for the native shell boundary.",
 	},
+	{
+		dir: "crates/astral-tl-vendored",
+		packageName: "astral-tl",
+		rationale: "Vendored HTML parser behind the native htmlToMarkdown call, patched to cap nesting: untrusted HTML could overflow the stack and abort the process, and upstream is unmaintained (RUSTSEC-2026-0444).",
+	},
 ] as const;
 
 const ALLOWED_NON_CRATE_RUST_FILES = new Set(["packages/coding-agent/test/fixtures/chunk-edit-indent.rs"]);
