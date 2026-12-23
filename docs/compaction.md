@@ -374,7 +374,7 @@ Post-navigation event exposing new/old leaf and optional summary entry.
 - `abortCompaction()` cancels both manual and auto-compaction controllers.
 - Auto compaction emits start/end session events for UI/state updates.
 - Auto compaction can try multiple model candidates and retry transient failures; long retry delays prefer the next candidate when one is available.
-- The summarizing model is `compaction.model`, then `modelRoles.compaction`, then the model assigned to the `executor` role (`task.agentModelOverrides.executor`, including its thinking suffix), then the active session model. A model that is not available is skipped. A failure in one of the first three moves straight to the next candidate without retrying.
+- The preferred summarizing model is the first one set among `compaction.model`, `modelRoles.compaction`, and the model assigned to the `executor` role (`task.agentModelOverrides.executor`, including its thinking suffix). Only that one is tried; the other two are not fallbacks for it. If none is set, or the chosen model is unavailable or fails, the active session model summarizes, without retrying the chosen model first.
 - Antigravity summaries run on a separate connection that refuses every tool permission. Provider-native OpenAI compaction applies only when an OpenAI model does the summarizing.
 - Overflow errors are excluded from generic retry path because they are handled by context promotion/compaction.
 - If auto-compaction fails:

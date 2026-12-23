@@ -27,8 +27,11 @@ cd your-project
 codegraph init
 ```
 
-`codegraph init` creates a local `.codegraph/` directory. No data leaves your
-machine — it is a local SQLite index.
+`codegraph init` creates a local `.codegraph/` directory. The index is a SQLite
+database that stays on your machine. CodeGraph itself sends anonymous usage
+statistics by default. To turn them off, run `codegraph telemetry off` or set
+`CODEGRAPH_TELEMETRY=0` (see CodeGraph's
+[`TELEMETRY.md`](https://github.com/colbymchenry/codegraph/blob/main/TELEMETRY.md)).
 
 ## 2. Add the custom tool
 
@@ -100,11 +103,18 @@ const codegraph: CustomToolFactory = (pi) => {
 			if (params.maxFiles !== undefined) args.push("--max-files", String(params.maxFiles));
 			return args;
 		}
-		return [params.op, target, "--json", "--path", pi.cwd];
+		const args = [params.op, target, "--json", "--path", pi.cwd];
+		// CodeGraph returns at most 20 callers/callees unless told otherwise; impact has no --limit.
+		if (params.op !== "impact") args.push("--limit", String(MAX));
+		return args;
 	}
 
 	function ref(r: { name: string; kind: string; filePath: string; startLine: number }): string {
 		return `  - ${r.name} (${r.kind}) — ${r.filePath}:${r.startLine}`;
+	}
+
+	function count(list: unknown[], data: { total?: number; truncated?: boolean }): string {
+		return data.truncated ? `First ${list.length} of ${data.total}` : String(list.length);
 	}
 
 	function render(params: Params, stdout: string): string {
@@ -131,13 +141,13 @@ const codegraph: CustomToolFactory = (pi) => {
 			const list = data.callers ?? [];
 			return list.length === 0
 				? `No callers found for "${data.symbol}".`
-				: [`${list.length} caller(s) of "${data.symbol}":`, ...list.map(ref)].join("\n");
+				: [`${count(list, data)} caller(s) of "${data.symbol}":`, ...list.map(ref)].join("\n");
 		}
 		if (params.op === "callees") {
 			const list = data.callees ?? [];
 			return list.length === 0
 				? `"${data.symbol}" has no recorded callees.`
-				: [`${list.length} callee(s) of "${data.symbol}":`, ...list.map(ref)].join("\n");
+				: [`${count(list, data)} callee(s) of "${data.symbol}":`, ...list.map(ref)].join("\n");
 		}
 		if (params.op === "impact") {
 			const header = `Impact of changing "${data.symbol}" (depth ${data.depth}): ${data.nodeCount} node(s), ${data.edgeCount} edge(s) affected.`;

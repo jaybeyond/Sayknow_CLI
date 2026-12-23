@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -355,7 +356,79 @@ export async function validateAntigravityLoginServer(server: string, workspace: 
 	}
 }
 
-async function findHomebrewAntigravityCli(caskRoots: readonly string[]): Promise<string | undefined> {
+function defaultHomebrewCaskRoots(): string[] {
+	const roots: string[] = [];
+	const seen = new Set<string>();
+	const add = (dir: string | undefined) => {
+		if (!dir) return;
+		const normalized = path.resolve(dir);
+		if (seen.has(normalized)) return;
+		seen.add(normalized);
+		roots.push(normalized);
+	};
+	const brewPrefix = process.env.HOMEBREW_PREFIX?.trim();
+	if (brewPrefix) {
+		add(path.join(brewPrefix, "Caskroom"));
+	}
+	for (const root of HOMEBREW_CASK_ROOTS) {
+		add(root);
+	}
+	return roots;
+}
+
+const WRAPPER_EXEC_PATTERN = /(?:^|\s)exec\s+(?:"([^"]+)"|'([^']+)'|(\/[^\s"'`;&|]+))/m;
+
+export async function resolveAntigravityBinaryCandidate(candidate: string): Promise<string | undefined> {
+	let resolved: string;
+	try {
+		resolved = await fs.realpath(candidate);
+	} catch {
+		return undefined;
+	}
+	let stats: Stats;
+	try {
+		stats = await fs.lstat(resolved);
+	} catch {
+		return undefined;
+	}
+	if (!stats.isFile()) return undefined;
+	// Homebrew cask shims (`.homebrew-command-wrappers/agy`) and user wrapper scripts
+	// are tiny `#!` scripts that `exec "<real-binary>" "$@"`. Follow one hop so
+	// `codesign` inspects the signed Mach-O binary rather than the shell wrapper.
+	if (stats.size > 0 && stats.size <= 4096) {
+		try {
+			const text = await Bun.file(resolved).text();
+			if (text.startsWith("#!")) {
+				const match = WRAPPER_EXEC_PATTERN.exec(text);
+				const target = match?.[1] ?? match?.[2] ?? match?.[3];
+				if (target) {
+					const targetPath = path.isAbsolute(target) ? target : path.resolve(path.dirname(resolved), target);
+					const realTarget = await fs.realpath(targetPath);
+					const targetStats = await fs.lstat(realTarget);
+					if (targetStats.isFile()) return realTarget;
+				}
+			}
+		} catch {
+			// Fall through to returning the resolved file if unreadable as text.
+		}
+	}
+	return resolved;
+}
+
+async function findInstalledAntigravityCliCandidates(
+	caskRoots: readonly string[],
+	includePathFallback: boolean,
+): Promise<string[]> {
+	const results: string[] = [];
+	const seen = new Set<string>();
+	const addResolved = async (candidate: string | undefined) => {
+		if (!candidate) return;
+		const resolved = await resolveAntigravityBinaryCandidate(candidate);
+		if (!resolved || seen.has(resolved)) return;
+		seen.add(resolved);
+		results.push(resolved);
+	};
+
 	for (const caskRoot of caskRoots) {
 		const caskDirectory = path.join(caskRoot, "antigravity-cli");
 		let versions: string[];
@@ -365,16 +438,37 @@ async function findHomebrewAntigravityCli(caskRoots: readonly string[]): Promise
 			continue;
 		}
 		for (const version of versions.sort().reverse()) {
-			const executable = path.join(caskDirectory, version, "antigravity");
-			try {
-				const stats = await fs.lstat(executable);
-				if (stats.isFile() && !stats.isSymbolicLink()) return executable;
-			} catch {
-				// Try the next installed version.
+			for (const binName of ["antigravity", "agy"]) {
+				const executable = path.join(caskDirectory, version, binName);
+				try {
+					const stats = await fs.lstat(executable);
+					if (stats.isFile() && !stats.isSymbolicLink()) {
+						await addResolved(executable);
+					}
+				} catch {
+					// Try next binary name or installed version.
+				}
 			}
 		}
 	}
-	return undefined;
+
+	if (includePathFallback) {
+		const home = os.homedir();
+		const fallbackCandidates = [
+			Bun.which("agy") ?? undefined,
+			Bun.which("antigravity") ?? undefined,
+			path.join(home, ".local", "bin", "agy"),
+			path.join(home, ".local", "bin", "antigravity"),
+			path.join(home, ".gemini", "antigravity-cli", "bin", "agy"),
+			path.join(home, ".gemini", "antigravity-cli", "bin", "antigravity"),
+			path.join(home, "bin", "agy"),
+		];
+		for (const candidate of fallbackCandidates) {
+			await addResolved(candidate);
+		}
+	}
+
+	return results;
 }
 
 async function verifyStagedAntigravityCli(executable: string): Promise<boolean> {
@@ -468,14 +562,18 @@ async function hasTrustedAncestors(directory: string): Promise<boolean> {
 
 export async function stageInstalledAntigravityCliDetailed(
 	workspace: string,
-	caskRoots: readonly string[] = HOMEBREW_CASK_ROOTS,
+	caskRoots?: readonly string[],
 	agentDir: string = getAgentDir(),
 ): Promise<StageAntigravityCliResult> {
 	if (process.platform !== "darwin") {
 		return { ok: false, reason: "unsupported-platform" };
 	}
-	const source = await findHomebrewAntigravityCli(caskRoots);
-	if (!source) {
+	const useDefaultDiscovery = caskRoots === undefined;
+	const candidates = await findInstalledAntigravityCliCandidates(
+		useDefaultDiscovery ? defaultHomebrewCaskRoots() : caskRoots,
+		useDefaultDiscovery,
+	);
+	if (candidates.length === 0) {
 		return { ok: false, reason: "not-installed" };
 	}
 
@@ -487,29 +585,41 @@ export async function stageInstalledAntigravityCliDetailed(
 	);
 	const defaultInsideWorkspace = workspaceRoots.some(root => isPathWithin(root, resolvedDefaultRoot));
 
-	if (!defaultInsideWorkspace) {
-		return stageVerifiedBinaryAtRoot(source, defaultStagingRoot, workspace, true);
-	}
-
-	// Launching SKC from $HOME (or an ancestor of agentDir) places agentDir inside
-	// workspace. Prefer an external private temp root if its parent chain is already
-	// trusted (avoiding a 275MB copy into an untrusted volume); otherwise stage in
-	// agentDir using ownership/permission + Apple codesign verification.
-	const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-	try {
-		const resolvedTmp = await fs.realpath(os.tmpdir());
-		const tmpRoot = path.join(resolvedTmp, `skc-antigravity-cli-${uid}`);
-		if (!workspaceRoots.some(root => isPathWithin(root, tmpRoot)) && (await hasTrustedAncestors(resolvedTmp))) {
-			const tmpResult = await stageVerifiedBinaryAtRoot(source, tmpRoot, workspace, true);
-			if (tmpResult.ok || tmpResult.reason === "signature-invalid") {
-				return tmpResult;
-			}
+	const stageOne = async (source: string): Promise<StageAntigravityCliResult> => {
+		if (!defaultInsideWorkspace) {
+			return stageVerifiedBinaryAtRoot(source, defaultStagingRoot, workspace, true);
 		}
-	} catch {
-		// Fall through to private agentDir staging.
-	}
 
-	return stageVerifiedBinaryAtRoot(source, defaultStagingRoot, workspace, false);
+		// Launching SKC from $HOME (or an ancestor of agentDir) places agentDir inside
+		// workspace. Prefer an external private temp root if its parent chain is already
+		// trusted (avoiding a 275MB copy into an untrusted volume); otherwise stage in
+		// agentDir using ownership/permission + Apple codesign verification.
+		const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+		try {
+			const resolvedTmp = await fs.realpath(os.tmpdir());
+			const tmpRoot = path.join(resolvedTmp, `skc-antigravity-cli-${uid}`);
+			if (!workspaceRoots.some(root => isPathWithin(root, tmpRoot)) && (await hasTrustedAncestors(resolvedTmp))) {
+				const tmpResult = await stageVerifiedBinaryAtRoot(source, tmpRoot, workspace, true);
+				if (tmpResult.ok || tmpResult.reason === "signature-invalid") {
+					return tmpResult;
+				}
+			}
+		} catch {
+			// Fall through to private agentDir staging.
+		}
+
+		return stageVerifiedBinaryAtRoot(source, defaultStagingRoot, workspace, false);
+	};
+
+	let lastFailure: Extract<StageAntigravityCliResult, { ok: false }> | undefined;
+	for (const source of candidates) {
+		const result = await stageOne(source);
+		if (result.ok) return result;
+		if (!lastFailure || (lastFailure.reason !== "signature-invalid" && result.reason === "signature-invalid")) {
+			lastFailure = result;
+		}
+	}
+	return lastFailure ?? { ok: false, reason: "not-installed" };
 }
 
 /**

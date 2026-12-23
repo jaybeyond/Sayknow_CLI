@@ -220,4 +220,20 @@ describe("BashTool ACP terminal routing", () => {
 		expect(releaseSpy).toHaveBeenCalledTimes(1);
 		pendingExit.resolve({ exitCode: null, signal: "TERM" });
 	});
+
+	it("says that a command timed out even when it printed something first", async () => {
+		const handle: ClientBridgeTerminalHandle = {
+			terminalId: "term-timeout-output",
+			waitForExit: () => new Promise(() => {}),
+			currentOutput: async () => ({ output: "half done\n", truncated: false }),
+			kill: async () => {},
+			release: async () => {},
+		};
+		const tool = new BashTool(makeSession({ capabilities: { terminal: true }, createTerminal: async () => handle }));
+		spyOn(Bun, "sleep").mockImplementation(async () => {});
+
+		await expect(tool.execute("call-timeout-output", { command: "build", timeout: 1 })).rejects.toThrow(
+			"[Command timed out after 1 seconds]\nhalf done\n",
+		);
+	});
 });

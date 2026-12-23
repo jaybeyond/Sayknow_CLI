@@ -35,7 +35,7 @@
 3. `executor` 역할에 지정한 모델과 추론 강도
 4. 대화 중인 모델
 
-못 쓰는 모델은 건너뛰고, 앞의 세 후보가 실패하면 재시도 없이 다음 후보로 넘어간다. 하드코딩된 `gemini-4-neon:medium`은 제거했다.
+앞의 세 항목은 차례로 시도하는 후보가 아니다. 처음 설정된 값 하나만 쓴다. 그 모델을 쓸 수 없거나 요약에 실패하면 재시도 없이 대화 중인 모델로 넘어간다. 하드코딩된 `gemini-4-neon:medium`은 제거했다.
 
 ## 1. 기록 상한 8,000토큰 (적용)
 
@@ -113,7 +113,7 @@ B를 `locate`에만 넣으면 안 된다. `locate`는 TypeSafe 키를 저장한 
 
 ### 측정 결과 (선택지 A 실측, 2026-12-22)
 
-임시 복사본(`/tmp/skc-cg-bench`)에 `packages/agent/src`, `packages/ai/src`, `packages/coding-agent/src` 1,586개 파일을 `@colbymchenry/codegraph@1.6.7`로 색인하고, 6개 심볼의 호출자(`callers`)·영향 범위(`impact`)를 `rg` 검색과 비교했다. (이 환경에는 `typescript-language-server`/`vtsls`가 미설치 상태라 `lsp references` 대신 `rg`와 코드 기준 정답으로 대조했다.)
+임시 복사본(`/tmp/skc-cg-bench`)에 `packages/agent/src`, `packages/ai/src`, `packages/coding-agent/src` 1,586개 파일을 `@colbymchenry/codegraph@1.6.7`로 색인하고, 6개 심볼의 호출자(`callers`)·영향 범위(`impact`)를 `rg` 검색과 비교했다. `lsp references`는 이때 언어 서버가 없어 빠졌고, 아래 추가 측정에서 비교했다.
 
 - **색인 비용**: 1,586개 파일, 72,453 노드, 189,211 엣지 색인에 **9.8초**, 로컬 SQLite DB 크기 **202MB**.
 - **6개 심볼 비교**:
@@ -127,10 +127,29 @@ B를 `locate`에만 넣으면 안 된다. `locate`는 TypeSafe 키를 저장한 
 | `partitionVisionContent` | 120ms / 7 / 3 | 120ms / 26 / 15 | 23ms / 8 / 4 / 1.0KB | 3개 프로바이더 호출자 정확히 식별 |
 | `resolveModelRoleValue` | 119ms / 20 / 9 | 118ms / 120 / 68 | 23ms / 32 / 9 / 4.1KB | 다단계 영향 범위(68파일)를 1회 호출로 조회 |
 
+### 추가 측정: `lsp references` 비교 (2026-12-23)
+
+0.9.14(`7c98acbaf7`) 전체 저장소에서 같은 6개 심볼을 `typescript-language-server@6.1.0`과 비교했다. 정답은 `git grep` 결과에서 주석, 생성 문서, 이름만 같은 메서드와 함수를 뺀 실제 호출 줄이다.
+
+| 심볼 | 실제 호출 | `lsp` 첫 조회 | `lsp` 안정된 뒤 | `codegraph callers` 기본값 | `--limit 100` |
+|---|---|---|---|---|---|
+| `compactToArchive` | 2 | 1 | 2 | 2 | 2 |
+| `pruneToolOutputs` | 42 | 36 | 42 | 42 | 42 |
+| `prepareCompaction` | 39 | 20 | 39 | 39 | 39 |
+| `generateSummary` | 9 | 9 | 9 | 9 | 9 |
+| `partitionVisionContent` | 4 | 4 | 4 | 4 | 4 |
+| `resolveModelRoleValue` | 30 | 30 | 30 | 23 | 30 |
+| **합계** | **126** | **100** | **126** | **119** | **126** |
+
+- **`lsp`**: 첫 조회는 1.3~4.5초, 안정된 뒤에는 약 50ms다. 첫 조회는 다른 패키지의 호출을 경고 없이 빠뜨릴 수 있다. 의존하는 패키지의 파일을 하나씩 열고 결과 수가 그대로일 때까지 다시 조회하면 모두 찾는다.
+- **`codegraph callers`**: 0.1~0.3초다. 기본 상한이 20건이라 호출자가 많으면 잘린다(`truncated: true`).
+- **동명이인**: `generateSummary`는 `ambiguous: true`로 표시되고 정의별로 나뉜다. `--file`로 좁힐 수 있다.
+- **전체 저장소 색인**: 4,475개 파일, 129,534 노드, 442,532 엣지, SQLite DB 572MB. 0.9.13에서 0.9.14로 바뀐 136개 파일을 갱신하는 데 27.6초, 최대 메모리 1.7GB가 들었다.
+
 ### 결론: 선택지 A 유지, 코어 내장(B) 보류
 
-1. **1-hop 호출자 찾기**는 기존 `search`(22ms)와 타입 정확한 `lsp references`로 충분하며, CodeGraph는 동명이인 심볼(`generateSummary`)에서 이름 기반 오탐이 발생한다.
-2. **다단계 영향 범위(`impact`)** 는 1회 호출(약 120ms)로 수십 파일의 전파 범위를 뽑아주는 장점이 분명하지만, 프로젝트당 **202MB SQLite 색인**과 증분 갱신 부담이 크다.
+1. **1-hop 호출자 찾기**는 기존 `search`로 충분하다. `lsp references`는 의존 패키지까지 불러온 뒤에는 정확하지만, 첫 결과만 믿지 말고 `search`로 대조해야 한다.
+2. **다단계 영향 범위(`impact`)** 는 1회 호출(약 120ms)로 수십 파일의 전파 범위를 뽑아주는 장점이 분명하지만, 색인(세 패키지 202MB, 전체 저장소 572MB)과 증분 갱신 부담이 크다.
 3. 따라서 SKC 코어에 호출 관계 색인을 내장(B)하지 않고, 필요한 사용자가 [CodeGraph 커스텀 도구 안내](codegraph-custom-tool.md)(선택지 A)로 선택 연결하는 현재 구조를 유지한다.
 
 ## 최종 상태

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Expanded macOS Antigravity CLI auto-discovery in `acp-runtime.ts` beyond the two hardcoded `/opt/homebrew/Caskroom` and `/usr/local/Caskroom` paths to also check `HOMEBREW_PREFIX`, `PATH` (`agy` / `antigravity`), common user bin directories, and Homebrew/shell `exec` wrapper scripts before Apple `codesign` verification.
+- A command that times out after printing something now says so when it ran in an ACP client's terminal or in the interactive PTY. The model used to get only the partial output, as if the command itself had failed.
+
 ## [0.9.15] - 2026-12-23
 
 ### Fixed

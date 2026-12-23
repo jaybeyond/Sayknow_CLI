@@ -15,6 +15,7 @@ import {
 	hydrateAntigravityAcpProvider,
 	registerAntigravityAcpProvider,
 	resolveAntigravityAutoPermission,
+	resolveAntigravityBinaryCandidate,
 	stageInstalledAntigravityCliDetailed,
 	writeAntigravityCachedState,
 } from "@sayknow-cli/coding-agent/antigravity/acp-runtime";
@@ -697,6 +698,26 @@ describe("AntigravityMcpBridge", () => {
 		},
 		15000,
 	);
+
+	test("resolveAntigravityBinaryCandidate follows symlinks and Homebrew exec wrapper scripts", async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-agy-wrapper-"));
+		try {
+			const realBin = path.join(root, "antigravity");
+			const wrapperDir = path.join(root, ".homebrew-command-wrappers");
+			const wrapper = path.join(wrapperDir, "agy");
+			const symlink = path.join(root, "agy-link");
+			await fs.mkdir(wrapperDir, { recursive: true });
+			await Bun.write(realBin, "binary-payload");
+			await Bun.write(wrapper, `#!/bin/bash\nAGY_CLI_DISABLE_AUTO_UPDATE="true" exec "${realBin}" "$@"\n`);
+			await fs.symlink(wrapper, symlink);
+
+			expect(await resolveAntigravityBinaryCandidate(symlink)).toBe(await fs.realpath(realBin));
+			expect(await resolveAntigravityBinaryCandidate(realBin)).toBe(await fs.realpath(realBin));
+			expect(await resolveAntigravityBinaryCandidate(path.join(root, "missing"))).toBeUndefined();
+		} finally {
+			await fs.rm(root, { recursive: true, force: true });
+		}
+	});
 
 	test("resolveAntigravityAutoPermission enforces prompt, yolo, and read-only subagent policies", () => {
 		const options = [
