@@ -1034,6 +1034,66 @@ describe("AgentSession message pipeline", () => {
 		await session.waitForIdle();
 		expect(events.filter(event => event.type === "agent_end")).toHaveLength(5);
 	});
+	it("tells extensions about every queued message_update before agent_end", async () => {
+		const observed: string[] = [];
+		const releaseUpdates = Promise.withResolvers<void>();
+		const turnEnded = Promise.withResolvers<void>();
+		const model: Model = {
+			id: "update-order-model",
+			name: "update-order-model",
+			provider: "mock",
+			api: "mock",
+			baseUrl: "mock://",
+			reasoning: false,
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 200_000,
+			maxTokens: 32_768,
+		};
+		const agent = new Agent({
+			getApiKey: () => "test-key",
+			initialState: { model, systemPrompt: ["system prompt"], messages: [], tools: [] },
+			streamFn: () => {
+				const stream = new AssistantMessageEventStream();
+				queueMicrotask(() => {
+					stream.push({ type: "start", partial: createAssistantMessage("") });
+					for (const [delta, text] of [
+						["d", "d"],
+						["o", "do"],
+						["ne", "done"],
+					] as const)
+						stream.push({ type: "text_delta", contentIndex: 0, delta, partial: createAssistantMessage(text) });
+					stream.push({ type: "done", reason: "stop", message: createAssistantMessage("done") });
+				});
+				return stream;
+			},
+		});
+		const session = new AgentSession({
+			agent,
+			sessionManager: inMemorySessionManager(),
+			settings: Settings.isolated({ "compaction.enabled": false }),
+			modelRegistry: { getApiKey: async () => "test-key" } as never,
+			extensionRunner: {
+				emit: async (event: { type: string }) => {
+					if (event.type === "message_update") await releaseUpdates.promise;
+					if (event.type === "message_update" || event.type === "agent_end") observed.push(event.type);
+					if (event.type === "agent_end") turnEnded.resolve();
+				},
+				hasHandlers: (eventType: string) => eventType === "message_update" || eventType === "agent_end",
+				emitBeforeAgentStart: async () => ({}),
+			} as never,
+		});
+		sessions.push(session);
+
+		session.subscribe(event => {
+			// The queue is still full when the turn ends; an agent_end that skipped it would arrive first.
+			if (event.type === "agent_end") setTimeout(releaseUpdates.resolve, 20);
+		});
+
+		await session.prompt("hello");
+		await turnEnded.promise;
+		expect(observed).toEqual(["message_update", "message_update", "message_update", "agent_end"]);
+	});
 	it("drains deferred agent_end extension delivery before session shutdown", async () => {
 		const extensionStarted = Promise.withResolvers<void>();
 		const releaseExtension = Promise.withResolvers<void>();

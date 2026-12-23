@@ -1195,6 +1195,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			onUpdate?.({ content: [], details: { terminalId: handle.terminalId } });
 
 			const exitPromise = handle.waitForExit();
+			// A command stopped before the loop below never awaits this, and a late failure would end the process.
+			exitPromise.catch(() => {});
 			let exitStatus!: ClientBridgeTerminalExitStatus;
 
 			type BridgeRaceResult =

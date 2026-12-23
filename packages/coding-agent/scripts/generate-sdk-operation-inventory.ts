@@ -200,6 +200,7 @@ const LOCKED_EXCLUSIONS: Readonly<Record<string, string>> = {
 		"CLI startup plumbing for `skc --continue` restart auto-resume, not a user-facing control seam",
 	"agent_session:registerBeforeAgentStartContributor": "internal accessor/plumbing, not a user-facing control seam",
 	"agent_session:setSdkPermissionProvider": "internal reverse-provider plumbing, not a user-facing SDK control seam",
+	"agent_session:setSdkTerminalProvider": "internal reverse-provider plumbing, not a user-facing SDK control seam",
 	"agent_session:beginTemporaryProviderSessionScope":
 		"internal temporary model/provider restoration scope, not a user-facing SDK control seam",
 	"agent_session:restoreTemporaryProviderSessionScope":

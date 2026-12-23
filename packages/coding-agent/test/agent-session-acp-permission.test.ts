@@ -1012,6 +1012,30 @@ it("allow_always: caches decision and calls bridge only once for subsequent exec
 // 4. Read tool not gated: bridge never called even when bridge is set
 // ---------------------------------------------------------------------------
 
+it("a client terminal coming and going keeps the bridge and allow_always decisions", async () => {
+	const bash = makeFakeTool("bash");
+	const bridge = makeBridge({ outcome: "selected", optionId: "allow_always", kind: "allow_always" });
+	const requestSpy = spyOn(bridge, "requestPermission");
+	session = await createSession([bash], bridge);
+	const run = (id: string) =>
+		session!.agent.state.tools.find(tool => tool.name === "bash")!.execute(id, { command: "true" });
+	await run("call-1");
+
+	const createTerminal = async () => ({}) as never;
+	session.setSdkTerminalProvider(createTerminal);
+	expect(session.clientBridge).toMatchObject({
+		capabilities: { requestPermission: true, terminal: true },
+		createTerminal,
+	});
+	expect(session.clientBridge!.requestPermission).toBe(bridge.requestPermission);
+	await run("call-2");
+	session.setSdkTerminalProvider(undefined);
+	expect(session.clientBridge).toBe(bridge);
+	await run("call-3");
+	expect(bash.executeCalls).toBe(3);
+	expect(requestSpy).toHaveBeenCalledTimes(1);
+});
+
 it("read tool: requestPermission is never called for non-gated tools", async () => {
 	const readTool = makeFakeTool("read");
 	const bridge = makeBridge({ outcome: "selected", optionId: "allow_once", kind: "allow_once" });

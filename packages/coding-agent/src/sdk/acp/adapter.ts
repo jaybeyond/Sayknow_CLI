@@ -9,6 +9,8 @@ type JsonObject = Record<string, unknown>;
 /** The small agent-side ACP surface used for reverse requests. */
 export interface AcpReverseConnection {
 	request?(method: string, params: JsonObject): Promise<unknown>;
+	/** Called when the session host can no longer reach the terminals it created here. */
+	releaseTerminals?(): void;
 	[key: string]: unknown;
 }
 
@@ -93,6 +95,7 @@ export class AcpSdkAdapter {
 	#unsubscribeReconnectFailed?: () => void;
 	#heartbeat?: NodeJS.Timeout;
 	#connectionId?: string;
+	#reclaimedConnectionId?: string;
 	#leases = new Map<string, string>();
 	#reclaiming?: Promise<void>;
 	#reverseRequests = new Map<string, ReverseRequest>();
@@ -162,6 +165,7 @@ export class AcpSdkAdapter {
 		this.#unsubscribe?.();
 		this.#unsubscribeReconnect?.();
 		this.#unsubscribeReconnectFailed?.();
+		this.#connection?.releaseTerminals?.();
 		await this.#client.close();
 	}
 
@@ -280,6 +284,10 @@ export class AcpSdkAdapter {
 		this.#reclaiming = (async () => {
 			this.#connectionId = this.#client.connectionId;
 			if (!this.#connectionId) this.#connectionId = await this.#waitForConnectionId();
+			if (this.#connectionId !== this.#reclaimedConnectionId) {
+				this.#reclaimedConnectionId = this.#connectionId;
+				this.#connection?.releaseTerminals?.();
+			}
 			for (const provider of this.#providers) await this.registerProvider(provider);
 		})();
 		try {
@@ -371,7 +379,11 @@ export class AcpSdkAdapter {
 			const method = typeof request?.method === "string" ? request.method : "";
 			const payload = request?.payload && typeof request.payload === "object" ? (request.payload as JsonObject) : {};
 			const result = await this.#forwardReverse(method, payload);
-			if (!this.#canRespondToReverse(id, active, connectionId, capability, leaseId)) return;
+			if (!this.#canRespondToReverse(id, active, connectionId, capability, leaseId)) {
+				// The host never learns this terminal's id, so nobody else would release it.
+				if (method === "terminal.create") await this.#forwardReverse("terminal.release", result as JsonObject);
+				return;
+			}
 
 			this.#client.send({ type: "reverse_response", id, connectionId, leaseId, ok: true, result });
 		} catch (error) {

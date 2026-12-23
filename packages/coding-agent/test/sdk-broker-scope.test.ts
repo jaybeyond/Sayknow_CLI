@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -82,17 +82,79 @@ describe("broker scope", () => {
 		expect(await exists(login)).toBe(true);
 	});
 
-	it("leaves a scope alone that a new broker has taken over", async () => {
+	it("takes its scope along when it stops after its app, unless another broker holds it by then", async () => {
+		const { agentDir, login, scopeFile } = await agentDirWithScope();
+		useScope("app-1", await exitedPid());
+		const scopes = path.join(agentDir, "sdk", "scopes");
+		const broker = new Broker({ agentDir });
+		await broker.start();
+		await broker.stop();
+		expect(await fs.readdir(scopes)).toEqual([]);
+		expect(await exists(login)).toBe(true);
+
+		const replaced = new Broker({ agentDir });
+		await replaced.start();
+		const record = path.join(path.dirname(scopeFile), "broker.lock", "owner.json");
+		await fs.writeFile(record, JSON.stringify({ version: 1, ownerId: "successor", pid: process.pid }));
+		await replaced.stop();
+		expect(await exists(record)).toBe(true);
+	});
+
+	it("leaves a successor its lock even when deleting the retired files fails", async () => {
 		const { agentDir, scopeFile } = await agentDirWithScope();
-		useScope("app-1");
-		const successor = new Broker({ agentDir });
-		await successor.start();
+		useScope("app-1", await exitedPid());
+		const broker = new Broker({ agentDir });
+		await broker.start();
+		const record = path.join(path.dirname(scopeFile), "broker.lock", "owner.json");
+		const rm = spyOn(fs, "rm").mockImplementationOnce(async () => {
+			await fs.mkdir(path.dirname(record), { recursive: true });
+			await fs.writeFile(record, JSON.stringify({ version: 1, ownerId: "successor", pid: process.pid }));
+			throw new Error("EACCES");
+		});
 		try {
-			await removeAbandonedScope(agentDir, { SKC_BROKER_SCOPE: "app-1", SKC_BROKER_OWNER_PID: await exitedPid() });
-			expect(await exists(scopeFile)).toBe(true);
-			expect((await readSdkBrokerDiscovery(agentDir))?.url).toBe(successor.discovery?.url);
+			await broker.stop();
+			expect(rm).toHaveBeenCalledTimes(1);
+			expect(await exists(record)).toBe(true);
 		} finally {
-			await successor.stop();
+			rm.mockRestore();
+		}
+	});
+
+	it("starts even if the directory vanishes again while it is being made", async () => {
+		const { agentDir } = await agentDirWithScope();
+		useScope("app-3");
+		const gone = Object.assign(new Error("gone"), { code: "ENOENT" });
+		const mkdir = spyOn(fs, "mkdir").mockRejectedValueOnce(gone).mockRejectedValueOnce(gone);
+		const broker = new Broker({ agentDir });
+		try {
+			await broker.start();
+			expect(broker.ownsDiscovery).toBe(true);
+		} finally {
+			mkdir.mockRestore();
+			await broker.stop();
+		}
+	});
+
+	it("leaves a successor its files however closely it follows", async () => {
+		const { agentDir, scopeFile } = await agentDirWithScope();
+		useScope("app-1", await exitedPid());
+		let broker = new Broker({ agentDir });
+		await broker.start();
+		try {
+			for (let round = 0; round < 5; round++) {
+				const stopped = broker.stop();
+				broker = new Broker({ agentDir });
+				await Bun.sleep(round);
+				let found = await broker.start();
+				await stopped;
+				// It may have joined the old broker just before that one unpublished itself.
+				if (!broker.ownsDiscovery) found = await broker.start();
+				expect(broker.ownsDiscovery).toBe(true);
+				expect(JSON.parse(await fs.readFile(scopeFile, "utf8")).url).toBe(found.url);
+				expect(await exists(path.join(path.dirname(scopeFile), "broker.lock", "owner.json"))).toBe(true);
+			}
+		} finally {
+			await broker.stop();
 		}
 	});
 
@@ -175,11 +237,12 @@ describe("broker scope", () => {
 		});
 	});
 
+	// The code is what the operation itself answers when given nothing but an unknown id: proof that it ran.
 	describe.each([
-		"session.close",
-		"session.resume",
-		"session.delete",
-	])("%s of a session another scope is busy with", operation => {
+		["session.close", "not_found"],
+		["session.resume", "invalid_input"],
+		["session.delete", "invalid_input"],
+	])("%s of a session another scope is busy with", (operation, ran) => {
 		/** Holds the session's lock as another scope's broker would, until `release`. */
 		async function busySession(sessionLockWaitMs?: number) {
 			const { agentDir } = await agentDirWithScope();
@@ -207,7 +270,7 @@ describe("broker scope", () => {
 				);
 				release();
 				await other;
-				expect(JSON.stringify(await request)).not.toContain("live_session");
+				expect(await request).toMatchObject({ ok: false, error: { code: ran } });
 			} finally {
 				release();
 				await other;
@@ -223,7 +286,7 @@ describe("broker scope", () => {
 				await other;
 				// ACP reuses one key per session, so the refusal must not be what every retry gets.
 				const retried = await broker.handleRequest(operation, { sessionId: "shared" }, "same-session");
-				expect(JSON.stringify(retried)).not.toContain("live_session");
+				expect(retried).toMatchObject({ ok: false, error: { code: ran } });
 			} finally {
 				release();
 				await other;
@@ -268,7 +331,7 @@ describe("broker scope", () => {
 			await broker.start();
 			try {
 				const response = await broker.handleRequest(operation, { sessionId: "shared" }, "free-session");
-				expect(JSON.stringify(response)).not.toContain("live_session");
+				expect(response).toMatchObject({ ok: false, error: { code: ran } });
 			} finally {
 				await broker.stop();
 			}

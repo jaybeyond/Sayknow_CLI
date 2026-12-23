@@ -154,6 +154,44 @@ describe("BashTool ACP terminal routing", () => {
 		expect(releaseSpy).toHaveBeenCalledTimes(1);
 	});
 
+	it("survives a wait that fails after a stop during terminal creation", async () => {
+		const exit = Promise.withResolvers<{ exitCode: number | null; signal: string | null }>();
+		const stop = new AbortController();
+		const handle: ClientBridgeTerminalHandle = {
+			terminalId: "term-stopped-early",
+			waitForExit: () => exit.promise,
+			currentOutput: async () => ({ output: "", truncated: false }),
+			kill: async () => {},
+			release: async () => {},
+		};
+		const killSpy = spyOn(handle, "kill");
+		const releaseSpy = spyOn(handle, "release");
+		const tool = new BashTool(
+			makeSession({
+				capabilities: { terminal: true },
+				createTerminal: async () => {
+					stop.abort();
+					return handle;
+				},
+			}),
+		);
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			await expect(tool.execute("call-stopped-early", { command: "sleep 60" }, stop.signal)).rejects.toThrow(
+				"Command aborted",
+			);
+			expect(killSpy).toHaveBeenCalledTimes(1);
+			expect(releaseSpy).toHaveBeenCalledTimes(1);
+			exit.reject(new Error("terminal released"));
+			await Bun.sleep(10);
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
+		}
+	});
+
 	it("kills and releases the client terminal when the command times out", async () => {
 		const pendingExit = Promise.withResolvers<{ exitCode: number | null; signal: string | null }>();
 		const handle: ClientBridgeTerminalHandle = {

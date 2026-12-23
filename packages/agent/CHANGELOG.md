@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Always normalize Zod tool parameter schemas to JSON Schema in `normalizeTools()` regardless of `injectIntent`, preventing append-only prefix cloning from sending raw Zod internals to providers.
+
 ## [0.9.14] - 2026-12-22
 
 ### Added

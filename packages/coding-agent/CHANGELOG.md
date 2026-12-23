@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Release ACP terminal handles automatically on adapter close/reconnect or undeliverable `terminal.create` responses, sanitize `terminal.output` before JSON serialization, and preserve `sentWhole` across duplicate `message_end` events.
+- Retire abandoned SDK broker scopes atomically via `rename` before `rm`, and reject pending Reverse RPC requests immediately when a response exceeds the payload size limit instead of leaving callers waiting.
+- Added `<completion-contract>` rules to treat error messages as symptoms (verifying blamed files/paths and code before diagnosing) and to distinguish message/symptom changes from root-cause fixes when reporting status.
+
 ## [0.9.14] - 2026-12-22
 
 ### Added

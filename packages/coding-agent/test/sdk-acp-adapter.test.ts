@@ -229,6 +229,54 @@ test("ACP reverse dispatch requires exact current lease ownership and rejects in
 	}
 });
 
+test("ACP adapter releases terminals the session host can no longer reach", async () => {
+	const sdk = new FakeSdkClient();
+	let reconnected = () => {};
+	sdk.onReconnect = listener => {
+		reconnected = listener;
+		return () => {};
+	};
+	const created = Promise.withResolvers<unknown>();
+	const calls: unknown[] = [];
+	const adapter = new AcpSdkAdapter({
+		url: "ws://unused",
+		token: "secret",
+		client: sdk as never,
+		providers: [{ capability: "terminal", definitions: [] }],
+		connection: {
+			request: async (method, params) => {
+				calls.push([method, params]);
+				return method === "terminal.create" ? await created.promise : {};
+			},
+			releaseTerminals: () => void calls.push("release all"),
+		},
+	});
+	await adapter.start();
+	sdk.emit({
+		type: "reverse_request",
+		id: "cancelled-create",
+		connectionId: sdk.connectionId,
+		capability: "terminal",
+		leaseId: "lease-1",
+		payload: { method: "terminal.create", payload: { command: "sleep 30" } },
+	});
+	sdk.emit({ type: "reverse_cancel", id: "cancelled-create" });
+	created.resolve({ terminalId: "t1" });
+	await waitFor(() => calls.length === 2, "release of the cancelled terminal");
+	expect(calls[1]).toEqual(["terminal.release", { terminalId: "t1" }]);
+
+	sdk.connectionId = "acp-connection-2";
+	sdk.emit({ type: "hello", connectionId: sdk.connectionId });
+	await waitFor(() => calls.length === 3, "release after a reconnect");
+	await Bun.sleep(20);
+	// The client reports the same reconnect a second time; terminals made since then must live.
+	reconnected();
+	await Bun.sleep(20);
+	await adapter.close();
+	expect(calls.slice(2)).toEqual(["release all", "release all"]);
+	expect(sdk.frames.some(frame => frame.type === "reverse_response")).toBe(false);
+});
+
 test("ACP reverse cancellation remains terminal after its tombstone TTL while the callback is still running", async () => {
 	const sdk = new FakeSdkClient();
 	const callback = Promise.withResolvers<unknown>();

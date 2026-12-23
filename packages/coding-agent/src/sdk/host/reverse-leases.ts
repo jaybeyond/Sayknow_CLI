@@ -237,12 +237,18 @@ export class ReverseLeaseRuntime {
 		result: unknown,
 		error?: { code: string; message: string },
 	): void {
-		this.#assertPayload(result);
 		const request = this.#outstanding.get(id);
 		if (!request) throw new ReverseLeaseError("unknown_request");
 		if (request.connectionId !== connectionId || request.leaseId !== leaseId)
 			throw new ReverseLeaseError("not_lease_owner");
 		this.#outstanding.delete(id);
+		try {
+			this.#assertPayload(result);
+		} catch (tooLarge) {
+			// The client will not answer again, so the caller must not keep waiting.
+			request.reject(tooLarge as Error);
+			throw tooLarge;
+		}
 		if (error) {
 			const rejection = new Error(error.message);
 			rejection.name = error.code;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { Message, Tool } from "@sayknow-cli/ai";
+import { z } from "zod/v4";
 import { AppendOnlyContextManager, AppendOnlyLog, cloneJson, StablePrefix } from "../src/append-only-context";
 import type { AgentContext, AgentTool } from "../src/types";
 
@@ -1103,5 +1104,20 @@ describe("syncMessages detects tool_calls mutation", () => {
 		const rebuilt = mgr.log.toMessages()[1] as unknown as Record<string, unknown>;
 		const rebuiltTc = (rebuilt.tool_calls as Array<{ function: { arguments: string } }>)[0];
 		expect(rebuiltTc.function.arguments).toBe('{"path":"/b"}');
+	});
+});
+
+describe("Zod tool parameters", () => {
+	const parameters = z.object({ path: z.string() });
+	const schema = { type: "object", properties: { path: { type: "string" } }, required: ["path"] };
+
+	it("reach the provider as JSON Schema when no intent is injected", () => {
+		const headless = { ...makeTool("read"), parameters } as AgentTool;
+		const omitted = { ...makeTool("resolve"), parameters, intent: "omit" } as AgentTool;
+		for (const intentTracing of [false, true]) {
+			const prefix = new StablePrefix();
+			prefix.build(makeContext({ tools: intentTracing ? [omitted] : [headless, omitted] }), { intentTracing });
+			for (const tool of prefix.toContext().tools) expect(tool.parameters).toMatchObject(schema);
+		}
 	});
 });

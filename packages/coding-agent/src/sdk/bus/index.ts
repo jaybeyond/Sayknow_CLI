@@ -3350,13 +3350,35 @@ export function createNotificationsExtension(
 				ctx.setSdkTerminalProvider?.(async params => {
 					const terminalId = ((await call("terminal.create", params)) as { terminalId?: unknown } | null)
 						?.terminalId;
-					if (typeof terminalId !== "string") throw new Error("terminal provider returned an invalid response");
+					if (typeof terminalId !== "string" || !terminalId)
+						throw new Error("terminal provider returned an invalid response");
 					return {
 						terminalId,
-						waitForExit: async () =>
-							(await call("terminal.wait_for_exit", { terminalId })) as ClientBridgeTerminalExitStatus,
-						currentOutput: async () =>
-							(await call("terminal.output", { terminalId })) as ClientBridgeTerminalOutput,
+						waitForExit: async () => {
+							const status = (await call("terminal.wait_for_exit", {
+								terminalId,
+							})) as ClientBridgeTerminalExitStatus | null;
+							const exitCode = status?.exitCode ?? null;
+							const signal = status?.signal ?? null;
+							// A killed command has no exit code; one claiming 0 as well must not pass as success.
+							if (
+								typeof status !== "object" ||
+								Array.isArray(status) ||
+								!(exitCode === null || Number.isInteger(exitCode)) ||
+								!(signal === null || (typeof signal === "string" && signal)) ||
+								(exitCode === 0 && signal)
+							)
+								throw new Error("terminal provider returned an invalid response");
+							return { exitCode, signal };
+						},
+						currentOutput: async () => {
+							const current = (await call("terminal.output", {
+								terminalId,
+							})) as ClientBridgeTerminalOutput | null;
+							if (typeof current?.output !== "string" || typeof current.truncated !== "boolean")
+								throw new Error("terminal provider returned an invalid response");
+							return current;
+						},
 						kill: async () => void (await call("terminal.kill", { terminalId })),
 						release: async () => void (await call("terminal.release", { terminalId })),
 					};
@@ -5176,7 +5198,9 @@ export function createNotificationsExtension(
 		// Streaming state is SDK-visible session truth (context.get isStreaming);
 		// it is tracked regardless of whether notifications are active.
 		rt.busy = true;
-		const correlation = rt.pendingPromptCorrelations.shift();
+		// A retried or continued run starts again without a published agent_end, so with no
+		// newer prompt waiting it still belongs to the active one.
+		const correlation = rt.pendingPromptCorrelations.shift() ?? rt.activePromptCorrelation;
 		rt.activePromptCorrelation = correlation;
 		rt.notePromptReconciliation(correlation, { type: "agent_start" });
 		rt.emitPromptLifecycle(correlation, { type: "agent_start", sessionId: id, ...correlation });

@@ -8,7 +8,7 @@ import { createMockModel } from "@sayknow-cli/ai/providers/mock";
 import { NotificationServer } from "@sayknow-cli/natives";
 import { logger } from "@sayknow-cli/utils";
 import { ModelRegistry } from "../src/config/model-registry";
-import { Settings } from "../src/config/settings";
+import { resetSettingsForTest, Settings } from "../src/config/settings";
 import { ExtensionRunner } from "../src/extensibility/extensions/runner";
 import type {
 	ExtensionActions,
@@ -2620,7 +2620,7 @@ test("SDK host routes pure ACP permission prompts through a live reverse provide
 	);
 	await waitFor(() => frames.some(frame => frame.type === "reverse_request"), "reverse permission request");
 	const request = frames.find(frame => frame.type === "reverse_request")!;
-	// The ACP side maps "permission.request" to requestPermission; a bare "request" never reaches the client.
+	// The ACP side still accepts a bare "request", for compatibility with hosts up to 0.9.13.
 	expect((request.payload as { method?: unknown }).method).toBe("permission.request");
 	socket.send(
 		JSON.stringify({
@@ -2658,6 +2658,7 @@ test("SDK host runs shell commands in the client while its terminal lease is liv
 		"terminal.create": { terminalId: "t1" },
 		"terminal.wait_for_exit": { exitCode: 0, signal: null },
 		"terminal.output": { output: "ok", truncated: false },
+		"terminal.kill": {},
 		"terminal.release": {},
 	};
 	const seen: unknown[] = [];
@@ -2683,16 +2684,162 @@ test("SDK host runs shell commands in the client while its terminal lease is liv
 	const handle = await createTerminal!({ command: "echo ok" });
 	expect(await handle.waitForExit()).toEqual({ exitCode: 0, signal: null });
 	expect(await handle.currentOutput()).toEqual({ output: "ok", truncated: false });
+	await handle.kill();
 	await handle.release();
 	expect(seen).toEqual([
 		{ method: "terminal.create", payload: { command: "echo ok" } },
 		{ method: "terminal.wait_for_exit", payload: { terminalId: "t1" } },
 		{ method: "terminal.output", payload: { terminalId: "t1" } },
+		{ method: "terminal.kill", payload: { terminalId: "t1" } },
 		{ method: "terminal.release", payload: { terminalId: "t1" } },
 	]);
+	for (const terminalId of [undefined, 7, ""]) {
+		results["terminal.create"] = { terminalId };
+		await expect(createTerminal!({ command: "echo ok" })).rejects.toThrow("invalid response");
+	}
+	for (const status of [
+		{ exitCode: 0, signal: "SIGKILL" },
+		{ exitCode: 0, signal: "" },
+		{ exitCode: "0" },
+		{ exitCode: 1.5 },
+		{ exitCode: false },
+		{ signal: 9 },
+		0,
+		"ok",
+		[],
+	]) {
+		results["terminal.wait_for_exit"] = status;
+		await expect(handle.waitForExit()).rejects.toThrow("invalid response");
+	}
+	// Without a code or a signal the bash tool reports a missing exit status.
+	for (const [status, expected] of [
+		[
+			{ exitCode: null, signal: "SIGKILL" },
+			{ exitCode: null, signal: "SIGKILL" },
+		],
+		[{ exitCode: 3 }, { exitCode: 3, signal: null }],
+		[{}, { exitCode: null, signal: null }],
+		[null, { exitCode: null, signal: null }],
+	]) {
+		results["terminal.wait_for_exit"] = status;
+		expect(await handle.waitForExit()).toEqual(expected as never);
+	}
+	for (const output of [
+		null,
+		{},
+		{ output: {}, truncated: false },
+		{ output: 1, truncated: false },
+		{ output: "ok" },
+	]) {
+		results["terminal.output"] = output;
+		await expect(handle.currentOutput()).rejects.toThrow("invalid response");
+	}
 	socket.close();
 	await waitFor(() => createTerminal === undefined, "terminal provider removal after disconnect");
 });
+
+test("a real session's bash runs in the client only while the terminal lease is live", async () => {
+	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-sdk-terminal-session-"));
+	dirs.push(cwd);
+	const host = await startProductionSdkHost(cwd);
+	try {
+		const { session } = host;
+		const socket = new WebSocket(`${host.endpoint.url}/?token=${encodeURIComponent(host.endpoint.token)}`);
+		sockets.push(socket);
+		const marker = path.join(cwd, "ran-here");
+		const commands: unknown[] = [];
+		let refuse = false;
+		let lease: { connectionId: string; leaseId: string } | undefined;
+		socket.addEventListener("message", event => {
+			const frame = JSON.parse(String(event.data));
+			if (frame.type === "hello")
+				socket.send(
+					JSON.stringify({
+						type: "register_provider",
+						id: "terminal-provider",
+						connectionId: frame.connectionId,
+						capability: "terminal",
+						definitions: [],
+					}),
+				);
+			if (frame.type !== "reverse_request") return;
+			const { id, connectionId, leaseId, payload } = frame;
+			lease = { connectionId, leaseId };
+			if (payload.method === "terminal.create") commands.push(payload.payload.command);
+			const answer = refuse
+				? { ok: false, error: { code: "refused", message: "client refused the terminal" } }
+				: {
+						ok: true,
+						result: { terminalId: "t1", exitCode: 0, signal: null, output: "from the client", truncated: false },
+					};
+			socket.send(JSON.stringify({ type: "reverse_response", id, connectionId, leaseId, ...answer }));
+		});
+		expect(session.clientBridge).toBeUndefined();
+		await waitFor(() => session.clientBridge !== undefined, "terminal provider installation");
+		const bash = session.getToolByName("bash")!;
+		const command = `touch ${marker}`;
+		const result = await bash.execute("call-1", { command });
+		expect(JSON.stringify(result.content)).toContain("from the client");
+
+		refuse = true;
+		await expect(bash.execute("call-2", { command })).rejects.toThrow("client refused the terminal");
+		expect(commands).toEqual([command, command]);
+		expect(fs.existsSync(marker)).toBe(false);
+
+		socket.send(JSON.stringify({ type: "lease_release", id: "release", ...lease }));
+		await waitFor(() => session.clientBridge === undefined, "terminal provider removal after release");
+		await bash.execute("call-3", { command });
+		expect(fs.existsSync(marker)).toBe(true);
+		expect(commands).toHaveLength(2);
+	} finally {
+		await host.stop();
+		// Local bash loads the process-wide settings, which would turn on notifications in later tests.
+		resetSettingsForTest();
+	}
+}, 60_000);
+
+test("a prompt keeps its events when a failed request is retried", async () => {
+	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-sdk-prompt-retry-"));
+	dirs.push(cwd);
+	const host = await startProductionSdkHost(cwd);
+	try {
+		const { session } = host;
+		session.modelRegistry.authStorage.setRuntimeApiKey("openai", "test-key");
+		session.settings.override("retry.baseDelayMs", 1);
+		session.settings.override("fallback.auto", false);
+		const mock = createMockModel({
+			responses: [{ throw: "The socket connection was closed unexpectedly." }, { content: ["recovered"] }],
+		});
+		session.agent.streamFn = (model, context, options) => mock.stream(model, context, options);
+		const socket = new WebSocket(`${host.endpoint.url}/?token=${encodeURIComponent(host.endpoint.token)}`);
+		sockets.push(socket);
+		const frames: Array<Record<string, any>> = [];
+		socket.addEventListener("message", event => frames.push(JSON.parse(String(event.data))));
+		await waitFor(() => frames.some(frame => frame.type === "hello"), "hello");
+		socket.send(
+			JSON.stringify({
+				type: "control_request",
+				id: "prompt-retry",
+				operation: "turn.prompt",
+				input: { text: "hi", clientRef: "retry-ref" },
+			}),
+		);
+		await waitFor(() => frames.some(frame => frame.type === "activity" && frame.state === "idle"), "idle");
+		expect(mock.calls).toHaveLength(2);
+		const { commandId, turnId } = frames.find(frame => frame.type === "agent_start")!;
+		expect(typeof commandId).toBe("string");
+		const answer = frames.find(
+			frame => frame.kind === "message_end" && JSON.stringify(frame.payload).includes("recovered"),
+		);
+		expect(answer).toMatchObject({ commandId, turnId });
+		expect(frames.filter(frame => frame.type === "agent_end")).toEqual([
+			expect.objectContaining({ commandId, turnId, finalText: "recovered" }),
+		]);
+	} finally {
+		await host.stop();
+		resetSettingsForTest();
+	}
+}, 60_000);
 
 test("rejects malformed provider definitions without replacing a valid tools registry", async () => {
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "skc-sdk-provider-validation-"));

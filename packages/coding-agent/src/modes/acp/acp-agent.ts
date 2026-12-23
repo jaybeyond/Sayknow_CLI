@@ -36,7 +36,7 @@ import {
 	type SetSessionModeResponse,
 	type TerminalHandle,
 } from "@agentclientprotocol/sdk";
-import { getAgentDir, logger } from "@sayknow-cli/utils";
+import { getAgentDir, logger, sanitizeText } from "@sayknow-cli/utils";
 import packageJson from "../../../package.json" with { type: "json" };
 import {
 	type AcpProviderRegistration,
@@ -165,6 +165,11 @@ export function createReverseConnection(connection: object, sessionId: string): 
 	// The SDK answers terminal/create with a live handle; the session host only holds its id.
 	const terminals = new Map<string, TerminalHandle>();
 	return {
+		releaseTerminals: () => {
+			for (const handle of terminals.values())
+				void handle.release().catch(error => logger.warn("ACP terminal release failed", { error: String(error) }));
+			terminals.clear();
+		},
 		request: async (method: string, params: JsonObject): Promise<unknown> => {
 			if (method === "terminal.create") {
 				const created = callConnectionMethod(connection, "createTerminal", { ...params, sessionId });
@@ -179,8 +184,14 @@ export function createReverseConnection(connection: object, sessionId: string): 
 				const handle = terminals.get(id);
 				if (!handle) throw new AcpSdkAdapterError("not_found", `Unknown terminal: ${id}`);
 				switch (method) {
-					case "terminal.output":
-						return await handle.currentOutput();
+					case "terminal.output": {
+						const current = await handle.currentOutput();
+						// Cleaned like local command output. As JSON a control character takes six bytes, enough to
+						// push binary output past the reverse payload limit.
+						return typeof current?.output === "string"
+							? { ...current, output: sanitizeText(current.output) }
+							: current;
+					}
 					case "terminal.wait_for_exit":
 						return await handle.waitForExit();
 					case "terminal.kill":
@@ -1639,7 +1650,11 @@ export class AcpAgent implements Agent {
 		}
 		if (event.type === "message_end" && message?.role === "assistant" && activePrompt) {
 			activePrompt.messageProgress = undefined;
-			if (timestamp !== undefined) activePrompt.endedMessage = { timestamp, sentWhole: sentText };
+			if (timestamp !== undefined) {
+				// The agent loop may end the same message again with its content removed.
+				const sentBefore = ended?.timestamp === timestamp && ended.sentWhole;
+				activePrompt.endedMessage = { timestamp, sentWhole: sentText || sentBefore };
+			}
 		}
 		if (event.type === "agent_end") {
 			const finalText = typeof event.finalText === "string" ? event.finalText : "";

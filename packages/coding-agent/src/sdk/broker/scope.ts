@@ -1,5 +1,7 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
+import * as logger from "@sayknow-cli/utils/logger";
 
 /**
  * A desktop app that embeds skc sets both variables on the skc it starts:
@@ -11,7 +13,9 @@ import path from "node:path";
  *   tree whose starter is gone no longer counts as the app either.
  *
  * Only the broker's own files move (discovery, lock, lifecycle ledger). Saved sessions and the
- * session index stay shared, so every scope lists, resumes and attaches to the same sessions.
+ * session index stay shared, so every scope lists and attaches to the same live sessions and
+ * resumes any saved one by id. Sessions whose hosts ended with their app leave `session.list`,
+ * like any closed session, until they are resumed.
  */
 const SCOPE_ENV = "SKC_BROKER_SCOPE";
 const OWNER_ENV = "SKC_BROKER_OWNER_PID";
@@ -41,19 +45,27 @@ export function brokerOwnerGone(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 /**
- * Deletes a scope's broker files once its app has exited. Without a scope the broker files sit
- * in `agentDir` beside every session and login, so nothing is ever deleted there. The caller's
- * own broker has released its lock by now; one that is there belongs to a successor using the
- * same scope name, whose files these then are.
+ * Retires a scope's broker files once its app has exited, and says whether it did. Without a
+ * scope the broker files sit in `agentDir` beside every session and login, so nothing is ever
+ * deleted there. The caller must hold the scope's `broker.lock`: the rename takes the lock and
+ * the files away in one step, so a successor using the same scope name either still finds the
+ * lock held or starts from nothing. After `true` a lock found there is the successor's.
  */
-export async function removeAbandonedScope(agentDir: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+export async function removeAbandonedScope(agentDir: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
 	const root = brokerRoot(agentDir, env);
-	if (root === agentDir || !brokerOwnerGone(env)) return;
-	const taken = await fs.stat(path.join(root, "sdk", "broker.lock")).catch((error: NodeJS.ErrnoException) => {
-		if (error.code === "ENOENT") return undefined;
-		throw error;
-	});
-	if (!taken) await fs.rm(root, { recursive: true, force: true });
+	if (root === agentDir || !brokerOwnerGone(env)) return false;
+	// No scope name starts with a dot.
+	const retired = path.join(path.dirname(root), `.${path.basename(root)}-${randomUUID()}`);
+	const warn = (error: unknown) =>
+		logger.warn("sdk: could not delete the files of an abandoned broker scope", { error: String(error) });
+	try {
+		await fs.rename(root, retired);
+	} catch (error) {
+		warn(error);
+		return false;
+	}
+	await fs.rm(retired, { recursive: true, force: true }).catch(warn);
+	return true;
 }
 
 /** Runs `onGone` once when the owning app exits. Does nothing without an owner. */

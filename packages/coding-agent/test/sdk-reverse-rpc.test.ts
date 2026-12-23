@@ -161,6 +161,18 @@ describe("directed reverse RPC leases", () => {
 		runtime.dispose();
 	});
 
+	test("an answer over the size limit fails the request instead of leaving it waiting", async () => {
+		const sent: Array<Record<string, unknown>> = [];
+		const runtime = new ReverseLeaseRuntime({ sendFrame: (_connectionId, frame) => void sent.push(frame) });
+		runtime.registerProvider("owner", "terminal", []);
+		const pending = runtime.request("terminal", "terminal.output", {});
+		const output = "\0".repeat(50 * 1024);
+		expect(() => runtime.respond("owner", String(sent[0].id), String(sent[0].leaseId), { output })).toThrow(
+			"payload_too_large",
+		);
+		await expect(pending).rejects.toThrow("payload_too_large");
+	});
+
 	test("accepts structured error responses without a result payload", async () => {
 		const sent: Array<Record<string, unknown>> = [];
 		const runtime = new ReverseLeaseRuntime({

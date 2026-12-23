@@ -33,7 +33,7 @@ import {
 	type LifecycleStartupFailureReceipt,
 	type LifecycleState,
 } from "./lifecycle-ledger";
-import { brokerRoot } from "./scope";
+import { brokerRoot, removeAbandonedScope } from "./scope";
 import { type IndexedSession, SessionIndex } from "./session-index";
 import { BrokerTransport } from "./transport";
 
@@ -560,6 +560,7 @@ export class Broker {
 		try {
 			const lock = await this.#readLock();
 			if (lock?.ownerId !== this.#owner) return;
+			if (await removeAbandonedScope(this.settings.agentDir)) return;
 			await fs.unlink(this.#lockRecordPath());
 			await fs.rmdir(this.#lock);
 		} catch (error) {
@@ -580,13 +581,21 @@ export class Broker {
 		this.#publicationState = "healthy-owned";
 		this.#lossAt = null;
 		await Promise.all([this.ledger.assertSupportedStateVersions(), readBrokerDiscovery(this.settings.agentDir)]);
-		await fs.mkdir(path.dirname(this.#lock), { recursive: true, mode: 0o700 });
-		for (;;) {
+		for (let missing = 0; ; ) {
 			try {
 				await this.#createLock();
 				break;
 			} catch (e) {
-				if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+				const code = (e as NodeJS.ErrnoException).code;
+				if (code === "ENOENT" && missing++ < 10) {
+					// The first start here, or a broker leaving this scope took the directory with it,
+					// which it may do again while the directory is being made.
+					await fs.mkdir(path.dirname(this.#lock), { recursive: true, mode: 0o700 }).catch(error => {
+						if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+					});
+					continue;
+				}
+				if (code !== "EEXIST") throw e;
 			}
 
 			const live = await readBrokerDiscovery(this.settings.agentDir, this.settings.heartbeatTtlMs);
@@ -1020,7 +1029,7 @@ export class Broker {
 			await outcome.deferredArtifactCleanup?.();
 			return response;
 		} catch (cause) {
-			// Nothing ran, so nothing is recorded: ACP retries a close or delete under the same key,
+			// Nothing ran, so no outcome is recorded: ACP retries a close or delete under the same key,
 			// and a recorded refusal would answer every later try and replace pending cleanup.
 			if (!(cause instanceof NotStartedError)) throw cause;
 			return cause.response;

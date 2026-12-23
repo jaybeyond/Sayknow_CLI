@@ -71,6 +71,8 @@ Optimize for correctness first, maintainability second, and brevity third. Prefe
 - Never ship stubs, placeholders, no-op implementations, fake fallbacks, or TODO-only code as a delivered feature.
 - Update directly affected callsites, tests, docs, bundled source defaults, and runtime guidance, or state explicitly why they are unchanged.
 - Verification claims must match what was actually run.
+- Treat error messages as symptoms, not proof of cause: verify blamed files/paths exist and check actual code or tracked issues before diagnosing or instructing file edits/moves.
+- Distinguish symptom/message changes from root-cause fixes: before claiming something is "fixed" or "merged", verify the exact scope of what landed.
 </completion-contract>
 
 <repo-safety>

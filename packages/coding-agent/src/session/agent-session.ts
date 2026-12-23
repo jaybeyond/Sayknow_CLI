@@ -1962,6 +1962,9 @@ export class AgentSession {
 		  ) => Promise<ClientBridgePermissionOutcome>)
 		| undefined;
 
+	/** Runs shell commands in the client; registered by a live SDK reverse lease. */
+	#sdkCreateTerminal: ClientBridge["createTerminal"];
+
 	#guardedToolWrapperCache = new WeakMap<AgentTool, Map<string, AgentTool>>();
 	#acpPermissionWrapperVersion = 0;
 
@@ -7751,7 +7754,20 @@ export class AgentSession {
 	}
 
 	get clientBridge(): ClientBridge | undefined {
-		return this.#clientBridge;
+		const bridge = this.#clientBridge;
+		const createTerminal = this.#sdkCreateTerminal;
+		if (!createTerminal) return bridge;
+		// Inherits instead of copying, to keep prototype methods too. They run with this wrapper as
+		// `this`, so a bridge that is a class with #private fields would need them bound first.
+		return Object.assign(Object.create(bridge ?? null) as ClientBridge, {
+			capabilities: { ...bridge?.capabilities, terminal: true },
+			createTerminal,
+		});
+	}
+
+	/** Register or clear the SDK reverse terminal. The bridge and the user's permission decisions stay as they are. */
+	setSdkTerminalProvider(createTerminal: ClientBridge["createTerminal"]): void {
+		this.#sdkCreateTerminal = createTerminal;
 	}
 
 	setClientBridge(bridge: ClientBridge | undefined): void {

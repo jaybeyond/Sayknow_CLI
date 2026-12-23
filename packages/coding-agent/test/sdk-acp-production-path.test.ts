@@ -628,12 +628,15 @@ test("production ACP preserves lifecycle, turn, replay, and connection ownership
 		expect.objectContaining({ sessionUpdate: "tool_call_update", toolCallId: "tool-read-1", status: "in_progress" }),
 		expect.objectContaining({ sessionUpdate: "tool_call_update", toolCallId: "tool-read-1", status: "completed" }),
 	]);
-	const sendAssistant = (timestamp: number, text: string, delta?: Record<string, unknown>) => {
+	const sendMessage = (role: string, timestamp: number | undefined, text: string, delta?: Record<string, unknown>) => {
 		const type = delta ? "message_update" : "message_end";
-		const message = { role: "assistant", timestamp, content: [{ type: "text", text }] };
+		const thinking = { type: "thinking", thinking: "late thought" };
+		const message = { role, timestamp, content: text ? [thinking, { type: "text", text }] : [] };
 		const event = { type, message, ...(delta ? { assistantMessageEvent: delta } : {}) };
 		promptSocket!.send(JSON.stringify({ type: "event", payload: { event_type: type, event } }));
 	};
+	const sendAssistant = (timestamp: number | undefined, text: string, delta?: Record<string, unknown>) =>
+		sendMessage("assistant", timestamp, text, delta);
 	const delta = (text: string) => ({ type: "text_delta", delta: text });
 	sendAssistant(1, "first", delta("first"));
 	sendAssistant(1, "first");
@@ -652,6 +655,11 @@ test("production ACP preserves lifecycle, turn, replay, and connection ownership
 			},
 		}),
 	);
+	// An end never sends the message's thoughts, so a late one is still news.
+	// Neither an emptied repeat of that end nor another role's end forgets the text was sent.
+	sendAssistant(3, "");
+	sendMessage("toolResult", 3.5, "");
+	sendAssistant(3, "third", { type: "thinking_delta", delta: "late thought" });
 	sendAssistant(3, "third", delta("third"));
 	// Only the tail is late: nothing was sent for it when the message ended.
 	sendAssistant(4, "fo", delta("fo"));
@@ -663,15 +671,27 @@ test("production ACP preserves lifecycle, turn, replay, and connection ownership
 	sendAssistant(7, "sixth");
 	sendAssistant(6, "sixth", delta("sixth"));
 	sendAssistant(8, "seventh", delta("seventh"));
+	sendAssistant(8, "seventh");
+	// One reply split in two around a tool ends twice under one timestamp.
+	sendAssistant(9, "eighth");
+	sendAssistant(9, "ninth");
+	// Without a timestamp nothing can be called late.
+	sendAssistant(undefined, "tenth", delta("tenth"));
+	sendAssistant(undefined, "tenth");
 	await waitFor(
-		() => updates.filter(update => update.update.sessionUpdate === "agent_message_chunk").length >= 8,
+		() => updates.filter(update => update.update.sessionUpdate === "agent_message_chunk").length >= 11,
 		"per-message ACP chunks",
 	);
 	expect(
 		updates
 			.filter(update => update.update.sessionUpdate === "agent_message_chunk")
 			.map(update => (update.update as { content: { text: string } }).content.text),
-	).toEqual(["first", "second", "third", "fo", "ur", "five", "sixth", "seventh"]);
+	).toEqual(["first", "second", "third", "fo", "ur", "five", "sixth", "seventh", "eighth", "ninth", "tenth"]);
+	expect(
+		updates
+			.filter(update => update.update.sessionUpdate === "agent_thought_chunk")
+			.map(update => (update.update as { content: { text: string } }).content.text),
+	).toEqual(["late thought"]);
 	promptSocket!.send(JSON.stringify({ type: "activity", sessionId: created.sessionId, state: "busy" }));
 	promptSocket!.send(JSON.stringify({ type: "activity", sessionId: created.sessionId, state: "idle" }));
 	expect(await bounded(firstPrompt, "first prompt completion")).toEqual({ stopReason: "end_turn" });

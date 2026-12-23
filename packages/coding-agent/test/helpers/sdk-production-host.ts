@@ -20,6 +20,7 @@ export async function startProductionSdkHost(
 	options: { acceptPromptPreflightWithoutExecution?: boolean } = {},
 ): Promise<{
 	endpoint: { url: string; token: string };
+	session: Awaited<ReturnType<typeof createAgentSession>>["session"];
 	sessionId: string;
 	observed: Array<{ kind: "control" | "query"; operation: string }>;
 	triggerAsk: (
@@ -129,6 +130,7 @@ export async function startProductionSdkHost(
 			};
 			return {
 				endpoint,
+				session,
 				sessionId: session.sessionId,
 				observed,
 				triggerAsk,

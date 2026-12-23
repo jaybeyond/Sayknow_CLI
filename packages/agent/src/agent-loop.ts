@@ -2624,13 +2624,11 @@ export function normalizeTools(tools: AgentContext["tools"], injectIntent: boole
 	return tools?.map(t => {
 		const intentMode = resolveIntentMode(t.intent);
 		let parameters: TSchema = t.parameters;
+		// Always leave as JSON Schema: the append-only prefix clones tools as JSON, which would
+		// otherwise send Zod's internals to the provider instead of a schema.
+		if (isZodSchema(parameters)) parameters = zodToWireSchema(parameters) as TSchema;
 		if (injectIntent && intentMode !== "omit") {
-			if (isZodSchema(parameters)) {
-				const wired = zodToWireSchema(parameters);
-				parameters = injectIntentIntoSchema(wired, intentMode) as TSchema;
-			} else {
-				parameters = injectIntentIntoSchema(parameters, intentMode) as TSchema;
-			}
+			parameters = injectIntentIntoSchema(parameters, intentMode) as TSchema;
 		}
 		const description = t.description ?? "";
 		return { ...t, parameters, description };

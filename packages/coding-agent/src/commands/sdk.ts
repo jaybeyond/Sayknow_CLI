@@ -6,7 +6,6 @@ import * as path from "node:path";
 import { Args, CliParseError, Command, Flags, renderCommandHelp } from "@sayknow-cli/utils/cli";
 import { startupProjectEnvSnapshot } from "@sayknow-cli/utils/env";
 import { type ProjectEnvSnapshot, projectEnvSnapshot } from "@sayknow-cli/utils/env-file";
-import * as logger from "@sayknow-cli/utils/logger";
 import type { Args as ParsedArgs } from "../cli/args";
 import { Settings } from "../config/settings";
 import { applyStartupModelProfiles, createSessionManager } from "../main";
@@ -25,7 +24,7 @@ import {
 import { exitIfSourceGone, startSessionHostGuard } from "../sdk/broker/process-guard";
 import { processIncarnation } from "../sdk/broker/process-incarnation";
 import { resolveSdkInternalSpawnCommand } from "../sdk/broker/runtime";
-import { removeAbandonedScope, watchBrokerOwner } from "../sdk/broker/scope";
+import { watchBrokerOwner } from "../sdk/broker/scope";
 import { type CreateLifecycleAgentSessionResult, createLifecycleAgentSession } from "../sdk/lifecycle-session";
 import { listManagedSessionCandidates, resolveManagedSessionScope } from "../sdk/session-directory";
 import {
@@ -673,10 +672,6 @@ export default class Sdk extends Command {
 		process.once("SIGTERM", stop);
 		process.once("SIGINT", stop);
 		watchBrokerOwner(stop);
-		await broker.completion;
-		await removeAbandonedScope(agentDir).catch(error =>
-			logger.warn("sdk: could not delete the files of an abandoned broker scope", { error: String(error) }),
-		);
 		await completeBrokerProcess(broker);
 	}
 }
