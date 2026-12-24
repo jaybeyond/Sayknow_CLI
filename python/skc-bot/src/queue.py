@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 
 from skc_bot import tasks
+from skc_bot.agent_client import remove_leftover_config_dirs
 from skc_bot.cancellation import clear_current_event, set_current_event
 from skc_bot.config import Settings
 from skc_bot.db import Database, EventRow
@@ -97,6 +98,11 @@ class WorkerPool:
             ThreadPoolExecutor(self.settings.max_concurrency + 8, thread_name_prefix="skc-bot")
         )
         await self._reap_all_slots()
+        await asyncio.to_thread(
+            remove_leftover_config_dirs,
+            slot_uids=self._slot_pool.slot_uids if self._slot_pool is not None else (),
+            longest_task=self.settings.task_timeout_seconds + self.settings.task_timeout_hard_grace_seconds,
+        )
         recovered = self.db.reset_stuck_running()
         if recovered:
             log.info("recovered stuck events", extra={"count": recovered})

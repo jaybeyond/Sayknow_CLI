@@ -9,8 +9,11 @@ real skc subprocess; that's covered by the integration smoke test.
 from __future__ import annotations
 
 import asyncio
+import os
 import sqlite3
+import tempfile
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -344,8 +347,9 @@ async def test_running_agents_leave_a_thread_for_cancel_hooks(
 async def test_start_reaps_configured_slot_uids(
     settings: Settings, db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: list[int] = []
+    calls: list[object] = []
     monkeypatch.setattr("skc_bot.queue._reap_slot", lambda uid: calls.append(uid))
+    monkeypatch.setattr("skc_bot.queue.remove_leftover_config_dirs", lambda slot_uids, **_: calls.append(slot_uids))
     pool = WorkerPool(
         settings=settings,
         db=db,
@@ -357,9 +361,38 @@ async def test_start_reaps_configured_slot_uids(
 
     await pool.start()
     try:
-        assert sorted(calls) == [2001, 2002]
+        # The folders go last: until then, an agent that is still running may use one.
+        assert calls in ([2001, 2002, (2001, 2002)], [2002, 2001, (2001, 2002)])
     finally:
         await pool.stop(drain_timeout=0.01, kill_timeout=0.01)
+
+
+@pytest.mark.asyncio
+async def test_start_removes_the_config_folder_of_a_killed_bot(
+    tmp_path: Path, settings: Settings, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temp = tmp_path / "temp"
+    for folder in ("skc-bot-mcp-leftover", "skc-bot-mcp-second-bot", "unrelated"):
+        (temp / folder).mkdir(parents=True)
+        (temp / folder / "mcp.json").touch()
+    (temp / "skc-bot-mcp-link").symlink_to(temp / "unrelated")
+    (temp / "skc-bot-mcp-file").touch()
+    for old in ("skc-bot-mcp-leftover", "skc-bot-mcp-link", "skc-bot-mcp-file", "unrelated"):
+        os.utime(temp / old, (0, 0), follow_symlinks=False)
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+
+    pool = _make_pool(settings, db)
+    await pool.start()
+    await pool.stop()
+
+    assert sorted(str(path.relative_to(temp)) for path in temp.rglob("*")) == [
+        "skc-bot-mcp-file",
+        "skc-bot-mcp-link",
+        "skc-bot-mcp-second-bot",
+        "skc-bot-mcp-second-bot/mcp.json",
+        "unrelated",
+        "unrelated/mcp.json",
+    ]
 
 
 @pytest.mark.asyncio

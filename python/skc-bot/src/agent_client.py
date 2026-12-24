@@ -16,10 +16,12 @@ import os
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
-from collections.abc import Callable, Mapping, Sequence
+import time
+from collections.abc import Callable, Collection, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,7 @@ log = logging.getLogger(__name__)
 MCP_SERVER_NAME = "bot"
 _MAX_REQUEST_BYTES = 8 * 1024 * 1024
 _STOP_GRACE_SECONDS = 5.0
+_CONFIG_DIR_PREFIX = "skc-bot-mcp-"
 
 
 class AgentError(RuntimeError):
@@ -77,7 +80,7 @@ class AgentClient:
         token = secrets.token_urlsafe(32)
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), _mcp_handler(self, token))
         # `skc` refuses a config path with a symlink in it, such as macOS's /var.
-        self._config_dir = Path(tempfile.mkdtemp(prefix="skc-bot-mcp-")).resolve()
+        self._config_dir = Path(tempfile.mkdtemp(prefix=_CONFIG_DIR_PREFIX)).resolve()
         try:
             config = self._config_dir / "mcp.json"
             server = {
@@ -224,6 +227,26 @@ class AgentClient:
         return None
 
 
+def remove_leftover_config_dirs(slot_uids: Collection[int], longest_task: float) -> None:
+    """Delete the config folders of a bot that was killed. Call this before the first task starts.
+
+    Nobody uses a folder owned by a slot any more: when a bot starts, it kills everything that runs as its slots.
+    A folder owned by the bot's own user may belong to a second bot that is in the middle of a task, and that
+    bot's time limit is not known here. So it must be a day old, or older than `longest_task` if that is more.
+    """
+    expired = time.time() - max(longest_task, 24 * 60 * 60)
+    for path in Path(tempfile.gettempdir()).glob(f"{_CONFIG_DIR_PREFIX}*"):
+        try:
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode) and (
+                info.st_uid in slot_uids or (info.st_uid == os.geteuid() and info.st_mtime < expired)
+            ):
+                shutil.rmtree(path)
+                log.info("removed leftover config folder", extra={"path": str(path)})
+        except Exception as exc:  # noqa: BLE001 — an agent can fill its folder with anything; the bot must still start
+            log.warning("Failed to remove leftover config folder %s: %s", path, exc)
+
+
 def _tool_error(message: str) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": message}], "isError": True}
 
@@ -310,4 +333,4 @@ def _mcp_handler(client: AgentClient, token: str) -> type[BaseHTTPRequestHandler
     return Handler
 
 
-__all__ = ["AgentClient", "AgentError"]
+__all__ = ["AgentClient", "AgentError", "remove_leftover_config_dirs"]

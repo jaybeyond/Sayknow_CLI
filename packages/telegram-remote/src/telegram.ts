@@ -144,13 +144,20 @@ export class TelegramBotApiTransport implements TelegramTransport {
 				this.offset = update.update_id + 1;
 				const normalized = normalize(update);
 				if (!normalized) continue;
+				// First, or a process killed while the command runs would run it again after a restart.
+				await this.#confirm();
 				await this.process(normalized, onUpdate);
 			}
 		}
-		// Stopped while handling updates: without this, the next start would run the same commands again.
-		if (this.confirmedOffset !== this.offset) {
-			await this.post("getUpdates", { offset: this.offset, limit: 1, timeout: 0 });
-		}
+		// No poll follows to confirm ignored updates, or to make up for a confirmation that failed.
+		await this.#confirm();
+	}
+
+	/** Keeps Telegram from handing out the updates before `offset` again. */
+	async #confirm(): Promise<void> {
+		if (this.confirmedOffset === this.offset) return;
+		const confirmed = await this.post("getUpdates", { offset: this.offset, limit: 1, timeout: 0 });
+		if (confirmed) this.confirmedOffset = this.offset;
 	}
 
 	stop(): void {

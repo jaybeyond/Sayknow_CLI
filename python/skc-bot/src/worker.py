@@ -15,7 +15,10 @@ import asyncio
 import logging
 import os
 import shutil
+import tempfile
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -107,40 +110,84 @@ def _resolve_pragma_overrides(
 
 _AGENT_HOME = Path("/srv/agent-home")
 _AGENT_HOME_STAGE = Path("/srv/agent-home-stage")
+_AGENT_CONFIG = Path(".skc/agent/config.yml")
+_STAGE_LOCK = threading.Lock()
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+@contextmanager
+def _replacing(path: Path) -> Iterator[Path]:
+    """Yield a temporary file to fill, then put it at `path` in one step, already readable for every agent."""
+    fd, name = tempfile.mkstemp(prefix=".", dir=path.parent)
+    os.close(fd)
+    tmp = Path(name)
+    try:
+        yield tmp
+        tmp.chmod(0o644)
+        if os.geteuid() == 0:
+            os.chown(tmp, 0, 0)
+        if path.is_dir():
+            _remove(path)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _stage_path(src: Path, dst: Path) -> None:
+    """Make `dst` a copy of `src`. What is in both is there at every moment, either the old file or the new one."""
+    try:
+        if not src.is_dir():
+            with _replacing(dst) as tmp:
+                shutil.copy2(src, tmp)
+            return
+        if dst.is_symlink() or not dst.is_dir():
+            dst.unlink(missing_ok=True)
+            dst.mkdir(parents=True)
+        for path in src.iterdir():
+            _stage_path(path, dst / path.name)
+        for path in dst.iterdir():
+            # A config that is no longer staged stays until `_stage_agent_home` replaces it with the default.
+            if not (src / path.name).exists() and path != _AGENT_HOME / _AGENT_CONFIG:
+                _remove(path)
+    except OSError as exc:
+        log.warning("Failed to stage agent home path %s: %s", src, exc)
 
 
 def _stage_agent_home() -> None:
-    """Copy late-appearing staged agent config into the runtime HOME."""
+    """Copy the staged agent config into the runtime HOME, where agents of other tasks may be reading it.
+
+    Every task does this, because the stage is mounted from the host and the operator can edit it at any time.
+    """
     if not _AGENT_HOME_STAGE.exists():
         return
 
-    for rel in (Path(".agent"), Path(".skc/agent")):
-        src = _AGENT_HOME_STAGE / rel
-        if not src.exists():
-            continue
+    with _STAGE_LOCK:
+        for rel in (Path(".agent"), Path(".skc/agent")):
+            if (_AGENT_HOME_STAGE / rel).exists():
+                _stage_path(_AGENT_HOME_STAGE / rel, _AGENT_HOME / rel)
 
-        dst = _AGENT_HOME / rel
-        try:
-            if os.path.lexists(dst):
-                if dst.is_dir() and not dst.is_symlink():
-                    shutil.rmtree(dst)
-                else:
-                    dst.unlink()
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(src, dst, dirs_exist_ok=True)
-        except OSError as exc:
-            log.warning("Failed to stage agent home path %s: %s", rel, exc)
+        if not _AGENT_HOME.exists():
+            return
 
-    if not _AGENT_HOME.exists():
-        return
+        # By default `skc` puts MCP tools behind `mcp_search` and `mcp_execute`, which stop a call after
+        # 10 minutes. The prompts name the bot's tools directly, and a push may take longer.
+        config = _AGENT_HOME / _AGENT_CONFIG
+        staged = _AGENT_HOME_STAGE / _AGENT_CONFIG
+        if not config.exists() or (staged.parent.exists() and not staged.exists()):
+            config.parent.mkdir(parents=True, exist_ok=True)
+            with _replacing(config) as tmp:
+                tmp.write_text("mcp:\n  codeMode: false\n", encoding="utf-8")
 
-    # By default `skc` puts MCP tools behind `mcp_search` and `mcp_execute`, which stop a call after
-    # 10 minutes. The prompts name the bot's tools directly, and a push may take longer.
-    config = _AGENT_HOME / ".skc/agent/config.yml"
-    if not config.exists():
-        config.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text("mcp:\n  codeMode: false\n", encoding="utf-8")
+        _normalize_agent_home()
 
+
+def _normalize_agent_home() -> None:
     chown_to_root = os.geteuid() == 0
     for root, dirs, files in os.walk(_AGENT_HOME):
         root_path = Path(root)

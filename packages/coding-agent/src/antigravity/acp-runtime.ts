@@ -628,7 +628,7 @@ export async function stageInstalledAntigravityCliDetailed(
  */
 export async function stageInstalledAntigravityCli(
 	workspace: string,
-	caskRoots: readonly string[] = HOMEBREW_CASK_ROOTS,
+	caskRoots?: readonly string[],
 	agentDir: string = getAgentDir(),
 ): Promise<StagedAntigravityServer | undefined> {
 	const result = await stageInstalledAntigravityCliDetailed(workspace, caskRoots, agentDir);
@@ -636,13 +636,13 @@ export async function stageInstalledAntigravityCli(
 }
 
 /**
- * Finds the Homebrew cask executable, stages it in a private SKC-owned directory,
+ * Finds the installed CLI, stages it in a private SKC-owned directory,
  * and removes that directory after `use` settles.
  */
 export async function withInstalledAntigravityCli<T>(
 	workspace: string,
 	use: (server: string) => Promise<T>,
-	caskRoots: readonly string[] = HOMEBREW_CASK_ROOTS,
+	caskRoots?: readonly string[],
 ): Promise<T | undefined> {
 	const staged = await stageInstalledAntigravityCli(workspace, caskRoots);
 	if (!staged) return undefined;
@@ -1955,7 +1955,7 @@ export class AntigravityAcpRuntime {
 				cleanup: async () => {},
 			};
 		}
-		const result = await stageInstalledAntigravityCliDetailed(cwd, HOMEBREW_CASK_ROOTS, agentDir);
+		const result = await stageInstalledAntigravityCliDetailed(cwd, undefined, agentDir);
 		if (!result.ok) {
 			if (result.reason === "signature-invalid") {
 				throw new AntigravityLoginError(
@@ -1972,7 +1972,7 @@ export class AntigravityAcpRuntime {
 			throw new AntigravityLoginError(
 				"server-missing",
 				process.platform === "darwin"
-					? "Install the official Antigravity CLI with `brew install --cask antigravity-cli`, then retry /login."
+					? "Antigravity CLI not found. Check `command -v agy` in the terminal that starts SKC. If missing, install with `brew install --cask antigravity-cli`, then retry /login."
 					: "Antigravity CLI auto-discovery is available on macOS. Set SKC_ANTIGRAVITY_ACP_SERVER to a trusted server path.",
 			);
 		}

@@ -8972,13 +8972,18 @@ export class SessionManager {
 	}
 
 	/** Delete an authorized managed or project-local picker candidate. */
-	static async deleteManagedCandidate(sessionPath: string): Promise<void> {
+	static async deleteManagedCandidate(sessionPath: string, managedAgentDir?: string): Promise<void> {
 		const storage = new FileSessionStorage();
 		const entries = await loadEntriesFromFile(sessionPath, storage);
 		const header = entries.find(entry => entry.type === "session") as SessionHeader | undefined;
 		if (!header?.cwd) throw new Error("Session has no valid workspace header.");
 		const projectSkcDir = path.join(path.resolve(header.cwd), ".skc");
-		if (isProjectSessionTranscriptPath(projectSkcDir, sessionPath)) {
+		// For a session started in the home folder, the project's `.skc` also contains SKC's own
+		// sessions folder. Anything in there is a managed session and is deleted as one below.
+		if (
+			isProjectSessionTranscriptPath(projectSkcDir, sessionPath) &&
+			!pathIsWithin(getSessionsDir(managedAgentDir), sessionPath)
+		) {
 			const relativePath = path.relative(projectSkcDir, path.resolve(sessionPath)).split(path.sep).join("/");
 			const authority = native.openRecoveryFsRoot(projectSkcDir);
 			try {

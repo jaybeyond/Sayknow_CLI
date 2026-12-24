@@ -1,5 +1,7 @@
 # RPC Protocol Reference
 
+> **Removed.** `skc` no longer accepts `--mode rpc`, `--mode rpc-ui`, or `--mode bridge`, so nothing on this page works with a current `skc`. Use the [SDK](./sdk.md) to control a live session, or `skc --print --mode json` for a single prompt. This page is kept as a record of the old protocol.
+
 RPC mode runs the coding agent as a newline-delimited JSON protocol over stdio.
 
 - **stdin**: commands (`RpcCommand`), `workflow_gate_response`, extension UI responses, and host-tool updates/results

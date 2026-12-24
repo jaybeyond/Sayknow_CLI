@@ -1,4 +1,6 @@
+import * as fs from "node:fs/promises";
 import { logger } from "@sayknow-cli/utils";
+import { readJson, writeJson } from "./chat-daemon-control";
 import type { DiscordInboundEvent, DiscordMessageComponent, DiscordProvider, DiscordThread } from "./discord-provider";
 
 const API_BASE = "https://discord.com/api/v10";
@@ -49,6 +51,16 @@ export interface DiscordLiveProviderOptions {
 	setIntervalImpl?: (callback: () => void, milliseconds: number) => DiscordTimer;
 	setTimeoutImpl?: (callback: () => void, milliseconds: number) => DiscordTimer;
 	apiBaseUrl?: string;
+	/** Where the gateway session is kept, so that a daemon that died gets the events it missed. */
+	sessionFile?: string;
+}
+
+interface SavedGatewaySession {
+	applicationId: string;
+	sessionId: string;
+	resumeGatewayUrl?: string;
+	/** Every event up to this one was handled. */
+	sequence: number;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -64,6 +76,10 @@ export class DiscordLiveProvider implements DiscordProvider {
 	readonly #setInterval: (callback: () => void, milliseconds: number) => DiscordTimer;
 	readonly #setTimeout: (callback: () => void, milliseconds: number) => DiscordTimer;
 	readonly #apiBaseUrl: string;
+	readonly #sessionFile: string | undefined;
+	#sessionSaved: Promise<void> = Promise.resolve();
+	/** Events of the current gateway session that are not handled yet. */
+	#handling = new Set<number>();
 	#botUserId = "";
 	#stopped = true;
 	#socket: DiscordGatewaySocket | undefined;
@@ -102,6 +118,7 @@ export class DiscordLiveProvider implements DiscordProvider {
 				return { cancel: () => clearTimeout(timer) };
 			});
 		this.#apiBaseUrl = options.apiBaseUrl ?? API_BASE;
+		this.#sessionFile = options.sessionFile;
 	}
 
 	get botUserId(): string {
@@ -267,7 +284,8 @@ export class DiscordLiveProvider implements DiscordProvider {
 			const url = this.#string(gateway, "url");
 			if (!url) throw new Error("Discord returned an invalid gateway response");
 			this.#gatewayUrl = url;
-			this.#connect(url);
+			await this.#restoreSession();
+			this.#connect(this.#resumeGatewayUrl ?? url);
 		} catch (error) {
 			await this.stop();
 			throw error;
@@ -284,7 +302,11 @@ export class DiscordLiveProvider implements DiscordProvider {
 		this.#awaitingHeartbeatAck = false;
 		const socket = this.#socket;
 		this.#socket = undefined;
-		if (socket && socket.readyState !== 3) socket.close(1_000, "stopped");
+		if (socket && socket.readyState !== 3) {
+			socket.close(1_000, "stopped");
+			this.#forgetSession();
+		}
+		await this.#sessionSaved;
 	}
 
 	#connect(baseUrl: string): void {
@@ -366,10 +388,49 @@ export class DiscordLiveProvider implements DiscordProvider {
 		if (frame.t === "READY") {
 			this.#sessionId = this.#string(payload, "session_id");
 			this.#resumeGatewayUrl = this.#string(payload, "resume_gateway_url");
+			this.#saveSession();
 		}
 		if (frame.t === "READY" || frame.t === "RESUMED") this.#gatewayReady = true;
 		const inbound = this.#inbound(frame.t, payload);
-		if (inbound && !inbound.bot && inbound.authorId !== this.#botUserId) await this.#deliver(inbound);
+		if (!inbound || inbound.bot || inbound.authorId === this.#botUserId) return;
+		const handling = this.#handling;
+		const sequence = this.#sequence ?? 0;
+		handling.add(sequence);
+		try {
+			await this.#deliver(inbound);
+		} finally {
+			if (!this.#stopped) {
+				handling.delete(sequence);
+				this.#saveSession();
+			}
+		}
+	}
+
+	async #restoreSession(): Promise<void> {
+		if (!this.#sessionFile) return;
+		const saved = await readJson<SavedGatewaySession>(this.#sessionFile);
+		if (saved?.applicationId !== this.applicationId || !saved.sessionId || !Number.isInteger(saved.sequence)) return;
+		this.#sessionId = saved.sessionId;
+		this.#resumeGatewayUrl = saved.resumeGatewayUrl;
+		this.#sequence = saved.sequence;
+	}
+
+	/** Records how far events were handled. Without it a crash only loses events, so a failed write is not fatal. */
+	#saveSession(): void {
+		const file = this.#sessionFile;
+		if (!file) return;
+		this.#sessionSaved = this.#sessionSaved
+			.then(async () => {
+				if (!this.#sessionId || this.#sequence === null) return await fs.rm(file, { force: true });
+				const session: SavedGatewaySession = {
+					applicationId: this.applicationId,
+					sessionId: this.#sessionId,
+					resumeGatewayUrl: this.#resumeGatewayUrl,
+					sequence: Math.min(this.#sequence, ...[...this.#handling].map(sequence => sequence - 1)),
+				};
+				await writeJson(file, session);
+			})
+			.catch(error => logger.warn("Could not save the Discord gateway session", { error: String(error) }));
 	}
 
 	/**
@@ -397,6 +458,8 @@ export class DiscordLiveProvider implements DiscordProvider {
 		this.#sequence = null;
 		this.#sessionId = undefined;
 		this.#resumeGatewayUrl = undefined;
+		this.#handling = new Set();
+		this.#saveSession();
 	}
 
 	#handleGatewayFailure(socket: DiscordGatewaySocket, error: unknown): void {
@@ -435,6 +498,7 @@ export class DiscordLiveProvider implements DiscordProvider {
 		}
 		this.#awaitingHeartbeatAck = true;
 		socket.send(JSON.stringify({ op: 1, d: this.#sequence }));
+		this.#saveSession();
 	}
 
 	#scheduleReconnect(socket: DiscordGatewaySocket, minimumDelayMs = MIN_RECONNECT_DELAY_MS): void {

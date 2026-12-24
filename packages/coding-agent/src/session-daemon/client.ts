@@ -2,9 +2,15 @@
  * Lightweight Unix-socket client for the shared multi-session SKC daemon.
  */
 import * as net from "node:net";
+import { withTimeout } from "@sayknow-cli/utils";
 import { resolveSkcRuntimeSpawnInfo } from "../daemon/runtime";
+import {
+	defaultSessionDaemonSocketPath,
+	isSessionDaemonGone,
+	readSessionDaemonRecords,
+	resolveSessionDaemonSocketPath,
+} from "./discovery";
 import type { DaemonEvent, DaemonRequest } from "./protocol";
-import { resolveSessionDaemonSocketPath } from "./server";
 
 export interface SessionDaemonClient {
 	request(
@@ -116,6 +122,42 @@ export async function pingSessionDaemon(socketPath = resolveSessionDaemonSocketP
 	} finally {
 		client?.close();
 	}
+}
+
+/**
+ * Every saved session that running `skc serve` daemons hold open for this agent folder. Throws when a
+ * running daemon cannot say, so a caller about to delete sessions never takes silence for "closed".
+ */
+export async function readDaemonOpenSessionIds(agentDir: string): Promise<Set<string>> {
+	const records = await readSessionDaemonRecords(agentDir);
+	const open = new Set<string>();
+	const answered = new Set<number>();
+	// Older daemons wrote no record, so they can only be found on the usual socket.
+	const sockets = new Set([
+		resolveSessionDaemonSocketPath(),
+		defaultSessionDaemonSocketPath(agentDir),
+		...records.map(record => record.socketPath),
+	]);
+	for (const socketPath of sockets) {
+		// Bun reports every failed connection as ENOENT, so a failure proves nothing. The records decide below.
+		const client = await connectSessionDaemon(socketPath).catch(() => undefined);
+		if (!client) continue;
+		const stats = await withTimeout(client.request({ op: "stats" }), 5_000, "timed out")
+			.catch(() => undefined)
+			.finally(() => client.close());
+		if (stats?.ev !== "stats" || !stats.openSessionIds) {
+			const problem = stats ? "runs an older SKC version that cannot report its open sessions" : "did not answer";
+			throw new Error(`The skc serve daemon at ${socketPath} ${problem}. Stop it, then try again.`);
+		}
+		answered.add(stats.pid);
+		for (const id of stats.openSessionIds) open.add(id);
+	}
+	const unreachable = records.find(record => !answered.has(record.pid) && !isSessionDaemonGone(record));
+	if (unreachable)
+		throw new Error(
+			`skc serve (pid ${unreachable.pid}) is running, but ${unreachable.socketPath} does not reach it, so its open sessions are unknown. Stop that process, then try again. If it is not skc serve, delete ${unreachable.file}.`,
+		);
+	return open;
 }
 
 export async function ensureSessionDaemon(

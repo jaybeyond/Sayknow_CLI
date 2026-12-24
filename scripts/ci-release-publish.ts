@@ -480,6 +480,22 @@ async function sourceCommit(): Promise<string> {
 	return commit;
 }
 
+// Keep the private workspace import in the checkout and bundle its source only in npm's copy.
+export async function stageTelegramRemote(copiedPackageDir: string): Promise<void> {
+	const cli = path.join(copiedPackageDir, "src/cli/telegram-cli.ts");
+	const source = await Bun.file(cli).text();
+	const workspaceImport = 'import("@sayknow-cli/telegram-remote")';
+	if (source.split(workspaceImport).length !== 2) {
+		throw new Error("Expected exactly one private Telegram gateway import in telegram-cli.ts");
+	}
+	await fs.cp(path.join(repoRoot, "packages/telegram-remote/src"), path.join(copiedPackageDir, "src/telegram-remote"), {
+		recursive: true,
+		force: false,
+		errorOnExist: true,
+	});
+	await Bun.write(cli, source.replace(workspaceImport, 'import("../telegram-remote/index.ts")'));
+}
+
 async function packPackageTwice(pkg: PublishPackage): Promise<Buffer> {
 	const pkgDir = path.join(repoRoot, pkg.dir);
 	const canonicalTarballs: Buffer[] = [];
@@ -489,6 +505,7 @@ async function packPackageTwice(pkg: PublishPackage): Promise<Buffer> {
 			const copiedPackageDir = path.join(temporaryRoot, "package");
 			const packOutputDir = path.join(temporaryRoot, "tarballs");
 			await fs.cp(pkgDir, copiedPackageDir, { recursive: true, force: false, errorOnExist: true });
+			if (pkg.dir === "packages/coding-agent") await stageTelegramRemote(copiedPackageDir);
 			await fs.mkdir(packOutputDir);
 			const result = await $`npm pack --ignore-scripts --json --pack-destination ${packOutputDir}`.cwd(copiedPackageDir).quiet().nothrow();
 			if (result.exitCode !== 0) throw new Error(`npm pack failed for ${pkg.dir}: ${outputOf(result)}`);

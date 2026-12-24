@@ -34,7 +34,7 @@
       "@opentelemetry/api": "^1.9.0",
       "@opentelemetry/context-async-hooks": "^2.0.0",
       "@opentelemetry/sdk-trace-base": "^2.0.0",
-      "@puppeteer/browsers": "^2.13.0",
+      "@puppeteer/browsers": "^3.3.3",
       "@tailwindcss/node": "^4.2.4",
       "@tailwindcss/vite": "^4.2.4",
       "@types/babel__generator": "^7.27.0",
@@ -64,7 +64,7 @@
       "partial-json": "^0.1.7",
       "postcss": "^8.5.14",
       "prettier": "^3.8.3",
-      "puppeteer-core": "^24.42.0",
+      "puppeteer-core": "^26.3.0",
       "react": "19.2.5",
       "react-chartjs-2": "^5.3.1",
       "react-dom": "19.2.5",
@@ -82,7 +82,9 @@
     }
   },
   "overrides": {
-    "mupdf": "1.28.1"
+    "htmlparser2": "12.0.0",
+    "mupdf": "1.28.1",
+    "parse5": "8.1.1"
   },
   "scripts": {
     "install:dev": "bun install && bun --cwd=packages/coding-agent link && bun --cwd=packages/ai link && bun run dev:link && bun packages/coding-agent/src/cli.ts setup defaults",

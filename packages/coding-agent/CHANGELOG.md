@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed Antigravity ACP login overlooking CLI installations on PATH, in user directories, or under a custom Homebrew prefix on macOS.
+
+- Bundled the Telegram gateway in the npm CLI. Automatic startup now uses the same gateway as `skc telegram start`, checks for an existing process and drops desktop broker scope.
+- Telegram now confirms receipt before running commands to reduce duplicate execution after a crash. Discord saves its gateway session to resume after restarts when Discord permits it.
+- `skc gc --sessions-older-than` protects sessions held by `skc serve` and stops pruning when a detected daemon cannot report open sessions. Managed sessions started in the home directory can now be pruned.
+- `skc-bot` replaces shared settings atomically per file and cleans up stale temporary MCP directories at startup.
+- Updated browser dependencies and the workspace HTML parser resolutions to address dependency advisories.
+- Marked the removed RPC and Bridge modes as historical in the integration guides.
 ## [0.9.17] - 2026-12-23
 
 ### Breaking Changes

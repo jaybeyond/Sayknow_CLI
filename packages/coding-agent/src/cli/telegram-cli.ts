@@ -3,11 +3,18 @@
  * integration, driven entirely by the `telegram.*` settings group.
  */
 
-import { logger } from "@sayknow-cli/utils";
+import { logger, postmortem } from "@sayknow-cli/utils";
 import { isSettingsInitialized, Settings, settings } from "../config/settings";
 import type { TelegramSettings } from "../config/settings-schema";
+import {
+	forgetGatewayPid,
+	gatewayPidFile,
+	recordGatewayPid,
+	resolveGatewayCommand,
+	runningGatewayPid,
+} from "../config/telegram-autostart";
 import { telegramGatewayEnv, telegramSettingsToEnv, validateTelegramSettings } from "../config/telegram-env-bridge";
-import { resolveSkcRuntimeSpawnInfo } from "../daemon/runtime";
+import { unscopedEnvironment } from "../sdk/broker/scope";
 
 export type TelegramAction = "start" | "status" | "env" | "__gateway";
 
@@ -52,14 +59,6 @@ function readTelegramSettings(): TelegramSettings {
 	};
 }
 
-/** Resolve the gateway spawn command by re-invoking skc's own hidden
- *  `telegram __gateway` subcommand: a compiled binary self-spawns the bundled
- *  gateway entrypoint, and a source run re-executes cli.ts under bun. */
-function resolveGatewayCommand(): { cmd: string; args: string[] } {
-	const rt = resolveSkcRuntimeSpawnInfo();
-	return { cmd: rt.execPath, args: [...rt.argsPrefix, "telegram", "__gateway"] };
-}
-
 async function runStart(): Promise<void> {
 	const config = readTelegramSettings();
 
@@ -77,14 +76,29 @@ async function runStart(): Promise<void> {
 		process.exit(1);
 	}
 
+	const running = runningGatewayPid();
+	if (running !== undefined) {
+		process.stderr.write(
+			`Telegram Remote is already running (pid ${running}). Stop that process before you start it again.\n` +
+				`If it is another program, delete ${gatewayPidFile()} instead.\n`,
+		);
+		process.exit(1);
+	}
+
 	const env = telegramSettingsToEnv(config);
 	const { cmd, args } = resolveGatewayCommand();
 
 	logger.info("telegram-remote starting", { cmd });
 
 	const proc = Bun.spawn([cmd, ...args], {
-		env: { ...process.env, ...env },
+		env: { ...unscopedEnvironment(), ...env },
 		stdio: ["inherit", "inherit", "inherit"],
+	});
+	recordGatewayPid(proc.pid);
+	const ended = proc.exited.finally(() => forgetGatewayPid(proc.pid));
+	// Ctrl+C would otherwise end this process before the gateway and leave the record behind.
+	postmortem.register("telegram-gateway", async () => {
+		await ended;
 	});
 
 	// Forward termination signals to the child.
@@ -92,7 +106,7 @@ async function runStart(): Promise<void> {
 	process.on("SIGINT", forward);
 	process.on("SIGTERM", forward);
 
-	const code = await proc.exited;
+	const code = await ended;
 	process.off("SIGINT", forward);
 	process.off("SIGTERM", forward);
 	process.exit(code);

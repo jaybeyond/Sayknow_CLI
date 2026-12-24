@@ -1,5 +1,7 @@
 # Bridge Protocol Reference (Experimental, Fail-Closed)
 
+> **Removed.** `skc` no longer accepts `--mode bridge`, so nothing on this page works with a current `skc`. Use [Coordinator MCP](./bot-integration.md) or the [SDK](./sdk.md). This page is kept as a record of the old protocol.
+
 Bridge mode runs the coding agent as an experimental network control surface over
 HTTPS. The session-control surface is intentionally **fail-closed by default**
 while the bridge security model is hardened.

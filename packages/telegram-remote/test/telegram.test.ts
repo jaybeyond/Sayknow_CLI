@@ -202,13 +202,14 @@ describe("TelegramBotApiTransport", () => {
 
 	describe("stop()", () => {
 		/** Answers like Telegram: a getUpdates without news stays open until the caller gives up. */
-		function longPolling(updates: unknown[]) {
+		function longPolling(updates: unknown[], confirm?: () => Promise<Response>) {
 			const polls: Array<Record<string, unknown>> = [];
 			const polling = Promise.withResolvers<void>();
 			const fetchImpl = (async (url: string, init: RequestInit) => {
 				if (!url.endsWith("/getUpdates")) return jsonResponse({ ok: true, result: true });
 				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
 				polls.push(body);
+				if (confirm && body.timeout === 0) return await confirm();
 				const news = (updates as Array<{ update_id: number }>).filter(
 					update => update.update_id >= Number(body.offset),
 				);
@@ -228,8 +229,8 @@ describe("TelegramBotApiTransport", () => {
 			await polling;
 			transport.stop();
 			await running;
-			// The poll that was cut off had already confirmed the handled update.
-			expect(polls.map(poll => poll.offset)).toEqual([0, 2]);
+			// A poll, the confirmation before the command, and the poll that was cut off.
+			expect(polls.map(poll => poll.offset)).toEqual([0, 2, 2]);
 		});
 
 		test("while a command runs, lets it finish and confirms it so that the next start does not repeat it", async () => {
@@ -241,7 +242,42 @@ describe("TelegramBotApiTransport", () => {
 				return "done";
 			});
 			expect(handled).toBe(1);
+			expect(polls).toHaveLength(2);
 			expect(polls.at(-1)).toMatchObject({ offset: 2, timeout: 0 });
+		});
+
+		test("while a command runs, repeats a confirmation that failed", async () => {
+			const { transport, polls } = longPolling([messageUpdate], () => Promise.reject(new Error("offline")));
+			await transport.run(async () => {
+				transport.stop();
+				return "done";
+			});
+			expect(polls.map(poll => poll.offset)).toEqual([0, 2, 2]);
+		});
+
+		test.each([
+			[
+				"confirms a command before it runs, so that a killed process does not repeat it",
+				async () => jsonResponse({ ok: true, result: [] }),
+			],
+			["runs a command once when Telegram refuses that", async () => jsonResponse({ ok: false, error_code: 500 })],
+			["runs a command once when Telegram cannot be reached for that", () => Promise.reject(new Error("offline"))],
+		])("%s", async (_title, confirm) => {
+			const { transport, polls, polling } = longPolling(
+				[{ update_id: 1 }, { ...messageUpdate, update_id: 2 }, { update_id: 3 }],
+				confirm,
+			);
+			const lastRequests: unknown[] = [];
+			const running = transport.run(async () => {
+				lastRequests.push(polls.at(-1));
+				return "done";
+			});
+			await polling;
+			transport.stop();
+			await running;
+			expect(lastRequests).toEqual([{ offset: 3, limit: 1, timeout: 0 }]);
+			// The updates around the command, which the gateway ignores, cost no request of their own.
+			expect(polls.map(poll => poll.offset)).toEqual([0, 3, 4]);
 		});
 
 		test("ends the pause after an error reply", async () => {

@@ -43,7 +43,7 @@ The default managed writer creates new data only in v2 scopes. It never writes n
 
 ### Deleting old sessions
 
-SKC never deletes saved sessions on its own. `skc gc --sessions-older-than <days>` lists sessions whose transcript and artifacts have not changed for that many days (7 or more) and the space they use; adding `--prune` deletes them for good. Starred sessions and sessions a running process still serves are kept, and nothing is deleted when the star list or the session index cannot be read.
+SKC never deletes saved sessions on its own. `skc gc --sessions-older-than <days>` lists sessions whose transcript and artifacts have not changed for that many days (7 or more) and the space they use; adding `--prune` deletes them for good. Starred sessions and sessions a running process still serves are kept. Nothing is deleted when the star list or the session index cannot be read, or when a running `skc serve` daemon cannot say which sessions it has open. Sessions opened with `SKC_SDK_DISABLE=1` are not in the session index, so they count as closed even while they are open; star a session to keep it.
 
 ### Legacy migration and retention
 
@@ -529,7 +529,7 @@ Metadata extraction reads only a prefix (`readTextPrefix(..., 4096)`) where poss
 
 ### Starred sessions
 
-Stars are discovery-only metadata kept outside transcripts, in `~/.skc/agent/session-stars.json` (`src/session/session-stars.ts`), keyed by session id. `/star`, `/unstar`, and Ctrl+S in the resume picker write it under a cross-process lock with an atomic rename. Listing sets `SessionInfo.starred` from it, and the resume picker and `/sessions` dashboard sort starred sessions first (`prioritizeStarredSessions`). Stars never change `--continue`, ID-prefix resolution, deletion, or retention; a fork gets a new id and starts unstarred; a deleted session leaves a harmless stale id. An unreadable index lists as "nothing starred" and is never overwritten.
+Stars are discovery-only metadata kept outside transcripts, in `~/.skc/agent/session-stars.json` (`src/session/session-stars.ts`), keyed by session id. `/star`, `/unstar`, and Ctrl+S in the resume picker write it under a cross-process lock with an atomic rename. Listing sets `SessionInfo.starred` from it, and the resume picker and `/sessions` dashboard sort starred sessions first (`prioritizeStarredSessions`). Stars never change `--continue`, ID-prefix resolution, or manual deletion, but `skc gc --sessions-older-than` always keeps starred sessions; a fork gets a new id and starts unstarred; a deleted session leaves a harmless stale id. An unreadable index lists as "nothing starred" and is never overwritten.
 
 ## Related but Distinct: Prompt History Storage
 

@@ -1,5 +1,7 @@
 # OpenClaw / Hermes RPC integration notes
 
+> **Removed.** This page uses `RpcClient`, which starts `skc --mode rpc`, and `skc` no longer accepts that mode. Follow the [external controller guide](./bot-integration.md) instead.
+
 SKC's supported integration boundary for OpenClaw- or Hermes-style hosts is the RPC mode, not direct imports from the runtime MCP implementation.
 
 ## Recommended boundary

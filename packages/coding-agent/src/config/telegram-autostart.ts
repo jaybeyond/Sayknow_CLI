@@ -9,8 +9,9 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getConfigRootDir, isCompiledBinary, logger } from "@sayknow-cli/utils";
-import { BUN_ISOLATION_ARGS } from "../cli/bun-launch";
+import { getConfigRootDir, logger } from "@sayknow-cli/utils";
+import { resolveSkcRuntimeSpawnInfo } from "../daemon/runtime";
+import { unscopedEnvironment } from "../sdk/broker/scope";
 import { settings as globalSettings, type Settings } from "./settings";
 import type { TelegramSettings } from "./settings-schema";
 import { telegramGatewayEnv, validateTelegramSettings } from "./telegram-env-bridge";
@@ -53,22 +54,49 @@ function readTelegramSettings(settings: TelegramSettingsSource): TelegramSetting
 	};
 }
 
-function resolveGatewayCommand(): { cmd: string; args: string[] } {
-	if (isCompiledBinary()) {
-		return { cmd: "skc-telegram-remote", args: [] };
-	}
-	const cliPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../telegram-remote/src/cli.ts");
-	return { cmd: process.execPath, args: [...BUN_ISOLATION_ARGS, cliPath] };
+/** Resolve the gateway spawn command by re-invoking skc's own hidden
+ *  `telegram __gateway` subcommand: a compiled binary self-spawns the bundled
+ *  gateway entrypoint, and a source run re-executes cli.ts under bun. */
+export function resolveGatewayCommand(): { cmd: string; args: string[] } {
+	const rt = resolveSkcRuntimeSpawnInfo();
+	return { cmd: rt.execPath, args: [...rt.argsPrefix, "telegram", "__gateway"] };
 }
 
-function isAlreadyRunning(pidFile: string): boolean {
+/** Holds the running gateway's process ID, so that auto-start and `skc telegram start` do not run one each. */
+export function gatewayPidFile(): string {
+	return path.join(getConfigRootDir(), "telegram-remote.pid");
+}
+
+/** The recorded process ID, or undefined when that process is gone. */
+export function runningGatewayPid(): number | undefined {
 	try {
-		const pid = Number.parseInt(fs.readFileSync(pidFile, "utf8").trim(), 10);
-		if (!Number.isInteger(pid)) return false;
+		const pid = Number.parseInt(fs.readFileSync(gatewayPidFile(), "utf8").trim(), 10);
+		if (!Number.isInteger(pid)) return undefined;
 		process.kill(pid, 0); // signal 0 — throws if the process is gone
-		return true;
+		return pid;
 	} catch {
-		return false;
+		return undefined;
+	}
+}
+
+/** Never throws, because the gateway also works without its record. */
+export function recordGatewayPid(pid: number): void {
+	const pidFile = gatewayPidFile();
+	try {
+		fs.mkdirSync(path.dirname(pidFile), { recursive: true });
+		fs.writeFileSync(pidFile, String(pid));
+	} catch (err) {
+		logger.warn("Failed to record the running Telegram Remote gateway", { error: String(err) });
+	}
+}
+
+/** Removes the record of a gateway that ended, unless it names another one by now. */
+export function forgetGatewayPid(pid: number): void {
+	const pidFile = gatewayPidFile();
+	try {
+		if (fs.readFileSync(pidFile, "utf8") === String(pid)) fs.rmSync(pidFile);
+	} catch {
+		// Already gone, or not removable. The ID of a process that ended blocks nothing.
 	}
 }
 
@@ -87,28 +115,27 @@ export async function maybeAutostartTelegramRemote(settings: TelegramSettingsSou
 		return;
 	}
 
-	const configRoot = getConfigRootDir();
-	const pidFile = path.join(configRoot, "telegram-remote.pid");
-	if (isAlreadyRunning(pidFile)) {
+	if (runningGatewayPid() !== undefined) {
 		logger.info("Telegram Remote already running, skipping autostart");
 		return;
 	}
 
 	const { cmd, args } = resolveGatewayCommand();
+	const configRoot = getConfigRootDir();
 	const logDir = path.join(configRoot, "logs");
 	fs.mkdirSync(logDir, { recursive: true });
 	const logFd = fs.openSync(path.join(logDir, "telegram-remote.log"), "a");
 
 	try {
 		const proc = Bun.spawn([cmd, ...args], {
-			// The gateway reads its environment as is, and Bun would load `.env` and `bunfig.toml` from the project.
+			// Started in the project, skc would read that project's `.env` into the gateway.
 			cwd: configRoot,
-			env: telegramGatewayEnv(config),
+			env: unscopedEnvironment(telegramGatewayEnv(config)),
 			stdio: ["ignore", logFd, logFd],
 			detached: true,
 		});
 		proc.unref();
-		fs.writeFileSync(pidFile, String(proc.pid));
+		recordGatewayPid(proc.pid);
 		logger.info("Telegram Remote gateway auto-started", { pid: proc.pid });
 	} catch (err) {
 		logger.warn("Failed to auto-start Telegram Remote gateway", { error: String(err) });

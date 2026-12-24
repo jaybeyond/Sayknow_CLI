@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -654,6 +654,44 @@ describe("AntigravityMcpBridge", () => {
 		expect(compacted!).not.toContain("DUPLICATE_PRIORITY");
 	});
 
+	test.skipIf(process.platform !== "darwin")(
+		"login finds agy on PATH without Homebrew and still rejects an unsigned binary",
+		async () => {
+			const root = await fs.mkdtemp(path.join(os.tmpdir(), "skc-agy-login-"));
+			const env = { ...process.env };
+			const terminals = [process.stdin, process.stdout] as const;
+			const tty = terminals.map(stream => Object.getOwnPropertyDescriptor(stream, "isTTY"));
+			const dirs = vi.spyOn(fs, "readdir").mockRejectedValue(new Error("No Caskroom"));
+			const agy = path.join(root, "agy");
+			const which = vi.spyOn(Bun, "which").mockImplementation(name => (name === "agy" ? agy : null));
+			try {
+				for (const stream of terminals) Object.defineProperty(stream, "isTTY", { value: true, configurable: true });
+				for (const key of [
+					"SSH_CONNECTION",
+					"SSH_TTY",
+					"SKC_OCTO_WORKER",
+					"SKC_OCTO_INTERNAL_WORKER",
+					"SKC_ANTIGRAVITY_ACP_SERVER",
+				])
+					delete process.env[key];
+				process.env.HOME = root;
+				await Bun.write(agy, "unsigned");
+				await fs.chmod(agy, 0o700);
+				await expect(
+					new AntigravityAcpRuntime().login({ cwd: root, agentDir: path.join(root, "agent") }),
+				).rejects.toThrow("Google code signature verification failed");
+			} finally {
+				dirs.mockRestore();
+				which.mockRestore();
+				terminals.forEach((stream, i) => {
+					if (tty[i]) Object.defineProperty(stream, "isTTY", tty[i]);
+					else Reflect.deleteProperty(stream, "isTTY");
+				});
+				Object.assign(process.env, env);
+				await fs.rm(root, { recursive: true, force: true });
+			}
+		},
+	);
 	test.skipIf(process.platform !== "darwin")(
 		"stageInstalledAntigravityCliDetailed distinguishes unsigned cask binaries and succeeds when workspace is an ancestor of agentDir ($HOME)",
 		async () => {

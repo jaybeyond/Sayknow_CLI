@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { logger } from "@sayknow-cli/utils";
 import { type DiscordGatewaySocket, DiscordLiveProvider } from "../src/sdk/bus/discord-live-provider";
 import type { DiscordInboundEvent } from "../src/sdk/bus/discord-provider";
@@ -86,6 +89,108 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.restoreAllMocks();
+});
+
+describe("DiscordLiveProvider after a crash", () => {
+	let dir: string;
+	const sockets: FakeSocket[] = [];
+	const urls: string[] = [];
+
+	beforeEach(async () => {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-discord-session-"));
+		sockets.length = 0;
+		urls.length = 0;
+	});
+	afterEach(async () => {
+		await fs.rm(dir, { recursive: true, force: true });
+	});
+
+	const create = (applicationId = "app"): DiscordLiveProvider =>
+		new DiscordLiveProvider({
+			applicationId,
+			botToken: "discord-secret-token",
+			sessionFile: path.join(dir, "gateway-session.json"),
+			fetchImpl: async input =>
+				response(String(input).endsWith("/users/@me") ? { id: "bot" } : { url: "wss://gateway.test" }),
+			WebSocketImpl: url => {
+				urls.push(url);
+				const socket = new FakeSocket();
+				sockets.push(socket);
+				return socket;
+			},
+			setIntervalImpl: () => ({ cancel() {} }),
+		});
+	const login = (socket: FakeSocket): void => {
+		socket.message({ op: 10, d: { heartbeat_interval: 1 } });
+		socket.message({
+			op: 0,
+			t: "READY",
+			s: 1,
+			d: { session_id: "session", resume_gateway_url: "wss://resume.test" },
+		});
+	};
+	const command = (id: string, s: number): Record<string, unknown> => ({
+		op: 0,
+		t: "MESSAGE_CREATE",
+		s,
+		d: { id, guild_id: "guild", channel_id: "thread", author: { id: "member" }, content: "/sdk status" },
+	});
+	const savedSequence = async (): Promise<number | undefined> =>
+		(
+			await Bun.file(path.join(dir, "gateway-session.json"))
+				.json()
+				.catch(() => undefined)
+		)?.sequence;
+	const until = async (sequence: number | undefined): Promise<void> => {
+		for (let i = 0; i < 200 && (await savedSequence()) !== sequence; i++) await Bun.sleep(5);
+		expect(await savedSequence()).toBe(sequence);
+	};
+
+	test("asks Discord again for a command that was still being handled", async () => {
+		const stuck = Promise.withResolvers<void>();
+		const crashed = create();
+		await crashed.start(async event => {
+			if (event.id === "unfinished") await stuck.promise;
+		});
+		login(sockets[0]!);
+		sockets[0]!.message(command("unfinished", 5));
+		sockets[0]!.message(command("finished", 6));
+		await until(4);
+
+		// The first provider is never stopped, as after a crash.
+		const next = create();
+		await next.start(async () => {});
+		expect(urls[1]).toBe("wss://resume.test/?v=10&encoding=json");
+		sockets[1]!.message({ op: 10, d: { heartbeat_interval: 1 } });
+		expect(sockets[1]!.sent.map(frame => JSON.parse(frame))).toContainEqual({
+			op: 6,
+			d: { token: "discord-secret-token", session_id: "session", seq: 4 },
+		});
+		expect(await Bun.file(path.join(dir, "gateway-session.json")).text()).not.toContain("discord-secret-token");
+		stuck.resolve();
+		await until(6);
+	});
+
+	test("starts a new session after a normal stop, for another bot, and once Discord has dropped the old one", async () => {
+		const stopped = create();
+		await stopped.start(async () => {});
+		login(sockets[0]!);
+		await until(1);
+		const other = create("other-app");
+		await other.start(async () => {});
+		expect(urls[1]).toBe("wss://gateway.test/?v=10&encoding=json");
+
+		sockets[0]!.message({ op: 9, d: false });
+		await until(undefined);
+		await stopped.stop();
+
+		const again = create();
+		await again.start(async () => {});
+		login(sockets.at(-1)!);
+		await until(1);
+		await again.stop();
+		expect(await savedSequence()).toBeUndefined();
+	});
 });
 
 describe("DiscordLiveProvider protocol", () => {

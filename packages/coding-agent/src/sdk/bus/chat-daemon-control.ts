@@ -269,13 +269,14 @@ interface ChatDaemonOwnershipProbe {
 export function chatDaemonPaths(
 	agentDir: string,
 	kind: ChatDaemonKind,
-): { dir: string; lock: string; state: string; control: string } {
+): { dir: string; lock: string; state: string; control: string; gatewaySession: string } {
 	const dir = path.join(agentDir, "sdk", "daemons", kind);
 	return {
 		dir,
 		lock: path.join(dir, "owner.lock"),
 		state: path.join(dir, "state.json"),
 		control: path.join(dir, "control.json"),
+		gatewaySession: path.join(dir, "gateway-session.json"),
 	};
 }
 
@@ -354,14 +355,14 @@ async function withStateWriteLock<T>(file: string, operation: () => Promise<T>):
 	}
 }
 
-async function readJson<T>(file: string): Promise<T | undefined> {
+export async function readJson<T>(file: string): Promise<T | undefined> {
 	try {
 		return JSON.parse(await fs.promises.readFile(file, "utf8")) as T;
 	} catch {
 		return undefined;
 	}
 }
-async function writeJson(file: string, value: unknown): Promise<void> {
+export async function writeJson(file: string, value: unknown): Promise<void> {
 	await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
 	const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
 	try {

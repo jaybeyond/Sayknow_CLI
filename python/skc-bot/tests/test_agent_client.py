@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -15,7 +16,7 @@ from urllib.parse import urlsplit
 import pytest
 from skc_rpc import RpcCommandError, host_tool
 
-from skc_bot.agent_client import AgentClient, AgentError
+from skc_bot.agent_client import AgentClient, AgentError, remove_leftover_config_dirs
 
 _FAKE_SKC = """#!{python}
 import json, os, signal, subprocess, sys, time, urllib.request
@@ -185,3 +186,45 @@ def test_stop_and_timeout_end_skc_and_its_children(
             with pytest.raises(AgentError, match="stopped"):
                 client.run("list", timeout=30)
     _wait_until_gone(int(child.read_text()))
+
+
+@pytest.mark.parametrize(
+    ("owner", "age_hours", "longest_task_hours", "removed"),
+    [
+        ("slot", 0, 1, True),  # its agent was killed when the bot started
+        ("bot", 23, 1, False),  # a second bot may allow longer tasks than this one
+        ("bot", 25, 1, True),
+        ("bot", 25, 48, False),
+        ("stranger", 25, 1, False),
+    ],
+)
+def test_leftover_config_folder_is_removed_once_no_task_can_use_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: str, age_hours: int, longest_task_hours: int, removed: bool
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    folder = tmp_path / "skc-bot-mcp-x"
+    folder.mkdir()
+    created = time.time() - age_hours * 3600
+    os.utime(folder, (created, created))
+    uid = os.geteuid()
+    if owner != "bot":
+        monkeypatch.setattr(os, "geteuid", lambda: uid + 1)
+
+    remove_leftover_config_dirs((uid,) if owner == "slot" else (), longest_task=longest_task_hours * 3600)
+
+    assert folder.exists() is not removed
+
+
+def test_leftover_config_folder_that_cannot_be_removed_does_not_stop_the_bot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def rmtree(_path: Path) -> None:
+        raise RecursionError("too many folders inside each other")
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr("skc_bot.agent_client.shutil.rmtree", rmtree)
+    (tmp_path / "skc-bot-mcp-x").mkdir()
+
+    remove_leftover_config_dirs((os.geteuid(),), longest_task=0)
+
+    assert "too many folders inside each other" in caplog.text

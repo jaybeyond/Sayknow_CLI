@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import {
 	NPM_REGISTRY_URL,
@@ -8,6 +10,7 @@ import {
 	parseReleasePublishCli,
 	planExpectedEvidencePublication,
 	publishExpectedEvidencePackages,
+	stageTelegramRemote,
 	validateNpmRegistryUrl,
 } from "./ci-release-publish";
 import { PUBLIC_PACKAGE_DEFINITIONS, type PackageEvidenceRecord } from "./release-evidence";
@@ -70,6 +73,22 @@ function workflowJob(workflow: string, name: string): string {
 }
 
 describe("unscoped sayknow-cli package publication", () => {
+	test("the npm CLI loads the private Telegram gateway from its own packaged source", async () => {
+		const copy = await fs.mkdtemp(path.join(os.tmpdir(), "skc-telegram-pack-"));
+		try {
+			const cli = path.join(copy, "src/cli/telegram-cli.ts");
+			await Bun.write(cli, Bun.file(path.join(repoRoot, "packages/coding-agent/src/cli/telegram-cli.ts")));
+			await stageTelegramRemote(copy);
+
+			const staged = await Bun.file(cli).text();
+			expect(staged).not.toContain("@sayknow-cli/telegram-remote");
+			expect(staged).toContain('import("../telegram-remote/index.ts")');
+			expect(await Bun.file(path.join(copy, "src/telegram-remote/index.ts")).exists()).toBe(true);
+			expect(await Bun.file(path.join(copy, "src/telegram-remote/service.ts")).exists()).toBe(true);
+		} finally {
+			await fs.rm(copy, { recursive: true, force: true });
+		}
+	});
 	test("manifest exposes skc and depends on the scoped CLI package", async () => {
 		const aliasManifest = await readManifest("packages/sayknow-cli");
 		const codingAgentManifest = await readManifest("packages/coding-agent");

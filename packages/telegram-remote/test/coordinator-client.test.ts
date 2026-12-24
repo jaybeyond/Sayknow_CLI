@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -45,8 +45,9 @@ beforeEach(async () => {
 	dir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-coordinator-client-"));
 });
 
+// No `vi.useFakeTimers()` in this file: it can stall the event loop, and these processes need that.
 afterEach(async () => {
-	vi.useRealTimers();
+	vi.restoreAllMocks();
 	await client?.close();
 	client = null;
 	await fs.rm(dir, { recursive: true, force: true });
@@ -131,12 +132,18 @@ describe("McpStdioCoordinatorClient (real subprocess JSON-RPC)", () => {
 	test("a coordinator that stops answering is reported and replaced after a bounded time", async () => {
 		const coordinator = makeClient();
 		expect((await coordinator.getCoordinationStatus()).ok).toBe(true);
-		vi.useFakeTimers();
+		const limits: Array<{ expire: () => void; ms: number }> = [];
+		const setTimer = spyOn(globalThis, "setTimeout").mockImplementation(((expire: () => void, ms: number) => {
+			limits.push({ expire, ms });
+			return 0;
+		}) as unknown as typeof setTimeout);
 		const frozen = coordinator.startSession({ cwd: "/home/bot/src/project", prompt: "freeze" });
 		while ((await calls("skc_coordinator_start_session")).length === 0);
-		vi.advanceTimersByTime(130_000);
+		setTimer.mockRestore();
+		expect(limits).toHaveLength(1);
+		expect(limits[0]!.ms).toBeLessThanOrEqual(130_000);
+		limits[0]!.expire();
 		expect(await frozen).toEqual({ ok: false, reason: "coordinator_timeout" });
-		vi.useRealTimers();
 
 		expect((await coordinator.getCoordinationStatus()).ok).toBe(true);
 		const [stuck, replacement] = await startedProcesses();
@@ -146,10 +153,11 @@ describe("McpStdioCoordinatorClient (real subprocess JSON-RPC)", () => {
 	});
 
 	test("a coordinator that keeps dying is restarted at growing, bounded intervals", async () => {
-		vi.useFakeTimers();
+		let now = performance.now();
+		spyOn(performance, "now").mockImplementation(() => now);
 		const coordinator = makeClient({ FAKE_COORDINATOR_BROKEN: "1" });
 		const startsAfter = async (delayMs: number): Promise<number> => {
-			vi.advanceTimersByTime(delayMs);
+			now += delayMs;
 			expect(await coordinator.getCoordinationStatus()).toMatchObject({
 				ok: false,
 				reason: "coordinator_unreachable",

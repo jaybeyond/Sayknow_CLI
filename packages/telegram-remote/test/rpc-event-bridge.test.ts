@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,8 +74,22 @@ async function flush() {
 	}
 }
 
+const bridges: RpcEventBridge[] = [];
+
+function createBridge(options: ConstructorParameters<typeof RpcEventBridge>[0]): RpcEventBridge {
+	const bridge = new RpcEventBridge(options);
+	bridges.push(bridge);
+	return bridge;
+}
+
+afterEach(() => {
+	// Their liveness timers would otherwise go on during the test files that follow.
+	for (const bridge of bridges.splice(0)) bridge.stop();
+});
+
 async function waitForCondition(predicate: () => boolean) {
-	for (let index = 0; index < 25; index += 1) {
+	const deadline = performance.now() + 3_000;
+	while (performance.now() < deadline) {
 		if (predicate()) return;
 		await Promise.resolve();
 		await new Promise(resolve => setTimeout(resolve, 0));
@@ -97,7 +111,7 @@ describe("RpcEventBridge", () => {
 			{ role: "assistant", content: raw, index: 2, timestamp: "t2" } as never,
 		];
 		const out = outbound();
-		const bridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: out.port, livenessMs: 1000 });
+		const bridge = createBridge({ backend, attachments: store, binding, outbound: out.port, livenessMs: 1000 });
 		bridge.start();
 		backend.emitEvent({ type: "turn_end" });
 		await flush();
@@ -116,7 +130,7 @@ describe("RpcEventBridge", () => {
 		const backend = new FakeRpcBackend();
 		backend.messages = [{ role: "assistant", content: "same", index: 7, timestamp: "t" } as never];
 		const out = outbound();
-		const bridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: out.port });
+		const bridge = createBridge({ backend, attachments: store, binding, outbound: out.port });
 		await bridge.deliverFinalAnswer();
 		await bridge.deliverFinalAnswer();
 		expect(out.sent.map(item => item.reply.text)).toEqual(["same"]);
@@ -127,7 +141,7 @@ describe("RpcEventBridge", () => {
 		const store = await storeWith();
 		const backend = new FakeRpcBackend();
 		const out = outbound();
-		const bridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: out.port });
+		const bridge = createBridge({ backend, attachments: store, binding, outbound: out.port });
 		backend.messages = [{ role: "assistant", content: "repeat", index: 1, metadata: { turnId: "t1" } } as never];
 		await bridge.deliverFinalAnswer();
 		backend.messages = [{ role: "assistant", content: "repeat", index: 3, metadata: { turnId: "t1" } } as never];
@@ -140,7 +154,7 @@ describe("RpcEventBridge", () => {
 		const store = await storeWith();
 		const backend = new FakeRpcBackend();
 		const out = outbound();
-		const bridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: out.port });
+		const bridge = createBridge({ backend, attachments: store, binding, outbound: out.port });
 		backend.messages = [{ role: "assistant", content: "repeat", index: 1, metadata: { turnId: "t1" } } as never];
 		await bridge.deliverFinalAnswer();
 		backend.messages = [{ role: "assistant", content: "repeat", index: 1, metadata: { turnId: "t2" } } as never];
@@ -155,7 +169,7 @@ describe("RpcEventBridge", () => {
 		backend.messages = [];
 		backend.lastAssistantText = "fallback <answer>";
 		const out = outbound();
-		const bridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: out.port });
+		const bridge = createBridge({ backend, attachments: store, binding, outbound: out.port });
 		await bridge.deliverFinalAnswer();
 		expect(out.sent.map(item => item.reply.text)).toEqual(["fallback &lt;answer&gt;"]);
 		expect(store.get()?.deliveryIdentities[0].fallback).toBe(true);
@@ -167,7 +181,7 @@ describe("RpcEventBridge", () => {
 		const backend = new FakeRpcBackend();
 		backend.messages = [{ role: "assistant", content: raw, index: 3, timestamp: "t3" } as never];
 		const first = outbound([1]);
-		const bridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: first.port, now: () => 10 });
+		const bridge = createBridge({ backend, attachments: store, binding, outbound: first.port, now: () => 10 });
 		await bridge.deliverFinalAnswer();
 		expect(first.sent.map(item => item.reply.text)).toEqual([
 			"x".repeat(4096),
@@ -178,7 +192,7 @@ describe("RpcEventBridge", () => {
 		expect(store.get()?.deliveryIdentities).toHaveLength(0);
 
 		const second = outbound();
-		const bridge2 = new RpcEventBridge({
+		const bridge2 = createBridge({
 			backend,
 			attachments: store,
 			binding,
@@ -204,7 +218,7 @@ describe("RpcEventBridge", () => {
 		const backend = new FakeRpcBackend();
 		backend.messages = [{ role: "assistant", content: raw, index: 3, timestamp: "t3" } as never];
 		const out = outbound([0]);
-		const bridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: out.port, now: () => 20 });
+		const bridge = createBridge({ backend, attachments: store, binding, outbound: out.port, now: () => 20 });
 		await bridge.resync();
 		expect(out.sent.map(item => item.reply.text)).toEqual(["Final answer delivery paused; retry after 2s."]);
 		expect(store.get()?.chunkProgress?.nextChunkIndex).toBe(1);
@@ -217,7 +231,7 @@ describe("RpcEventBridge", () => {
 		const store = await storeWith({ liveness: { lastSeenAt: 0, timeoutMs: 100 } });
 		const backend = new FakeRpcBackend();
 		const out = outbound();
-		const bridge = new RpcEventBridge({
+		const bridge = createBridge({
 			backend,
 			attachments: store,
 			binding,
@@ -238,7 +252,7 @@ describe("RpcEventBridge", () => {
 		const store = await storeWith();
 		const backend = new FakeRpcBackend();
 		const out = outbound();
-		const bridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: out.port });
+		const bridge = createBridge({ backend, attachments: store, binding, outbound: out.port });
 		bridge.start();
 		backend.emitEvent({ type: "session_exit" });
 		backend.emitEvent({ type: "agent_dead" });
@@ -248,7 +262,7 @@ describe("RpcEventBridge", () => {
 		expect(store.get()?.stale).toBe(true);
 
 		const staleOut = outbound();
-		const staleBridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: staleOut.port });
+		const staleBridge = createBridge({ backend, attachments: store, binding, outbound: staleOut.port });
 		await staleBridge.alertExitOnce("exit");
 		expect(staleOut.sent).toHaveLength(0);
 	});
@@ -263,7 +277,7 @@ describe("RpcEventBridge", () => {
 		const backend = new FakeRpcBackend();
 		backend.messages = [{ role: "assistant", content: "new", index: 101, timestamp: 123 } as never];
 		const out = outbound();
-		const bridge = new RpcEventBridge({ backend, attachments: store, binding, outbound: out.port });
+		const bridge = createBridge({ backend, attachments: store, binding, outbound: out.port });
 		await bridge.deliverFinalAnswer();
 		const identities = store.get()?.deliveryIdentities ?? [];
 		expect(identities).toHaveLength(100);

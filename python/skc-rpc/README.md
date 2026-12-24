@@ -1,5 +1,7 @@
 # skc-rpc
 
+> **Does not work with a current `skc`.** `RpcClient` starts `skc --mode rpc`, and `skc` no longer accepts that mode. Use the [SDK](https://github.com/jaybeyond/Sayknow_CLI/blob/main/docs/sdk.md) instead. `skc-bot` still uses this package for its tool definitions.
+
 Typed Python bindings for the `skc --mode rpc` protocol used by the coding agent.
 
 This package wraps the newline-delimited JSON RPC transport exposed by the CLI and

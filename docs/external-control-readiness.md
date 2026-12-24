@@ -7,9 +7,9 @@ This document classifies every public SKC surface that an external controller, b
 | Surface | Current readiness | Primary command | Use when | Do not use when | Provider-independent smoke path |
 | --- | --- | --- | --- | --- | --- |
 | Coordinator MCP | Preferred multi-session bot/control-plane surface. | `skc mcp-serve coordinator` | A controller needs to start/register SKC sessions, send bounded turns, answer questions, read artifacts, and write durable status reports across one or more repo/worktree lanes. | The controller only needs one embedded subprocess and can own stdio directly. | `skc mcp-serve coordinator --check --json`; `packages/coding-agent/test/coordinator-mcp.test.ts`; `packages/coding-agent/test/setup-cli.test.ts`. |
-| RPC stdio | Stable subprocess worker surface. | `skc --mode rpc` | A host embeds one SKC worker process, sends JSONL commands over stdin, consumes stdout frames, and optionally uses `python/skc-rpc`. | The host needs remote HTTPS, multi-session orchestration, or MCP tool discovery. | `packages/coding-agent/test/rpc-unattended-stdio.test.ts`; `packages/coding-agent/test/rpc-client.start.test.ts`; `packages/coding-agent/test/rpc-host-tools.test.ts`; `packages/coding-agent/test/rpc-host-uris.test.ts`. |
+| RPC stdio | Removed. | None: `skc` rejects `--mode rpc` and `--mode rpc-ui`. | Never. Use the SDK WebSocket ([`docs/sdk.md`](sdk.md)) for a live session, or `skc --print --mode json` for one prompt. | Always. | None. |
 | ACP mode | Editor/ACP client surface with tested protocol initialization, session lifecycle, client-owned MCP, file/terminal client bridges, permission routing, and stdout hygiene. | `skc --mode acp` or `skc acp` | An editor or ACP-compatible client wants to drive SKC through the Agent Client Protocol over stdio. | A bot needs a generic multi-session control plane; use Coordinator MCP instead. | `packages/coding-agent/test/acp-initialize-conformance.test.ts`; `packages/coding-agent/test/acp-stdout-hygiene.test.ts`; `packages/coding-agent/test/acp-lazy-startup.test.ts`; `packages/coding-agent/test/acp-mcp-isolation.test.ts`; `packages/coding-agent/test/read-acp-fs.test.ts`; `packages/coding-agent/test/write-acp-fs.test.ts`; `packages/coding-agent/test/bash-acp-terminal.test.ts`. |
-| Bridge HTTPS | Experimental, fail-closed remote session-control surface. | `skc --mode bridge` | A future remote client needs HTTPS protocol scaffolding, authenticated health/help/handshake behavior, or SDK compatibility tests. | Production bot lifecycle, default external-controller integration, or claims that remote session events/commands are enabled by default. | `packages/coding-agent/test/bridge/bridge-auth.test.ts`; `packages/coding-agent/test/bridge/bridge-mode-handler.test.ts`; `packages/coding-agent/test/bridge/bridge-conformance.test.ts`; `packages/bridge-client/test/bridge-client.test.ts`. |
+| Bridge HTTPS | Removed. | None: `skc` rejects `--mode bridge`. | Never. Use Coordinator MCP or the SDK WebSocket. | Always. | None. |
 
 ## Surface details
 
@@ -79,22 +79,9 @@ Primary references:
 - `packages/coding-agent/src/coordinator/contract.ts`
 - `packages/coding-agent/src/coordinator-mcp/server.ts`
 
-### RPC stdio
+### Removed: RPC stdio and Bridge HTTPS
 
-RPC mode is the stable embedded-worker surface. It is newline-delimited JSON over stdio and emits a `{ "type": "ready" }` frame before accepting commands. Hosts can drive prompts, state queries, host tools, host URI schemes, workflow gates, extension UI responses, cancellation, and unattended negotiation through the RPC command catalog.
-
-Readiness claim:
-
-- Ready for single-process host integration and subprocess workers.
-- The public Python client in `python/skc-rpc` is the recommended typed client for Python hosts.
-- Multi-session orchestration and MCP tool discovery are out of scope for RPC; use Coordinator MCP for those.
-
-Primary references:
-
-- `docs/rpc.md`
-- `python/skc-rpc/README.md`
-- `packages/coding-agent/src/modes/rpc/rpc-mode.ts`
-- `packages/coding-agent/src/modes/rpc/rpc-types.ts`
+`--mode rpc`, `--mode rpc-ui`, and `--mode bridge` were removed, and there is no compatibility mode. The protocol code and its tests are still in the repository, but no `skc` command starts them, so the Python client in `python/skc-rpc` and the client in `packages/bridge-client` have nothing to connect to. See the [external controller guide](./bot-integration.md) for what replaced them.
 
 ### ACP mode
 
@@ -122,32 +109,13 @@ Primary references:
 - `packages/coding-agent/src/modes/acp/acp-client-bridge.ts`
 - `packages/coding-agent/src/modes/acp/acp-event-mapper.ts`
 
-### Bridge HTTPS
-
-Bridge mode is an experimental network protocol surface over HTTPS. Its current public posture is deliberately fail-closed: unauthenticated health/help are available, authenticated handshake is available, and default session-control endpoints advertise no accepted capabilities/scopes and reject with `endpoint_disabled`.
-
-Readiness claim:
-
-- Ready as experimental protocol scaffolding with fail-closed behavior and SDK/client conformance tests.
-- Not ready as the default external-bot product surface.
-- Do not document events, commands, controller ownership, UI responses, host tool results, or host URI results as enabled by default. Those names remain in the protocol catalog for internal compatibility and future re-enable work.
-
-Primary references:
-
-- `docs/bridge.md`
-- `packages/coding-agent/src/modes/bridge/bridge-mode.ts`
-- `packages/coding-agent/src/modes/bridge/auth.ts`
-- `packages/bridge-client/src/index.ts`
-
 ## PR smoke checklist
 
 For external-control PRs, use this provider-independent checklist before any optional live provider smoke:
 
-1. **Docs-to-code alignment:** the readiness matrix still matches CLI mode parsing, MCP command registration, ACP command registration, bridge endpoint defaults, and RPC/ACP/Bridge tests.
+1. **Docs-to-code alignment:** the readiness matrix still matches CLI mode parsing, MCP command registration, ACP command registration, and ACP tests.
 2. **Coordinator MCP:** `skc mcp-serve coordinator --check --json` still reports the coordinator server and tool list, and focused MCP tests pass without provider credentials.
-3. **RPC stdio:** at least one stdio or client contract test proves JSONL startup/command routing without a real provider key.
-4. **ACP mode:** initialize/stdout or conformance tests prove the ACP JSON-RPC entrypoint and capability advertisement without a real provider key.
-5. **Bridge HTTPS:** bridge auth/handler tests prove TLS requirement, authenticated handshake, help/health behavior, and default `endpoint_disabled` session-control posture.
-6. **Local leak audit:** deliverable docs/tests must not contain private profile names, user-home paths, callback artifact paths, local proxy names, terminal app names, or private launch wrappers.
+3. **ACP mode:** initialize/stdout or conformance tests prove the ACP JSON-RPC entrypoint and capability advertisement without a real provider key.
+4. **Local leak audit:** deliverable docs/tests must not contain private profile names, user-home paths, callback artifact paths, local proxy names, terminal app names, or private launch wrappers.
 
 Optional live smokes are useful diagnostics for one operator's model/profile/network setup, but they must not be required for PR readiness unless the PR explicitly changes live provider behavior.

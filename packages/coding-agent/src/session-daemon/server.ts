@@ -14,10 +14,17 @@ import { getAgentDir, logger, VERSION } from "@sayknow-cli/utils";
 import { ModelRegistry } from "../config/model-registry";
 import { parseModelPattern, resolveModelScope } from "../config/model-resolver";
 import { Settings } from "../config/settings";
+import { processIncarnation } from "../sdk/broker/process-incarnation";
 import { createAgentSession, discoverAuthStorage } from "../sdk/session";
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 import { SessionManager } from "../session/session-manager";
-import { type DaemonEvent, type DaemonRequest, type DaemonSessionSummary, SESSION_DAEMON_SOCKET_ENV } from "./protocol";
+import {
+	isSessionDaemonGone,
+	readSessionDaemonRecords,
+	resolveSessionDaemonSocketPath,
+	writeSessionDaemonRecord,
+} from "./discovery";
+import type { DaemonEvent, DaemonRequest, DaemonSessionSummary } from "./protocol";
 
 export interface SessionDaemonOptions {
 	readonly socketPath?: string;
@@ -40,13 +47,6 @@ interface ManagedDaemonSession {
 	readonly createdAt: number;
 	lastActiveAt: number;
 	busy: boolean;
-}
-
-export function resolveSessionDaemonSocketPath(explicit?: string): string {
-	if (explicit && explicit.trim().length > 0) return path.resolve(explicit.trim());
-	const fromEnv = process.env[SESSION_DAEMON_SOCKET_ENV];
-	if (fromEnv && fromEnv.trim().length > 0) return path.resolve(fromEnv.trim());
-	return path.join(getAgentDir(), "run", "session-daemon.sock");
 }
 
 function daemonMetaPath(socketPath: string): string {
@@ -121,6 +121,14 @@ export async function startSessionDaemon(options: SessionDaemonOptions = {}): Pr
 			heapUsedBytes: mem.heapUsed,
 			rssMb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
 			heapUsedMb: Math.round((mem.heapUsed / 1024 / 1024) * 10) / 10,
+			openSessionIds: [
+				...new Set(
+					Array.from(sessions.values()).flatMap(entry => [
+						entry.sessionId,
+						entry.session.sessionManager.getSessionId(),
+					]),
+				),
+			],
 		};
 	};
 
@@ -381,6 +389,18 @@ export async function startSessionDaemon(options: SessionDaemonOptions = {}): Pr
 		});
 	});
 
+	// A daemon that was killed left its record behind.
+	for (const record of await readSessionDaemonRecords(getAgentDir()).catch(() => []))
+		if (isSessionDaemonGone(record)) await fs.rm(record.file, { force: true }).catch(() => {});
+
+	// Written before the first client can connect, so `skc gc` always knows that this daemon may hold sessions.
+	const meta = JSON.stringify(
+		{ pid: process.pid, incarnation: processIncarnation(process.pid), socketPath, startedAt, version: VERSION },
+		null,
+		2,
+	);
+	const recordFile = await writeSessionDaemonRecord(meta);
+
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
 		server.listen(socketPath, () => {
@@ -390,10 +410,7 @@ export async function startSessionDaemon(options: SessionDaemonOptions = {}): Pr
 	});
 
 	await fs.chmod(socketPath, 0o600).catch(() => {});
-	await Bun.write(
-		daemonMetaPath(socketPath),
-		JSON.stringify({ pid: process.pid, socketPath, startedAt, version: VERSION }, null, 2),
-	);
+	await Bun.write(daemonMetaPath(socketPath), meta);
 
 	const close = async (): Promise<void> => {
 		if (closing) return closedDeferred.promise;
@@ -415,6 +432,7 @@ export async function startSessionDaemon(options: SessionDaemonOptions = {}): Pr
 		});
 		await fs.rm(socketPath, { force: true }).catch(() => {});
 		await fs.rm(daemonMetaPath(socketPath), { force: true }).catch(() => {});
+		await fs.rm(recordFile, { force: true }).catch(() => {});
 		closedDeferred.resolve();
 	};
 

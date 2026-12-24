@@ -52,6 +52,8 @@ Anything outside this vocabulary is rejected as unknown.
    When `telegram.enabled` is on, skc also **auto-starts** the gateway in the
    background (PID-tracked, detached) the next time you launch an interactive
    session, so `skc telegram start` is only needed for a manual/one-off start.
+   skc runs one gateway at a time: auto-start does nothing while one is running,
+   and `skc telegram start` then exits and names the process to stop first.
 
 5. **Use it from Telegram.** Send `/help` to your bot, then `/sessions`,
    `/observe <id>`, `/start-session <preset>`, `/stop <id>` (coordinator mode).

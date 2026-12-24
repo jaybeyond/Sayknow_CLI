@@ -492,7 +492,8 @@ export function gcHelpText(): string {
 		"Liveness-only: a record is removed only when its owning process is dead",
 		"(ESRCH). Live / permission-denied / unknown processes are always kept.",
 		"Saved sessions are never touched without --sessions-older-than. Starred sessions",
-		"and sessions still open in a running process are kept.",
+		"and sessions still open in a running process are kept. Exception: sessions opened",
+		"with SKC_SDK_DISABLE=1 count as closed. Star one to keep it.",
 		"",
 	].join("\n");
 }

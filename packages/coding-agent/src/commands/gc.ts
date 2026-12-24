@@ -10,7 +10,8 @@ export default class Gc extends Command {
 		force: Flags.boolean({ description: "Alias for --prune (eligible records only)", default: false }),
 		"dry-run": Flags.boolean({ description: "Force report-only mode", default: false }),
 		"sessions-older-than": Flags.string({
-			description: "Also list saved sessions unused for this many days (7 or more); --prune deletes them",
+			description:
+				"Also list saved sessions unused for this many days (7 or more); --prune deletes them. Starred and open sessions are kept, but sessions opened with SKC_SDK_DISABLE=1 count as closed",
 		}),
 		"repair-session-index": Flags.boolean({
 			description: "Quarantine a corrupt session-index suffix and retain its valid prefix",

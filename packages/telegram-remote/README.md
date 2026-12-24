@@ -65,6 +65,8 @@ Set `SKC_TELEGRAM_REMOTE_ENABLE_RICH=false` to fall back to plain text.
 
 ## RPC mode (single persistent session)
 
+> **Does not work with a current `skc`.** This mode needs a session started with `skc launch --output rpc`, which was removed. Use the default Coordinator mode.
+
 Set `SKC_TELEGRAM_REMOTE_BACKEND=rpc` to make the gateway dial one existing
 owner-only UNIX socket exposed by `skc launch --output rpc`. The gateway never
 spawns, kills, or tears down that session; it is only a Telegram attach/detach

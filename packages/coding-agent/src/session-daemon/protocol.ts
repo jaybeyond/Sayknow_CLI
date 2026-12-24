@@ -57,6 +57,11 @@ export type DaemonEvent =
 			heapUsedBytes: number;
 			rssMb: number;
 			heapUsedMb: number;
+			/**
+			 * Every saved session the daemon holds open: each session's own id and, once a handoff has moved
+			 * it to a new session file, that file's id too. Missing from daemons that predate the field.
+			 */
+			openSessionIds?: readonly string[];
 	  }
 	| { id?: string | number; ev: "sessions"; sessions: readonly DaemonSessionSummary[] }
 	| {

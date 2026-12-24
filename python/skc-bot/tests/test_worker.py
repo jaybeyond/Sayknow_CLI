@@ -8,7 +8,9 @@ the workspace's skc session directory already holds a JSONL transcript.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import stat
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -197,6 +199,58 @@ def test_build_extra_env_stages_agent_home(tmp_path: Path, settings: Settings, m
     (skc_agent_dir / "config.yml").write_text("mcp:\n  codeMode: true\n", encoding="utf-8")
     worker._build_extra_env(settings)
     assert (agent_home / ".skc" / "agent" / "config.yml").read_text() == "mcp:\n  codeMode: true\n"
+
+    # What is no longer staged goes away, and a name can change between a file and a folder.
+    shutil.rmtree(agent_rules_dir)
+    agent_rules_dir.write_text("now a file\n", encoding="utf-8")
+    (agent_dir / "AGENTS.md").unlink()
+    (agent_dir / "AGENTS.md").mkdir()
+    (agent_dir / "AGENTS.md" / "more.md").write_text("now a folder\n", encoding="utf-8")
+    (skc_agent_dir / "models.yml").unlink()
+    (skc_agent_dir / "config.yml").unlink()
+    (agent_home / ".agent" / ".unfinished").touch()  # left by a bot that was killed
+    worker._build_extra_env(settings)
+    files = {str(path.relative_to(agent_home)): path.read_text() for path in agent_home.rglob("*") if path.is_file()}
+    assert files == {
+        ".agent/AGENTS.md/more.md": "now a folder\n",
+        ".agent/rules": "now a file\n",
+        ".skc/agent/config.yml": "mcp:\n  codeMode: false\n",
+    }
+
+
+def test_agent_home_stays_complete_while_tasks_stage_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every task stages the home again while the agents of other tasks read it."""
+    stage_home = tmp_path / "agent-home-stage"
+    agent_home = tmp_path / "agent-home"
+    monkeypatch.setattr(worker, "_AGENT_HOME_STAGE", stage_home)
+    monkeypatch.setattr(worker, "_AGENT_HOME", agent_home)
+    contents = {
+        ".agent/AGENTS.md": "agent instructions\n" * 10_000,
+        ".agent/rules/rule.md": "rule\n" * 10_000,
+        ".skc/agent/models.yml": "models: []\n" * 10_000,
+    }
+    for name, content in contents.items():
+        staged = stage_home / name
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(content, encoding="utf-8")
+        staged.chmod(0o600)  # an agent runs as another user and could not read this
+    contents[".skc/agent/config.yml"] = "mcp:\n  codeMode: false\n"
+    worker._stage_agent_home()
+
+    def stage_repeatedly() -> None:
+        for _ in range(25):
+            worker._stage_agent_home()
+
+    with ThreadPoolExecutor(4) as pool:
+        tasks = [pool.submit(stage_repeatedly) for _ in range(4)]
+        while not all(task.done() for task in tasks):
+            for name, content in contents.items():
+                info = (agent_home / name).stat()
+                assert (name, info.st_size, stat.S_IMODE(info.st_mode)) == (name, len(content), 0o644)
+    assert [task.exception() for task in tasks] == [None] * 4
+    assert caplog.messages == []
 
 
 @pytest.mark.asyncio

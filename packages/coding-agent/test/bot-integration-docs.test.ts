@@ -99,33 +99,20 @@ describe("external controller integration docs", () => {
 
 		expect(readiness).toContain("# External control surface readiness");
 		expect(readiness).toContain("Coordinator MCP | Preferred multi-session bot/control-plane surface");
-		expect(readiness).toContain("RPC stdio | Stable subprocess worker surface");
+		expect(readiness).toContain("RPC stdio | Removed.");
 		expect(readiness).toContain("ACP mode | Editor/ACP client surface");
-		expect(readiness).toContain("Bridge HTTPS | Experimental, fail-closed remote session-control surface");
-		expect(readiness).toContain(
-			"Do not document events, commands, controller ownership, UI responses, host tool results, or host URI results as enabled by default",
-		);
+		expect(readiness).toContain("Bridge HTTPS | Removed.");
 		expect(readiness).toContain("Optional live smokes are useful diagnostics");
 
-		for (const command of [
-			"skc mcp-serve coordinator",
-			"skc --mode rpc",
-			"skc --mode acp",
-			"skc acp",
-			"skc --mode bridge",
-		]) {
+		for (const command of ["skc mcp-serve coordinator", "skc --mode acp", "skc acp"]) {
 			expect(readiness).toContain(command);
 		}
 
 		for (const smoke of [
 			"packages/coding-agent/test/coordinator-mcp.test.ts",
 			"packages/coding-agent/test/setup-cli.test.ts",
-			"packages/coding-agent/test/rpc-unattended-stdio.test.ts",
-			"packages/coding-agent/test/rpc-client.start.test.ts",
 			"packages/coding-agent/test/acp-initialize-conformance.test.ts",
 			"packages/coding-agent/test/acp-stdout-hygiene.test.ts",
-			"packages/coding-agent/test/bridge/bridge-mode-handler.test.ts",
-			"packages/bridge-client/test/bridge-client.test.ts",
 		]) {
 			expect(readiness).toContain(smoke);
 		}

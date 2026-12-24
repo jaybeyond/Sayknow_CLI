@@ -2,7 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { connectSessionDaemon, type SessionDaemonHandle, startSessionDaemon } from "../src/session-daemon";
+import { processIncarnation } from "../src/sdk/broker/process-incarnation";
+import {
+	connectSessionDaemon,
+	isSessionDaemonGone,
+	type SessionDaemonHandle,
+	startSessionDaemon,
+} from "../src/session-daemon";
 
 const cleanupHandles: SessionDaemonHandle[] = [];
 const cleanupDirs: string[] = [];
@@ -17,6 +23,21 @@ afterEach(async () => {
 });
 
 describe("Shared multi-session daemon (skc serve)", () => {
+	test("counts a recorded daemon as gone only when its process is, or its pid was reused", async () => {
+		const ended = Bun.spawn([process.execPath, "--version"], { stdio: ["ignore", "ignore", "ignore"] });
+		await ended.exited;
+		const gone = (pid: number, incarnation?: string) =>
+			isSessionDaemonGone({ file: "", socketPath: "", pid, incarnation });
+		const incarnation = processIncarnation(process.pid);
+		expect(incarnation).toBeDefined();
+
+		expect(gone(process.pid, incarnation)).toBe(false);
+		expect(gone(process.pid, `${incarnation}0`)).toBe(true);
+		// The daemon could not read its own start time, so a pid in use proves nothing.
+		expect(gone(process.pid)).toBe(false);
+		expect(gone(ended.pid)).toBe(true);
+	});
+
 	test("multiplexes multiple concurrent sessions in one process over Unix socket with low marginal RAM", async () => {
 		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-sdaemon-"));
 		cleanupDirs.push(dir);

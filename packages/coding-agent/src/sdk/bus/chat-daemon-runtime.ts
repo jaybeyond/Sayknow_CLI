@@ -12,7 +12,7 @@ import {
 
 import { createDiscordAdapter, createSlackAdapter } from "./chat-adapters";
 import { type ChatTransport, projectChatCommandOutcome, sendAuthorizedChatOperation } from "./chat-command-policy";
-import type { ChatDaemonKind } from "./chat-daemon-control";
+import { type ChatDaemonKind, chatDaemonPaths } from "./chat-daemon-control";
 import { type DiscordEndpointBinding, DiscordEndpointBindingError, DiscordNotificationDaemon } from "./discord-daemon";
 import { DiscordLiveProvider } from "./discord-live-provider";
 import type { DiscordProvider } from "./discord-provider";
@@ -154,7 +154,10 @@ export class ChatDaemonRuntime {
 			const provider = (
 				this.deps.createDiscordProvider ??
 				((value: NonNullable<ChatDaemonRuntimeConfig["notifications"]["discord"]>) =>
-					new DiscordLiveProvider(value))
+					new DiscordLiveProvider({
+						...value,
+						sessionFile: chatDaemonPaths(this.input.agentDir, "discord").gatewaySession,
+					}))
 			)(config);
 			this.#transportHealthy = () => this.#reconcileReady && (provider.transportHealthy ?? true);
 			this.#presentation = new NotificationPresentationEngine(
