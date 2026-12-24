@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.20] - 2026-12-24
+
 ### Fixed
 
 - Ship the Voyage and Antigravity recovery fixes with the local `/cancel` command and its session helper classified as TUI-only in the SDK inventory.
