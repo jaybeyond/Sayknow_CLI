@@ -342,6 +342,7 @@ import { requestSkcWorkerIntegrationAttempt } from "../skc-runtime/octo-runtime"
 import {
 	assertNonEmptySkcSessionId,
 	modeStatePath as sessionModeStatePath,
+	sessionPlansDir,
 	sessionStateDir,
 } from "../skc-runtime/session-layout";
 import {
@@ -350,6 +351,7 @@ import {
 	registerCoordinatorRuntimeStateFinalizer,
 } from "../skc-runtime/session-state-sidecar";
 import { assertSonarIntentManifest } from "../skc-runtime/sonar-state";
+import { runNativeStateCommand } from "../skc-runtime/state-runtime";
 import {
 	type CanonicalSkcWorkflowSkill,
 	isCanonicalSkcWorkflowSkill,
@@ -2991,6 +2993,56 @@ export class AgentSession {
 		return this.#toolChoiceQueue;
 	}
 
+	/** Local TUI controls, independent of provider permissions. */
+	async transitionPlanningWorkflow(
+		destination: "cancel" | "voyage" | "octo",
+	): Promise<"sonar" | "blueprint" | undefined> {
+		const cwd = this.sessionManager.getCwd();
+		const sessionId = this.sessionId;
+		this.#beginSessionTransition("planning");
+		try {
+			const active = await readVisibleSkillActiveState(cwd, sessionId);
+			const plan = active?.active_skills?.find(
+				row =>
+					row.active !== false &&
+					row.session_id === sessionId &&
+					(row.skill === "sonar" || row.skill === "blueprint"),
+			)?.skill;
+			if (plan !== "sonar" && plan !== "blueprint") return;
+			if (destination !== "cancel") {
+				if (plan === "sonar")
+					throw new Error("Finish the Sonar interview first or use /cancel to leave without executing.");
+				const state = await Bun.file(sessionModeStatePath(cwd, sessionId, plan)).json();
+				const run = state.run_id;
+				if (
+					state.active !== true ||
+					state.current_phase !== "final" ||
+					typeof run !== "string" ||
+					!/^[-\w.]+$/.test(run) ||
+					run === "." ||
+					run === ".." ||
+					!(await Bun.file(path.join(sessionPlansDir(cwd, sessionId), plan, run, "pending-approval.md")).exists())
+				)
+					throw new Error(
+						"Blueprint has no final SKC plan. Finish the review first or use /cancel to leave without executing.",
+					);
+			}
+			if (this.isStreaming || this.#isDisposed || this.sessionId !== sessionId)
+				throw new Error("Stop the current response with Esc before changing planning mode.");
+			const action = destination === "cancel" ? ["clear"] : ["handoff", "--to", destination];
+			const result = await runNativeStateCommand(
+				[...action, "--mode", plan, "--session-id", sessionId, "--json"],
+				cwd,
+			);
+			if (result.status !== 0) throw new Error(result.stderr || "Planning transition failed.");
+			this.#claimSonarUserIntent();
+			this.#activeSkillState = destination === "cancel" ? undefined : { skill: destination, sessionId };
+			this.#restoredWorkflowSkillState = undefined;
+			return plan;
+		} finally {
+			this.#endSessionTransition();
+		}
+	}
 	/** Current skill prompt executing in this session, if any. */
 	getActiveSkillState(): { skill: string; session_id?: string } | undefined {
 		if (!this.#activeSkillState) return undefined;

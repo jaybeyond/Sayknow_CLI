@@ -176,6 +176,7 @@ interface ActiveTurnState {
 	readonly toolCalls: Map<string, { title: string; kind?: string; output?: string }>;
 	readonly reportedToolCallIds: Set<string>;
 	readonly suppressedBridgeWrappers: { search: number; execute: number };
+	firstFailedTool?: string;
 	thinkingIndex: number | undefined;
 	textIndex: number | undefined;
 	ttft: number | undefined;
@@ -2333,6 +2334,7 @@ export class AntigravityAcpRuntime {
 			const kind = update.kind ?? existing?.kind ?? undefined;
 			const output = extractToolActivityOutput(update, existing?.output, pathContext);
 			if (update.status === "completed" || update.status === "failed") {
+				if (update.status === "failed") turn.firstFailedTool ??= title;
 				turn.toolCalls.delete(update.toolCallId);
 				if (!turn.reportedToolCallIds.has(update.toolCallId)) {
 					turn.reportedToolCallIds.add(update.toolCallId);
@@ -2579,7 +2581,8 @@ export class AntigravityAcpRuntime {
 				live,
 				model.id,
 				options?.reasoning,
-				turn.planning ? "plan" : "default",
+				// Voyage already has execution approval. Keep its SKC goal guard, not a second provider plan.
+				turn.planning && turn.planning !== "voyage" ? "plan" : "default",
 				options?.signal,
 			);
 
@@ -2591,6 +2594,7 @@ export class AntigravityAcpRuntime {
 						tools: live.bridgeAttached ? bridgedToolNames.join(", ") : "",
 						planning: turn.planning,
 						planMode: turn.planning === "plan",
+						voyage: turn.planning === "voyage",
 					}),
 				});
 			}
@@ -2680,9 +2684,16 @@ export class AntigravityAcpRuntime {
 			activeLive.syncedMessageCount = context.messages.length + 1;
 			activeLive.syncedLastSignature = messageSignature(partial);
 
-			if (response.stopReason === "refusal") {
+			const refused = response.stopReason === "refusal";
+			if (
+				refused ||
+				(response.stopReason === "end_turn" &&
+					!partial.content.some(block => block.type === "text" && block.text.trim()))
+			) {
 				partial.stopReason = "error";
-				partial.errorMessage = "Antigravity refused the request.";
+				partial.errorMessage = refused
+					? "Antigravity refused the request."
+					: `Antigravity ended without a visible reply.${turn.firstFailedTool ? ` First failed tool: ${turn.firstFailedTool}.` : ""} Check tool activity before retrying; actions may already have run.`;
 				stream.push({ type: "error", reason: "error", error: partial });
 				stream.end(partial);
 				return;

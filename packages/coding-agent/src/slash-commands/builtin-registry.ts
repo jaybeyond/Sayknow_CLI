@@ -1804,6 +1804,29 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 		},
 	},
 	{
+		name: "cancel",
+		description: "Leave Sonar or Blueprint without executing. Keep chat and saved plans.",
+		handleTui: async (command, { ctx }) => {
+			if (command.args.trim()) {
+				ctx.showError("Usage: /cancel");
+				return commandConsumed();
+			}
+			try {
+				const plan = await ctx.session.transitionPlanningWorkflow("cancel");
+				ctx.editor.setText("");
+				ctx.statusLine.invalidate();
+				ctx.showStatus(
+					plan
+						? `Cancelled ${plan}. Chat and saved plans kept. No execution started.`
+						: "No active Sonar or Blueprint in this session.",
+				);
+			} catch (error) {
+				ctx.showError(error instanceof Error ? error.message : String(error));
+			}
+			return commandConsumed();
+		},
+	},
+	{
 		name: "clear",
 		priority: 97,
 		description: "Clear context while preserving this session ID",

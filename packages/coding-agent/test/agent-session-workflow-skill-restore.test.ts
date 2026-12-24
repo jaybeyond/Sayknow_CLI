@@ -12,6 +12,8 @@ import { AgentSession } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { SKILL_PROMPT_MESSAGE_TYPE } from "@sayknow-cli/coding-agent/session/messages";
 import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import { runNativeBlueprintCommand } from "@sayknow-cli/coding-agent/skc-runtime/blueprint-runtime";
+import { getActivePlanningSkill } from "@sayknow-cli/coding-agent/skill-state/workflow-mutation-guard";
 import { TempDir } from "@sayknow-cli/utils";
 
 const STEP_MARKER = "VOYAGE_STEP_FIVE_MARKER";
@@ -72,6 +74,31 @@ describe("AgentSession workflow skill restore after compaction", () => {
 		});
 	}
 
+	it("hands off a finalized local plan on explicit Voyage invocation", async () => {
+		const cwd = tempDir.path();
+		const sessionId = sessionManager.getSessionId();
+		await ensureWorkflowSkillActivationState({ cwd, skill: "blueprint", sessionId });
+		const result = await runNativeBlueprintCommand(
+			["--write", "--stage", "final", "--stage_n", "1", "--artifact", "# Reviewed plan", "--session-id", sessionId],
+			cwd,
+		);
+		expect(result.status).toBe(0);
+		expect(await session.transitionPlanningWorkflow("voyage")).toBe("blueprint");
+		expect(session.getActiveSkillState()?.skill).toBe("voyage");
+		expect((await getActivePlanningSkill(cwd, sessionId))?.skill).not.toBe("blueprint");
+	});
+	for (const skill of ["sonar", "blueprint"] as const) {
+		it(`cancels restored ${skill} locally, without starting execution`, async () => {
+			const cwd = tempDir.path();
+			const sessionId = sessionManager.getSessionId();
+			await ensureWorkflowSkillActivationState({ cwd, skill, sessionId });
+			expect((await getActivePlanningSkill(cwd, sessionId))?.skill).toBe(skill);
+			await expect(session.transitionPlanningWorkflow("voyage")).rejects.toThrow("/cancel");
+			expect(await session.transitionPlanningWorkflow("cancel")).toBe(skill);
+			expect(await getActivePlanningSkill(cwd, sessionId)).toBeNull();
+			expect(await session.transitionPlanningWorkflow("cancel")).toBeUndefined();
+		});
+	}
 	/** Record the skill invocation on the branch; `live` keeps it in the model's context too. */
 	function invokeSkill(live: boolean): void {
 		const details = { name: "voyage", args: "track plan.md" };

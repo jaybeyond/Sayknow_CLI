@@ -810,7 +810,10 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 		_onUpdate?: AgentToolUpdateCallback<AskToolDetails>,
 		context?: AgentToolContext,
 	): Promise<AgentToolResult<AskToolDetails>> {
-		await assertVoyageAskAllowed(this.session.cwd);
+		await assertVoyageAskAllowed(this.session.cwd, {
+			sessionId: this.session.getSessionId?.(),
+			activeSkillState: this.session.getActiveSkillState?.(),
+		});
 		// Recheck at execution time as well: direct SDK callers and a phase change
 		// after tool-call validation must not open an unrecordable interview ask.
 		params = askSchema.parse(

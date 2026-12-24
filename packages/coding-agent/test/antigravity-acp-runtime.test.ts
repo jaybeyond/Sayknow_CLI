@@ -83,6 +83,7 @@ for await (const line of lines) {
         protocolVersion: 1,
         agentCapabilities: {
           promptCapabilities: { image: true },
+          mcpCapabilities: { http: true },
           auth: { logout: {} },
           _meta: { antigravity: { systemPrompt: { append: true } } },
         },
@@ -151,8 +152,8 @@ for await (const line of lines) {
     const permission = current.match(/TRIGGER_PERMISSION(?:_([A-Z]+))?(?: AT=(\\S+))?/);
     if (permission) {
       const variant = (permission[1] ?? "edit").toLowerCase();
-      const kind = variant === "git" ? "execute" : variant;
-      const title = variant === "git" ? "git status" : kind === "execute" ? "npm test" : "edit src/app.ts";
+      const kind = variant === "mcp" ? "other" : variant === "git" ? "execute" : variant;
+      const title = variant === "mcp" ? "MCP Tool search" : variant === "git" ? "git status" : kind === "execute" ? "npm test" : "edit src/app.ts";
       pendingPromptId = req.id;
       pendingPromptText = text;
       send({
@@ -213,6 +214,12 @@ for await (const line of lines) {
         update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Checking context." } },
       },
     });
+    if (current.includes("THOUGHT_ONLY")) {
+      send({ method: "session/update", params: { sessionId: req.params.sessionId,
+        update: { sessionUpdate: "tool_call", toolCallId: "tc-fail", title: "MCP Tool search", kind: "other", status: "failed" } } });
+      send({ id: req.id, result: { stopReason: "end_turn" } });
+      continue;
+    }
     send({
       method: "session/update",
       params: {
@@ -305,6 +312,16 @@ async function runTurn(runtime: AntigravityAcpRuntime, context: Context): Promis
 }
 
 describe("AntigravityAcpRuntime SKC provider integration", () => {
+	test("reports a failed tool followed by a thought-only end_turn instead of silent success", async () => {
+		const runtime = await createFakeRuntime();
+		const result = await runtime
+			.streamTurn(carbonModel, {
+				messages: [{ role: "user", content: "THOUGHT_ONLY", timestamp: 1 }],
+			})
+			.result();
+		expect(result.stopReason).toBe("error");
+		expect(result.errorMessage).toContain("MCP Tool search");
+	});
 	test("one-shot summaries refuse tools and finish while a live turn is still running", async () => {
 		const runtime = await createFakeRuntime();
 		runtime.setPermissionPolicy("yolo");
@@ -712,6 +729,11 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 				expect(JSON.parse(await say("status")).mode).toBe("plan");
 			}
 
+			planning = "voyage";
+			expect(await say("TRIGGER_PERMISSION_MCP")).toBe("decision:allow_once");
+			expect(JSON.parse(await say("status")).mode).toBe("default");
+			expect(await say("TRIGGER_PERMISSION_EXECUTE")).toBe("decision:reject_once");
+			expect(await say("TRIGGER_PERMISSION AT=/workspace/src/app.ts")).toBe("decision:reject_once");
 			planning = undefined;
 			expect(JSON.parse(await say("status")).mode).toBe("default");
 			expect(await say("TRIGGER_PERMISSION")).toBe("decision:allow_once");

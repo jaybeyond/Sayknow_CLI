@@ -32,6 +32,18 @@ afterEach(() => {
 	mutableTerminal.imageProtocol = originalImageProtocol;
 });
 
+it("consumes /cancel locally without clearing chat or calling the provider", async () => {
+	const { runtime } = createTuiRuntime();
+	const transitionPlanningWorkflow = vi.fn(async () => "blueprint");
+	Object.assign(runtime.ctx, {
+		session: { transitionPlanningWorkflow },
+		statusLine: { invalidate: vi.fn() },
+		showStatus: vi.fn(),
+	});
+	expect(await executeBuiltinSlashCommand("/cancel", runtime)).toBe(true);
+	expect(transitionPlanningWorkflow).toHaveBeenCalledWith("cancel");
+	expect(runtime.ctx.showStatus).toHaveBeenCalledWith(expect.stringContaining("Cancelled blueprint"));
+});
 function createTuiRuntime() {
 	const handleCopyCommand = vi.fn();
 	const showError = vi.fn();

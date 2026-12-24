@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep Voyage goal setup out of Antigravity's separate plan mode while retaining SKC mutation checks. Report empty Antigravity turns and the first failed tool instead of silently finishing.
+- Scope planning questions to the active session. Use `/cancel` to leave Sonar or Blueprint without losing chat or saved plans, or explicitly invoke `/skill:voyage` or `/skill:octo` to hand off a finalized Blueprint.
 ## [0.9.18] - 2026-12-24
 
 ### Fixed

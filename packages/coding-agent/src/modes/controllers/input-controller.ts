@@ -1497,6 +1497,9 @@ export class InputController {
 					liveMessages: this.ctx.session.messages,
 				});
 				const details: SkillPromptDetails = built.details;
+				if (invocation.skill.name === "voyage" || invocation.skill.name === "octo") {
+					await this.ctx.session.transitionPlanningWorkflow(invocation.skill.name);
+				}
 				const displayText = `/${invocation.commandName}${activationResult.cleanedArgs ? ` ${activationResult.cleanedArgs}` : ""}`;
 				// When the agent is streaming, register a compact slash-form text as
 				// the pending-display twin BEFORE dispatching the CustomMessage. The

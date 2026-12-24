@@ -174,6 +174,25 @@ describe("voyage ask guard", () => {
 		expect(tool.executeArgs).toEqual(["call", { foo: 1 }, undefined, undefined, undefined]);
 	});
 
+	it("keeps a different session's Voyage out of the Blueprint ask execution recheck", async () => {
+		const cwd = await tempDir();
+		process.env.SKC_SESSION_ID = TEST_SESSION_ID;
+		await createVoyagePlan({ cwd, brief: "Other work" });
+		const select = vi.fn(async () => "Yes");
+		const tool = new AskTool({
+			...createSession(cwd),
+			getSessionId: () => "current-session",
+			getActiveSkillState: () => ({ skill: "blueprint", session_id: "current-session" }),
+		});
+		await tool.execute(
+			"call",
+			{ questions: [{ id: "q", question: "Ask?", options: [{ label: "Yes" }, { label: "No" }] }] },
+			undefined,
+			undefined,
+			createContext(select),
+		);
+		expect(select).toHaveBeenCalled();
+	});
 	it("blocks an unwrapped AskTool before prompting while voyage is active", async () => {
 		const cwd = await tempDir();
 		process.env.SKC_SESSION_ID = TEST_SESSION_ID;
