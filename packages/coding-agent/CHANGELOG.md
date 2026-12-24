@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.19] - 2026-12-24
+
 ### Fixed
 
 - Keep Voyage goal setup out of Antigravity's separate plan mode while retaining SKC mutation checks. Report empty Antigravity turns and the first failed tool instead of silently finishing.
