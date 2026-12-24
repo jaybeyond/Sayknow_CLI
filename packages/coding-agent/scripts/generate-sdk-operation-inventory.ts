@@ -11,6 +11,9 @@ const inventoryPath = process.env.SKC_SDK_OPERATION_INVENTORY
 
 /** Reviewed seams deliberately excluded from the public SDK operation surface. */
 const LOCKED_EXCLUSIONS: Readonly<Record<string, string>> = {
+	"agent_session:transitionPlanningWorkflow":
+		"local TUI workflow exit and explicit skill handoff, not a remote SDK operation",
+	"slash_command:cancel": "local TUI planning exit only; not a remote task or generation cancellation command",
 	"agent_session:getAutoCompactionThresholdTokens":
 		"internal compaction-threshold accessor feeding the /context breakdown; exposed through context.get, not an independent SDK operation",
 	"agent_session:resolvePromptSkillInvocation":
