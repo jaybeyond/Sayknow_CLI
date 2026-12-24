@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.18] - 2026-12-24
+
 ### Fixed
 
 - Fixed Antigravity ACP login overlooking CLI installations on PATH, in user directories, or under a custom Homebrew prefix on macOS.
