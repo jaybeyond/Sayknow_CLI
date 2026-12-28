@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.21] - 2026-12-28
+
 ### Changed
 
 - Gemini starts connecting when selected and overlaps tool discovery with preparing reusable system instructions. An expired cached sign-in may open a browser before the first question.

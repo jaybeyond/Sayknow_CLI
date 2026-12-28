@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.21] - 2026-12-28
+
 ### Fixed
 
 - Preserve new reply lines in terminal scrollback when tool output collapses, and avoid replaying restored lines when only the selection highlight changed.
-
-## [0.9.20] - 2026-12-24
 
 ## [0.9.10] - 2026-12-21
 
