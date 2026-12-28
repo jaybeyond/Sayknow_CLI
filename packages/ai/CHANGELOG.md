@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.22] - 2026-12-28
+
 ### Changed
 
 - The OAuth CLI no longer offers legacy Google sign-ins. Existing credentials can still be inspected and removed with `status` and `logout`.
-
-## [0.9.21] - 2026-12-28
 
 ## [0.9.17] - 2026-12-23
 

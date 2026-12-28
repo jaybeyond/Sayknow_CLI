@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.22] - 2026-12-28
+
 ### Changed
 
 - Google chat now uses Antigravity ACP. Sign in with `/login antigravity-acp` and select a model with `/model`. Saved `google`, `google-antigravity`, `google-gemini-cli`, and `google-vertex` selections require manual reselection instead of switching providers automatically. Rename custom providers that use those IDs. Existing credentials and third-party routes such as `openrouter/google/...` remain available.
