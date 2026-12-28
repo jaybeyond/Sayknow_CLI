@@ -51,6 +51,7 @@ import {
 } from "./atomic-yaml-patch";
 import { isModelSelectorValue, type ModelSelectorValue, normalizeModelSelectorValue } from "./model-selector-value";
 
+import { applyRenamedSettings } from "./renamed-settings";
 import {
 	type BashInterceptorRule,
 	CONFIG_SCHEMA_VERSION,
@@ -1552,6 +1553,7 @@ export class Settings implements NotificationSettingsReader {
 	/** Apply registered schema migrations once, using configSchemaVersion as the durable marker. */
 	#migrateRawSettings(raw: RawSettings): RawSettings {
 		const configuredVersion = raw.configSchemaVersion;
+		applyRenamedSettings(raw);
 		if (configuredVersion === CONFIG_SCHEMA_VERSION) return raw;
 		if (typeof configuredVersion === "number" && configuredVersion > CONFIG_SCHEMA_VERSION) return raw;
 

@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- Settings saved under names used before 0.9.0 apply again, including `skills.enablePiUser` and `skills.enablePiProject`. Without them, skill search skipped your own and project skills.
 - Web search keeps working on networks DuckDuckGo refuses, such as VPNs: SKC asks a configured SearXNG first, then reads DuckDuckGo in its built-in browser.
 - Generate images through Antigravity again: its previous default image model was retired and answered 404. When the default is retired once more, SKC uses an image model Antigravity lists. Image sizes no longer fail with 400 on Gemini image models.
 - Keep the beginning of streamed replies in scrollback when tool output collapses in narrow terminals.
