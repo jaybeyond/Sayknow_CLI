@@ -451,6 +451,8 @@ export async function resolveProviderChain(options: ResolveProviderChainOptions)
 		if (!isConfigurableSearchProviderId(id)) continue;
 		await appendAvailable(chain, id, authStorage);
 	}
+	// A SearXNG the user pointed skc at asks many engines at once, so it goes ahead of DuckDuckGo.
+	await appendAvailable(chain, "searxng", authStorage);
 	appendDeduped(chain, "duckduckgo");
 
 	const storageEntry = chainCache.get(authStorage) ?? new Map<string, { ids: SearchProviderId[]; expires: number }>();

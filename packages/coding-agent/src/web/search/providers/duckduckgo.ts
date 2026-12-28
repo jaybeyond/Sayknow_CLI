@@ -10,8 +10,9 @@
  * anti-bot rate limiting (HTTP 202 / 403 / empty responses) from datacenter and
  * VPN IPs, the provider is best-effort: it retries with backoff, rotates the
  * user-agent, and alternates between the `html` and `lite` endpoints. When every
- * attempt fails it throws a {@link SearchProviderError} rather than returning an
- * empty success — it never falls through to keyed providers.
+ * attempt fails the provider reads the ordinary results page in skc's own
+ * browser, and only then throws a {@link SearchProviderError} — it never falls
+ * through to keyed providers.
  *
  * Endpoints:
  *   https://html.duckduckgo.com/html/  (primary)
@@ -23,6 +24,7 @@
 
 import type { AuthStorage } from "@sayknow-cli/ai";
 
+import { settings } from "../../../config/settings";
 import type { SearchResponse, SearchSource } from "../../../web/search/types";
 import { SearchProviderError } from "../../../web/search/types";
 import { clampNumResults } from "../utils";
@@ -259,21 +261,116 @@ export async function searchDuckDuckGo(params: {
 	);
 }
 
+type DuckDuckGoSearch = typeof searchDuckDuckGo;
+
+/** Long enough to start the browser and load the page, short enough to give up on a challenge. */
+const BROWSER_TIMEOUT_MS = 25_000;
+const RESULTS_TIMEOUT_MS = 12_000;
+
+function browserAllowed(): boolean {
+	try {
+		return settings.get("browser.enabled");
+	} catch {
+		return false; // Settings not initialized yet
+	}
+}
+
+/**
+ * Read the ordinary results page in skc's own browser. Networks refused on the
+ * HTML endpoints (VPNs, mostly) are usually served here. The session is empty:
+ * nothing from the user's Chrome profile goes along. A challenge is left
+ * unanswered and reported as a failure.
+ */
+export const searchDuckDuckGoInBrowser: DuckDuckGoSearch = async params => {
+	const limit = withHardTimeout(params.signal, BROWSER_TIMEOUT_MS);
+	const { applyStealthPatches, launchHeadlessBrowser } = await import("../../../tools/browser/launch");
+	const url = new URL("https://duckduckgo.com/?ia=web");
+	url.searchParams.set("q", params.query);
+	if (params.recency) url.searchParams.set("df", RECENCY_MAP[params.recency]);
+
+	// The first use downloads Chromium. That outlives this search, and the next one finds it ready.
+	const launching = launchHeadlessBrowser({ headless: true });
+	const stopped = Promise.withResolvers<never>();
+	let started = false;
+	const stop = () =>
+		stopped.reject(
+			started || params.signal?.aborted
+				? limit.reason
+				: new Error("still downloading the browser for its first use; search again in a minute or two"),
+		);
+	limit.addEventListener("abort", stop, { once: true });
+	if (limit.aborted) stop();
+	try {
+		const read = async (): Promise<ParsedResult[]> => {
+			const browser = await launching;
+			started = true;
+			const page = await browser.newPage();
+			await applyStealthPatches(browser, page, { browserSession: null, override: null });
+			await page.goto(url.toString(), { waitUntil: "domcontentloaded", timeout: BROWSER_TIMEOUT_MS });
+			// Ads are articles too, under another test id.
+			const results = 'article[data-testid="result"]';
+			await page.waitForSelector(results, { timeout: RESULTS_TIMEOUT_MS });
+			return await page.$$eval(results, articles =>
+				articles.map(article => {
+					const link = article.querySelector('[data-testid="result-title-a"]') as {
+						innerText: string;
+						href: string;
+					} | null;
+					const snippet = article.querySelector('[data-result="snippet"]') as { innerText: string } | null;
+					return { title: link?.innerText ?? "", url: link?.href ?? "", snippet: snippet?.innerText };
+				}),
+			);
+		};
+		const sources: SearchSource[] = [];
+		for (const result of await Promise.race([read(), stopped.promise])) {
+			const target = decodeResultUrl(result.url);
+			if (target && result.title) sources.push({ ...result, url: target });
+		}
+		if (sources.length === 0) throw new Error("no results on the page");
+		return {
+			provider: "duckduckgo",
+			sources: sources.slice(0, clampNumResults(params.num_results, DEFAULT_NUM_RESULTS, MAX_NUM_RESULTS)),
+		};
+	} finally {
+		limit.removeEventListener("abort", stop);
+		void launching.then(browser => browser.close()).catch(() => {});
+	}
+};
+
 /** Keyless, permissionless web search provider backed by DuckDuckGo. */
 export class DuckDuckGoProvider extends SearchProvider {
 	readonly id = "duckduckgo";
 	readonly label = "DuckDuckGo";
 
+	constructor(private readonly searchInBrowser: DuckDuckGoSearch = searchDuckDuckGoInBrowser) {
+		super();
+	}
+
 	isAvailable(_authStorage: AuthStorage): boolean {
 		return true;
 	}
 
-	search(params: SearchParams): Promise<SearchResponse> {
-		return searchDuckDuckGo({
+	async search(params: SearchParams): Promise<SearchResponse> {
+		const request = {
 			query: params.query,
 			num_results: params.numSearchResults ?? params.limit,
 			recency: params.recency,
 			signal: params.signal,
-		});
+		};
+		try {
+			return await searchDuckDuckGo(request);
+		} catch (refused) {
+			if (params.signal?.aborted || !browserAllowed()) throw refused;
+			try {
+				return await this.searchInBrowser(request);
+			} catch (error) {
+				if (params.signal?.aborted) throw error;
+				const reason = error instanceof Error ? error.message : String(error);
+				throw new SearchProviderError(
+					"duckduckgo",
+					`${refused instanceof Error ? refused.message : refused}; in the browser: ${reason}`,
+				);
+			}
+		}
 	}
 }

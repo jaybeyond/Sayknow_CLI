@@ -14,6 +14,7 @@ import type { ReadonlySessionManager } from "@sayknow-cli/coding-agent/session/s
 import {
 	getImageGenToolsWithRegistry,
 	imageGenTool,
+	resolveGeminiImageConfig,
 	setConfiguredImageModel,
 	setPreferredImageProvider,
 } from "@sayknow-cli/coding-agent/tools/image-gen";
@@ -443,6 +444,46 @@ describe("imageGenTool antigravity provider", () => {
 		expect(requestBody?.project).toBe("project-1");
 		expect(result.details?.provider).toBe("antigravity");
 		expect(result.details?.imageCount).toBe(1);
+	});
+
+	it("asks Gemini image models for a size class instead of pixels", () => {
+		expect(resolveGeminiImageConfig(undefined, "1536x1024")).toEqual({ aspectRatio: "3:2", imageSize: "1K" });
+		expect(resolveGeminiImageConfig("9:16", "1024x1024")).toEqual({ aspectRatio: "9:16", imageSize: "1K" });
+		expect(resolveGeminiImageConfig("16:9", undefined)).toEqual({ aspectRatio: "16:9" });
+		expect(resolveGeminiImageConfig(undefined, undefined)).toBeUndefined();
+	});
+
+	it("moves on to the image model that is served now when the default one has been retired", async () => {
+		setPreferredImageProvider("antigravity");
+		const asked: string[] = [];
+		const fetchMock: typeof fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+			if (input.toString().endsWith(":fetchAvailableModels")) {
+				return Response.json({ imageGenerationModelIds: ["served-now", "another"] });
+			}
+			const { model } = JSON.parse(String(init?.body)) as { model: string };
+			asked.push(model);
+			return model === "served-now"
+				? antigravitySseResponse()
+				: Response.json({ error: { message: "Requested entity was not found." } }, { status: 404 });
+		}) as unknown as typeof fetch;
+		fetchMock.preconnect = originalFetch.preconnect;
+		global.fetch = fetchMock;
+		const ctx = makeAntigravityCtx({
+			authStorage: {
+				getOAuthAccess: async () => ({ accessToken: "oauth-token", projectId: "project-1" }),
+			} as unknown as ModelRegistry["authStorage"],
+		});
+
+		const result = await imageGenTool.execute("call-1", { subject: "a cat" }, undefined, ctx);
+		generatedImagePaths.push(...(result.details?.imagePaths ?? []));
+		expect(asked).toHaveLength(2);
+		expect(result.details?.model).toBe("served-now");
+		expect(result.details?.imageCount).toBe(1);
+
+		// A model the user chose is not swapped for another behind their back.
+		setConfiguredImageModel({ provider: "antigravity", model: "my-choice" });
+		await expect(imageGenTool.execute("call-2", { subject: "a cat" }, undefined, ctx)).rejects.toThrow("404");
+		expect(asked.slice(2)).toEqual(["my-choice"]);
 	});
 
 	it("falls back to JSON-parsed getApiKeyForProvider credentials when OAuth access is absent", async () => {
