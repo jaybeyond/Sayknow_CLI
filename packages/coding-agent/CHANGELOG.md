@@ -8,7 +8,7 @@
 
 - Google chat now uses Antigravity ACP. Sign in with `/login antigravity-acp` and select a model with `/model`. Saved `google`, `google-antigravity`, `google-gemini-cli`, and `google-vertex` selections require manual reselection instead of switching providers automatically. Rename custom providers that use those IDs. Existing credentials and third-party routes such as `openrouter/google/...` remain available.
 - Automatic task routing no longer picks another model for a role whose configured model is retired. A model assigned to a declared specialty still applies.
-- A retired model is refused, not replaced, by `skc serve` sessions, local memory consolidation, AI commit messages and prompt classification. ACP sessions stay blocked after a reconnect, a fork, or a selection the host did not apply.
+- A retired model is refused, not replaced, by `skc serve` sessions, local memory consolidation, AI commit messages and prompt classification. Within one ACP process, sessions stay blocked after a reconnect, a fork, or a selection the host did not apply.
 
 ### Fixed
 

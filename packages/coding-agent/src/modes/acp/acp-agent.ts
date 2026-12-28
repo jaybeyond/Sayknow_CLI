@@ -1005,8 +1005,8 @@ export class AcpAgent implements Agent {
 					await this.#resolveSavedSession(session.sessionId, repo);
 					return true;
 				} catch (error) {
-					if (error instanceof AcpSdkAdapterError && error.code === "not_found") return false;
-					throw error;
+					// Only a proven absence hides a row; one failed lookup must not fail the whole list.
+					return !(error instanceof AcpSdkAdapterError && error.code === "not_found");
 				}
 			}),
 		);

@@ -82,6 +82,11 @@ async function createThinkingFixture(
 					return;
 				}
 				if (frame.type === "broker_request") {
+					if ((frame.input as { resolveSessionId?: string })?.resolveSessionId === "failed-lookup") {
+						const error = { code: "unavailable", message: "lookup failed" };
+						socket.send(JSON.stringify({ type: "broker_response", id: frame.id, ok: false, error }));
+						return;
+					}
 					let result: Record<string, unknown> = {};
 					if (frame.operation === "session.create") {
 						const endpointPath = path.join(cwd, ".skc", "state", "sdk", `${sessionId}.json`);
@@ -113,7 +118,7 @@ async function createThinkingFixture(
 						result = {
 							sessions: [
 								{ sessionId, locator: { repo: cwd }, live: true, endpointGeneration: 1 },
-								...["failed-start", "failed-resume"].map(id => ({
+								...["failed-start", "failed-resume", "failed-lookup"].map(id => ({
 									sessionId: id,
 									locator: { repo: cwd },
 									live: false,
@@ -394,11 +399,15 @@ test("keeps refusing prompts after the session is attached again", async () => {
 	}
 });
 
-test("lists a session that never registered only when its conversation was saved", async () => {
+test("hides a session that never registered only when it provably has no saved conversation", async () => {
 	const fixture = await createThinkingFixture(["off"], true);
 	try {
 		const listed = await fixture.agent.listSessions({ cwd: fixture.cwd });
-		expect(listed.sessions.map(session => session.sessionId)).toEqual([fixture.sessionId, "failed-resume"]);
+		expect(listed.sessions.map(session => session.sessionId)).toEqual([
+			fixture.sessionId,
+			"failed-resume",
+			"failed-lookup",
+		]);
 	} finally {
 		fixture.dispose();
 	}
