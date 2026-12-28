@@ -57,7 +57,8 @@ function formatProviderError(error: unknown, provider: SearchProvider): string {
 			return "Anthropic web search returned 404 (model or endpoint not found).";
 		}
 		if (error.status === 401 || error.status === 403) {
-			if (error.provider === "zai") {
+			// DuckDuckGo has no key to check: it refused the network.
+			if (error.provider === "zai" || error.provider === "duckduckgo") {
 				return error.message;
 			}
 			return `${getSearchProviderLabel(error.provider)} authorization failed (${error.status}). Check API key or base URL.`;

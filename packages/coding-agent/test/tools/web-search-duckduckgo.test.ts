@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { hookFetch } from "@sayknow-cli/utils";
+import { resetSettingsForTest, Settings } from "../../src/config/settings";
 import type { AuthStorage } from "../../src/session/auth-storage";
 import { runSearchQuery } from "../../src/web/search/index";
 import { resolveProviderChain, setPreferredSearchProvider } from "../../src/web/search/provider";
+import type { SearchParams } from "../../src/web/search/providers/base";
 import {
 	DuckDuckGoProvider,
 	decodeResultUrl,
@@ -198,7 +200,59 @@ describe("DuckDuckGo provider search", () => {
 	});
 });
 
+describe("DuckDuckGo in the browser", () => {
+	const request = { query: "hello", systemPrompt: "" } as SearchParams;
+	const found = { provider: "duckduckgo" as const, sources: [{ title: "T", url: "https://example.com/" }] };
+	const refuse = () => hookFetch(async () => new Response("", { status: 403 }));
+
+	afterEach(() => resetSettingsForTest());
+
+	it("opens the browser only once the endpoints refuse", async () => {
+		await Settings.init({ inMemory: true });
+		const browse = vi.fn(async () => found);
+		const provider = new DuckDuckGoProvider(browse);
+		{
+			using _hook = hookFetch(async () => new Response(HTML_FIXTURE));
+			expect((await provider.search(request)).sources[0].url).toBe("https://example.com/alpha?x=1");
+			expect(browse).not.toHaveBeenCalled();
+		}
+		using _hook = refuse();
+		expect(await provider.search(request)).toEqual(found);
+	});
+
+	it("says what each of the two ran into", async () => {
+		await Settings.init({ inMemory: true });
+		using _hook = refuse();
+		const provider = new DuckDuckGoProvider(async () => {
+			throw new Error("challenge");
+		});
+		await expect(provider.search(request)).rejects.toThrow("duckduckgo: 403 forbidden; in the browser: challenge");
+	});
+
+	it("leaves the browser alone when the user turned it off", async () => {
+		await Settings.init({ inMemory: true, overrides: { "browser.enabled": false } });
+		using _hook = refuse();
+		const browse = vi.fn(async () => found);
+		await expect(new DuckDuckGoProvider(browse).search(request)).rejects.toThrow("403");
+		expect(browse).not.toHaveBeenCalled();
+	});
+});
+
 describe("resolveProviderChain — active-model-gated resolution", () => {
+	it("asks a configured SearXNG before DuckDuckGo", async () => {
+		const before = process.env.SEARXNG_ENDPOINT;
+		process.env.SEARXNG_ENDPOINT = "http://127.0.0.1:8080";
+		try {
+			const chain = await resolveProviderChain({
+				authStorage: { getGeneration: () => 1 } as unknown as AuthStorage,
+			});
+			expect(chain.map(provider => provider.id)).toEqual(["searxng", "duckduckgo"]);
+		} finally {
+			if (before === undefined) delete process.env.SEARXNG_ENDPOINT;
+			else process.env.SEARXNG_ENDPOINT = before;
+		}
+	});
+
 	it("uses an explicitly selected available provider, with DuckDuckGo appended", async () => {
 		expect(await chainIds(fakeAuth({ auth: ["anthropic"] }), "anthropic")).toEqual(["anthropic", "duckduckgo"]);
 	});

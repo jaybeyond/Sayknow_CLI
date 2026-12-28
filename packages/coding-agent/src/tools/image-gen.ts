@@ -312,6 +312,16 @@ interface AlibabaImageResponse {
 	};
 }
 
+/** Gemini image models take a size class and a shape, and refuse the tool's pixel sizes with a 400. */
+export function resolveGeminiImageConfig(
+	aspectRatio: string | undefined,
+	imageSize: string | undefined,
+): { aspectRatio?: string; imageSize?: string } | undefined {
+	if (!imageSize) return aspectRatio ? { aspectRatio } : undefined;
+	const shape = imageSize === "1536x1024" ? "3:2" : imageSize === "1024x1536" ? "2:3" : "1:1";
+	return { aspectRatio: aspectRatio ?? shape, imageSize: "1K" };
+}
+
 /** Map the tool's image_size values onto wan2.7's 1K/2K size classes. */
 export function resolveAlibabaImageSize(imageSize: string | undefined): string | undefined {
 	switch (imageSize) {
@@ -664,7 +674,7 @@ export const IMAGE_PROVIDER_DEFAULTS: Record<string, string> = {
 	openai: "gpt-image-2",
 	alibaba: "wan2.7-image",
 	"openai-codex": "gpt-image-2",
-	antigravity: "gemini-3-pro-image",
+	antigravity: "gemini-3.1-flash-image",
 	gemini: "gemini-3-pro-image-preview",
 	openrouter: "google/gemini-3-pro-image-preview",
 };
@@ -1251,7 +1261,7 @@ function buildAntigravityRequest(
 	}
 	parts.push({ text: prompt });
 
-	const imageConfig = aspectRatio || imageSize ? { aspectRatio: aspectRatio, imageSize: imageSize } : undefined;
+	const imageConfig = resolveGeminiImageConfig(aspectRatio, imageSize);
 
 	return {
 		project: projectId,
@@ -1276,6 +1286,23 @@ function buildAntigravityRequest(
 		requestId: `agent-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
 		userAgent: "antigravity",
 	};
+}
+
+/** The image model Antigravity serves now, for when the default one has been retired. */
+async function findAntigravityImageModel(apiKey: ImageApiKey, signal?: AbortSignal): Promise<string | undefined> {
+	const response = await fetch(`${ANTIGRAVITY_ENDPOINT}/v1internal:fetchAvailableModels`, {
+		method: "POST",
+		headers: {
+			Authorization: `Bearer ${apiKey.apiKey}`,
+			"Content-Type": "application/json",
+			"User-Agent": getAntigravityUserAgent(),
+		},
+		body: JSON.stringify({ project: apiKey.projectId }),
+		signal,
+	});
+	if (!response.ok) return undefined;
+	const { imageGenerationModelIds } = (await response.json()) as { imageGenerationModelIds?: string[] };
+	return imageGenerationModelIds?.[0];
 }
 
 interface AntigravitySseResult {
@@ -1335,7 +1362,7 @@ export const imageGenTool: CustomTool<typeof imageGenSchema, ImageGenToolDetails
 			}
 
 			const provider = apiKey.provider;
-			const model =
+			let model =
 				configuredImageConfig && configuredImageConfig.provider !== "auto" && configuredImageConfig.model
 					? configuredImageConfig.model
 					: provider === "openai" || provider === "openai-codex"
@@ -1418,26 +1445,38 @@ export const imageGenTool: CustomTool<typeof imageGenSchema, ImageGenToolDetails
 				}
 
 				const prompt = assemblePrompt(params);
-				const requestBody = buildAntigravityRequest(
-					prompt,
-					model,
-					apiKey.projectId,
-					params.aspect_ratio,
-					params.image_size,
-					resolvedImages,
-				);
+				const { projectId } = apiKey;
+				const request = (imageModel: string) =>
+					fetch(`${ANTIGRAVITY_ENDPOINT}/v1internal:streamGenerateContent?alt=sse`, {
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${apiKey.apiKey}`,
+							"Content-Type": "application/json",
+							Accept: "text/event-stream",
+							"User-Agent": getAntigravityUserAgent(),
+						},
+						body: JSON.stringify(
+							buildAntigravityRequest(
+								prompt,
+								imageModel,
+								projectId,
+								params.aspect_ratio,
+								params.image_size,
+								resolvedImages,
+							),
+						),
+						signal: requestSignal,
+					});
 
-				const response = await fetch(`${ANTIGRAVITY_ENDPOINT}/v1internal:streamGenerateContent?alt=sse`, {
-					method: "POST",
-					headers: {
-						Authorization: `Bearer ${apiKey.apiKey}`,
-						"Content-Type": "application/json",
-						Accept: "text/event-stream",
-						"User-Agent": getAntigravityUserAgent(),
-					},
-					body: JSON.stringify(requestBody),
-					signal: requestSignal,
-				});
+				let response = await request(model);
+				// A model the user chose is theirs to correct; the default one follows what is served.
+				if (response.status === 404 && !configuredImageConfig?.model) {
+					const current = await findAntigravityImageModel(apiKey, requestSignal);
+					if (current && current !== model) {
+						model = current;
+						response = await request(model);
+					}
+				}
 
 				if (!response.ok) {
 					const errorText = await response.text();
@@ -1649,12 +1688,8 @@ export const imageGenTool: CustomTool<typeof imageGenSchema, ImageGenToolDetails
 				responseModalities: ["IMAGE"],
 			};
 
-			if (params.aspect_ratio || params.image_size) {
-				generationConfig.imageConfig = {
-					aspectRatio: params.aspect_ratio,
-					imageSize: params.image_size,
-				};
-			}
+			const imageConfig = resolveGeminiImageConfig(params.aspect_ratio, params.image_size);
+			if (imageConfig) generationConfig.imageConfig = imageConfig;
 
 			const requestBody = {
 				contents: [{ role: "user" as const, parts }],

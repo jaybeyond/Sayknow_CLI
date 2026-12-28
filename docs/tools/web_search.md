@@ -15,7 +15,7 @@
   - `packages/coding-agent/src/web/search/providers/utils.ts` — credential lookup; source normalization.
   - `packages/coding-agent/src/web/search/providers/anthropic.ts` — Anthropic model web-search provider.
   - `packages/coding-agent/src/web/search/providers/brave.ts` — Brave Search API adapter.
-  - `packages/coding-agent/src/web/search/providers/duckduckgo.ts` — keyless DuckDuckGo html/lite scrape adapter (permissionless default/fallback).
+  - `packages/coding-agent/src/web/search/providers/duckduckgo.ts` — keyless DuckDuckGo html/lite scrape adapter (permissionless default/fallback). When both endpoints refuse the network, it reads the ordinary results page in the built-in headless browser with an empty session, unless `browser.enabled` is off. Challenges are not answered.
   - `packages/coding-agent/src/web/search/providers/insane.ts` — keyless safe public-route adapter inspired by upstream `fivetaku/insane-search`.
   - `packages/coding-agent/src/web/search/providers/openai-code.ts` — OpenAI code provider SSE adapter.
   - `packages/coding-agent/src/web/search/providers/exa.ts` — Exa API adapter.
@@ -79,7 +79,7 @@ Streaming: none. `WebSearchTool.execute()` does not forward its `_signal` argume
    - otherwise the active model's own native search (`MODEL_PROVIDER_TO_SEARCH` + `inferNativeProviderFromModel()`) becomes the primary, when that provider's canonical credentials exist (`isAvailable()`);
    - failing that, **native-over-proxy** kicks in: `activeContextNativeId()` matches the active model's wire `api` (+ model-id family) to a native provider, and if the active model's OWN credential resolves (`getApiKey(ctx.provider, { baseUrl, modelId })`), that native provider is attempted reusing those credentials and `ctx.baseUrl`. Dispatch: `anthropic-messages`+`claude-*`→`anthropic`, `openai-responses`/`openai-completions`→`openai-compatible`, `google-generative-ai`+`gemini-*`→`gemini`;
    - keyed standalone providers are never auto-selected — explicit selection only.
-4. DuckDuckGo (keyless, `isAvailable()` always true) is always appended as the terminal fallback, so a missing primary — or a primary runtime failure — still returns results with zero configuration. There is no longer a "No web search provider configured" path.
+4. SearXNG is appended when an endpoint is configured (`searxng.endpoint` or `SEARXNG_ENDPOINT`), ahead of DuckDuckGo. DuckDuckGo (keyless, `isAvailable()` always true) is always appended as the terminal fallback, so a missing primary — or a primary runtime failure — still returns results with zero configuration. There is no longer a "No web search provider configured" path.
 5. For each provider in order, `executeSearch()` calls `provider.search()` with:
    - `query` after year-rewrite,
    - `limit`, `recency`, `temperature`, `maxOutputTokens`, `numSearchResults`,
@@ -88,7 +88,7 @@ Streaming: none. `WebSearchTool.execute()` does not forward its `_signal` argume
 7. If a provider throws, `executeSearch()` records the error and tries the next provider. There is no provider-level parallel fan-out; fallback is sequential.
 8. After all candidates fail, `formatProviderError()` normalizes the last error:
    - Anthropic `404` becomes `Anthropic web search returned 404 (model or endpoint not found).`
-   - `401`/`403` become `<Provider> authorization failed ...` except Z.AI, which preserves its raw message.
+   - `401`/`403` become `<Provider> authorization failed ...` except Z.AI and DuckDuckGo, which preserve their raw message.
    - other `SearchProviderError`s surface `error.message`.
 9. If more than one provider was attempted, the final message is `All web search providers failed (<labels>). Last error: <message>`; otherwise it is just the normalized last error.
 
