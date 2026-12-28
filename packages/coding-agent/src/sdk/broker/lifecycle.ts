@@ -2013,27 +2013,28 @@ async function removeOwnedLifecycleArtifacts(root: string, id: string, expected:
 	return true;
 }
 
-async function recordTerminalUncertain(broker: Broker, id: string, root: string, pid: number): Promise<void> {
+async function recordTerminalUncertain(
+	broker: Broker,
+	id: string,
+	cwd: string,
+	root: string,
+	pid: number,
+): Promise<void> {
 	await broker.index.refresh();
 	const registered = broker.index.listSessions().sessions.find(session => session.sessionId === id);
-	if (registered)
-		await broker.index.append({
-			type: "lifecycle_terminal",
-			sessionId: id,
-			locator: registered.locator,
-			endpointGeneration: registered.endpointGeneration,
-			pid: registered.pid,
-			terminalUncertain: true,
-		});
-	else
-		await broker.index.append({
-			type: "lifecycle_terminal",
-			sessionId: id,
-			locator: { repo: "unknown", stateRoot: root },
-			endpointGeneration: 0,
-			pid,
-			terminalUncertain: true,
-		});
+	await broker.index.append({
+		type: "lifecycle_terminal",
+		sessionId: id,
+		// A registration is authoritative, except for the legacy "unknown" repo placeholder.
+		locator: !registered
+			? { repo: cwd, stateRoot: root }
+			: registered.locator.repo === "unknown"
+				? { ...registered.locator, repo: cwd }
+				: registered.locator,
+		endpointGeneration: registered?.endpointGeneration ?? 0,
+		pid: registered?.pid ?? pid,
+		terminalUncertain: true,
+	});
 }
 
 async function waitUntil(timing: LifecycleTiming, deadline: number): Promise<void> {
@@ -2044,6 +2045,7 @@ async function terminateSpawnedChild(
 	child: ChildProcess,
 	broker: Broker,
 	id: string,
+	cwd: string,
 	root: string,
 	deadline: number,
 	terminationStartDeadlineAt: number,
@@ -2077,7 +2079,7 @@ async function terminateSpawnedChild(
 		if (!(await signalVerifiedSession({ locator: { stateRoot: root }, pid }, id, "SIGTERM", expected))) {
 			observation = observe();
 			if (observation !== "exited") {
-				await recordTerminalUncertain(broker, id, root, pid);
+				await recordTerminalUncertain(broker, id, cwd, root, pid);
 				return false;
 			}
 		} else {
@@ -2090,7 +2092,7 @@ async function terminateSpawnedChild(
 		if (!(await signalVerifiedSession({ locator: { stateRoot: root }, pid }, id, "SIGKILL", expected))) {
 			observation = observe();
 			if (observation !== "exited") {
-				await recordTerminalUncertain(broker, id, root, pid);
+				await recordTerminalUncertain(broker, id, cwd, root, pid);
 				return false;
 			}
 		} else {
@@ -2098,7 +2100,7 @@ async function terminateSpawnedChild(
 		}
 	}
 	if (observation !== "exited") {
-		await recordTerminalUncertain(broker, id, root, pid);
+		await recordTerminalUncertain(broker, id, cwd, root, pid);
 		return false;
 	}
 	let rollbackGeneration: number | null | undefined;
@@ -2113,13 +2115,13 @@ async function terminateSpawnedChild(
 			!failure.artifact.rollback.hostStopped ||
 			!failure.artifact.rollback.brokerRegistrationReleased
 		) {
-			await recordTerminalUncertain(broker, id, root, pid);
+			await recordTerminalUncertain(broker, id, cwd, root, pid);
 			return false;
 		}
 		rollbackGeneration = failure.artifact.rollback.endpointGeneration;
 	}
 	if (expected && !(await removeOwnedLifecycleArtifacts(root, id, expected))) {
-		await recordTerminalUncertain(broker, id, root, pid);
+		await recordTerminalUncertain(broker, id, cwd, root, pid);
 		return false;
 	}
 	await broker.index.refresh();
@@ -2137,7 +2139,7 @@ async function terminateSpawnedChild(
 		? broker.index.hostUnregisteredAfter(registeredBeforeTermination)
 		: undefined;
 	if (!registeredBeforeTermination || !unregistered) {
-		await recordTerminalUncertain(broker, id, root, pid);
+		await recordTerminalUncertain(broker, id, cwd, root, pid);
 		return false;
 	}
 	return endpointRemoved(root, id);
@@ -2944,6 +2946,7 @@ async function executeLifecycleResponse(
 						child,
 						broker,
 						launch.id,
+						launch.cwd,
 						launch.root,
 						lifecycleDeadline,
 						terminationStartDeadline,
@@ -2969,6 +2972,7 @@ async function executeLifecycleResponse(
 				child,
 				broker,
 				launch.id,
+				launch.cwd,
 				launch.root,
 				lifecycleDeadline,
 				terminationStartDeadline,
@@ -3002,6 +3006,7 @@ async function executeLifecycleResponse(
 				child,
 				broker,
 				launch.id,
+				launch.cwd,
 				launch.root,
 				lifecycleDeadline,
 				terminationStartDeadline,
@@ -3117,7 +3122,7 @@ async function executeLifecycleResponse(
 			const stale = await revalidateCloseGeneration(broker, id, record, requestedAuthority.authority);
 			if (stale) return stale;
 			if (!(await signalVerifiedSession(record, id, "SIGTERM"))) {
-				await recordTerminalUncertain(broker, id, record.locator.stateRoot, record.pid);
+				await recordTerminalUncertain(broker, id, record.locator.repo, record.locator.stateRoot, record.pid);
 				return fail(
 					"terminal_uncertain",
 					"Session acknowledged session.close but its durable process identity could not be verified for shutdown escalation.",
@@ -3131,7 +3136,7 @@ async function executeLifecycleResponse(
 			const stale = await revalidateCloseGeneration(broker, id, record, requestedAuthority.authority);
 			if (stale) return stale;
 			if (!(await signalVerifiedSession(record, id, "SIGKILL"))) {
-				await recordTerminalUncertain(broker, id, record.locator.stateRoot, record.pid);
+				await recordTerminalUncertain(broker, id, record.locator.repo, record.locator.stateRoot, record.pid);
 				return fail(
 					"terminal_uncertain",
 					"Session did not close after SIGTERM and its durable process identity could not be verified for SIGKILL.",
@@ -3142,7 +3147,7 @@ async function executeLifecycleResponse(
 			closed = await waitForClose(broker, id, record, CLOSE_TIMEOUT_MS);
 		}
 		if (!closed) {
-			await recordTerminalUncertain(broker, id, record.locator.stateRoot, record.pid);
+			await recordTerminalUncertain(broker, id, record.locator.repo, record.locator.stateRoot, record.pid);
 			return fail(
 				"terminal_uncertain",
 				"Session did not unregister, remove its endpoint, and exit after bounded shutdown escalation.",

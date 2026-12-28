@@ -1,3 +1,24 @@
+// Chat policy only: transports, stored credentials and non-chat Google tools stay available.
+export const RETIRED_GOOGLE_LOGIN_PROVIDER_IDS: ReadonlySet<string> = new Set([
+	"google-gemini-cli",
+	"google-antigravity",
+]);
+export const RETIRED_CHAT_PROVIDER_IDS: ReadonlySet<string> = new Set([
+	...RETIRED_GOOGLE_LOGIN_PROVIDER_IDS,
+	"google",
+	"google-vertex",
+]);
+export const RETIRED_CHAT_PROVIDER_MESSAGE =
+	"Legacy Google chat is retired. Select antigravity-acp/<model> with /model or sign in with /login antigravity-acp. Custom providers must use a different provider ID.";
+
+export function isRetiredChatProvider(id: string): boolean {
+	return RETIRED_CHAT_PROVIDER_IDS.has(id.trim().toLowerCase());
+}
+
+export function isRetiredSelector(selector: string): boolean {
+	const slash = selector.indexOf("/");
+	return slash > 0 && isRetiredChatProvider(selector.slice(0, slash));
+}
 // Retired from advertised catalogs because the provider rejects live calls.
 //
 // google-antigravity/gemini-3.1-pro-high: Cloud Code Assist answers HTTP 400. The

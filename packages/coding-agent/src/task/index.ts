@@ -18,7 +18,7 @@ import * as os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import type { AgentTool, AgentToolResult, AgentToolUpdateCallback } from "@sayknow-cli/agent-core";
-import type { Model, Usage } from "@sayknow-cli/ai";
+import { isRetiredSelector, type Model, type Usage } from "@sayknow-cli/ai";
 import { $pickenv, logger, prompt, Snowflake } from "@sayknow-cli/utils";
 import type { ToolSession } from "..";
 import { AsyncJobManager, OwnerSubagentShutdownError, type ResumeRunner } from "../async";
@@ -569,6 +569,8 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 	): Promise<TaskRoutingResult | undefined> {
 		// Cheap guard before the dynamic import so a disabled feature costs nothing.
 		if (!this.session.settings.get("task.modelRouting.enabled")) return undefined;
+		// Guessing a live model for a role whose own model is retired is a silent substitution.
+		if (isRetiredSelector(baselineChain[0] ?? "")) return undefined;
 		const trimmed = assignment?.trim();
 		if (!trimmed) return undefined;
 

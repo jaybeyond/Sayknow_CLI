@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import { AgentBusyError, type AgentTelemetryConfig, type Tracer } from "@sayknow-cli/agent-core";
-import { type AssistantMessage, type AssistantMessageEvent, Effort, type Model } from "@sayknow-cli/ai";
-import { kNoAuth } from "../../src/config/model-registry";
+import {
+	type AssistantMessage,
+	type AssistantMessageEvent,
+	Effort,
+	type Model,
+	RETIRED_CHAT_PROVIDER_MESSAGE,
+} from "@sayknow-cli/ai";
+import { kNoAuth, type ModelRegistry } from "../../src/config/model-registry";
 
 import { Settings } from "../../src/config/settings";
 import type { ExtensionActions, LoadExtensionsResult } from "../../src/extensibility/extensions/types";
@@ -1419,6 +1425,37 @@ describe("runSubprocess yield reminders", () => {
 
 		expect(result.exitCode).toBe(1);
 		expect(result.stderr).toMatch(/options\.authStorage.*modelRegistry\.authStorage/);
+		expect(createAgentSessionSpy).not.toHaveBeenCalled();
+	});
+
+	it("does not fall back past a retired selector hidden behind a role alias", async () => {
+		const createAgentSessionSpy = vi.spyOn(sdkModule, "createAgentSession");
+		const settings = Settings.isolated();
+		// The first entry resolves but has no credentials; the parent model does.
+		settings.setModelRole("default", ["openai/unauthed", "google/gemini-2.5-pro"]);
+		const modelRegistry = {
+			refresh: async () => {},
+			getAvailable: () => [
+				{ provider: "openai", id: "unauthed" },
+				{ provider: "openai-codex", id: "parent" },
+			],
+			getApiKey: async (candidate: { id: string }) => (candidate.id === "parent" ? "sk-test" : undefined),
+		} as unknown as ModelRegistry;
+
+		// A routed specialty/tier candidate and an agent frontmatter model both arrive unexpanded.
+		for (const source of [{ modelOverride: "pi/default" }, { agent: { ...baseAgent, model: ["pi/default"] } }]) {
+			const result = await runSubprocess({
+				...baseOptions,
+				...source,
+				id: "subagent-retired-alias",
+				settings,
+				modelRegistry,
+				parentActiveModelPattern: "openai-codex/parent",
+			});
+
+			expect(result.exitCode).toBe(1);
+			expect(result.stderr).toContain(RETIRED_CHAT_PROVIDER_MESSAGE);
+		}
 		expect(createAgentSessionSpy).not.toHaveBeenCalled();
 	});
 });

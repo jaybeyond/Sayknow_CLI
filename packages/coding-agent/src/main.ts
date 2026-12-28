@@ -10,7 +10,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createInterface } from "node:readline/promises";
-import type { ImageContent } from "@sayknow-cli/ai";
+import { type ImageContent, isRetiredSelector } from "@sayknow-cli/ai";
 import {
 	$pickenv,
 	getAgentDir,
@@ -970,7 +970,7 @@ async function buildSessionOptions(
 			process.stderr.write(`${chalk.yellow(`Warning: ${resolved.warning}`)}\n`);
 		}
 		if (resolved.error) {
-			if (!parsed.provider && !parsed.model.includes(":")) {
+			if (!parsed.provider && !parsed.model.includes(":") && !isRetiredSelector(parsed.model)) {
 				// Model not found in built-in registry — defer resolution to after extensions load
 				// (extensions may register additional providers/models via registerProvider)
 				options.modelPattern = parsed.model;
@@ -989,6 +989,7 @@ async function buildSessionOptions(
 		}
 	} else if (scopedModels.length > 0 && !parsed.continue && !parsed.resume) {
 		const remembered = activeSettings.getModelRole("default");
+		let rememberedRetired = false;
 		if (remembered) {
 			const rememberedSpec = resolveModelRoleValue(
 				remembered,
@@ -999,7 +1000,9 @@ async function buildSessionOptions(
 					modelRegistry,
 				},
 			);
+			rememberedRetired = rememberedSpec.retired !== undefined;
 			const rememberedResolvedModel = rememberedSpec.model;
+			// A retired default must not be swapped for the bare-ID or first scoped model below.
 			const rememberedModel = rememberedResolvedModel
 				? scopedModels.find(
 						scopedModel =>
@@ -1007,7 +1010,9 @@ async function buildSessionOptions(
 							scopedModel.model.id === rememberedResolvedModel.id,
 					)
 				: scopedModels.find(
-						scopedModel => scopedModel.model.id.toLowerCase() === selectorHead(remembered)?.toLowerCase(),
+						scopedModel =>
+							!rememberedRetired &&
+							scopedModel.model.id.toLowerCase() === selectorHead(remembered)?.toLowerCase(),
 					);
 			if (rememberedModel) {
 				options.model = rememberedModel.model;
@@ -1017,7 +1022,7 @@ async function buildSessionOptions(
 				}
 			}
 		}
-		if (!options.model) options.model = scopedModels[0].model;
+		if (!options.model && !rememberedRetired) options.model = scopedModels[0].model;
 	}
 
 	// Thinking level

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentSideConnection, SessionNotification } from "@agentclientprotocol/sdk";
+import { RETIRED_CHAT_PROVIDER_MESSAGE } from "@sayknow-cli/ai";
 import { TempDir } from "@sayknow-cli/utils";
 import packageJson from "../../package.json" with { type: "json" };
 import { AcpAgent, acpSessionStateFromConfig } from "../../src/modes/acp/acp-agent";
@@ -41,7 +42,11 @@ type ThinkingFixture = {
 	dispose(): void;
 };
 
-async function createThinkingFixture(validLevels: string[], applyThinking: boolean): Promise<ThinkingFixture> {
+async function createThinkingFixture(
+	validLevels: string[],
+	applyThinking: boolean,
+	overrides: { model?: string; startupModelId?: string } = {},
+): Promise<ThinkingFixture> {
 	const tempDir = TempDir.createSync("@acp-thinking-options-");
 	const agentDir = path.join(tempDir.path(), "agent");
 	const cwd = path.join(tempDir.path(), "workspace");
@@ -110,7 +115,13 @@ async function createThinkingFixture(validLevels: string[], applyThinking: boole
 					const query = String(frame.query);
 					const items =
 						query === "config.list/get"
-							? [{ mode: "default", model: "test/reasoning-model", thinking: currentThinking }]
+							? [
+									{
+										mode: "default",
+										model: overrides.model ?? "test/reasoning-model",
+										thinking: currentThinking,
+									},
+								]
 							: query === "models.list/current"
 								? [{ provider: "test", id: "reasoning-model", name: "Reasoning", thinking: { validLevels } }]
 								: query === "providers.list/active"
@@ -159,7 +170,7 @@ async function createThinkingFixture(validLevels: string[], applyThinking: boole
 			signal: abort.signal,
 			closed: Promise.withResolvers<void>().promise,
 		} as unknown as AgentSideConnection,
-		{ agentDir },
+		{ agentDir, startupOptions: { modelId: overrides.startupModelId } },
 	);
 	const created = await agent.newSession({ cwd, mcpServers: [] });
 	return {
@@ -239,6 +250,86 @@ test("resolves a supported thinking level when the host applies it", async () =>
 		expect(result.configOptions).toEqual(
 			expect.arrayContaining([expect.objectContaining({ id: "thinking", currentValue: "high" })]),
 		);
+	} finally {
+		fixture.dispose();
+	}
+});
+
+test("keeps the model picker without retired entries when no model is current", () => {
+	const state = acpSessionStateFromConfig(
+		{ result: { page: { items: [{ mode: "default" }] } } },
+		{
+			result: {
+				page: {
+					items: [
+						{ provider: "google", id: "gemini-2.5-pro" },
+						{ provider: "openrouter", id: "google/gemini-2.5-pro" },
+					],
+				},
+			},
+		},
+	);
+	expect(state.configOptions.find(option => option.id === "model")).toMatchObject({
+		currentValue: "",
+		options: [{ value: "openrouter/google/gemini-2.5-pro", name: "openrouter/google/gemini-2.5-pro" }],
+	});
+});
+
+test("rejects a retired model on every ACP selection route", async () => {
+	const fixture = await createThinkingFixture(["off"], true);
+	try {
+		await expect(
+			fixture.agent.setSessionConfigOption({
+				sessionId: fixture.sessionId,
+				configId: "model",
+				value: "google/gemini-2.5-pro",
+			}),
+		).rejects.toThrow(RETIRED_CHAT_PROVIDER_MESSAGE);
+		expect(
+			await fixture.agent.extMethod("_skc/sdk/control", {
+				sessionId: fixture.sessionId,
+				operation: "model.set",
+				input: { id: "google-vertex/gemini-2.5-pro" },
+			}),
+		).toEqual({ ok: false, error: { code: "invalid_input", message: RETIRED_CHAT_PROVIDER_MESSAGE } });
+		expect(fixture.controlOperations).not.toContain("model.set");
+	} finally {
+		fixture.dispose();
+	}
+});
+
+test("refuses prompts on a session whose current model is retired", async () => {
+	const fixture = await createThinkingFixture(["off"], true, { model: "google/gemini-2.5-pro" });
+	try {
+		await expect(
+			fixture.agent.prompt({ sessionId: fixture.sessionId, prompt: [{ type: "text", text: "hi" }] }),
+		).rejects.toThrow(RETIRED_CHAT_PROVIDER_MESSAGE);
+		expect(fixture.controlOperations).not.toContain("turn.prompt");
+	} finally {
+		fixture.dispose();
+	}
+});
+
+test("skips a retired startup model and refuses prompts until one is selected", async () => {
+	const fixture = await createThinkingFixture(["off"], true, { startupModelId: "google/gemini-2.5-pro" });
+	try {
+		await expect(
+			fixture.agent.prompt({ sessionId: fixture.sessionId, prompt: [{ type: "text", text: "hi" }] }),
+		).rejects.toThrow(RETIRED_CHAT_PROVIDER_MESSAGE);
+		expect(fixture.controlOperations).not.toContain("model.set");
+		expect(fixture.controlOperations).not.toContain("turn.prompt");
+
+		await fixture.agent.setSessionConfigOption({
+			sessionId: fixture.sessionId,
+			configId: "model",
+			value: "test/reasoning-model",
+		});
+		await fixture.agent.extMethod("_skc/sdk/control", {
+			sessionId: fixture.sessionId,
+			operation: "turn.steer",
+			input: { text: "hi" },
+		});
+		expect(fixture.controlOperations).toEqual(["permission_mode.set", "model.set", "turn.steer"]);
 	} finally {
 		fixture.dispose();
 	}

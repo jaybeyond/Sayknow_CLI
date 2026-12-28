@@ -28,7 +28,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { ThinkingLevel } from "@sayknow-cli/agent-core";
-import type { ImageContent, TextContent, Tool } from "@sayknow-cli/ai";
+import {
+	type ImageContent,
+	isRetiredSelector,
+	RETIRED_CHAT_PROVIDER_MESSAGE,
+	type TextContent,
+	type Tool,
+} from "@sayknow-cli/ai";
 import { NotificationServer, nativeBuildInfo } from "@sayknow-cli/natives";
 import { logger, postmortem, VERSION } from "@sayknow-cli/utils";
 import { isModelProfileProviderAvailable, projectModelProfileCatalog } from "../../config/model-profile-contract";
@@ -1512,6 +1518,7 @@ async function executeNotificationControlCommandUnchecked(
 			const model = ctx.modelRegistry
 				.getAvailable()
 				.find(candidate => `${candidate.provider}/${candidate.id}` === command.selector);
+			if (isRetiredSelector(command.selector)) return { status: "error", message: RETIRED_CHAT_PROVIDER_MESSAGE };
 			if (!model) return { status: "error", message: "Invalid model selection." };
 			if (!(await api.setModelTemporaryForControl(model, expectedSessionId)))
 				return { status: "unavailable", message: "Model unavailable for this session." };
@@ -2040,6 +2047,9 @@ function sdkControlSurface(
 		return { commandId: crypto.randomUUID(), accepted: true };
 	};
 	const resolveModel = (id: string) => {
+		// Reject before any lookup, so no raw-id match can answer for a retired provider.
+		if (isRetiredSelector(id))
+			throw Object.assign(new Error(RETIRED_CHAT_PROVIDER_MESSAGE), { code: "invalid_input" });
 		const [provider, ...modelId] = id.split("/");
 		const model =
 			modelId.length > 0

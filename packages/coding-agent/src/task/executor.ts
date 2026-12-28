@@ -22,7 +22,11 @@ import { logger, prompt, untilAborted } from "@sayknow-cli/utils";
 import { ANTIGRAVITY_ACP_PROVIDER_ID, hydrateAntigravityAcpProvider } from "../antigravity/acp-runtime";
 import { AsyncJobManager } from "../async";
 import { ModelRegistry } from "../config/model-registry";
-import { formatModelString, resolveModelOverrideWithAuthFallback } from "../config/model-resolver";
+import {
+	formatModelString,
+	resolveConfiguredModelPatterns,
+	resolveModelOverrideWithAuthFallback,
+} from "../config/model-resolver";
 import type { PromptTemplate } from "../config/prompt-templates";
 import { Settings } from "../config/settings";
 import { SETTINGS_SCHEMA, type SettingPath } from "../config/settings-schema";
@@ -109,17 +113,6 @@ const providerStreamingUpdateTypes = new Set<string>([
 
 const isAgentEvent = (event: AgentSessionEvent): event is AgentEvent =>
 	agentEventTypes.has(event.type as AgentEvent["type"]);
-
-function normalizeModelPatterns(value: string | string[] | undefined): string[] {
-	if (!value) return [];
-	if (Array.isArray(value)) {
-		return value.map(entry => entry.trim()).filter(Boolean);
-	}
-	return value
-		.split(",")
-		.map(entry => entry.trim())
-		.filter(Boolean);
-}
 
 function getSubagentCanonicalScope(parentSessionId: string | undefined, subagentId: string): string | undefined {
 	if (!parentSessionId) return undefined;
@@ -942,7 +935,9 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 		toolNames = Array.from(new Set(expanded));
 	}
 
-	const modelPatterns = normalizeModelPatterns(modelOverride ?? agent.model);
+	// Expand role aliases here: an unexpanded alias hides retired entries behind its first
+	// resolvable model, so auth fallback and the child's chain would skip past them.
+	const modelPatterns = resolveConfiguredModelPatterns(modelOverride ?? agent.model, settings);
 	const sessionFile = subtaskSessionFile ?? null;
 	const spawnsEnv = atMaxDepth
 		? ""

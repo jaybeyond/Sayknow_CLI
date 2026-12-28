@@ -3,7 +3,16 @@
  */
 
 import { ThinkingLevel } from "@sayknow-cli/agent-core";
-import { type Api, DEFAULT_MODEL_PER_PROVIDER, type KnownProvider, type Model, modelsAreEqual } from "@sayknow-cli/ai";
+import {
+	type Api,
+	DEFAULT_MODEL_PER_PROVIDER,
+	isRetiredChatProvider,
+	isRetiredSelector,
+	type KnownProvider,
+	type Model,
+	modelsAreEqual,
+	RETIRED_CHAT_PROVIDER_MESSAGE,
+} from "@sayknow-cli/ai";
 
 import { logger } from "@sayknow-cli/utils";
 import chalk from "chalk";
@@ -505,6 +514,8 @@ export interface ResolveSelectorOptions {
 	modelRegistry?: CanonicalModelRegistry;
 	preferences?: ModelMatchPreferences;
 	sessionId?: string;
+	/** Candidates are already limited to an explicit provider, so a `google/...` selector is a raw model ID. */
+	providerScoped?: boolean;
 }
 
 /**
@@ -517,6 +528,15 @@ export function resolveSelector(
 	candidates: Model<Api>[],
 	options?: ResolveSelectorOptions,
 ): ParsedModelResult {
+	// Must precede matching: raw IDs such as OpenRouter's `google/...` would otherwise capture the selector.
+	if (!options?.providerScoped && isRetiredSelector(selector)) {
+		return {
+			model: undefined,
+			thinkingLevel: undefined,
+			warning: RETIRED_CHAT_PROVIDER_MESSAGE,
+			explicitThinkingLevel: false,
+		};
+	}
 	const context = buildPreferenceContext(candidates, options?.preferences);
 	const exact = tryMatchModel(selector, candidates, context, options);
 	if (exact) return { model: exact, thinkingLevel: undefined, warning: undefined, explicitThinkingLevel: false };
@@ -676,6 +696,8 @@ export interface ResolvedModelRoleValue {
 	thinkingLevel?: ThinkingLevel;
 	explicitThinkingLevel: boolean;
 	warning: string | undefined;
+	/** A retired provider selector ended resolution; callers must not substitute another model. */
+	retired?: string;
 }
 
 export function resolveModelRoleValue(
@@ -697,6 +719,15 @@ export function resolveModelRoleValue(
 
 	let warning: string | undefined;
 	for (const effectivePattern of effectivePatterns) {
+		if (isRetiredSelector(effectivePattern)) {
+			return {
+				model: undefined,
+				thinkingLevel: undefined,
+				explicitThinkingLevel: false,
+				warning: RETIRED_CHAT_PROVIDER_MESSAGE,
+				retired: effectivePattern,
+			};
+		}
 		const resolved = parseModelPattern(effectivePattern, availableModels, options?.matchPreferences, {
 			modelRegistry: options?.modelRegistry,
 			sessionId: options?.sessionId,
@@ -777,6 +808,7 @@ export function resolveModelFromSettings(options: {
 		if (expanded.includes("/")) {
 			sawConfiguredProviderQualifiedRole = true;
 		}
+		if (isRetiredSelector(resolvedValue)) return undefined;
 		const resolved = resolveModelFromString(resolvedValue, availableModels, matchPreferences, modelRegistry);
 		if (resolved) return resolved;
 	}
@@ -796,7 +828,7 @@ export function resolveModelOverride(
 	const availableModels = modelRegistry.getAvailable();
 	const matchPreferences = { usageOrder: settings?.getStorage()?.getModelUsageOrder() };
 	for (const pattern of modelPatterns) {
-		const { model, thinkingLevel, explicitThinkingLevel } = resolveModelRoleValue(pattern, availableModels, {
+		const { model, thinkingLevel, explicitThinkingLevel, retired } = resolveModelRoleValue(pattern, availableModels, {
 			settings,
 			matchPreferences,
 			modelRegistry,
@@ -805,6 +837,7 @@ export function resolveModelOverride(
 		if (model) {
 			return { model, thinkingLevel, explicitThinkingLevel };
 		}
+		if (retired) break;
 	}
 	return { explicitThinkingLevel: false };
 }
@@ -820,7 +853,14 @@ export function isQuotaOnlyFallbackProvider(provider: string | undefined): boole
 	return provider === "anthropic" || provider === "openai-codex";
 }
 
-export class ProtectedPrimaryUnavailableError extends Error {}
+export class ProtectedPrimaryUnavailableError extends Error {
+	constructor(
+		message: string,
+		readonly retiredSelector?: string,
+	) {
+		super(message);
+	}
+}
 
 export interface ModelChainResolutionOptions {
 	managedFallback?: boolean;
@@ -864,6 +904,9 @@ export async function resolveModelChainWithAuth(
 			await options.refreshMissingCodexPrimary();
 			options.signal?.throwIfAborted();
 			candidate = resolveModelRoleValue(selector, modelRegistry.getAvailable(), lookupOptions);
+		}
+		if (candidate.retired) {
+			throw new ProtectedPrimaryUnavailableError(RETIRED_CHAT_PROVIDER_MESSAGE, candidate.retired);
 		}
 		const protectedPrimary =
 			activeIndex === 0 &&
@@ -972,6 +1015,9 @@ export async function resolveModelOverrideWithAuthFallback(
 			sessionId: canonicalScope,
 		};
 		const candidate = resolveModelRoleValue(pattern, availableModels, lookupOptions);
+		if (candidate.retired) {
+			throw new ProtectedPrimaryUnavailableError(RETIRED_CHAT_PROVIDER_MESSAGE, candidate.retired);
+		}
 		if (!requestedModel && candidate.model) {
 			requestedModel = candidate.model;
 			requestedResolution = candidate;
@@ -1060,6 +1106,7 @@ export function resolveRoleSelection(
 			matchPreferences,
 			modelRegistry,
 		});
+		if (resolved.retired) break;
 		if (resolved.model) {
 			return { model: resolved.model, thinkingLevel: resolved.thinkingLevel };
 		}
@@ -1123,6 +1170,11 @@ export async function resolveModelScope(
 	};
 
 	for (const pattern of patterns) {
+		if (isRetiredSelector(pattern)) {
+			logger.debug("Skipping model pattern for a retired provider", { pattern });
+			continue;
+		}
+
 		// Check if pattern contains glob characters
 		if (pattern.includes("*") || pattern.includes("?") || pattern.includes("[")) {
 			// Extract the optional thinking suffix once, preserving route suffixes.
@@ -1245,6 +1297,9 @@ export function resolveCliModel(options: {
 }): ResolveCliModelResult {
 	const { cliProvider, cliModel, modelRegistry, preferences } = options;
 	if (!cliModel) return { model: undefined, selector: undefined, warning: undefined, error: undefined };
+	if (cliProvider ? isRetiredChatProvider(cliProvider) : isRetiredSelector(cliModel)) {
+		return { model: undefined, selector: undefined, warning: undefined, error: RETIRED_CHAT_PROVIDER_MESSAGE };
+	}
 
 	const availableModels = modelRegistry.getAll();
 	if (availableModels.length === 0) {
@@ -1290,6 +1345,7 @@ export function resolveCliModel(options: {
 				allowInvalidThinkingSelectorFallback: false,
 				modelRegistry: provider ? undefined : modelRegistry,
 				preferences,
+				providerScoped: provider !== undefined,
 			});
 
 	if (!resolved.model) {

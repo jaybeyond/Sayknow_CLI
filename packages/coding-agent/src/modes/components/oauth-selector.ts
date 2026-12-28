@@ -1,3 +1,4 @@
+import { RETIRED_GOOGLE_LOGIN_PROVIDER_IDS } from "@sayknow-cli/ai";
 import { getOAuthProviders } from "@sayknow-cli/ai/utils/oauth";
 import type { OAuthProviderInfo } from "@sayknow-cli/ai/utils/oauth/types";
 import { Container, matchesKey, Spacer, TruncatedText } from "@sayknow-cli/tui";
@@ -13,15 +14,13 @@ const OAUTH_SELECTOR_MAX_VISIBLE = 10;
 export const ANTIGRAVITY_LOGIN_ID = "antigravity-acp";
 export const ANTIGRAVITY_LOGIN_ALIASES: ReadonlySet<string> = new Set([ANTIGRAVITY_LOGIN_ID, "antigravity", "google"]);
 const ANTIGRAVITY_LOGIN_ENTRY = { id: ANTIGRAVITY_LOGIN_ID, name: "Google Antigravity (ACP)", available: true };
+
 /**
  * Legacy Google OAuth login entries replaced by `Google Antigravity (ACP)`.
  * Hidden from `/login` so only one Google login path is offered, while `/logout`
  * still surfaces previously stored credentials so existing users can clear them.
  */
-export const RETIRED_GOOGLE_LOGIN_PROVIDER_IDS: ReadonlySet<string> = new Set([
-	"google-gemini-cli",
-	"google-antigravity",
-]);
+export { RETIRED_GOOGLE_LOGIN_PROVIDER_IDS };
 export const RETIRED_GOOGLE_LOGIN_WARNING =
 	"Legacy Google OAuth login is retired. Use Google Antigravity (ACP) from /login (or /login antigravity-acp).";
 /**

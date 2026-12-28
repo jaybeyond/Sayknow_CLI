@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "bun:test";
 import { ThinkingLevel } from "@sayknow-cli/agent-core";
+import { RETIRED_CHAT_PROVIDER_MESSAGE } from "@sayknow-cli/ai";
 import { logger } from "@sayknow-cli/utils";
 import { executeNotificationControlCommand } from "../src/sdk/bus";
 
@@ -298,6 +299,20 @@ describe("executeNotificationControlCommand", () => {
 		expect(usage.message).not.toContain("Duplicate");
 	});
 
+	test("refuses a retired model selector without touching the session model", async () => {
+		const { ctx } = fakeCtx({
+			modelRegistry: { getAvailable: () => [{ provider: "google", id: "gemini-2.5-pro" }] },
+		});
+		const apiState = fakeApi();
+		expect(
+			await executeNotificationControlCommand(
+				{ name: "model", action: "set", selector: "google/gemini-2.5-pro" },
+				ctx as any,
+				apiState.api as any,
+			),
+		).toEqual({ status: "error", message: RETIRED_CHAT_PROVIDER_MESSAGE });
+		expect(apiState.temporaryModelCalls).toEqual([]);
+	});
 	test("keeps local usage and emits a secret-safe log when canonical usage fetch fails", async () => {
 		const secret = "credential-sentinel@example.invalid";
 		const { ctx } = fakeCtx();

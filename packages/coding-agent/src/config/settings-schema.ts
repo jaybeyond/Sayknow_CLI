@@ -3881,7 +3881,7 @@ export const SETTINGS_SCHEMA = {
 				{
 					value: "gemini",
 					label: "Gemini",
-					description: "Google Search grounding via Gemini (uses google-gemini-cli or google-antigravity OAuth)",
+					description: "Google Search grounding via Gemini (requires an existing Google OAuth credential)",
 				},
 				{ value: "zai", label: "Z.AI", description: "Calls Z.AI webSearchPrime MCP" },
 				{ value: "tavily", label: "Tavily", description: "Requires TAVILY_API_KEY" },
@@ -3909,7 +3909,11 @@ export const SETTINGS_SCHEMA = {
 				{ value: "openai", label: "OpenAI", description: "Uses gpt-image-2 via OpenAI Responses/Codex" },
 				{ value: "gemini", label: "Gemini", description: "Requires GEMINI_API_KEY" },
 				{ value: "openrouter", label: "OpenRouter", description: "Requires OPENROUTER_API_KEY" },
-				{ value: "antigravity", label: "Antigravity", description: "Requires login with google-antigravity" },
+				{
+					value: "antigravity",
+					label: "Antigravity",
+					description: "Requires an existing google-antigravity credential",
+				},
 				{
 					value: "alibaba",
 					label: "Alibaba Bailian",

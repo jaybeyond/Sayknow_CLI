@@ -12,8 +12,7 @@ import {
 	fetchOpenAICompatibleModels,
 	getBundledModels,
 	getBundledProviders,
-	googleAntigravityModelManagerOptions,
-	googleGeminiCliModelManagerOptions,
+	isRetiredChatProvider,
 	type Model,
 	type ModelManagerOptions,
 	type ModelRefreshStrategy,
@@ -708,23 +707,6 @@ function extractLlamaCppInputCapabilities(payload: Record<string, unknown>): ("t
 	return modalities.vision === true ? ["text", "image"] : ["text"];
 }
 
-function extractGoogleOAuthToken(value: string | undefined): string | undefined {
-	if (!isAuthenticated(value)) return undefined;
-	try {
-		const parsed = JSON.parse(value) as { token?: unknown };
-		if (Object.hasOwn(parsed, "token")) {
-			if (typeof parsed.token !== "string") {
-				return undefined;
-			}
-			const token = parsed.token.trim();
-			return token.length > 0 ? token : undefined;
-		}
-	} catch {
-		// OAuth values for Google providers are expected to be JSON, but custom setups may already provide raw token.
-	}
-	return value;
-}
-
 function getOAuthCredentialsForProvider(authStorage: AuthStorage, provider: string): OAuthCredential[] {
 	const providerEntry = authStorage.getAll()[provider];
 	if (!providerEntry) {
@@ -1248,7 +1230,8 @@ export class ModelRegistry {
 		} = this.#loadCustomModels();
 		this.#configError = configError;
 		this.#keylessProviders = keylessProviders;
-		this.#discoverableProviders = discoverableProviders;
+		// Retired chat providers never discover: no cache load, no request.
+		this.#discoverableProviders = discoverableProviders.filter(p => !isRetiredChatProvider(p.provider));
 		this.#customModelOverlays = customModels;
 		this.#providerOverrides = overrides;
 		this.#modelOverrides = modelOverrides;
@@ -1268,8 +1251,7 @@ export class ModelRegistry {
 		// Merge runtime extension models so they survive refresh() cycles
 		const combined = this.#mergeCustomModels(withConfigModels, this.#runtimeModelOverlays);
 		const withModelOverrides = this.#applyModelOverrides(combined, this.#modelOverrides);
-		this.#models = this.#applyRuntimeProviderOverrides(withModelOverrides);
-		this.#rebuildCanonicalIndex();
+		this.#setModels(this.#applyRuntimeProviderOverrides(withModelOverrides), "load");
 		this.#lastStaticLoadMtime = this.#modelsConfigFile.getMtimeMs();
 	}
 
@@ -1910,8 +1892,7 @@ export class ModelRegistry {
 		// Merge runtime extension models so they survive online discovery completion
 		const combined = this.#mergeCustomModels(withConfigModels, this.#runtimeModelOverlays);
 		const withModelOverrides = this.#applyModelOverrides(combined, this.#modelOverrides);
-		this.#models = this.#applyRuntimeProviderOverrides(withModelOverrides);
-		this.#rebuildCanonicalIndex();
+		this.#setModels(this.#applyRuntimeProviderOverrides(withModelOverrides), "discovery");
 	}
 
 	async #discoverProviderModels(
@@ -2045,30 +2026,10 @@ export class ModelRegistry {
 	async #collectBuiltInModelManagerOptions(): Promise<ModelManagerOptions<Api>[]> {
 		const specialProviderDescriptors: Array<{
 			providerId: string;
-			resolveKey: (value: string | undefined) => string | undefined;
 			createOptions: (key: string) => ModelManagerOptions<Api>;
 		}> = [
 			{
-				providerId: "google-antigravity",
-				resolveKey: extractGoogleOAuthToken,
-				createOptions: oauthToken =>
-					googleAntigravityModelManagerOptions({
-						oauthToken,
-						endpoint: this.getProviderBaseUrl("google-antigravity"),
-					}),
-			},
-			{
-				providerId: "google-gemini-cli",
-				resolveKey: extractGoogleOAuthToken,
-				createOptions: oauthToken =>
-					googleGeminiCliModelManagerOptions({
-						oauthToken,
-						endpoint: this.getProviderBaseUrl("google-gemini-cli"),
-					}),
-			},
-			{
 				providerId: "openai-codex",
-				resolveKey: value => value,
 				createOptions: accessToken => {
 					const accountId = resolveOAuthAccountIdForAccessToken(this.authStorage, "openai-codex", accessToken);
 					return openaiCodexModelManagerOptions({
@@ -2080,7 +2041,7 @@ export class ModelRegistry {
 		];
 		const disabledProviders = getDisabledProviderIdsFromSettings();
 		const standardProviderDescriptors = PROVIDER_DESCRIPTORS.filter(
-			descriptor => !disabledProviders.has(descriptor.providerId),
+			descriptor => !disabledProviders.has(descriptor.providerId) && !isRetiredChatProvider(descriptor.providerId),
 		);
 		const enabledSpecialProviderDescriptors = specialProviderDescriptors.filter(
 			descriptor => !disabledProviders.has(descriptor.providerId),
@@ -2109,7 +2070,7 @@ export class ModelRegistry {
 
 		for (let i = 0; i < enabledSpecialProviderDescriptors.length; i++) {
 			const descriptor = enabledSpecialProviderDescriptors[i];
-			const key = descriptor.resolveKey(specialKeys[i]);
+			const key = specialKeys[i];
 			if (!isAuthenticated(key)) {
 				continue;
 			}
@@ -2564,6 +2525,23 @@ export class ModelRegistry {
 		});
 	}
 
+	/**
+	 * Commit the final model set. Retired chat providers are dropped here, whatever
+	 * the source (bundled, cache, discovery, models.json, extension).
+	 */
+	#setModels(models: Model<Api>[], source: "load" | "discovery" | "extension"): void {
+		const retired = new Map<string, number>();
+		this.#models = models.filter(model => {
+			if (!isRetiredChatProvider(model.provider)) return true;
+			retired.set(model.provider, (retired.get(model.provider) ?? 0) + 1);
+			return false;
+		});
+		for (const [provider, count] of retired) {
+			logger.debug("retired_provider_filtered", { provider, count, source });
+		}
+		this.#rebuildCanonicalIndex();
+	}
+
 	#rebuildCanonicalIndex(): void {
 		// #models has already changed by the time a rebuild is requested; drop the
 		// availability cache even when the index rebuild itself is deferred.
@@ -2846,6 +2824,9 @@ export class ModelRegistry {
 	getProviderBaseUrl(provider: string): string | undefined {
 		return (
 			this.#models.find(m => m.provider === provider && m.baseUrl)?.baseUrl ??
+			// Retired providers have no models to carry a user override; non-chat callers still need it.
+			this.#runtimeProviderOverrides.get(provider)?.baseUrl ??
+			this.#providerOverrides.get(provider)?.baseUrl ??
 			resolveProviderBaseUrlFromEnv(provider)
 		);
 	}
@@ -3094,14 +3075,12 @@ export class ModelRegistry {
 			if (config.oauth?.modifyModels) {
 				const credential = this.authStorage.getOAuthCredential(providerName);
 				if (credential) {
-					this.#models = config.oauth.modifyModels(withRuntimeTransportOverride, credential);
-					this.#rebuildCanonicalIndex();
+					this.#setModels(config.oauth.modifyModels(withRuntimeTransportOverride, credential), "extension");
 					return;
 				}
 			}
 
-			this.#models = withRuntimeTransportOverride;
-			this.#rebuildCanonicalIndex();
+			this.#setModels(withRuntimeTransportOverride, "extension");
 			return;
 		}
 

@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 import * as readline from "node:readline";
 import { AuthStorage, SqliteAuthCredentialStore } from "./auth-storage";
+import { isRetiredChatProvider, RETIRED_CHAT_PROVIDER_MESSAGE } from "./model-retirements";
 import { getOAuthProviders } from "./utils/oauth";
 import type { OAuthProvider } from "./utils/oauth/types";
 
-const PROVIDERS = getOAuthProviders();
+const PROVIDERS = getOAuthProviders().filter(p => !isRetiredChatProvider(p.id));
 
 function prompt(rl: readline.Interface, question: string): Promise<string> {
 	const { promise, resolve, reject } = Promise.withResolvers<string>();
@@ -244,6 +245,7 @@ Examples:
 			process.exit(1);
 		}
 
+		if (isRetiredChatProvider(provider)) throw new Error(RETIRED_CHAT_PROVIDER_MESSAGE);
 		if (!PROVIDERS.some(p => p.id === provider)) {
 			console.error(`Unknown provider: ${provider}`);
 			console.error(`Use 'bunx @sayknow-cli/ai list' to see available providers`);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effort, type Model } from "@sayknow-cli/ai";
+import { Effort, type Model, RETIRED_CHAT_PROVIDER_MESSAGE } from "@sayknow-cli/ai";
 import {
 	expandRoleAlias,
 	findInitialModel,
@@ -955,5 +955,72 @@ describe("expandRoleAlias", () => {
 		const settings = Settings.isolated();
 
 		expect(expandRoleAlias("pi/vision", settings)).toBe("pi/vision");
+	});
+});
+
+describe("retired chat provider selectors", () => {
+	const routed = { ...mockModels[0], id: "google/gemini-2.5-pro", provider: "openrouter" } as Model;
+	const available = [routed, mockModels[1]] as Model[];
+	const registry = {
+		getAll: () => available,
+		getAvailable: () => available,
+		getCanonicalVariants: () => [],
+		getApiKey: async () => undefined,
+	};
+
+	test.each([
+		{ cliModel: "google/gemini-2.5-pro" },
+		{ cliModel: " Google /gemini-2.5-pro:high" },
+		{ cliModel: "google-antigravity/gemini-2.5-pro" },
+		{ cliModel: "google-gemini-cli/gemini-2.5-pro" },
+		{ cliModel: "google-vertex/gemini-2.5-pro" },
+		{ cliProvider: "google", cliModel: "gemini-2.5-pro" },
+		{ cliProvider: "google", cliModel: "openrouter/google/gemini-2.5-pro" },
+	])("CLI rejects %o instead of matching a routed raw ID", flags => {
+		const result = resolveCliModel({ ...flags, modelRegistry: registry });
+
+		expect(result.model).toBeUndefined();
+		expect(result.error).toBe(RETIRED_CHAT_PROVIDER_MESSAGE);
+	});
+
+	test.each([
+		{ cliModel: "openrouter/google/gemini-2.5-pro" },
+		{ cliProvider: "openrouter", cliModel: "google/gemini-2.5-pro" },
+	])("CLI keeps the explicit route %o", flags => {
+		const result = resolveCliModel({ ...flags, modelRegistry: registry });
+
+		expect(result.error).toBeUndefined();
+		expect(result.model).toBe(routed);
+	});
+
+	test("a missing raw ID under an explicit provider is not reported as retired", () => {
+		const result = resolveCliModel({
+			cliProvider: "openrouter",
+			cliModel: "google/missing",
+			modelRegistry: registry,
+		});
+
+		expect(result.warning).toBeUndefined();
+		expect(result.error).toContain("not found");
+	});
+
+	test("role lists and overrides stop at the retired entry", () => {
+		const patterns = ["google/gemini-2.5-pro", "openai/gpt-4o"];
+
+		expect(resolveModelRoleValue(patterns, available)).toMatchObject({ model: undefined, retired: patterns[0] });
+		expect(resolveModelOverride(patterns, registry).model).toBeUndefined();
+	});
+
+	test("model scope drops retired patterns, including globs over routed raw IDs", async () => {
+		const scoped = await resolveModelScope(["google/*", "google/gemini-2.5-pro", "openai/gpt-4o"], registry);
+
+		expect(scoped.map(entry => entry.model)).toEqual([mockModels[1]]);
+	});
+
+	test.each([
+		{ chain: ["google/gemini-2.5-pro", "openai/gpt-4o"] },
+		{ chain: ["openai/gpt-4o", "google/gemini-2.5-pro", "openrouter/google/gemini-2.5-pro"] },
+	])("fallback chain %o does not advance past a retired entry", async ({ chain }) => {
+		await expect(resolveModelChainWithAuth(chain, registry)).rejects.toThrow(RETIRED_CHAT_PROVIDER_MESSAGE);
 	});
 });

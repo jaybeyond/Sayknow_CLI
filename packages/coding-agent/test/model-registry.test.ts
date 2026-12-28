@@ -184,6 +184,104 @@ describe("ModelRegistry", () => {
 		});
 	}
 
+	describe("retired chat providers", () => {
+		const retiredIds = ["google", "google-antigravity", "google-gemini-cli", "google-vertex"];
+
+		test("drops bundled, custom and extension models while keeping other provider ids", () => {
+			writeRawModelsJson({
+				google: providerConfig("https://google.example.com/v1", [{ id: "gemini-custom" }], "google-generative-ai"),
+				"my-gemini": providerConfig(
+					"https://my-gemini.example.com/v1",
+					[{ id: "google/gemini-custom" }],
+					"google-generative-ai",
+				),
+				"antigravity-acp": providerConfig("https://acp.example.com/v1", [{ id: "gemini-custom" }]),
+			});
+
+			const registry = new ModelRegistry(authStorage, modelsJsonPath);
+			registry.registerProvider("google-vertex", {
+				baseUrl: "https://vertex.example.com/v1",
+				apiKey: "TEST_KEY",
+				api: "openai-completions",
+				models: [
+					{
+						id: "extension-model",
+						name: "extension-model",
+						reasoning: false,
+						input: ["text"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: 100_000,
+						maxTokens: 8_000,
+					},
+				],
+			});
+
+			for (const models of [registry.getAll(), registry.getAvailable()]) {
+				expect(models.filter(model => retiredIds.includes(model.provider))).toEqual([]);
+			}
+			expect(registry.find("google", "gemini-custom")).toBeUndefined();
+			expect(registry.find("google-vertex", "extension-model")).toBeUndefined();
+			expect(registry.find("my-gemini", "google/gemini-custom")).toBeDefined();
+			expect(registry.find("antigravity-acp", "gemini-custom")).toBeDefined();
+			expect(registry.getAvailable().map(model => model.provider)).toEqual(
+				expect.arrayContaining(["my-gemini", "antigravity-acp"]),
+			);
+		});
+
+		test("ignores cached models and sends no discovery request for retired providers", async () => {
+			const discovery = (baseUrl: string) => ({
+				baseUrl,
+				apiKey: "TEST_KEY",
+				api: "openai-completions",
+				discovery: { type: "openai-models-list" },
+			});
+			writeRawModelsJson({
+				google: discovery("https://retired.example.com/v1"),
+				"my-gemini": discovery("https://my-gemini.example.com/v1"),
+			});
+			authStorage.setRuntimeApiKey("google-antigravity", JSON.stringify({ token: "test-token" }));
+			authStorage.setRuntimeApiKey("google-gemini-cli", JSON.stringify({ token: "test-token" }));
+			writeModelCache<"google-generative-ai">(
+				"google",
+				Date.now(),
+				[
+					{
+						id: "gemini-cached",
+						name: "gemini-cached",
+						api: "google-generative-ai",
+						provider: "google",
+						baseUrl: "https://retired.example.com/v1",
+						reasoning: false,
+						input: ["text"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: 100_000,
+						maxTokens: 8_000,
+					},
+				],
+				true,
+				"",
+				cacheDbPath,
+			);
+			const requests: string[] = [];
+			using _hook = hookFetch(input => {
+				requests.push(String(input));
+				return new Response(JSON.stringify({ data: [{ id: "discovered" }] }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			});
+
+			const registry = new ModelRegistry(authStorage, modelsJsonPath);
+			expect(registry.find("google", "gemini-cached")).toBeUndefined();
+			await registry.refresh("online");
+
+			expect(registry.getDiscoverableProviders()).not.toContain("google");
+			expect(registry.getAll().filter(model => retiredIds.includes(model.provider))).toEqual([]);
+			expect(registry.find("my-gemini", "discovered")).toBeDefined();
+			expect(requests.filter(url => /retired\.example\.com|googleapis\.com/.test(url))).toEqual([]);
+		});
+	});
+
 	describe("provider base URL environment variables", () => {
 		test("does not bake the public OpenAI API URL into bundled OpenAI models", () => {
 			const restore = unsetEnvForTest("OPENAI_BASE_URL");
@@ -250,10 +348,9 @@ describe("ModelRegistry", () => {
 			const restore = setEnvForTest("GEMINI_BASE_URL", "https://gemini-proxy.example.com/v1beta");
 			try {
 				const registry = new ModelRegistry(authStorage, modelsJsonPath);
-				const googleModels = getModelsForProvider(registry, "google");
 
-				expect(googleModels.length).toBeGreaterThan(0);
-				expect(googleModels.every(model => model.baseUrl === "https://gemini-proxy.example.com/v1beta")).toBe(true);
+				// No chat models for the retired provider, but non-chat callers keep the base URL.
+				expect(getModelsForProvider(registry, "google")).toHaveLength(0);
 				expect(registry.getProviderBaseUrl("google")).toBe("https://gemini-proxy.example.com/v1beta");
 			} finally {
 				restore();
@@ -874,23 +971,19 @@ describe("ModelRegistry", () => {
 			});
 
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
-			const googleModels = getModelsForProvider(registry, "google");
+			const openaiModels = getModelsForProvider(registry, "openai");
 
-			// Google models should still have their original baseUrl
-			expect(googleModels.length).toBeGreaterThan(0);
-			expect(googleModels[0].baseUrl).not.toBe("https://my-proxy.example.com/v1");
+			// OpenAI models should still have their original baseUrl
+			expect(openaiModels.length).toBeGreaterThan(0);
+			expect(openaiModels[0].baseUrl).not.toBe("https://my-proxy.example.com/v1");
 		});
 
 		test("can mix baseUrl override and models merge", () => {
 			writeRawModelsJson({
 				// baseUrl-only for anthropic
 				anthropic: overrideConfig("https://anthropic-proxy.example.com/v1"),
-				// Add custom model for google (merged with built-ins)
-				google: providerConfig(
-					"https://google-proxy.example.com/v1",
-					[{ id: "gemini-custom" }],
-					"google-generative-ai",
-				),
+				// Add custom model for openai (merged with built-ins)
+				openai: providerConfig("https://openai-proxy.example.com/v1", [{ id: "gpt-custom" }], "openai-responses"),
 			});
 
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
@@ -900,10 +993,10 @@ describe("ModelRegistry", () => {
 			expect(anthropicModels.length).toBeGreaterThan(1);
 			expect(anthropicModels[0].baseUrl).toBe("https://anthropic-proxy.example.com/v1");
 
-			// Google: built-ins plus custom model
-			const googleModels = getModelsForProvider(registry, "google");
-			expect(googleModels.length).toBeGreaterThan(1);
-			expect(googleModels.some(m => m.id === "gemini-custom")).toBe(true);
+			// OpenAI: built-ins plus custom model
+			const openaiModels = getModelsForProvider(registry, "openai");
+			expect(openaiModels.length).toBeGreaterThan(1);
+			expect(openaiModels.some(m => m.id === "gpt-custom")).toBe(true);
 		});
 
 		test("refresh() picks up baseUrl override changes", async () => {
@@ -1074,7 +1167,7 @@ describe("ModelRegistry", () => {
 
 			const registry = new ModelRegistry(authStorage, modelsJsonPath);
 
-			expect(getModelsForProvider(registry, "google").length).toBeGreaterThan(0);
+			expect(getModelsForProvider(registry, "groq").length).toBeGreaterThan(0);
 			expect(getModelsForProvider(registry, "openai").length).toBeGreaterThan(0);
 		});
 

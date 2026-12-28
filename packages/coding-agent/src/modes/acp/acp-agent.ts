@@ -36,6 +36,7 @@ import {
 	type SetSessionModeResponse,
 	type TerminalHandle,
 } from "@agentclientprotocol/sdk";
+import { isRetiredChatProvider, isRetiredSelector, RETIRED_CHAT_PROVIDER_MESSAGE } from "@sayknow-cli/ai";
 import { getAgentDir, logger, sanitizeText } from "@sayknow-cli/utils";
 import packageJson from "../../../package.json" with { type: "json" };
 import {
@@ -70,6 +71,13 @@ export const ACP_BOOTSTRAP_RACE_GUARD_MS = 50;
 const MAX_ACP_REPLAY_PAGES = 10_000;
 
 type JsonObject = Record<string, unknown>;
+/** SDK controls that start a model turn, so they share the retired-model prompt guard. */
+const PROMPTING_CONTROL_OPERATIONS: ReadonlySet<unknown> = new Set([
+	"turn.prompt",
+	"turn.steer",
+	"turn.follow_up",
+	"turn.abort_and_prompt",
+]);
 /**
  * ACP prompt completion is tied to lifecycle activity observed after dispatch.
  * A fast host may stream and finish a turn before acknowledging `turn.prompt`,
@@ -118,6 +126,10 @@ type SessionRecord = {
 	toolArgs: Map<string, unknown>;
 	/** Actionable model-profile authentication failure detected before prompt dispatch. */
 	authFailure?: string;
+	/** The session's current model is retired (session hosts outlive upgrades). */
+	retiredModel?: boolean;
+	/** A retired startup model was skipped; prompts wait for an explicit selection instead of the host default. */
+	retiredStartupModel?: boolean;
 	activePrompt?: PromptWaiter;
 };
 type Endpoint = { url: string; token: string };
@@ -126,6 +138,7 @@ type BrokerSession = {
 	sessionId: string;
 	locator?: { repo?: string };
 	live?: boolean;
+	terminalUncertain?: boolean;
 	endpointGeneration?: number;
 	endpointMtimeMs?: number;
 	title?: string;
@@ -149,6 +162,11 @@ function parseAcpStartupOptions(value: unknown): AcpStartupOptions | undefined {
 
 function object(value: unknown): JsonObject | undefined {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : undefined;
+}
+
+function assertSelectedModelUsable(record: SessionRecord): void {
+	if (record.retiredModel || record.retiredStartupModel)
+		throw new AcpSdkAdapterError("invalid_input", RETIRED_CHAT_PROVIDER_MESSAGE);
 }
 
 const REVERSE_METHODS: Readonly<Record<string, string>> = {
@@ -483,10 +501,11 @@ function modelConfigOptions(query: unknown, current: string | undefined): { valu
 	for (const item of pageItems(query)) {
 		const model = object(item);
 		if (!model || typeof model.provider !== "string" || typeof model.id !== "string") continue;
+		if (isRetiredChatProvider(model.provider)) continue;
 		const value = `${model.provider}/${model.id}`;
 		options.set(value, typeof model.name === "string" ? model.name : value);
 	}
-	if (current && !options.has(current)) options.set(current, current);
+	if (current && !options.has(current) && !isRetiredSelector(current)) options.set(current, current);
 	return [...options].map(([value, name]) => ({ value, name }));
 }
 
@@ -529,10 +548,11 @@ export function acpSessionStateFromConfig(query: unknown, modelCatalogQuery?: un
 				],
 			},
 			...ACP_CONFIG_OPTIONS.flatMap(option => {
+				const isModel = option.id === MODEL_CONFIG_ID;
 				const value =
-					option.id === MODEL_CONFIG_ID && useModelPresets
+					isModel && useModelPresets
 						? (values.get(MODEL_PRESET_CONFIG_KEY) ?? ACP_CUSTOM_MODEL_PRESET)
-						: values.get(option.id);
+						: (values.get(option.id) ?? (isModel ? "" : undefined));
 				if (value === undefined) return [];
 				const options =
 					option.id === MODEL_CONFIG_ID
@@ -542,6 +562,8 @@ export function acpSessionStateFromConfig(query: unknown, modelCatalogQuery?: un
 						: option.id === THINKING_CONFIG_ID
 							? thinkingOptions
 							: [...option.options];
+				// A retired default leaves the session without a model; keep the picker so one can be chosen.
+				if (isModel && value === "" && options.length === 0) return [];
 				return [
 					{
 						...option,
@@ -684,7 +706,8 @@ export async function applyAcpStartupOptions(
 	adapter: Pick<AcpSdkAdapter, "setModel" | "control">,
 	options: AcpStartupOptions | undefined,
 ): Promise<void> {
-	if (options?.modelId) await adapter.setModel(options.modelId);
+	// A retired startup model is skipped, never substituted: newSession then refuses prompts until one is chosen.
+	if (options?.modelId && !isRetiredSelector(options.modelId)) await adapter.setModel(options.modelId);
 	if (options?.thinkingLevel) await adapter.control("thinking.set", { level: options.thinkingLevel });
 }
 
@@ -858,7 +881,7 @@ export class AcpAgent implements Agent {
 				cwd: params.cwd,
 				target: { path: params.cwd },
 				...(this.#startupOptions?.modelPreset ? { modelPreset: this.#startupOptions.modelPreset } : {}),
-				...(mcpServers.length > 0 ? { mcpServers, readinessTimeoutMs: ACP_MCP_LIFECYCLE_TIMEOUT_MS } : {}),
+				...(mcpServers.length > 0 ? { mcpServers } : {}),
 			},
 			randomUUID(),
 			mcpServers,
@@ -868,6 +891,8 @@ export class AcpAgent implements Agent {
 		try {
 			await this.#attach(id, params.cwd, endpoint(result));
 			await applyAcpStartupOptions(this.#adapter(id), this.#startupOptions);
+			const record = this.#sessions.get(id);
+			if (record && isRetiredSelector(this.#startupOptions?.modelId ?? "")) record.retiredStartupModel = true;
 			this.#scheduleBootstrap(id);
 			return { sessionId: id, ...(await this.#sessionState(id, true)) };
 		} catch (error) {
@@ -907,7 +932,7 @@ export class AcpAgent implements Agent {
 				sourceSessionId: params.sessionId,
 				sourceSessionPath: source,
 				target: { path: params.cwd },
-				...(mcpServers.length > 0 ? { mcpServers, readinessTimeoutMs: ACP_MCP_LIFECYCLE_TIMEOUT_MS } : {}),
+				...(mcpServers.length > 0 ? { mcpServers } : {}),
 			},
 			randomUUID(),
 			mcpServers,
@@ -1027,13 +1052,19 @@ export class AcpAgent implements Agent {
 			case MODE_CONFIG_ID:
 				await this.setSessionMode({ sessionId: params.sessionId, modeId: params.value });
 				break;
-			case MODEL_CONFIG_ID:
+			case MODEL_CONFIG_ID: {
+				const record = this.#sessions.get(params.sessionId);
 				if (this.#startupOptions?.modelPreset === undefined) {
+					if (isRetiredSelector(params.value))
+						throw new AcpSdkAdapterError("invalid_input", RETIRED_CHAT_PROVIDER_MESSAGE);
 					await this.#adapter(params.sessionId).setModel(params.value);
+					if (record) record.retiredStartupModel = false;
 				} else if (params.value !== ACP_CUSTOM_MODEL_PRESET) {
 					await this.#adapter(params.sessionId).control("model.profile.set", { id: params.value });
+					if (record) record.retiredStartupModel = false;
 				}
 				break;
+			}
 			case THINKING_CONFIG_ID:
 				{
 					// Only a level the current model's catalog advertises is accepted, and the
@@ -1071,6 +1102,9 @@ export class AcpAgent implements Agent {
 	async prompt(params: PromptRequest): Promise<PromptResponse> {
 		const record = this.#sessions.get(params.sessionId);
 		if (!record) throw new AcpSdkAdapterError("not_found", `Unsupported ACP session: ${params.sessionId}`);
+		// Another route may have replaced the model since the last state read, so re-read before refusing.
+		if (record.retiredModel) await this.#sessionState(params.sessionId);
+		assertSelectedModelUsable(record);
 		if (record.activePrompt) throw new AcpSdkAdapterError("conflict", "ACP session already has an active prompt.");
 		if (record.authFailure) throw new AcpSdkAdapterError("authentication_failed", record.authFailure);
 		const payload = acpPromptPayload(params.prompt);
@@ -1150,7 +1184,18 @@ export class AcpAgent implements Agent {
 			}
 			const id = typeof params.sessionId === "string" ? params.sessionId : undefined;
 			if (!id) throw new AcpSdkAdapterError("invalid_input", "sessionId is required.");
+			const record = this.#sessions.get(id);
+			const operation = method === "_skc/sdk/control" ? params.operation : undefined;
+			const input = object(params.input);
+			if (operation === "model.set" && typeof input?.id === "string" && isRetiredSelector(input.id))
+				throw new AcpSdkAdapterError("invalid_input", RETIRED_CHAT_PROVIDER_MESSAGE);
+			if (record && PROMPTING_CONTROL_OPERATIONS.has(operation)) {
+				if (record.retiredModel) await this.#sessionState(id);
+				assertSelectedModelUsable(record);
+			}
 			const result = await this.#adapter(id).handle(method, params);
+			if (record && (operation === "model.set" || operation === "model.profile.set"))
+				record.retiredStartupModel = false;
 			return object(result) ?? {};
 		} catch (error) {
 			const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "internal";
@@ -1274,7 +1319,7 @@ export class AcpAgent implements Agent {
 				sessionId: id,
 				sessionPath: saved,
 				target: { path: cwd },
-				...(mcpServers.length > 0 ? { mcpServers, readinessTimeoutMs: ACP_MCP_LIFECYCLE_TIMEOUT_MS } : {}),
+				...(mcpServers.length > 0 ? { mcpServers } : {}),
 			},
 			randomUUID(),
 			mcpServers,
@@ -1290,12 +1335,25 @@ export class AcpAgent implements Agent {
 		for (const item of Array.isArray(result?.sessions) ? result.sessions : []) {
 			const session = object(item) as BrokerSession | undefined;
 			if (session?.sessionId !== id) continue;
-			if (typeof session.locator?.repo !== "string" || path.resolve(session.locator.repo) !== path.resolve(cwd))
-				throw new AcpSdkAdapterError("conflict", `Broker returned conflicting session scope for ${id}.`);
 			matches.push(session);
 		}
 		if (matches.length > 1) throw new AcpSdkAdapterError("conflict", `Broker returned duplicate session id: ${id}`);
-		return matches[0];
+		const session = matches[0];
+		// Older brokers recorded a placeholder when startup failed before registration.
+		// Only a dead placeholder may fall through to the cwd-owned transcript lookup.
+		if (
+			session?.locator?.repo === "unknown" &&
+			session.live === false &&
+			session.terminalUncertain === true &&
+			session.endpointGeneration === 0
+		)
+			return undefined;
+		if (
+			session &&
+			(typeof session.locator?.repo !== "string" || path.resolve(session.locator.repo) !== path.resolve(cwd))
+		)
+			throw new AcpSdkAdapterError("conflict", `Broker returned conflicting session scope for ${id}.`);
+		return session;
 	}
 
 	async #attach(id: string, cwd: string, discovered: Endpoint, epoch = this.#sessionEpoch(id)): Promise<void> {
@@ -1780,6 +1838,7 @@ export class AcpAgent implements Agent {
 			record.adapter.query(modelPreset === undefined ? "models.list/current" : "models.profiles.list"),
 		]);
 		record.authFailure = undefined;
+		record.retiredModel = isRetiredSelector(configValues(config).get(MODEL_CONFIG_ID) ?? "");
 		if (modelPreset !== undefined) {
 			const activePreset = configValues(config).get(MODEL_PRESET_CONFIG_KEY);
 			const activeProfile = pageItems(modelCatalog)
@@ -2112,7 +2171,12 @@ export class AcpAgent implements Agent {
 		mcpServers: SessionLifecycleMcpServer[],
 	): Promise<unknown> {
 		try {
-			return await (await this.#brokerAdapter()).global(operation, input, idempotencyKey);
+			// Cold desktop starts need the same readiness budget even without MCP servers.
+			return await (await this.#brokerAdapter()).global(
+				operation,
+				{ ...input, readinessTimeoutMs: ACP_MCP_LIFECYCLE_TIMEOUT_MS },
+				idempotencyKey,
+			);
 		} catch (error) {
 			const code =
 				typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"

@@ -94,6 +94,7 @@ import {
 	type ImageContent,
 	isContextOverflow,
 	isRecoveryAdmissionErrorMessage,
+	isRetiredSelector,
 	isUsageLimitError,
 	type Message,
 	type MessageAttribution,
@@ -101,6 +102,7 @@ import {
 	modelsAreEqual,
 	type OAuthRefreshOptions,
 	type ProviderSessionState,
+	RETIRED_CHAT_PROVIDER_MESSAGE,
 	RecoveryAdmissionError,
 	RecoveryBudget,
 	type RecoveryRequestKind,
@@ -210,6 +212,7 @@ import {
 	formatModelString,
 	isQuotaOnlyFallbackProvider,
 	managedCursorFallbackUnavailableReason,
+	ProtectedPrimaryUnavailableError,
 	parseModelString,
 	type ResolvedModelRoleValue,
 	resolveModelChainWithAuth,
@@ -15124,7 +15127,13 @@ export class AgentSession {
 			: configuredChain
 				? { ...configuredChain, entries: [...configuredChain.entries] }
 				: { role: "default", entries: settingsEntries, origin: "session", explicitHead: true };
-		const chain = this.#withFallbackExtras(configured);
+		// A retired head only meets a live model when that model was picked over the
+		// stale chain, so the pick replaces it.
+		const chain = this.#withFallbackExtras(
+			this.model && isRetiredSelector(configured.entries[0] ?? "")
+				? { role: "default", entries: [formatModelString(this.model)], origin: "session", explicitHead: true }
+				: configured,
+		);
 		const existing = this.#defaultFallbackController;
 		if (
 			existing &&
@@ -15337,6 +15346,10 @@ export class AgentSession {
 				modelRegistry: this.#modelRegistry,
 				sessionId: this.sessionId,
 			});
+			// A retired entry ends the walk: skipping past it would substitute another model.
+			if (resolved.retired) {
+				throw new ProtectedPrimaryUnavailableError(RETIRED_CHAT_PROVIDER_MESSAGE);
+			}
 			if (!resolved.model) {
 				controller.onResolutionSkip("unknown_model");
 				continue;
@@ -17719,7 +17732,11 @@ export class AgentSession {
 									sessionContext.configuredModelChains.default?.origin ?? "session",
 								),
 						},
-					);
+					).catch((error: unknown) => {
+						// The rollback below reports this as a notice instead of rethrowing.
+						if (error instanceof ProtectedPrimaryUnavailableError) unavailableDefaultChainMessage = error.message;
+						throw error;
+					});
 					const controller = this.#defaultFallbackChain();
 					this.seedDefaultFallbackResolution(resolution.activeIndex, resolution.skips);
 					if (!resolution.model) {

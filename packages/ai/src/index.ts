@@ -7,6 +7,7 @@ export * from "./auth-storage";
 export * from "./context-cap-policy";
 export * from "./model-cache";
 export * from "./model-manager";
+export * from "./model-retirements";
 export * from "./model-thinking";
 export * from "./models";
 export * from "./provider-details";

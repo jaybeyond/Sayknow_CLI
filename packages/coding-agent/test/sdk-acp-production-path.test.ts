@@ -1076,6 +1076,43 @@ test("production ACP preserves lifecycle, turn, replay, and connection ownership
 	expect(brokerRequests.slice(brokerRequestsBeforeScopeConflict)).toEqual([
 		expect.objectContaining({ operation: "session.list", input: { cwd } }),
 	]);
+	const placeholder = {
+		sessionId: created.sessionId,
+		locator: { repo: "unknown" },
+		live: false,
+		endpointGeneration: 0,
+		terminalUncertain: true,
+	};
+	for (const override of [{ live: true }, { endpointGeneration: 1 }, { terminalUncertain: false }]) {
+		brokerSessions = [{ ...placeholder, ...override }];
+		await expect(
+			scopeConflictingLoader.loadSession({ sessionId: created.sessionId, cwd, mcpServers: [] }),
+		).rejects.toThrow("Broker returned conflicting session scope");
+	}
+	brokerSessions = [placeholder];
+	const recoveryAbort = new AbortController();
+	const recoveryAgent = new AcpAgent(
+		{
+			signal: recoveryAbort.signal,
+			sessionUpdate: async () => {},
+			closed: Promise.withResolvers<void>().promise,
+		} as unknown as AgentSideConnection,
+		{ agentDir },
+	);
+	const beforeRecovery = brokerRequests.length;
+	await bounded(
+		recoveryAgent.loadSession({ sessionId: created.sessionId, cwd, mcpServers: [] }),
+		"recover failed startup",
+	);
+	expect(brokerRequests.slice(beforeRecovery)).toContainEqual(
+		expect.objectContaining({ operation: "session.list", input: { resolveSessionId: created.sessionId, cwd } }),
+	);
+	expect(lifecycleInputs.at(-1)).toMatchObject({
+		cwd,
+		sessionPath: path.join(cwd, "owned-session.jsonl"),
+		readinessTimeoutMs: 30_500,
+	});
+	recoveryAbort.abort();
 	scopeConflictAbort.abort();
 	brokerSessions = [{ sessionId: created.sessionId, locator: { repo: cwd }, live: true, endpointGeneration: 1 }];
 	const deletingPrompt = agent.prompt({ sessionId: created.sessionId, prompt: [{ type: "text", text: "delete me" }] });

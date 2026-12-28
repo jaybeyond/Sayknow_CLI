@@ -1330,7 +1330,7 @@ export const imageGenTool: CustomTool<typeof imageGenSchema, ImageGenToolDetails
 			const apiKey = await findImageApiKey(ctx.modelRegistry, ctx.model, sessionId);
 			if (!apiKey) {
 				throw new Error(
-					"No image API credentials found. Use a GPT Responses/Codex model with OpenAI credentials, login with google-antigravity, or set OPENROUTER_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY, or ALIBABA_TOKEN_PLAN_API_KEY.",
+					"No image API credentials found. Use a GPT Responses/Codex model with OpenAI credentials, or set OPENROUTER_API_KEY, GEMINI_API_KEY, GOOGLE_API_KEY, or ALIBABA_TOKEN_PLAN_API_KEY.",
 				);
 			}
 
@@ -1413,7 +1413,7 @@ export const imageGenTool: CustomTool<typeof imageGenSchema, ImageGenToolDetails
 			if (provider === "antigravity") {
 				if (!apiKey.projectId) {
 					throw new Error(
-						"Antigravity image generation requires a projectId, but the stored google-antigravity credential only contains an access token. Run the google-antigravity login flow again so the projectId is stored, then retry.",
+						"Antigravity image generation requires a projectId, but the stored google-antigravity credential only contains an access token. Legacy login is retired. Select Gemini and set GEMINI_API_KEY or GOOGLE_API_KEY.",
 					);
 				}
 

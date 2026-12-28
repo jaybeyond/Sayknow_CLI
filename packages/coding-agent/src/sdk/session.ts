@@ -14,9 +14,11 @@ import {
 	type AssistantMessage,
 	type AuthCredentialSelector,
 	type CredentialDisabledEvent,
+	isRetiredSelector,
 	type Message,
 	type Model,
 	type ProviderSessionState,
+	RETIRED_CHAT_PROVIDER_MESSAGE,
 	type SimpleStreamOptions,
 	streamSimple,
 	type ToolResultMessage,
@@ -1342,7 +1344,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 					},
 				).catch((error: unknown) => {
 					if (!(error instanceof ProtectedPrimaryUnavailableError)) throw error;
-					pendingPrimary = defaultModelEntries[0];
+					pendingPrimary = error.retiredSelector ?? defaultModelEntries[0];
 					modelFallbackMessage = error.message;
 					return undefined;
 				});
@@ -1357,6 +1359,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 		// If still no model, try settings default.
 		// Skip settings fallback when an explicit model was requested.
+		// A retired default stays pending so no other model is substituted for it.
+		if (!hasExplicitModel && !model && !pendingPrimary && defaultRoleSpec.retired) {
+			pendingPrimary = defaultRoleSpec.retired;
+			modelFallbackMessage = RETIRED_CHAT_PROVIDER_MESSAGE;
+		}
 		if (!hasExplicitModel && !model && !pendingPrimary && quotaOnlyDefault && !defaultRoleSpec.model) {
 			pendingPrimary = firstDefault;
 			modelFallbackMessage = `Could not resolve ${firstDefault}; automatic model fallback was not attempted.`;
@@ -2074,13 +2081,16 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				}
 				thinkingLevel = resolveThinkingLevelForModel(resolved, thinkingLevel);
 			} else {
-				modelFallbackMessage = `Model "${options.modelPattern}" not found`;
+				modelFallbackMessage = isRetiredSelector(options.modelPattern)
+					? RETIRED_CHAT_PROVIDER_MESSAGE
+					: `Model "${options.modelPattern}" not found`;
 			}
 		}
 
 		// Some credentials/models become available only after extensions register.
 		// Retry the protected selector, not the other entries in its fallback chain.
-		if (!model && pendingPrimary) {
+		// A retired selector can never become available, so it keeps its own message.
+		if (!model && pendingPrimary && !isRetiredSelector(pendingPrimary)) {
 			let allowed = await resolveAllowedModels(modelRegistry, settings, modelMatchPreferences);
 			// Interactive startup refreshes discovery in the background only after session creation.
 			// A saved Codex selector may already exist in the account catalog, but not in static models.

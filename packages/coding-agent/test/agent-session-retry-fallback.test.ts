@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
 import { Agent } from "@sayknow-cli/agent-core";
-import { type AssistantMessage, getBundledModel } from "@sayknow-cli/ai";
+import { type AssistantMessage, getBundledModel, RETIRED_CHAT_PROVIDER_MESSAGE } from "@sayknow-cli/ai";
 import { createMockModel } from "@sayknow-cli/ai/providers/mock";
 import { AssistantMessageEventStream } from "@sayknow-cli/ai/utils/event-stream";
 import type { TransportFailureFacts } from "@sayknow-cli/ai/utils/fallback-transport";
@@ -14,6 +14,7 @@ import {
 	DefaultModelSelectionRecoveryError,
 } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
+import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
 import { TempDir } from "@sayknow-cli/utils";
 import { inMemorySessionManager } from "./helpers/in-memory-session";
 
@@ -1032,6 +1033,76 @@ describe("AgentSession retry fallback", () => {
 		await session.waitForIdle();
 
 		expect(streamOptions).toEqual([{ fallbackManaged: undefined, fallbackAttempt: undefined }]);
+	});
+
+	it("stops a runtime fallback at a retired entry instead of skipping past it", async () => {
+		const primary = getBundledModel("anthropic", "claude-sonnet-4-5");
+		const third = getBundledModel("openai", "gpt-4o-mini");
+		if (!primary || !third) throw new Error("Expected bundled test models");
+
+		const requestedModels: string[] = [];
+		const agent = new Agent({
+			getApiKey: provider => `${provider}-test-key`,
+			initialState: { model: primary, systemPrompt: ["Test"], tools: [], messages: [] },
+			streamFn: requestedModel => {
+				requestedModels.push(`${requestedModel.provider}/${requestedModel.id}`);
+				return quotaFailureStream(requestedModel);
+			},
+		});
+		const settings = Settings.isolated({ "compaction.enabled": false, "fallback.maxAttempts": 1 });
+		settings.setModelRole("default", `${primary.provider}/${primary.id}`);
+		session = new AgentSession({ agent, sessionManager: inMemorySessionManager(), settings, modelRegistry });
+		session.setConfiguredModelChain(
+			"default",
+			[`${primary.provider}/${primary.id}`, "google/gemini-2.5-pro", `${third.provider}/${third.id}`],
+			"test",
+		);
+		const notices: string[] = [];
+		session.subscribe(event => {
+			if (event.type === "notice") notices.push(event.message);
+		});
+
+		await session.prompt("Exhaust the primary");
+		await session.waitForIdle();
+
+		expect(requestedModels).toEqual([`${primary.provider}/${primary.id}`]);
+		expect(session.model).toMatchObject({ provider: primary.provider, id: primary.id });
+		expect(notices.some(notice => notice.includes(RETIRED_CHAT_PROVIDER_MESSAGE))).toBe(true);
+	});
+
+	it("refuses to switch to a session saved on a retired model", async () => {
+		const primary = getBundledModel("anthropic", "claude-sonnet-4-5");
+		if (!primary) throw new Error("Expected bundled test model");
+
+		const target = SessionManager.create(tempDir.path(), tempDir.path());
+		target.appendConfiguredModelChain({
+			role: "default",
+			entries: ["google/gemini-2.5-pro"],
+			origin: "model_selection",
+			explicitHead: true,
+			cleared: false,
+		});
+		await target.rewriteEntries();
+		const targetFile = target.getSessionFile();
+		if (!targetFile) throw new Error("Expected persisted target session");
+		await target.close();
+		const savedBytes = await Bun.file(targetFile).text();
+
+		session = new AgentSession({
+			agent: new Agent({ initialState: { model: primary, systemPrompt: ["Test"], tools: [], messages: [] } }),
+			sessionManager: SessionManager.create(tempDir.path(), tempDir.path()),
+			settings: Settings.isolated({ "compaction.enabled": false }),
+			modelRegistry,
+		});
+		const notices: string[] = [];
+		session.subscribe(event => {
+			if (event.type === "notice") notices.push(event.message);
+		});
+
+		expect(await session.switchSession(targetFile)).toBe(false);
+		expect(notices).toContain(`Could not restore session model: ${RETIRED_CHAT_PROVIDER_MESSAGE}`);
+		expect(session.model).toMatchObject({ provider: primary.provider, id: primary.id });
+		expect(await Bun.file(targetFile).text()).toBe(savedBytes);
 	});
 
 	it("normalizes suppression by base selector and clears it on model refresh", async () => {

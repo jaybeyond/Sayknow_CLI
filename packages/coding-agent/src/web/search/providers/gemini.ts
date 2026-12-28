@@ -394,7 +394,7 @@ export async function searchGemini(params: GeminiSearchParams): Promise<SearchRe
 	const auth = await findGeminiAuth(params.authStorage, params.sessionId, params.signal);
 	if (!auth) {
 		throw new Error(
-			"No Gemini OAuth credentials found. Login with 'skc /login google-gemini-cli' or 'skc /login google-antigravity' to enable Gemini web search.",
+			"Gemini web search requires an existing Google OAuth credential. Legacy login is retired. Select another search provider.",
 		);
 	}
 

@@ -139,6 +139,11 @@ it("returns the real terminal outcome when a slow spawn is stamped by a concurre
 		expect(
 			rows.filter(row => JSON.stringify(row.response ?? "").includes("terminal evidence could not be verified")),
 		).toHaveLength(0);
+		// The child never registered: the retained index row must still carry the launch scope.
+		await broker.index.refresh();
+		expect(broker.index.listSessions().sessions).toMatchObject([
+			{ locator: { repo: agentDir, stateRoot: path.join(agentDir, ".skc", "state") }, terminalUncertain: true },
+		]);
 	} finally {
 		if (previousCommand === undefined) delete process.env.SKC_SDK_SESSION_COMMAND;
 		else process.env.SKC_SDK_SESSION_COMMAND = previousCommand;
