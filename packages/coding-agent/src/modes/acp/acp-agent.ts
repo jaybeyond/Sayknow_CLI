@@ -128,8 +128,6 @@ type SessionRecord = {
 	authFailure?: string;
 	/** The session's current model is retired (session hosts outlive upgrades). */
 	retiredModel?: boolean;
-	/** A retired startup model was skipped; prompts wait for an explicit selection instead of the host default. */
-	retiredStartupModel?: boolean;
 	activePrompt?: PromptWaiter;
 };
 type Endpoint = { url: string; token: string };
@@ -164,9 +162,15 @@ function object(value: unknown): JsonObject | undefined {
 	return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : undefined;
 }
 
-function assertSelectedModelUsable(record: SessionRecord): void {
-	if (record.retiredModel || record.retiredStartupModel)
-		throw new AcpSdkAdapterError("invalid_input", RETIRED_CHAT_PROVIDER_MESSAGE);
+/** The host reports `changed: false` when it kept the previous model, e.g. for a model without credentials. */
+function modelChangeApplied(value: unknown): boolean {
+	const response = object(value);
+	return (object(response?.result) ?? response)?.changed !== false;
+}
+
+/** A start that failed before its host ever registered. It holds no openable endpoint. */
+function neverRegistered(session: BrokerSession): boolean {
+	return session.live === false && session.terminalUncertain === true && session.endpointGeneration === 0;
 }
 
 const REVERSE_METHODS: Readonly<Record<string, string>> = {
@@ -801,6 +805,11 @@ export class AcpAgent implements Agent {
 	readonly #resolvingExisting = new Map<string, PendingAttachment>();
 	readonly #knownSessionCwds = new Map<string, string>();
 	readonly #knownSessionMetadata = new Map<string, { title?: string; updatedAt?: string }>();
+	/**
+	 * Sessions whose retired startup model was skipped: prompts wait for an explicit selection instead of
+	 * using the host default. Keyed by id because a transport reattach replaces the session record.
+	 */
+	readonly #retiredStartupSessions = new Set<string>();
 	readonly #pendingCloseIdempotencyKeys = new Map<string, string>();
 	readonly #sessionEpochs = new Map<string, number>();
 	readonly #tearingDown = new Map<string, number>();
@@ -891,8 +900,7 @@ export class AcpAgent implements Agent {
 		try {
 			await this.#attach(id, params.cwd, endpoint(result));
 			await applyAcpStartupOptions(this.#adapter(id), this.#startupOptions);
-			const record = this.#sessions.get(id);
-			if (record && isRetiredSelector(this.#startupOptions?.modelId ?? "")) record.retiredStartupModel = true;
+			if (isRetiredSelector(this.#startupOptions?.modelId ?? "")) this.#retiredStartupSessions.add(id);
 			this.#scheduleBootstrap(id);
 			return { sessionId: id, ...(await this.#sessionState(id, true)) };
 		} catch (error) {
@@ -939,6 +947,7 @@ export class AcpAgent implements Agent {
 		);
 		const id = sessionId(result);
 		this.#knownSessionCwds.set(id, params.cwd);
+		if (this.#retiredStartupSessions.has(params.sessionId)) this.#retiredStartupSessions.add(id);
 		try {
 			await this.#attach(id, params.cwd, endpoint(result));
 			this.#scheduleBootstrap(id);
@@ -977,11 +986,31 @@ export class AcpAgent implements Agent {
 			}
 		}
 		return paginateAcpSessions(
-			listed,
+			await this.#withoutFailedStarts(listed, params.cwd ?? undefined),
 			params.cwd ?? undefined,
 			this.#cursor(params.cursor),
 			this.#knownSessionMetadata,
 		);
+	}
+
+	/** Drops starts that failed before registering, unless a saved conversation can still be opened. */
+	async #withoutFailedStarts(listed: unknown[], cwd: string | undefined): Promise<unknown[]> {
+		const openable = await Promise.all(
+			listed.map(async item => {
+				const session = object(item) as BrokerSession | undefined;
+				const repo = session?.locator?.repo;
+				if (!session || !neverRegistered(session) || !repo || repo === "unknown" || (cwd && repo !== cwd))
+					return true;
+				try {
+					await this.#resolveSavedSession(session.sessionId, repo);
+					return true;
+				} catch (error) {
+					if (error instanceof AcpSdkAdapterError && error.code === "not_found") return false;
+					throw error;
+				}
+			}),
+		);
+		return listed.filter((_, index) => openable[index]);
 	}
 
 	closeSession(params: CloseSessionRequest): Promise<CloseSessionResponse> {
@@ -1053,16 +1082,15 @@ export class AcpAgent implements Agent {
 				await this.setSessionMode({ sessionId: params.sessionId, modeId: params.value });
 				break;
 			case MODEL_CONFIG_ID: {
-				const record = this.#sessions.get(params.sessionId);
+				let result: unknown;
 				if (this.#startupOptions?.modelPreset === undefined) {
 					if (isRetiredSelector(params.value))
 						throw new AcpSdkAdapterError("invalid_input", RETIRED_CHAT_PROVIDER_MESSAGE);
-					await this.#adapter(params.sessionId).setModel(params.value);
-					if (record) record.retiredStartupModel = false;
+					result = await this.#adapter(params.sessionId).setModel(params.value);
 				} else if (params.value !== ACP_CUSTOM_MODEL_PRESET) {
-					await this.#adapter(params.sessionId).control("model.profile.set", { id: params.value });
-					if (record) record.retiredStartupModel = false;
-				}
+					result = await this.#adapter(params.sessionId).control("model.profile.set", { id: params.value });
+				} else break;
+				if (modelChangeApplied(result)) this.#retiredStartupSessions.delete(params.sessionId);
 				break;
 			}
 			case THINKING_CONFIG_ID:
@@ -1104,7 +1132,7 @@ export class AcpAgent implements Agent {
 		if (!record) throw new AcpSdkAdapterError("not_found", `Unsupported ACP session: ${params.sessionId}`);
 		// Another route may have replaced the model since the last state read, so re-read before refusing.
 		if (record.retiredModel) await this.#sessionState(params.sessionId);
-		assertSelectedModelUsable(record);
+		this.#assertSelectedModelUsable(params.sessionId, record);
 		if (record.activePrompt) throw new AcpSdkAdapterError("conflict", "ACP session already has an active prompt.");
 		if (record.authFailure) throw new AcpSdkAdapterError("authentication_failed", record.authFailure);
 		const payload = acpPromptPayload(params.prompt);
@@ -1191,11 +1219,11 @@ export class AcpAgent implements Agent {
 				throw new AcpSdkAdapterError("invalid_input", RETIRED_CHAT_PROVIDER_MESSAGE);
 			if (record && PROMPTING_CONTROL_OPERATIONS.has(operation)) {
 				if (record.retiredModel) await this.#sessionState(id);
-				assertSelectedModelUsable(record);
+				this.#assertSelectedModelUsable(id, record);
 			}
 			const result = await this.#adapter(id).handle(method, params);
-			if (record && (operation === "model.set" || operation === "model.profile.set"))
-				record.retiredStartupModel = false;
+			if ((operation === "model.set" || operation === "model.profile.set") && modelChangeApplied(result))
+				this.#retiredStartupSessions.delete(id);
 			return object(result) ?? {};
 		} catch (error) {
 			const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "internal";
@@ -1210,6 +1238,11 @@ export class AcpAgent implements Agent {
 	}
 	get closed(): Promise<void> {
 		return this.#connection.closed;
+	}
+
+	#assertSelectedModelUsable(id: string, record: SessionRecord): void {
+		if (record.retiredModel || this.#retiredStartupSessions.has(id))
+			throw new AcpSdkAdapterError("invalid_input", RETIRED_CHAT_PROVIDER_MESSAGE);
 	}
 
 	#sessionEpoch(id: string): number {
@@ -1341,13 +1374,7 @@ export class AcpAgent implements Agent {
 		const session = matches[0];
 		// Older brokers recorded a placeholder when startup failed before registration.
 		// Only a dead placeholder may fall through to the cwd-owned transcript lookup.
-		if (
-			session?.locator?.repo === "unknown" &&
-			session.live === false &&
-			session.terminalUncertain === true &&
-			session.endpointGeneration === 0
-		)
-			return undefined;
+		if (session?.locator?.repo === "unknown" && neverRegistered(session)) return undefined;
 		if (
 			session &&
 			(typeof session.locator?.repo !== "string" || path.resolve(session.locator.repo) !== path.resolve(cwd))

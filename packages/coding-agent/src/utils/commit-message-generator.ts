@@ -62,6 +62,8 @@ function getModelCandidates(
 		matchPreferences,
 		modelRegistry: registry,
 	});
+	// A retired default must not send the diff to whichever provider comes first.
+	if (configured.retired) return [];
 	addCandidate(configured.model, configured.thinkingLevel);
 
 	for (const model of availableModels) {

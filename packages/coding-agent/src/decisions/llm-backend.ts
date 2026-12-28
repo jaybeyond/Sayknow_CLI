@@ -20,7 +20,7 @@ import { type Api, type AssistantMessage, completeSimple, type Model, type Tool 
 import { logger } from "@sayknow-cli/utils";
 import { ANTIGRAVITY_ACP_API } from "../antigravity/acp-runtime";
 import type { ModelRegistry } from "../config/model-registry";
-import { resolveRoleSelection } from "../config/model-resolver";
+import { resolveModelRoleValue } from "../config/model-resolver";
 import type { Settings } from "../config/settings";
 import {
 	type Answer,
@@ -397,8 +397,16 @@ export function createLlmDecisionBackend(deps: LlmBackendDeps): DecisionBackend 
 			// fall through to the next one, as the title generator does.
 			const usable = (model: Model<Api> | undefined) => (model?.api === ANTIGRAVITY_ACP_API ? undefined : model);
 			const override = usable(deps.model);
-			const configured =
-				override ?? usable(resolveRoleSelection(["smol"], deps.settings, available, deps.registry)?.model);
+			const smol = override
+				? undefined
+				: resolveModelRoleValue(deps.settings.getModelRole("smol"), available, {
+						settings: deps.settings,
+						matchPreferences: { usageOrder: deps.settings.getStorage()?.getModelUsageOrder() },
+						modelRegistry: deps.registry,
+					});
+			// The user picked a model that is gone; ranking another one would be a silent substitution.
+			if (smol?.retired) return null;
+			const configured = override ?? usable(smol?.model);
 			const preferredProvider =
 				typeof deps.preferredProvider === "function" ? deps.preferredProvider() : deps.preferredProvider;
 			const candidates = configured

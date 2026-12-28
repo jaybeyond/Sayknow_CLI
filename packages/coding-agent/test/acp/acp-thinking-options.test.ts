@@ -38,6 +38,7 @@ function catalog(model: string, validLevels: string[]): unknown {
 type ThinkingFixture = {
 	agent: AcpAgent;
 	sessionId: string;
+	cwd: string;
 	controlOperations: string[];
 	dispose(): void;
 };
@@ -45,7 +46,7 @@ type ThinkingFixture = {
 async function createThinkingFixture(
 	validLevels: string[],
 	applyThinking: boolean,
-	overrides: { model?: string; startupModelId?: string } = {},
+	overrides: { model?: string; startupModelId?: string; rejectModelSet?: boolean } = {},
 ): Promise<ThinkingFixture> {
 	const tempDir = TempDir.createSync("@acp-thinking-options-");
 	const agentDir = path.join(tempDir.path(), "agent");
@@ -108,6 +109,24 @@ async function createThinkingFixture(
 							endpoint: { sessionId, pid: process.pid, url: `ws://127.0.0.1:${server.port}`, token },
 						};
 					}
+					if (frame.operation === "session.list")
+						result = {
+							sessions: [
+								{ sessionId, locator: { repo: cwd }, live: true, endpointGeneration: 1 },
+								...["failed-start", "failed-resume"].map(id => ({
+									sessionId: id,
+									locator: { repo: cwd },
+									live: false,
+									terminalUncertain: true,
+									endpointGeneration: 0,
+								})),
+							],
+							...((frame.input as { resolveSessionId?: string })?.resolveSessionId === "failed-resume"
+								? { savedSession: { id: "failed-resume", path: path.join(cwd, "failed-resume.jsonl") } }
+								: {}),
+						};
+					if (frame.operation === "session.get_endpoint")
+						result = { sessionId, url: `ws://127.0.0.1:${server.port}`, token };
 					socket.send(JSON.stringify({ type: "broker_response", id: frame.id, ok: true, result }));
 					return;
 				}
@@ -141,7 +160,8 @@ async function createThinkingFixture(
 				if (frame.operation === "thinking.set" && applyThinking) {
 					currentThinking = String((frame.input as { level?: unknown })?.level ?? "off");
 				}
-				socket.send(JSON.stringify({ type: "control_response", id: frame.id, ok: true, result: {} }));
+				const result = frame.operation === "model.set" && overrides.rejectModelSet ? { changed: false } : {};
+				socket.send(JSON.stringify({ type: "control_response", id: frame.id, ok: true, result }));
 			},
 		},
 	});
@@ -176,6 +196,7 @@ async function createThinkingFixture(
 	return {
 		agent,
 		sessionId: created.sessionId,
+		cwd,
 		controlOperations,
 		dispose: () => {
 			abort.abort();
@@ -330,6 +351,54 @@ test("skips a retired startup model and refuses prompts until one is selected", 
 			input: { text: "hi" },
 		});
 		expect(fixture.controlOperations).toEqual(["permission_mode.set", "model.set", "turn.steer"]);
+	} finally {
+		fixture.dispose();
+	}
+});
+
+test("keeps refusing prompts when the host did not apply the selected model", async () => {
+	const fixture = await createThinkingFixture(["off"], true, {
+		startupModelId: "google/gemini-2.5-pro",
+		rejectModelSet: true,
+	});
+	try {
+		await fixture.agent.setSessionConfigOption({
+			sessionId: fixture.sessionId,
+			configId: "model",
+			value: "test/reasoning-model",
+		});
+		await fixture.agent.extMethod("_skc/sdk/control", {
+			sessionId: fixture.sessionId,
+			operation: "model.set",
+			input: { id: "test/reasoning-model" },
+		});
+		await expect(
+			fixture.agent.prompt({ sessionId: fixture.sessionId, prompt: [{ type: "text", text: "hi" }] }),
+		).rejects.toThrow(RETIRED_CHAT_PROVIDER_MESSAGE);
+	} finally {
+		fixture.dispose();
+	}
+});
+
+test("keeps refusing prompts after the session is attached again", async () => {
+	const fixture = await createThinkingFixture(["off"], true, { startupModelId: "google/gemini-2.5-pro" });
+	try {
+		await fixture.agent.closeSession({ sessionId: fixture.sessionId });
+		await fixture.agent.resumeSession({ sessionId: fixture.sessionId, cwd: fixture.cwd, mcpServers: [] });
+		await expect(
+			fixture.agent.prompt({ sessionId: fixture.sessionId, prompt: [{ type: "text", text: "hi" }] }),
+		).rejects.toThrow(RETIRED_CHAT_PROVIDER_MESSAGE);
+		expect(fixture.controlOperations).not.toContain("turn.prompt");
+	} finally {
+		fixture.dispose();
+	}
+});
+
+test("lists a session that never registered only when its conversation was saved", async () => {
+	const fixture = await createThinkingFixture(["off"], true);
+	try {
+		const listed = await fixture.agent.listSessions({ cwd: fixture.cwd });
+		expect(listed.sessions.map(session => session.sessionId)).toEqual([fixture.sessionId, "failed-resume"]);
 	} finally {
 		fixture.dispose();
 	}

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { RETIRED_CHAT_PROVIDER_MESSAGE } from "@sayknow-cli/ai";
 import { processIncarnation } from "../src/sdk/broker/process-incarnation";
 import {
 	connectSessionDaemon,
@@ -37,6 +38,27 @@ describe("Shared multi-session daemon (skc serve)", () => {
 		expect(gone(process.pid)).toBe(false);
 		expect(gone(ended.pid)).toBe(true);
 	});
+
+	test("refuses a retired model instead of opening the session on the default", async () => {
+		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-sdaemon-"));
+		cleanupDirs.push(dir);
+		const socketPath = path.join(dir, "daemon.sock");
+		const handle = await startSessionDaemon({ socketPath, defaultCwd: dir });
+		cleanupHandles.push(handle);
+		const client = await connectSessionDaemon(socketPath);
+		try {
+			const base = { cwd: dir, noSession: true, noTools: true, noSkills: true, noLsp: true };
+			const refused = { ev: "error", code: "model_not_found", message: RETIRED_CHAT_PROVIDER_MESSAGE };
+			const model = "google/gemini-2.5-pro";
+			expect(await client.request({ op: "create_session", ...base, model })).toMatchObject(refused);
+			expect(handle.sessionCount()).toBe(0);
+			const live = await client.request({ op: "create_session", ...base });
+			if (live.ev !== "session_created") throw new Error(`Expected a session, got ${live.ev}`);
+			expect(await client.request({ op: "set_model", sessionId: live.sessionId, model })).toMatchObject(refused);
+		} finally {
+			client.close();
+		}
+	}, 30_000);
 
 	test("multiplexes multiple concurrent sessions in one process over Unix socket with low marginal RAM", async () => {
 		const dir = await fs.mkdtemp(path.join(os.tmpdir(), "skc-sdaemon-"));

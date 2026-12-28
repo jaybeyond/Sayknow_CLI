@@ -821,3 +821,11 @@ test("skips image and tts flash models that do not support function calling", as
 	expect(result?.model).toBe("google/gemini-2.5-flash");
 	expect(tried).toEqual(["google/gemini-2.5-flash"]);
 });
+
+test("a retired smol role declines instead of ranking another provider's model", async () => {
+	clearDeadModelCache();
+	const { registry, picked } = registryWithAcp();
+	const backend = createLlmDecisionBackend({ registry, settings: settingsStub("google/gemini-2.5-flash") });
+	expect(await backend.decide({ state: "x", questions: tsQuestions })).toBeNull();
+	expect(picked).toEqual([]);
+});

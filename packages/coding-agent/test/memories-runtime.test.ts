@@ -17,7 +17,7 @@ import {
 } from "@sayknow-cli/coding-agent/memories";
 import * as memoryStorage from "@sayknow-cli/coding-agent/memories/storage";
 import { localBackend } from "@sayknow-cli/coding-agent/memory-backend";
-import { getAgentDbPath, Snowflake } from "@sayknow-cli/utils";
+import { getAgentDbPath, logger, Snowflake } from "@sayknow-cli/utils";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 test("namespaces isolate summaries and job rows, and clearing only removes the selected namespace", async () => {
@@ -602,6 +602,24 @@ describe("memories runtime", () => {
 			expect(fx.session.refreshBaseSystemPrompt).toHaveBeenCalledTimes(1);
 		});
 		expect(completeSpy).toHaveBeenCalledTimes(2);
+	});
+
+	test("a retired default model sends no past conversation to another provider", async () => {
+		const fx = await createFixture();
+		fx.settings.setModelRole("default", "google/gemini-2.5-pro");
+		fx.session.model = undefined;
+		await writeRollout(fx, "thread-retired");
+		const completeSpy = vi.spyOn(ai, "completeSimple").mockResolvedValue(stage1Response("thread-retired"));
+		const skipped = vi.spyOn(logger, "debug");
+		startMemoryStartupTask({
+			session: fx.session,
+			settings: fx.settings,
+			modelRegistry: fx.modelRegistry,
+			agentDir: fx.agentDir,
+			taskDepth: 0,
+		});
+		await waitFor(() => expect(skipped).toHaveBeenCalledWith("Phase1 skipped: no model available"));
+		expect(completeSpy).not.toHaveBeenCalled();
 	});
 
 	test("keeps supported reasoning efforts for thinking-capable memory models", async () => {

@@ -59,6 +59,17 @@ describe("generateCommitMessage credential text", () => {
 		expect(message).toContain("[REDACTED_TOKEN]");
 	});
 
+	it("sends no diff when the default model is retired", async () => {
+		const completeSimpleMock = vi.spyOn(ai, "completeSimple");
+		const message = await generateCommitMessage(
+			"diff --git a/src/app.ts b/src/app.ts\n+export const answer = 42;\n",
+			{ getAvailable: () => [getModelOrThrow("claude-sonnet-4-5")], getApiKey: async () => "test-key" } as never,
+			createSettings({ provider: "google", id: "gemini-2.5-pro" }),
+		);
+		expect(message).toBeNull();
+		expect(completeSimpleMock).not.toHaveBeenCalled();
+	});
+
 	it("redacts an npm token in the request and the echoed message", async () => {
 		const model = getModelOrThrow("claude-sonnet-4-5");
 		const completeSimpleMock = vi.spyOn(ai, "completeSimple").mockResolvedValue({

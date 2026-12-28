@@ -9,7 +9,7 @@
 import * as fs from "node:fs/promises";
 import * as net from "node:net";
 import * as path from "node:path";
-import type { Model } from "@sayknow-cli/ai";
+import { isRetiredSelector, type Model, RETIRED_CHAT_PROVIDER_MESSAGE } from "@sayknow-cli/ai";
 import { getAgentDir, logger, VERSION } from "@sayknow-cli/utils";
 import { ModelRegistry } from "../config/model-registry";
 import { parseModelPattern, resolveModelScope } from "../config/model-resolver";
@@ -159,6 +159,10 @@ export async function startSessionDaemon(options: SessionDaemonOptions = {}): Pr
 					return;
 				}
 				case "create_session": {
+					if (isRetiredSelector(req.model?.trim() ?? "")) {
+						reply({ ev: "error", code: "model_not_found", message: RETIRED_CHAT_PROVIDER_MESSAGE });
+						return;
+					}
 					const cwd = path.resolve(req.cwd || defaultCwd);
 					const cwdSettings = await getSettingsForCwd(cwd);
 					const sessionManager = req.noSession ? SessionManager.inMemory(cwd) : SessionManager.create(cwd);
@@ -291,7 +295,10 @@ export async function startSessionDaemon(options: SessionDaemonOptions = {}): Pr
 					const available = modelRegistry.getAvailable();
 					const match = parseModelPattern(req.model.trim(), available);
 					if (!match.model) {
-						reply({ ev: "error", code: "model_not_found", message: `Model not found: ${req.model}` });
+						const message = isRetiredSelector(req.model.trim())
+							? RETIRED_CHAT_PROVIDER_MESSAGE
+							: `Model not found: ${req.model}`;
+						reply({ ev: "error", code: "model_not_found", message });
 						return;
 					}
 					await entry.session.setModel(match.model);

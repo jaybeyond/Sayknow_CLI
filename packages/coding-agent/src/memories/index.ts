@@ -1510,6 +1510,7 @@ async function resolveMemoryModel(options: {
 }): Promise<Model | undefined> {
 	const { modelRegistry, session, fallbackRole } = options;
 	const requestedModel = session.settings.getModelRole(fallbackRole) || session.settings.getModelRole("default");
+	let retired = false;
 	if (requestedModel) {
 		const resolved = resolveModelRoleValue(requestedModel, modelRegistry.getAll(), {
 			settings: session.settings,
@@ -1517,8 +1518,11 @@ async function resolveMemoryModel(options: {
 			modelRegistry,
 		});
 		if (resolved.model) return resolved.model;
+		retired = resolved.retired !== undefined;
 	}
 	if (session.model) return session.model;
+	// Past conversations must not go to a provider the user never chose for them.
+	if (retired) return undefined;
 	// No configured role and no active session model (e.g. background startup
 	// before lazy model resolution): prefer the most recently used model over
 	// raw registry order. `getAll()[0]` can be a retired model the provider
