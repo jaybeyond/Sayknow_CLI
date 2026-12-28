@@ -72,6 +72,31 @@ describe("skc blueprint --write artifact scrub", () => {
 		}
 	});
 
+	it("preserves only the current plan digest in a review while scrubbing secrets", async () => {
+		const root = await tempDir();
+		try {
+			const write = async (stage: string, body: string) => {
+				const result = await runBlueprintCliCommand(
+					["--write", "--stage", stage, "--stage_n", "1", "--artifact", body, "--run-id", "bound", "--json"],
+					root,
+				);
+				expect(result.status).toBe(0);
+				return JSON.parse(result.stdout ?? "{}") as { sha256: string; path: string };
+			};
+			const plan = await write("planner", "# Plan");
+			const receipt = `path=${plan.path} sha256=${plan.sha256} stage_n=1`;
+			const unrelated = "abcdef01".repeat(8);
+			const review = await write("critic", `${receipt}\nsha256=${unrelated}\n${plan.sha256}abc123\n${SECRET}\n`);
+			const stored = await Bun.file(review.path).text();
+			expect(stored).toContain(receipt);
+			expect(stored).not.toContain("abc123");
+			expect(stored).not.toContain(unrelated);
+			expect(stored).not.toContain(SECRET);
+			expect(createHash("sha256").update(stored).digest("hex")).toBe(review.sha256);
+		} finally {
+			await fs.rm(root, { recursive: true, force: true });
+		}
+	});
 	it("keeps an ordinary plan and dedupes an identical rewrite", async () => {
 		const root = await tempDir();
 		try {

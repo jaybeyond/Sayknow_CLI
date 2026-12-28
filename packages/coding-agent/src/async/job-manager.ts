@@ -146,7 +146,7 @@ export interface SubagentRecord {
 	historicalJobIds: string[];
 	status: SubagentLifecycle;
 	sessionFile: string | null;
-	/** False for ephemeral sessions (no persistent artifacts dir). */
+	/** A managed session can be resumable without exposing its file path. */
 	resumable: boolean;
 	queued?: { ownerId?: string; seq: number; message?: string; createdAt: number };
 	/** Resolved model the subagent was asked to use, e.g. "openai-codex/gpt-5.5". */
@@ -500,13 +500,7 @@ export class AsyncJobManager {
 
 				if (job.status === "cancelled") {
 					job.resultText = outcome.kind === "completed" ? outcome.text : outcome.note;
-					this.#runLifecycle(id, "terminal", job);
-					this.#scheduleEviction(id);
-					this.#markRecordTerminal(id, "cancelled");
-					this.#drainResumeQueue();
-					return;
-				}
-				if (outcome.kind === "paused") {
+				} else if (outcome.kind === "paused") {
 					// Sole canonical writer of the running -> paused transition. No
 					// delivery and no eviction scheduling: a paused subagent stays
 					// listed and resumable from its sessionFile.
@@ -516,35 +510,23 @@ export class AsyncJobManager {
 					this.#markRecordPaused(id);
 					this.#drainResumeQueue();
 					return;
+				} else {
+					job.status = "completed";
+					job.resultText = outcome.text;
 				}
-
-				job.status = "completed";
-				this.#freezeEndTime(job);
-				job.resultText = outcome.text;
-				this.#enqueueDelivery(id, outcome.text);
-				this.#runLifecycle(id, "terminal", job);
-				this.#scheduleEviction(id);
-				this.#markRecordTerminal(id, "completed");
-				this.#drainResumeQueue();
 			} catch (error) {
-				if (job.status === "cancelled") {
-					job.errorText = error instanceof Error ? error.message : String(error);
-					this.#runLifecycle(id, "terminal", job);
-					this.#scheduleEviction(id);
-					this.#markRecordTerminal(id, "cancelled");
-					this.#drainResumeQueue();
-					return;
-				}
-				this.#runLifecycle(id, "terminal", job);
-				const errorText = error instanceof Error ? error.message : String(error);
-				job.status = "failed";
-				this.#freezeEndTime(job);
-				job.errorText = errorText;
-				this.#enqueueDelivery(id, errorText);
-				this.#scheduleEviction(id);
-				this.#markRecordTerminal(id, "failed");
-				this.#drainResumeQueue();
+				if (job.status !== "cancelled") job.status = "failed";
+				job.errorText = error instanceof Error ? error.message : String(error);
 			}
+
+			// Hooks and delivery callbacks may synchronously inspect both records.
+			this.#freezeEndTime(job);
+			this.#markRecordTerminal(id, job.status);
+			this.#runLifecycle(id, "terminal", job);
+			if (job.status === "completed") this.#enqueueDelivery(id, job.resultText!);
+			if (job.status === "failed") this.#enqueueDelivery(id, job.errorText!);
+			this.#scheduleEviction(id);
+			this.#drainResumeQueue();
 		})();
 
 		this.#jobs.set(id, job);
@@ -762,16 +744,16 @@ export class AsyncJobManager {
 	registerResumeDescriptor(descriptor: ResumeDescriptor, runner?: ResumeRunner): void {
 		this.#resumeDescriptors.set(descriptor.subagentId, descriptor);
 		if (runner) this.#descriptorResumeRunners.set(descriptor.subagentId, runner);
+		else this.#descriptorResumeRunners.delete(descriptor.subagentId);
 	}
 
-	/**
-	 * Resolve the resume runner for a subagent: prefer the per-descriptor runner
-	 * captured at registration time (the originating parent's execution authority),
-	 * falling back to the process-global runner only for descriptors registered
-	 * without one.
-	 */
-	#resolveResumeRunner(subagentId: string): ResumeRunner | undefined {
-		return this.#descriptorResumeRunners.get(subagentId) ?? this.#resumeRunner;
+	#resolveResumeRunner(record: SubagentRecord): ResumeRunner | undefined {
+		const { subagentId, ownerId } = record;
+		const bound = this.#descriptorResumeRunners.get(subagentId);
+		if (record.sessionFile) return bound ?? this.#resumeRunner;
+		// TaskTool keeps the transcript in its descriptor or managed store.
+		// Only its original owner-bound runner can reopen a pathless record.
+		return ownerId && this.#resumeDescriptors.get(subagentId)?.ownerId === ownerId ? bound : undefined;
 	}
 
 	getResumeDescriptor(subagentId: string, filter?: AsyncJobFilter): ResumeDescriptor | undefined {
@@ -1039,7 +1021,7 @@ export class AsyncJobManager {
 		return { ok: true, status: rec.status };
 	}
 
-	/** Resume a non-running subagent from its sessionFile, optionally injecting a message first. */
+	/** Resume a non-running subagent from its retained context. */
 	resumeSubagent(
 		subagentId: string,
 		filter?: AsyncJobFilter,
@@ -1060,8 +1042,10 @@ export class AsyncJobManager {
 			}
 			return { ok: false, status: "queued", reason: "already_queued" };
 		}
-		if (!rec.resumable || !rec.sessionFile) return { ok: false, reason: "context_unavailable" };
-		if (!this.#resolveResumeRunner(rec.subagentId)) return { ok: false, reason: "no_runner" };
+		if (!rec.resumable) return { ok: false, reason: "context_unavailable" };
+		if (!this.#resolveResumeRunner(rec)) {
+			return { ok: false, reason: rec.sessionFile ? "no_runner" : "context_unavailable" };
+		}
 		if (this.getRunningJobs().length >= this.#maxRunningJobs) {
 			const seq = ++this.#resumeSeq;
 			rec.status = "queued";
@@ -1089,7 +1073,7 @@ export class AsyncJobManager {
 		// Clear any retained progress from the previous run so a resumed subagent
 		// never renders the prior run's tool/output as live before it emits again.
 		this.#subagentProgress.delete(rec.subagentId);
-		const runner = this.#resolveResumeRunner(rec.subagentId);
+		const runner = this.#resolveResumeRunner(rec);
 		const newJobId = runner?.(rec.subagentId, message, this.#resumeDescriptors.get(rec.subagentId));
 		if (!newJobId) return { ok: false, reason: "resume_failed" };
 		if (prevJobId && prevJobId !== newJobId) rec.historicalJobIds.push(prevJobId);
@@ -1101,7 +1085,7 @@ export class AsyncJobManager {
 
 	/** Drain queued resumes while preserving fenced owners and allowing foreign progress. */
 	#drainResumeQueue(): void {
-		if (this.#resumeQueue.length === 0) return;
+		if (this.#disposed || this.#resumeQueue.length === 0) return;
 		this.#resumeQueue.sort((a, b) => a.seq - b.seq);
 		let index = 0;
 		while (index < this.#resumeQueue.length && this.getRunningJobs().length < this.#maxRunningJobs) {
@@ -1122,6 +1106,10 @@ export class AsyncJobManager {
 					continue;
 				}
 				this.#resumeQueue.splice(index, 1);
+				if (!result.ok) {
+					rec.status = "failed";
+					rec.queued = undefined;
+				}
 			} catch (error) {
 				if (error instanceof OwnerSubagentShutdownError) {
 					index += 1;
@@ -1472,33 +1460,15 @@ export class AsyncJobManager {
 				if (delivered) continue;
 				return false;
 			}
-			const inFlightDeliveries = this.#filterInFlightDeliveries();
-			if (inFlightDeliveries.length > 0 && this.#filterDeliveries().length === 0) {
-				const delivered = await this.#waitForDeliveryPromise(inFlightDeliveries[0]?.promise, deadline);
-				if (delivered) continue;
-				return false;
-			}
-
-			this.#ensureDeliveryLoop();
-			const loop = this.#deliveryLoop;
-			if (!loop) {
+			if (!this.#hasDeliverable()) {
+				// A shutdown fence can leave queued items that no loop may deliver.
+				const pending = this.#filterInFlightDeliveries()[0];
+				if (!(await this.#waitForDeliveryPromise(pending?.promise, deadline))) return false;
 				continue;
 			}
 
-			if (!hasDeadline) {
-				await loop;
-				continue;
-			}
-
-			const remainingMs = deadline - Date.now();
-			if (remainingMs <= 0) {
-				return false;
-			}
-
-			if (await settlesWithin(loop, remainingMs)) await loop;
-			if (Date.now() >= deadline && this.hasPendingDeliveries(filter)) {
-				return false;
-			}
+			this.#ensureDeliveryLoop(true);
+			if (!(await this.#waitForDeliveryPromise(this.#deliveryLoop, deadline))) return false;
 		}
 
 		return true;
@@ -1524,8 +1494,9 @@ export class AsyncJobManager {
 		}
 		this.#monitorTombstones.clear();
 		const timeoutMs = options?.timeoutMs ?? 3_000;
+		const deadline = Date.now() + Math.max(0, timeoutMs);
 		const waitResult = await this.#waitForAllWithDeadline(timeoutMs);
-		const drained = waitResult.completed ? await this.drainDeliveries({ timeoutMs }) : false;
+		const drained = waitResult.completed && (await this.drainDeliveries({ timeoutMs: deadline - Date.now() }));
 		this.#lastDisposeDiagnostics = { stuckJobIds: waitResult.stuckJobIds, deliveriesDrained: drained };
 		if (waitResult.stuckJobIds.length > 0) {
 			logger.warn("Async job manager dispose timed out waiting for jobs", { stuckJobIds: waitResult.stuckJobIds });
@@ -1748,8 +1719,9 @@ export class AsyncJobManager {
 		};
 	}
 
-	#ensureDeliveryLoop(): void {
-		if (this.#disposed) return;
+	#ensureDeliveryLoop(draining = false): void {
+		// Disposal stops automatic restarts, but must still flush queued completions.
+		if (this.#disposed && !draining) return;
 		if (this.#deliveryLoop) {
 			return;
 		}
@@ -1803,6 +1775,7 @@ export class AsyncJobManager {
 			try {
 				await this.#onJobComplete(delivery.jobId, delivery.text, this.#jobs.get(delivery.jobId));
 			} catch (error) {
+				if (this.#disposed && !this.#inFlightDeliveries.includes(delivery)) return;
 				delivery.attempt += 1;
 				delivery.lastError = error instanceof Error ? error.message : String(error);
 				if (delivery.attempt >= DELIVERY_MAX_ATTEMPTS) {

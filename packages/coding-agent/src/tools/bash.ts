@@ -44,6 +44,7 @@ import {
 	SKC_COORDINATOR_SESSION_STATE_FILE_ENV,
 	SKC_TMUX_OWNER_SERVER_KEY_ENV,
 } from "../skc-runtime/session-state-sidecar";
+import { getActivePlanningSkill } from "../skill-state/workflow-mutation-guard";
 import { renderStatusLine } from "../tui";
 import { CachedOutputBlock } from "../tui/output-block";
 import { getSixelLineMask } from "../utils/sixel";
@@ -51,6 +52,7 @@ import { escapeXmlAttribute } from "../utils/xml-escape";
 import type { ToolSession } from ".";
 import {
 	checkBashAllowedPrefixes,
+	delegatedBlueprintStage,
 	normalizeReadOnlyBashCommand,
 	normalizeWorkflowBashCommand,
 } from "./bash-allowed-prefixes";
@@ -766,6 +768,25 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				`${mode} bash only allows the ${SKC_BLUEPRINT_ARTIFACT_ENV} env override for --artifact-env.`,
 			);
 		}
+		let commandSessionId = this.session.getSessionId?.();
+		const owner = this.session.blueprintOwnerSessionId;
+		if (owner && allowedPrefixes?.length && this.session.bashRestrictionProfile !== "read-only") {
+			const stage = delegatedBlueprintStage(command);
+			if (stage !== undefined) {
+				const role = this.session.currentAgentType;
+				if (!role || (stage !== role && !(role === "planner" && stage === "revision"))) {
+					throw new ToolError("Blueprint stage does not match the delegated role.");
+				}
+				const active = await getActivePlanningSkill(this.session.cwd, owner);
+				if (
+					active?.skill !== "blueprint" ||
+					!["planner", "revision", "architect", "critic"].includes(active.phase)
+				) {
+					throw new ToolError("The parent Blueprint review is not active.");
+				}
+				commandSessionId = owner;
+			}
+		}
 		if (allowedPrefixes && allowedPrefixes.length > 0) {
 			const commandsToCheck = rawCommand === command ? [command] : [rawCommand, command];
 			const invocationCwd =
@@ -779,7 +800,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 						? {}
 						: {
 								skcSessionBinding: {
-									sessionId: this.session.getSessionId?.() ?? null,
+									sessionId: commandSessionId ?? null,
 									worktreeRoot: this.session.cwd,
 									invocationCwd,
 								},
@@ -852,7 +873,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const resolvedEnv = {
 			...buildSkcRuntimeSessionEnv({
 				sessionFile: null,
-				sessionId: this.session.getSessionId?.(),
+				sessionId: commandSessionId,
 				cwd: this.session.cwd,
 			}),
 			...expandedEnv,
@@ -904,7 +925,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			const normalizedWorkflowCommand = normalizeWorkflowBashCommand(command, allowedPrefixes, {
 				profile: "workflow",
 				skcSessionBinding: {
-					sessionId: this.session.getSessionId?.() ?? null,
+					sessionId: commandSessionId ?? null,
 					worktreeRoot: this.session.cwd,
 					invocationCwd: commandCwd,
 				},

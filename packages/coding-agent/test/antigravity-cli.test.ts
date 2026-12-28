@@ -159,7 +159,8 @@ test.skipIf(process.platform !== "darwin")("stages and launches a discovered off
 		}
 		expect(result).toBe("launched");
 		expect(staged).toBeDefined();
-		expect(await Bun.file(staged!).exists()).toBe(false);
+		// The verified copy stays for the next connection.
+		expect(await Bun.file(staged!).exists()).toBe(true);
 	} finally {
 		await fs.rm(workspace, { recursive: true, force: true });
 	}

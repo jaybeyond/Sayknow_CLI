@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Gemini starts connecting when selected and overlaps tool discovery with preparing reusable system instructions. An expired cached sign-in may open a browser before the first question.
+- Workspace switches and tool-less one-shot requests can use fresh sessions on the same authenticated Antigravity connection when the binary, `PATH`, and `SHELL` stay outside the target workspace.
+- SKC reuses one verified private Antigravity CLI copy, checks ownership, permissions, size and signature on each connection, and disables the CLI's auto-update.
+
+### Fixed
+
+- Keep the beginning of streamed replies in scrollback when tool output collapses in narrow terminals.
+- Correct the Antigravity login guide to distinguish the SKC model switch from a standalone `agy>` session.
+
+- Distinguish SKC MCP permissions from shell commands in Antigravity planning. Ask once for ambiguous wrappers and distinguish SKC policy blocks from user declines.
+- Keep Blueprint review files in the parent run and preserve verified plan hashes. Gemini can resume bundled reviewers for revisions without repeated `yield` prompts. Execution still requires approval.
+- A final Blueprint selection hands off once to Voyage or Octo without `--force`. Expired or dismissed approvals never select the recommended action.
+- Keep Voyage in goal planning until goals exist, then allow session-bound Voyage commands without Blueprint shell restrictions. Disconnecting an MCP request cancels its pending selector.
+- Report failed background subagents as `failed` on initial runs and retries. Completion callbacks see the final status and session shutdown no longer hangs on queued results.
+- Clean up unused Antigravity CLI copies under `~/.skc/agent/antigravity-cli`, including leftovers from older versions on the next Gemini connection.
+
 ## [0.9.20] - 2026-12-24
 
 ### Fixed

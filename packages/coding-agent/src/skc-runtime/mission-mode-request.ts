@@ -67,6 +67,7 @@ function isCreateGoalsArg(value: string): boolean {
 }
 
 export function isVoyageCreateGoalsInvocation(args: readonly string[]): boolean {
+	if (args.includes("--help") || args.includes("-h")) return false;
 	const command = args.find(arg => !arg.startsWith("-"));
 	return command !== undefined && isCreateGoalsArg(command);
 }

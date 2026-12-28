@@ -28,6 +28,7 @@ import {
 	WORKFLOW_STATE_VERSION,
 	type WorkflowStateMutationOwner,
 	type WorkflowStateReceipt,
+	workflowReceiptStatus,
 } from "../skill-state/workflow-state-contract";
 import { renderCliWriteReceipt } from "./cli-write-receipt";
 import { activeSnapshotPath, auditPath, modeStatePath, sessionStateDir } from "./session-layout";
@@ -73,11 +74,13 @@ import {
 	type GenericHardPruneTarget,
 	hardPrune,
 	readExistingStateForMutation,
+	readWorkflowTransactionJournal,
 	type StateWriterAuditContext,
 	softDelete,
 	updateWorkflowTransactionJournal,
 	type WorkflowEnvelopeIntegrityMismatch,
 	withWorkflowStateLock,
+	workflowEnvelopeChecksumStatus,
 	writeGuardedWorkflowEnvelopeAtomic,
 } from "./state-writer";
 import { assertSafePathComponent, CommandError, flagValue, hasFlag, isPlainObject } from "./workflow-cli-common";
@@ -1042,6 +1045,19 @@ async function reconcileWorkflowSkillStateUnlocked(
 
 	const fromPhase =
 		typeof existingPayload.current_phase === "string" ? existingPayload.current_phase.trim() : undefined;
+	// A status probe before create-goals has no ledger yet. Do not let it
+	// release an active planning gate or renew its receipt indefinitely.
+	if (
+		mode === "voyage" &&
+		trimmedPhase === "missing" &&
+		fromPhase === "goal-planning" &&
+		existingPayload.active === true &&
+		existingPayload.session_id === sessionId &&
+		workflowEnvelopeChecksumStatus(existingPayload) === "match" &&
+		workflowReceiptStatus(existingPayload.receipt as WorkflowStateReceipt | undefined) === "fresh"
+	) {
+		return { stateFile: filePath };
+	}
 	const receipt = buildWorkflowStateReceipt({
 		cwd,
 		skill: mode,
@@ -1550,7 +1566,11 @@ async function assertSonarHandoffReady(state: Record<string, unknown>): Promise<
  * the phase remains in `skill-active-state.json` until a chain call (or
  * explicit `clear`) demotes it.
  */
-async function handleHandoffUnlocked(args: readonly string[], cwd: string): Promise<StateCommandResult> {
+async function handleHandoffUnlocked(
+	args: readonly string[],
+	cwd: string,
+	approvedRevision?: string,
+): Promise<StateCommandResult> {
 	const selectors = await resolveSelectors(args, cwd, "handoff");
 	const { skcSessionId: sessionId, threadId, turnId } = selectors;
 	const caller = selectors.mode ?? (await inferModeFromActiveState(cwd, sessionId));
@@ -1588,6 +1608,15 @@ async function handleHandoffUnlocked(args: readonly string[], cwd: string): Prom
 		);
 	}
 	const existingCaller = callerRead.kind === "valid" ? callerRead.value : {};
+	if (approvedRevision !== undefined && blueprintFinalRevision(existingCaller, sessionId) !== approvedRevision) {
+		throw new StateCommandError(
+			2,
+			"Blueprint changed after approval. Review the current plan before approving execution.",
+		);
+	}
+	if (caller === "blueprint" && existingCaller.active === false && existingCaller.current_phase === "handoff") {
+		return resumeBlueprintHandoff({ cwd, sessionId, threadId, turnId, callee, callerState: existingCaller });
+	}
 
 	const handoffAt = nowIso();
 	const mutationId = `${caller}:handoff:${callee}:${handoffAt}`;
@@ -1777,12 +1806,47 @@ async function handleHandoffUnlocked(args: readonly string[], cwd: string): Prom
 	const warnings = [calleeWrite.warning, callerWrite.warning].filter(
 		(warning): warning is string => typeof warning === "string",
 	);
-	const stampedCallerReceipt = isPlainObject(callerWrite.stamped.receipt) ? callerWrite.stamped.receipt : {};
-	const stampedCalleeReceipt = isPlainObject(calleeWrite.stamped.receipt) ? calleeWrite.stamped.receipt : {};
 	for (const warning of warnings) emitStateWarning(warning);
 	if (process.env.SKC_STATE_HANDOFF_FAIL_AFTER_CALLER === mutationId) {
 		throw new StateCommandError(1, `injected handoff failure after caller write for ${mutationId}`);
 	}
+	return finishWorkflowHandoff({
+		cwd,
+		sessionId,
+		threadId,
+		turnId,
+		caller,
+		callee,
+		handoffAt,
+		mutationId,
+		callerState: callerWrite.stamped,
+		calleeState: calleeWrite.stamped,
+		callerReceipt,
+		calleeReceipt,
+		warnings,
+	});
+}
+
+/** Final handoff step: both mode-states are persisted; publish active state and commit the journal. */
+async function finishWorkflowHandoff(input: {
+	cwd: string;
+	sessionId: string;
+	threadId: string | undefined;
+	turnId: string | undefined;
+	caller: CanonicalSkcWorkflowSkill;
+	callee: CanonicalSkcWorkflowSkill;
+	handoffAt: string;
+	mutationId: string;
+	callerState: Record<string, unknown>;
+	calleeState: Record<string, unknown>;
+	callerReceipt: WorkflowStateReceipt;
+	calleeReceipt: WorkflowStateReceipt;
+	warnings: string[];
+}): Promise<StateCommandResult> {
+	const { cwd, sessionId, threadId, turnId, caller, callee, handoffAt, mutationId, warnings } = input;
+	const callerPath = modeStateFile(cwd, caller, sessionId);
+	const stampedCallerReceipt = isPlainObject(input.callerState.receipt) ? input.callerState.receipt : {};
+	const stampedCalleeReceipt = isPlainObject(input.calleeState.receipt) ? input.calleeState.receipt : {};
 	await applyHandoffToActiveState({
 		cwd,
 		nowIso: handoffAt,
@@ -1796,24 +1860,24 @@ async function handleHandoffUnlocked(args: readonly string[], cwd: string): Prom
 			threadId,
 			turnId,
 			source: "skc-state-cli",
-			hud: buildHudForMode(caller, mergedCallerState),
+			hud: buildHudForMode(caller, input.callerState),
 			handoff_to: callee,
 			handoff_at: handoffAt,
-			receipt: callerReceipt,
+			receipt: input.callerReceipt,
 		},
 		callee: {
 			cwd,
 			skill: callee,
 			active: true,
-			phase: calleeInitial,
+			phase: initialPhaseForSkill(callee),
 			sessionId,
 			threadId,
 			turnId,
 			source: "skc-state-cli",
-			hud: buildHudForMode(callee, mergedCalleeState),
+			hud: buildHudForMode(callee, input.calleeState),
 			handoff_from: caller,
 			handoff_at: handoffAt,
-			receipt: calleeReceipt,
+			receipt: input.calleeReceipt,
 		},
 	});
 	await updateWorkflowTransactionJournal(cwd, sessionId, mutationId, {
@@ -1830,8 +1894,8 @@ async function handleHandoffUnlocked(args: readonly string[], cwd: string): Prom
 			to: callee,
 			handoff_at: handoffAt,
 			phases: {
-				from: mergedCallerState.current_phase,
-				to: mergedCalleeState.current_phase,
+				from: input.callerState.current_phase,
+				to: input.calleeState.current_phase,
 			},
 			receipts: {
 				from: {
@@ -1847,7 +1911,7 @@ async function handleHandoffUnlocked(args: readonly string[], cwd: string): Prom
 			},
 			paths: {
 				from: callerPath,
-				to: calleePath,
+				to: modeStateFile(cwd, callee, sessionId),
 				active_state: activeStateFile(cwd, sessionId),
 			},
 		}),
@@ -1855,7 +1919,112 @@ async function handleHandoffUnlocked(args: readonly string[], cwd: string): Prom
 	};
 }
 
-async function handleHandoff(args: readonly string[], cwd: string): Promise<StateCommandResult> {
+/**
+ * A handed-off Blueprint may only finish the exact transaction that stopped between
+ * the mode-state writes and the active-state publish. Nothing is rewritten: both
+ * mode-states must still carry that transaction's receipts, and a committed
+ * handoff has no journal left, so it cannot be replayed.
+ */
+async function resumeBlueprintHandoff(input: {
+	cwd: string;
+	sessionId: string;
+	threadId: string | undefined;
+	turnId: string | undefined;
+	callee: string;
+	callerState: Record<string, unknown>;
+}): Promise<StateCommandResult> {
+	const { cwd, sessionId, callee, callerState } = input;
+	const rejection = new StateCommandError(
+		2,
+		"Blueprint has already handed off. Start a new plan before another handoff.",
+	);
+	const handoffAt = callerState.handoff_at;
+	if (!isKnownMode(callee) || callerState.handoff_to !== callee || typeof handoffAt !== "string") throw rejection;
+
+	const mutationId = `blueprint:handoff:${callee}:${handoffAt}`;
+	const journal = await readWorkflowTransactionJournal(cwd, sessionId, mutationId);
+	if (
+		journal?.status !== "pending" ||
+		journal.mutation_id !== mutationId ||
+		journal.caller !== "blueprint" ||
+		journal.callee !== callee ||
+		// The caller write can be durable before its journal update. Verify both receipts below.
+		!Array.isArray(journal.steps) ||
+		journal.steps[0] !== "callee-mode-state" ||
+		!(journal.steps.length === 1 || (journal.steps.length === 2 && journal.steps[1] === "caller-mode-state"))
+	)
+		throw rejection;
+
+	const matchesTransaction = (state: Record<string, unknown>, skill: string): boolean =>
+		state.skill === skill &&
+		state.session_id === sessionId &&
+		state.handoff_at === handoffAt &&
+		isPlainObject(state.receipt) &&
+		state.receipt.mutation_id === mutationId &&
+		workflowEnvelopeChecksumStatus(state) === "match";
+	const calleeRead = await readExistingStateForMutation(modeStateFile(cwd, callee, sessionId));
+	if (
+		!matchesTransaction(callerState, "blueprint") ||
+		calleeRead.kind !== "valid" ||
+		!matchesTransaction(calleeRead.value, callee) ||
+		calleeRead.value.active !== true ||
+		calleeRead.value.current_phase !== initialPhaseForSkill(callee) ||
+		calleeRead.value.handoff_from !== "blueprint"
+	)
+		throw rejection;
+	// Another workflow activated since the failure makes this handoff stale.
+	const activeSkills = listActiveSkills(await readVisibleSkillActiveState(cwd, sessionId));
+	if (activeSkills.some(entry => entry.skill !== "blueprint" && entry.skill !== callee)) throw rejection;
+
+	const receiptFor = (skill: CanonicalSkcWorkflowSkill): WorkflowStateReceipt =>
+		buildWorkflowStateReceipt({
+			cwd,
+			skill,
+			owner: "skc-state-cli",
+			command: `skc state blueprint handoff --to ${callee}`,
+			sessionId,
+			nowIso: handoffAt,
+			mutationId,
+		});
+	return finishWorkflowHandoff({
+		cwd,
+		sessionId,
+		threadId: input.threadId,
+		turnId: input.turnId,
+		caller: "blueprint",
+		callee,
+		handoffAt,
+		mutationId,
+		callerState,
+		calleeState: calleeRead.value,
+		callerReceipt: receiptFor("blueprint"),
+		calleeReceipt: receiptFor(callee),
+		warnings: [],
+	});
+}
+
+function blueprintFinalRevision(state: Record<string, unknown>, sessionId: string): string | undefined {
+	if (
+		state.active !== true ||
+		state.skill !== "blueprint" ||
+		state.current_phase !== "final" ||
+		state.session_id !== sessionId ||
+		workflowEnvelopeChecksumStatus(state) !== "match"
+	)
+		return undefined;
+	return (state.receipt as WorkflowStateReceipt | undefined)?.content_sha256?.value;
+}
+
+export async function readBlueprintFinalRevision(cwd: string, sessionId: string): Promise<string | undefined> {
+	const state = await readExistingStateForMutation(modeStateFile(cwd, "blueprint", sessionId));
+	return state.kind === "valid" ? blueprintFinalRevision(state.value, sessionId) : undefined;
+}
+
+async function handleHandoff(
+	args: readonly string[],
+	cwd: string,
+	approvedRevision?: string,
+): Promise<StateCommandResult> {
 	const selectors = await resolveSelectors(args, cwd, "handoff");
 	// Serialize concurrent handoffs on a dedicated sentinel lock, NOT on the
 	// derived `skill-active-state.json` cache. The inner transaction
@@ -1866,7 +2035,7 @@ async function handleHandoff(args: readonly string[], cwd: string): Promise<Stat
 	// `{ cwd }` so the sentinel resolves against the handoff cwd rather than
 	// `process.cwd()`.
 	const handoffLock = path.join(sessionStateDir(cwd, selectors.skcSessionId), "handoff");
-	return withWorkflowStateLock(handoffLock, async () => handleHandoffUnlocked(args, cwd), { cwd });
+	return withWorkflowStateLock(handoffLock, async () => handleHandoffUnlocked(args, cwd, approvedRevision), { cwd });
 }
 
 async function handleContract(args: readonly string[], cwd: string): Promise<StateCommandResult> {
@@ -2197,7 +2366,11 @@ async function handleMigrate(args: readonly string[], cwd: string): Promise<Stat
 	};
 }
 
-export async function runNativeStateCommand(args: string[], cwd = process.cwd()): Promise<StateCommandResult> {
+export async function runNativeStateCommand(
+	args: string[],
+	cwd = process.cwd(),
+	approvedRevision?: string,
+): Promise<StateCommandResult> {
 	try {
 		const parsed = classifyStateArgv(args);
 		assertKnownFlags(parsed);
@@ -2215,7 +2388,7 @@ export async function runNativeStateCommand(args: string[], cwd = process.cwd())
 			case "doctor":
 				return await handleDoctor(args, cwd, parsed.positionalSkill);
 			case "handoff":
-				return await handleHandoff(args, cwd);
+				return await handleHandoff(args, cwd, approvedRevision);
 			case "graph":
 				return await handleGraph(args, cwd, parsed.positionalSkill);
 			case "prune":

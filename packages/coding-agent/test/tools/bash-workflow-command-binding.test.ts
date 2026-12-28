@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { disposeAllShellSessions } from "../../src/exec/bash-executor";
+import { ensureWorkflowSkillActivationState } from "../../src/hooks/skill-state";
 import type { ToolSession } from "../../src/tools";
 import { BashTool } from "../../src/tools/bash";
 import { checkBashAllowedPrefixes } from "../../src/tools/bash-allowed-prefixes";
@@ -100,7 +101,12 @@ function createWorkflowRepo(options?: { externalMarker?: string; textconvMarker?
 
 let sessionSerial = 0;
 
-function createWorkflowTool(repo: WorkflowRepo, snapshotBody: string, shellPrefix?: string): BashTool {
+function createWorkflowTool(
+	repo: WorkflowRepo,
+	snapshotBody: string,
+	shellPrefix?: string,
+	blueprintOwnerSessionId?: string,
+): BashTool {
 	sessionSerial += 1;
 	const snapshotPath = path.join(repo.dir, `snapshot-${sessionSerial}.sh`);
 	fs.writeFileSync(snapshotPath, snapshotBody);
@@ -109,6 +115,8 @@ function createWorkflowTool(repo: WorkflowRepo, snapshotBody: string, shellPrefi
 		cwd: repo.dir,
 		getSessionFile: () => null,
 		getSessionId: () => `workflow-bash-${sessionSerial}`,
+		blueprintOwnerSessionId,
+		currentAgentType: "planner",
 		bashAllowedPrefixes: ROLE_PREFIXES,
 		bashRestrictionProfile: "workflow" as const,
 		settings: {
@@ -149,6 +157,31 @@ function resultText(result: { content: Array<{ type: string; text?: string }> })
 }
 
 describe("workflow bash command binding", () => {
+	it.skipIf(!HAS_BASH)("binds only the delegated Blueprint stage to the active owner", async () => {
+		const repo = createWorkflowRepo();
+		const originalPath = process.env.PATH;
+		try {
+			await ensureWorkflowSkillActivationState({ cwd: repo.dir, sessionId: "owner", skill: "blueprint" });
+			writeExecutable(path.join(repo.dir, "skc"), '#!/bin/sh\nprintf "%s" "$SKC_SESSION_ID"\n');
+			process.env.PATH = `${repo.dir}${path.delimiter}${originalPath}`;
+			const tool = createWorkflowTool(repo, "", undefined, "owner");
+			const command = "skc blueprint --write --stage planner --stage_n 1 --artifact-env SKC_BLUEPRINT_ARTIFACT";
+			const env = { SKC_BLUEPRINT_ARTIFACT: "test plan" };
+			expect(resultText(await tool.execute("save", { command, env }))).toContain("owner");
+			expect(resultText(await tool.execute("state", { command: "skc state blueprint read --json" }))).toContain(
+				`workflow-bash-${sessionSerial}`,
+			);
+			await expect(tool.execute("other", { command: `${command} --session-id sibling`, env })).rejects.toThrow(
+				"current session",
+			);
+			await expect(
+				tool.execute("wrong-role", { command: command.replace("planner", "final"), env }),
+			).rejects.toThrow("stage");
+		} finally {
+			process.env.PATH = originalPath;
+			repo.cleanup();
+		}
+	});
 	it("allows git inspection commands the workflow profile already accepted", () => {
 		for (const command of [
 			"git status",

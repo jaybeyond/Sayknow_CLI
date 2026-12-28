@@ -199,6 +199,54 @@ describe("TUI terminal-state regressions", () => {
 			}
 		});
 
+		it("keeps the whole streamed answer in scrollback after a long tool preview collapses", async () => {
+			const term = new VirtualTerminal(56, 8, { isProcessTerminal: true });
+			const tui = new TUI(term);
+			const prefix = rows("context-", 12);
+			const component = new MutableLinesComponent([...prefix, ...rows("tool-output-", 20)]);
+			tui.addChild(component);
+			try {
+				tui.start();
+				await settle(term);
+				const answer = ["답변 첫 문단", "유저 | 서버 | 역할", ...rows("내용-", 26)];
+				// The first chunk scrolls past the header before reaching the old tool's height.
+				for (const size of [0, 12, answer.length]) {
+					component.setLines([...prefix, "tool-summary", ...answer.slice(0, size)]);
+					tui.requestRender();
+					await settle(term);
+					const history = term.getScrollBuffer().map(line => line.trimEnd());
+					expect(history.slice(-size - 1)).toEqual(["tool-summary", ...answer.slice(0, size)]);
+				}
+				expect(countMatches(term.getScrollBuffer(), /context-11/)).toBe(1);
+				expect(countMatches(term.getScrollBuffer(), /답변 첫 문단/)).toBe(1);
+				expect(visible(term)).toEqual(answer.slice(-8));
+			} finally {
+				tui.stop();
+			}
+		});
+
+		it("does not replay restored tool rows or transient highlighting after collapse", async () => {
+			const term = new VirtualTerminal(56, 8, { isProcessTerminal: true });
+			const tui = new TUI(term);
+			const original = [...rows("context-", 12), ...rows("tool-", 20)];
+			const component = new MutableLinesComponent(original);
+			tui.addChild(component);
+			try {
+				tui.start();
+				await settle(term);
+				const collapsed = [...original.slice(0, 12), "tool-summary"];
+				const highlight = "\x1b[7mcontext-6\x1b[0m";
+				for (const frame of [collapsed, collapsed.with(6, highlight), collapsed, original.with(6, highlight)]) {
+					component.setLines(frame);
+					tui.requestRender();
+					await settle(term);
+				}
+				expect(term.getScrollBuffer().map(line => line.trimEnd())).toEqual(original);
+			} finally {
+				tui.stop();
+			}
+		});
+
 		it("re-enables native scrollback admission after transcript identity replacement", async () => {
 			const term = new VirtualTerminal(40, 6, { isProcessTerminal: true });
 			const tui = new TUI(term);
@@ -278,7 +326,7 @@ describe("TUI terminal-state regressions", () => {
 				expect(tui.scrollViewportPages(-1)).toBe(true);
 				await term.flush();
 
-				component.setLines(rows("history-", 20));
+				component.setLines(rows("history-", 20).with(11, "temporary-change"));
 				tui.requestRender();
 				await settle(term);
 				component.setLines([...rows("history-", 20), ...rows("growth-", 14)]);

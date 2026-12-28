@@ -229,6 +229,7 @@ describe("owner subagent shutdown leases", () => {
 		expect(delivered).toEqual([]);
 		expect(manager.getDeliveryState({ ownerId: "owner-a" }).queued).toBe(1);
 		expect(await manager.drainDeliveries({ filter: { ownerId: "owner-a" }, timeoutMs: 5 })).toBe(false);
+		expect(await manager.drainDeliveries()).toBe(false);
 		manager.finishOwnerSubagentShutdown(releaseLease, "release");
 		await manager.drainDeliveries({ filter: { ownerId: "owner-a" }, timeoutMs: 100 });
 		expect(delivered).toEqual([releaseJobId]);

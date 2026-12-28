@@ -73,7 +73,7 @@ import { loadPromptTemplates as loadPromptTemplatesInternal, type PromptTemplate
 import { Settings, type SkillsSettings } from "../config/settings";
 import { TASK_MODEL_SPECIALTY_IDS, type TaskModelSpecialty } from "../config/task-model-specialties";
 import { CursorExecHandlers } from "../cursor";
-import type { BashRestrictionProfile } from "../tools/bash-allowed-prefixes";
+import { type BashRestrictionProfile, delegatedBlueprintStage } from "../tools/bash-allowed-prefixes";
 import "../discovery";
 import { withEmbeddedSkcCraftSkills } from "../defaults/skc-craft-skills";
 import { getEmbeddedDefaultSkcSkills } from "../defaults/skc-defaults";
@@ -153,9 +153,14 @@ import type { DetectedLanguage } from "../session/response-language";
 import { createReadonlySessionManager, SessionManager } from "../session/session-manager";
 import { getBranchForInternalRead } from "../session/session-manager-internal";
 import { formatNoModelsAvailableFallback } from "../setup/model-onboarding-guidance";
+import { workflowEnvelopeChecksumStatus } from "../skc-runtime/state-writer";
 import { createVoyageVerificationDispatch } from "../skc-runtime/voyage-runtime";
 import { isCanonicalSkcWorkflowSkill } from "../skill-state/canonical-skills";
-import { assertWorkflowMutationRawPathsAllowed, getActivePlanningSkill } from "../skill-state/workflow-mutation-guard";
+import {
+	assertWorkflowMutationRawPathsAllowed,
+	getActivePlanningSkill,
+	readWorkflowGuardContext,
+} from "../skill-state/workflow-mutation-guard";
 import { closeAllConnections } from "../ssh/connection-manager";
 import { unmountAll } from "../ssh/sshfs-mount";
 import {
@@ -464,6 +469,8 @@ export interface CreateAgentSessionOptions {
 	agentRosterLabel?: string;
 	/** Optional restricted bash command prefixes for read-only role agents. */
 	bashAllowedPrefixes?: string[];
+	/** Owner of the delegated Blueprint stage, not the child transcript or shell. */
+	blueprintOwnerSessionId?: string;
 	/** Restriction policy paired with bashAllowedPrefixes. */
 	bashRestrictionProfile?: BashRestrictionProfile;
 	/** Optional per-session restriction for goal tool operations. */
@@ -1593,6 +1600,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			},
 			getAgentId: () => resolvedAgentId,
 			bashAllowedPrefixes: options.bashAllowedPrefixes,
+			blueprintOwnerSessionId: options.blueprintOwnerSessionId,
 			bashRestrictionProfile: options.bashRestrictionProfile,
 			missionToolAllowedOps: options.missionToolAllowedOps,
 			discoverableToolAllowedNames: options.discoverableToolAllowedNames,
@@ -1695,6 +1703,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			getArtifactsDir,
 			options.parentTaskPrefix ? { parentPrefix: options.parentTaskPrefix } : undefined,
 		);
+
+		// Overlap the authenticated connection with tool discovery, before the bridge is ready.
+		if (!isCanonicalSubSession && model?.provider === ANTIGRAVITY_ACP_PROVIDER_ID) {
+			getAntigravityAcpRuntime().prewarm();
+		}
 
 		// Create built-in tools (already wrapped with meta notice formatting)
 		const builtinTools = await logger.time("createAllTools", createTools, toolSession, options.toolNames);
@@ -2780,19 +2793,59 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				: "read-only";
 		const antigravitySessionBridge: AntigravitySessionBridge = {
 			getActiveTools: () => session?.agent?.state.tools ?? [],
+			createEventEmitter: isCanonicalSubSession ? () => agent.createExternalEventEmitterForCurrentRun() : undefined,
+			canResumeBlueprintRole: id => {
+				if (!asyncJobManager || asyncJobManager !== AsyncJobManager.instance()) return false;
+				const record = asyncJobManager.getSubagentRecord(id, { ownerId: resolvedAgentId });
+				if (!record?.currentJobId) return false;
+				const role = asyncJobManager.getJob(record.currentJobId)?.metadata?.subagent;
+				return (
+					role?.id === id &&
+					role.agentSource === "bundled" &&
+					["planner", "architect", "critic"].includes(role.agent)
+				);
+			},
 			getPlanningMode: async () => {
 				if (session?.getPlanModeState()?.enabled) return "plan";
-				return (await getActivePlanningSkill(sessionManager.getCwd(), sessionManager.getSessionId()))?.skill;
+				if (
+					options.blueprintOwnerSessionId &&
+					(await getActivePlanningSkill(sessionManager.getCwd(), options.blueprintOwnerSessionId))?.skill ===
+						"blueprint"
+				) {
+					return "blueprint";
+				}
+				const cwd = sessionManager.getCwd();
+				const sessionId = sessionManager.getSessionId();
+				const guard = await readWorkflowGuardContext(cwd, { sessionId });
+				const planning = await getActivePlanningSkill(cwd, sessionId, undefined, guard);
+				if (planning) return planning.skill;
+				const voyage = guard.modeStates.get("voyage");
+				if (
+					!isCanonicalSubSession &&
+					guard.activeState?.skill === "voyage" &&
+					voyage?.active === true &&
+					voyage.session_id === sessionId &&
+					(voyage.current_phase === "pending" || voyage.current_phase === "active") &&
+					workflowEnvelopeChecksumStatus(voyage) === "match"
+				) {
+					return "voyage-execution";
+				}
+				return undefined;
 			},
-			assertNativeMutationAllowed: rawPaths =>
-				assertWorkflowMutationRawPathsAllowed({
-					cwd: sessionManager.getCwd(),
-					sessionId: sessionManager.getSessionId(),
-					rawPaths,
-				}),
+			assertNativeMutationAllowed: options.blueprintOwnerSessionId
+				? undefined
+				: rawPaths =>
+						assertWorkflowMutationRawPathsAllowed({
+							cwd: sessionManager.getCwd(),
+							sessionId: sessionManager.getSessionId(),
+							rawPaths,
+						}),
 			// Planning bash rejects `cwd`, so the child always runs in the session workspace.
-			getSkcSessionBinding: () => ({
-				sessionId: sessionManager.getSessionId(),
+			getSkcSessionBinding: command => ({
+				sessionId:
+					options.blueprintOwnerSessionId && delegatedBlueprintStage(command) !== undefined
+						? options.blueprintOwnerSessionId
+						: sessionManager.getSessionId(),
 				worktreeRoot: sessionManager.getCwd(),
 				invocationCwd: sessionManager.getCwd(),
 			}),
@@ -3072,6 +3125,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			topLevelAntigravityRuntime.setPermissionPolicy(antigravityPermissionPolicy);
 			topLevelAntigravityRuntime.setPermissionReviewer(antigravityPermissionReviewer);
 			topLevelAntigravityRuntime.setSessionBridge(antigravitySessionBridge);
+			if (model?.provider === ANTIGRAVITY_ACP_PROVIDER_ID) topLevelAntigravityRuntime.prewarm(session.systemPrompt);
 		}
 		{
 			const originalDispose = session.dispose.bind(session);

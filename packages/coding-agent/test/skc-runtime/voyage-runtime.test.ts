@@ -5291,6 +5291,28 @@ describe("voyage @goal decomposition", () => {
 		expect(activeState.active_skills).toEqual([]);
 	});
 
+	it("keeps a fresh Voyage goal-planning gate active across the first status check", async () => {
+		const root = await tempDir();
+		await reconcileWorkflowSkillState({
+			cwd: root,
+			mode: "voyage",
+			sessionId: TEST_SESSION_ID,
+			phase: "goal-planning",
+			active: true,
+			payload: { current_phase: "goal-planning", active: true },
+		});
+		const status = await runNativeVoyageCommand(["status"], root);
+		expect(status.status).toBe(0);
+		expect(status.stdout).toContain("No Voyage plan found");
+		expect(await readJsonFile(sessionModeStatePath(root, TEST_SESSION_ID, "voyage"))).toMatchObject({
+			active: true,
+			current_phase: "goal-planning",
+		});
+		expect(await readJsonFile(activeSnapshotPath(root, TEST_SESSION_ID))).toMatchObject({
+			active: true,
+			phase: "goal-planning",
+		});
+	});
 	it("reconciles missing durable plans with stale active mode-state", async () => {
 		const root = await tempDir();
 		await seedStaleVoyageWorkflowState(root);

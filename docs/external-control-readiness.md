@@ -15,17 +15,17 @@ This document classifies every public SKC surface that an external controller, b
 
 ### Interactive Google Antigravity session
 
-On macOS, install the official CLI with `brew install --cask antigravity-cli`, then choose **Google Antigravity (ACP)** from `/login` in a local SKC terminal. No wrapper or environment variable is needed for a supported Homebrew installation. Use `/models` inside `agy>` to see the models offered for that session and `/exit` to return to SKC. This entry does not register an OAuth provider or change the active SKC model.
+On macOS, install the official CLI with `brew install --cask antigravity-cli`, then choose **Google Antigravity (ACP)** from `/login` (or run `/login antigravity-acp`) in a local SKC terminal. No wrapper or environment variable is needed for a supported Homebrew installation. Signing in registers the `antigravity-acp` provider with the models offered to your account's session, switches the active SKC model to the session's default model, and, when your settings are writable, saves it as your persistent default. Use `/model` to switch models and `/logout` to sign out. Unlike the standalone session below, this provider can reach SKC session tools through a local MCP bridge, and `providers.antigravityYolo` (on by default) auto-approves Antigravity tool permission prompts, subject to SKC's planning restrictions; turn it off to be asked. This is not the legacy `google-antigravity` OAuth provider, which `/login` no longer offers; `/logout` still lists previously stored legacy credentials.
 
 Alternatively, download the Google Antigravity archive for your platform from the [ACP Registry](https://agentclientprotocol.com/get-started/registry), verify its SHA-256, and extract it into a trusted directory outside your workspace. Set `SKC_ANTIGRAVITY_ACP_SERVER` to the absolute path of the standalone ACP server before starting SKC. This explicit override takes precedence and requires a POSIX path with no symbolic links or group- or world-writable ancestors. Supply it from a trusted shell, not project configuration. When running directly from source with Bun, pass `--no-env-file`.
 
-The standalone command is also available:
+The standalone command is a different path from `/login`. It opens a separate `agy>` prompt:
 
 ```sh
 skc antigravity --server /absolute/path/to/agy_acp_server.par
 ```
 
-On Windows, use the archive's `agy_acp_server.exe` instead. Complete the server's Google sign-in in the browser, then use `/models`, `/model <id>`, and `/exit`. Only models offered by your account's session can be selected. This is a separate local, single-user session; it does not add a model to SKC's regular picker or enable use from RPC, workflows, or scheduled jobs. No Gemini API key or SKC token is handed to the server. The server owns its login and runs as your local user, not in a sandbox; SKC declines ACP permission requests and does not expose its filesystem, terminal, or MCP tools to the server.
+On Windows, pass the archive's `agy_acp_server.exe` instead (the `SKC_ANTIGRAVITY_ACP_SERVER` override for `/login` is POSIX-only). Complete the server's Google sign-in in the browser, then use `/models` to see the models offered for that session, `/model <id>` to select one, and `/exit` to return to your shell. Only models offered by your account's session can be selected. This standalone command is a local, single-user session; it does not add a model to SKC's regular picker, change SKC's active or default model, or enable use from RPC, workflows, or scheduled jobs. No Gemini API key or SKC token is handed to the server. The server owns its login and runs as your local user, not in a sandbox; SKC declines its ACP permission requests and does not expose its filesystem, terminal, or MCP tools to the server.
 
 ### Standalone TUI and MCP inheritance
 

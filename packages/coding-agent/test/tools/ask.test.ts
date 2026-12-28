@@ -1,12 +1,18 @@
 import { afterEach, beforeAll, describe, expect, it, spyOn, vi } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { AgentToolContext } from "@sayknow-cli/agent-core";
 import { validateToolArguments } from "@sayknow-cli/ai/utils/validation";
 import { Settings } from "@sayknow-cli/coding-agent/config/settings";
 import { getThemeByName, initTheme } from "@sayknow-cli/coding-agent/modes/theme/theme";
+import { modeStatePath } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import type { AppendOrMergeResult } from "@sayknow-cli/coding-agent/skc-runtime/sonar-recorder";
 import * as sonarRecorder from "@sayknow-cli/coding-agent/skc-runtime/sonar-recorder";
+import { runNativeStateCommand } from "@sayknow-cli/coding-agent/skc-runtime/state-runtime";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { AskTool, type AskToolInput, askSchema, askToolRenderer } from "@sayknow-cli/coding-agent/tools/ask";
+import { SkillTool } from "@sayknow-cli/coding-agent/tools/skill";
 import { ToolAbortError } from "@sayknow-cli/coding-agent/tools/tool-errors";
 import { logger } from "@sayknow-cli/utils";
 import { RETIRED_WORKFLOW_IDS } from "../fixtures/retired-workflow-ids";
@@ -110,6 +116,156 @@ describe("AskTool execution integrity", () => {
 		expect(awaitAnswer).not.toHaveBeenCalled();
 	});
 
+	it("requires a live decision instead of timing out to the recommended workflow action", async () => {
+		const tool = new AskTool(createSession({ settings: Settings.isolated({ "ask.timeout": 1 }) }));
+		for (const kind of ["approval", "execution"] as const) {
+			const context = createContext({
+				select: async (_prompt, _options, dialog) => {
+					expect(dialog?.timeout).toBeUndefined();
+					dialog?.onTimeout?.();
+					return undefined;
+				},
+			});
+			const questions: AskToolInput["questions"] = [
+				{
+					id: "gate",
+					question: "Execute?",
+					options: [{ label: "Yes" }, { label: "No" }],
+					recommended: 0,
+					workflowGate: { stage: kind === "approval" ? "blueprint" : "voyage", kind },
+				},
+			];
+			await expect(tool.execute("gate", { questions }, undefined, undefined, context)).rejects.toThrow(
+				ToolAbortError,
+			);
+		}
+	});
+
+	it("hands off only the explicitly selected, unchanged final Blueprint, once", async () => {
+		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "skc-final-"));
+		try {
+			let id = "approval";
+			const sent: string[] = [];
+			const session = createSession({
+				cwd,
+				getSessionId: () => id,
+				getActiveSkillState: () => ({ skill: "blueprint", session_id: id }),
+				getActiveSkillPhase: () => "final",
+				skills: ["voyage", "octo"].map(name => ({
+					name,
+					baseDir: cwd,
+					filePath: path.join(cwd, `${name}.md`),
+					content: name,
+					description: name,
+					source: "test",
+				})),
+				sendCustomMessage: async msg => {
+					sent.push(msg.customType);
+				},
+			});
+			const persist = async (run: string) => {
+				const result = await runNativeStateCommand(
+					[
+						"blueprint",
+						"write",
+						"--session-id",
+						id,
+						"--input",
+						JSON.stringify({ active: true, current_phase: "final", run_id: run }),
+						"--json",
+					],
+					cwd,
+				);
+				expect(result.status).toBe(0);
+			};
+			await persist("first");
+			const ask = new AskTool(session);
+			const skill = new SkillTool(session);
+			const voyage = () => skill.execute("chain", { name: "voyage" });
+			const label = "Approve execution via Voyage (Recommended)";
+			const select = (index: number) =>
+				ask.execute(
+					"choose",
+					{
+						questions: [
+							{
+								id: "blueprint-final",
+								question: "How should the finalized plan proceed?",
+								options: [{ label }, { label: "Approve execution via Octo" }, { label: "Stop here" }],
+								recommended: 0,
+								workflowGate: { stage: "blueprint", kind: "approval" },
+							},
+						],
+					},
+					undefined,
+					undefined,
+					createContext({ select: async (_, choices) => choices[index] }),
+				);
+			await select(2);
+			await expect(voyage()).rejects.toThrow("explicit approval");
+			expect((await select(0)).details?.selectedOptions).toEqual([label]);
+			await expect(skill.execute("wrong", { name: "octo" })).rejects.toThrow("explicit approval");
+			await persist("second");
+			await expect(voyage()).rejects.toThrow("changed after approval");
+			expect(sent).toHaveLength(0);
+			await select(0);
+			await ask.execute(
+				"choose-multi",
+				{
+					questions: [
+						{ id: "note", question: "Anything else?", options: [{ label: "No" }] },
+						{
+							id: "blueprint-final",
+							question: "How should the finalized plan proceed?",
+							options: [{ label }, { label: "Stop here" }],
+							workflowGate: { stage: "blueprint", kind: "approval" },
+						},
+					],
+				},
+				undefined,
+				undefined,
+				createContext({ select: async (_, choices) => (choices.includes("Stop here") ? "Stop here" : choices[0]) }),
+			);
+			await expect(voyage()).rejects.toThrow("explicit approval");
+			expect(sent).toHaveLength(0);
+			await select(0);
+			await voyage();
+			await expect(voyage()).rejects.toThrow("explicit approval");
+			expect(sent).toHaveLength(1);
+			const handoff = (target: string) =>
+				runNativeStateCommand(["blueprint", "handoff", "--session-id", id, "--to", target, "--json"], cwd);
+			const voyageState = Bun.file(modeStatePath(cwd, id, "voyage"));
+			const original = await voyageState.text();
+			expect((await handoff("voyage")).status).toBe(2);
+			expect((await handoff("octo")).status).toBe(2);
+			expect(await voyageState.text()).toBe(original);
+			expect(await Bun.file(modeStatePath(cwd, id, "octo")).exists()).toBe(false);
+			expect(await Bun.file(modeStatePath(cwd, id, "blueprint")).json()).toMatchObject({
+				active: false,
+				handoff_to: "voyage",
+			});
+			expect(await Bun.file(modeStatePath(cwd, id, "voyage")).json()).toMatchObject({
+				active: true,
+				current_phase: "goal-planning",
+			});
+
+			id = "command-first";
+			await persist("third");
+			await select(1);
+			expect((await handoff("octo")).status).toBe(0);
+			await expect(skill.execute("duplicate", { name: "octo" })).rejects.toThrow("changed after approval");
+			expect(sent).toHaveLength(1);
+			expect(await Bun.file(modeStatePath(cwd, id, "octo")).json()).toMatchObject({ active: true });
+			id = "octo-first";
+			await persist("fourth");
+			await select(1);
+			await skill.execute("octo", { name: "octo" });
+			expect(sent).toHaveLength(2);
+			expect((await handoff("voyage")).status).toBe(2);
+		} finally {
+			await fs.rm(cwd, { recursive: true, force: true });
+		}
+	});
 	it("rejects interview defects before selector, answer registration, gate or recorder", async () => {
 		const select = vi.fn(async () => "Yes");
 		const awaitAnswer = vi.fn(async () => "Yes");

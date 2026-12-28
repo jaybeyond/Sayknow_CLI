@@ -268,18 +268,39 @@ export class SkillTool implements AgentTool<typeof skillSchema, SkillToolDetails
 			// so there is no `skc state <skill>` command to run for them.
 			if (activeSkill && isCanonicalSkcWorkflowSkill(activeSkill) && !section) {
 				const phase = (this.#session.getActiveSkillPhase?.() ?? "running").trim().toLowerCase();
-				if (!TERMINAL_PHASES.has(phase)) {
+				const sessionId = activeState?.session_id?.trim() || this.#session.getSessionId?.();
+				const approval = this.#session.blueprintApproval;
+				const approvedFinal =
+					activeSkill === "blueprint" &&
+					phase === "final" &&
+					approval &&
+					approval.sessionId === sessionId &&
+					this.#session.getSessionId?.() === sessionId &&
+					approval.target === requestedName &&
+					!this.#session.taskDepth &&
+					!this.#session.currentAgentType;
+				if (!approvedFinal && activeSkill === "blueprint" && phase === "final") {
+					throw new ToolError(
+						"Blueprint requires explicit approval of this plan and destination via the final approval selector. Do not rewrite the final phase.",
+					);
+				}
+				if (!approvedFinal && !TERMINAL_PHASES.has(phase)) {
 					throw new ToolError(
 						`skill tool: refusing to chain from "${activeSkill}" (phase=${phase}) into "${requestedName}". Finalize the current skill (skc state ${activeSkill} write --input '{"current_phase":"handoff"}' --json) or run skc state ${activeSkill} handoff --to ${requestedName} --json directly before chaining.`,
 					);
 				}
 				const cwd = this.#session.cwd;
-				const sessionId = activeState?.session_id?.trim();
 				const handoffArgs = ["handoff", "--mode", activeSkill, "--to", requestedName, "--json"];
 				if (sessionId) {
 					handoffArgs.push("--session-id", sessionId);
 				}
-				const handoff = await runNativeStateCommand(handoffArgs, cwd);
+				signal?.throwIfAborted();
+				if (approvedFinal) this.#session.blueprintApproval = undefined;
+				const handoff = await runNativeStateCommand(
+					handoffArgs,
+					cwd,
+					approvedFinal ? approval.revision : undefined,
+				);
 				if (handoff.status !== 0) {
 					throw new ToolError(
 						`skill tool: handoff failed (status=${handoff.status}): ${(handoff.stderr ?? "").trim() || "no detail"}`,

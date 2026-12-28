@@ -189,7 +189,7 @@ import {
 	Snowflake,
 	settlesWithin,
 } from "@sayknow-cli/utils";
-import { ANTIGRAVITY_ACP_API, ANTIGRAVITY_ACP_PROVIDER_ID } from "../antigravity/acp-runtime";
+import { ANTIGRAVITY_ACP_API, ANTIGRAVITY_ACP_PROVIDER_ID, getAntigravityAcpRuntime } from "../antigravity/acp-runtime";
 import { fetchAntigravityUsageReport } from "../antigravity/usage";
 import { createAppendOnlyContextManager, resolveAppendOnlyMode } from "../append-only-mode";
 import { type AsyncJob, type AsyncJobDeliveryState, AsyncJobManager } from "../async";
@@ -310,6 +310,7 @@ import {
 import { getCurrentThemeName, theme } from "../modes/theme/theme";
 import type { PlanModeState } from "../plan-mode/state";
 import autoContinuePrompt from "../prompts/system/auto-continue.md" with { type: "text" };
+import blueprintReviewContinuation from "../prompts/system/blueprint-review-continuation.md" with { type: "text" };
 import eagerTodoPrompt from "../prompts/system/eager-todo.md" with { type: "text" };
 import ircIncomingTemplate from "../prompts/system/irc-incoming.md" with { type: "text" };
 import ircPeerRosterTemplate from "../prompts/system/irc-peer-roster.md" with { type: "text" };
@@ -4450,7 +4451,7 @@ export class AgentSession {
 					return;
 				}
 				if (
-					(await this.#checkActiveSonarCompletion(msg, agentEndGeneration, agentEndOwnerEpoch)) !==
+					(await this.#checkActivePlanningCompletion(msg, agentEndGeneration, agentEndOwnerEpoch)) !==
 					"not_applicable"
 				) {
 					return;
@@ -13238,7 +13239,7 @@ export class AgentSession {
 		return identity;
 	}
 
-	async #checkActiveSonarCompletion(
+	async #checkActivePlanningCompletion(
 		assistantMessage: AssistantMessage,
 		agentEndGeneration: number | undefined,
 		ownerEpoch: number | undefined,
@@ -13263,7 +13264,11 @@ export class AgentSession {
 		}
 		const stopReason = typeof output?.stopReason === "string" ? output.stopReason : "";
 		if (output?.decision !== "block") return "not_applicable";
-		if (stopReason !== "skc_skill_sonar_interviewing") {
+		const reviewIndex =
+			this.taskDepth === 0 && typeof output.blueprintReviewIndex === "string"
+				? output.blueprintReviewIndex
+				: undefined;
+		if (!reviewIndex && stopReason !== "skc_skill_sonar_interviewing") {
 			if (!stopReason.startsWith("skc_skill_sonar_")) return "not_applicable";
 			this.#handledSonarAssistantIds.add(identity);
 			return "already_handled";
@@ -13287,14 +13292,16 @@ export class AgentSession {
 			budget.reserved--;
 			budget.committed++;
 			committed = true;
-			const reminder = [
-				"<system-reminder>",
-				`You stopped while the SKC Sonar workflow is still active (stop gate: ${stopReason}).`,
-				"Continue the active round immediately: score and persist the answered round, report progress, then use the ask tool for the next question.",
-				"Only stop after crystallizing the spec, recording a handoff, or explicitly cancelling the workflow.",
-				`(Continuation ${budget.committed}/2 for this prompt)`,
-				"</system-reminder>",
-			].join("\n");
+			const reminder = reviewIndex
+				? prompt.render(blueprintReviewContinuation, { stopReason, index: reviewIndex, attempt: budget.committed })
+				: [
+						"<system-reminder>",
+						`You stopped while the SKC Sonar workflow is still active (stop gate: ${stopReason}).`,
+						"Continue the active round immediately: score and persist the answered round, report progress, then use the ask tool for the next question.",
+						"Only stop after crystallizing the spec, recording a handoff, or explicitly cancelling the workflow.",
+						`(Continuation ${budget.committed}/2 for this prompt)`,
+						"</system-reminder>",
+					].join("\n");
 			const reminderMessage: DeveloperMessage = {
 				role: "developer",
 				content: [{ type: "text", text: reminder }],
@@ -13504,6 +13511,9 @@ export class AgentSession {
 	#setAgentModelWithReasoningContext(model: Model | undefined): void {
 		this.#reasoningControlContextGeneration++;
 		this.agent.setModel(model);
+		// Subagents own a separate runtime and ask their question right away.
+		if (this.taskDepth === 0 && model?.provider === ANTIGRAVITY_ACP_PROVIDER_ID)
+			getAntigravityAcpRuntime().prewarm(this.systemPrompt);
 	}
 
 	#setModelWithProviderSessionReset(model: Model | undefined): void {

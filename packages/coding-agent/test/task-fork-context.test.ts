@@ -54,6 +54,8 @@ function createYieldingSession(): AgentSession {
 		sessionManager: { appendSessionInit: () => {} },
 		getActiveToolNames: () => ["yield"],
 		setActiveToolsByName: async () => {},
+		setConfiguredModelChain: () => {},
+		seedDefaultFallbackResolution: () => {},
 		subscribe: (listener: (event: AgentSessionEvent) => void) => {
 			listeners.push(listener);
 			return () => {
@@ -590,19 +592,21 @@ describe("fork context policy surface", () => {
 		const laterSeed = createSeed("later seed");
 		const seedBuilder = vi.fn(async () => seedAtDispatch);
 		const { getOptions } = mockCreateAgentSession();
-		let capturedRun:
-			| ((ctx: {
-					jobId: string;
-					signal: AbortSignal;
-					reportProgress: (text: string, details?: Record<string, unknown>) => Promise<void>;
-			  }) => Promise<string>)
-			| undefined;
-		AsyncJobManager.setInstance({
-			register: (_type: "bash" | "task", _label: string, run: NonNullable<typeof capturedRun>) => {
-				capturedRun = run;
-				return "job-frozen-seed";
-			},
-		} as unknown as AsyncJobManager);
+		const manager = new AsyncJobManager({ onJobComplete: () => {} });
+		AsyncJobManager.setInstance(manager);
+		const start = Promise.withResolvers<void>();
+		const register = manager.register.bind(manager);
+		vi.spyOn(manager, "register").mockImplementation((type, label, run, options) =>
+			register(
+				type,
+				label,
+				async ctx => {
+					await start.promise;
+					return run(ctx);
+				},
+				options,
+			),
+		);
 
 		const tool = await TaskTool.create(createSession({ "task.forkContext.enabled": true }, seedBuilder));
 		await tool.execute("tool-call", {
@@ -615,11 +619,11 @@ describe("fork context policy surface", () => {
 		expect(seedBuilder).toHaveBeenCalledTimes(1);
 		expect(getOptions()).toBeUndefined();
 		seedBuilder.mockResolvedValue(laterSeed);
-		await capturedRun?.({
-			jobId: "job-frozen-seed",
-			signal: new AbortController().signal,
-			reportProgress: async () => {},
-		});
+		start.resolve();
+		await manager.waitForAll();
+		const statuses = manager.getAllJobs().map(job => job.status);
+		await manager.dispose({ timeoutMs: 250 });
+		expect(statuses).toEqual(["completed"]);
 
 		expect(seedBuilder).toHaveBeenCalledTimes(1);
 		expect(getOptions()?.forkContextSeed).toBe(seedAtDispatch);

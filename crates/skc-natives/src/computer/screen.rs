@@ -516,7 +516,7 @@ mod tests {
 		);
 	}
 
-	/// Solid sRGB magenta borderless window owned by a transient `osascript`
+	/// Solid sRGB magenta window owned by a transient `osascript`
 	/// process. Killed on drop.
 	struct Fixture(Child);
 
@@ -533,18 +533,19 @@ mod tests {
 	const FIXTURE_W: f64 = 240.0;
 	const FIXTURE_H: f64 = 160.0;
 
-	fn spawn_fixture(primary_height_pt: f64) -> Fixture {
+	fn spawn_fixture(primary_height_pt: f64, titled: bool) -> Fixture {
+		let style = u8::from(titled);
 		// Cocoa window frames use a bottom-left origin on the primary display.
 		let cocoa_y = primary_height_pt - (FIXTURE_Y + FIXTURE_H);
 		let script = format!(
 			"ObjC.import('Cocoa');var app = \
 			 $.NSApplication.sharedApplication;app.setActivationPolicy(1);var w = \
 			 $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect({FIXTURE_X}, \
-			 {cocoa_y}, {FIXTURE_W}, {FIXTURE_H}), 0, 2, \
+			 {cocoa_y}, {FIXTURE_W}, {FIXTURE_H}), {style}, 2, \
 			 false);w.setBackgroundColor($.NSColor.colorWithSRGBRedGreenBlueAlpha(1, 0, 1, \
 			 1));w.setOpaque(true);w.setHasShadow(false);w.setIgnoresMouseEvents(true);w.setLevel(3);\
-			 w.orderFrontRegardless;$.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.\
-			 dateWithTimeIntervalSinceNow(30));"
+			 w.orderFrontRegardless;app.performSelectorWithObjectAfterDelay('terminate:', null, \
+			 30);app.run;"
 		);
 		let child = Command::new("/usr/bin/osascript")
 			.args(["-l", "JavaScript", "-e", &script])
@@ -588,7 +589,7 @@ mod tests {
 		let legacy = current_display_descriptor();
 		let epoch_before = current_display_epoch();
 		let primary_height_pt = f64::from(legacy.height_px) / legacy.scale_y;
-		let fixture = spawn_fixture(primary_height_pt);
+		let fixture = spawn_fixture(primary_height_pt, false);
 		let pid = i32::try_from(fixture.0.id()).expect("pid fits i32");
 		let pids = [pid];
 
@@ -655,5 +656,74 @@ mod tests {
 
 		assert_eq!(current_display_epoch(), epoch_before, "display epoch changed during probe");
 		drop(fixture);
+	}
+
+	#[test]
+	#[ignore = "live: four extended displays, Screen Recording and Accessibility grants"]
+	fn move_fixture_across_four_displays_and_restore() {
+		use crate::computer::{ax, display, scope};
+
+		let displays = display::list_displays();
+		assert_eq!(displays.len(), 4);
+		assert!(displays.iter().all(|d| !d.mirrored));
+		let geometry: Vec<_> = displays.iter().map(scope::DisplayGeometry::from).collect();
+		let primary = displays.iter().find(|d| d.main).unwrap();
+		let fixture = spawn_fixture(primary.height_pt, true);
+		let pid = i32::try_from(fixture.0.id()).unwrap();
+		let deadline = Instant::now() + Duration::from_secs(5);
+		let window = loop {
+			if let Some(w) = ax::all_visible_windows().into_iter().find(|w| w.pid == pid) {
+				break w;
+			}
+			assert!(Instant::now() < deadline, "fixture not visible");
+			std::thread::sleep(Duration::from_millis(50));
+		};
+		let original = window.bounds;
+		for d in displays.iter().filter(|d| !d.main).chain([primary]) {
+			let (x, y) = if d.main {
+				(original.x, original.y)
+			} else {
+				(d.origin_x + d.width_pt - original.width, d.origin_y + FIXTURE_Y)
+			};
+			assert!(
+				ax::set_window_frame(pid, window.window_id, x, y, original.width, original.height)
+					.expect("move only the fixture")
+			);
+			let deadline = Instant::now() + Duration::from_secs(5);
+			loop {
+				let bounds = ax::window_bounds_by_id(window.window_id).unwrap();
+				if (bounds.x - x).abs() < 1.0 && (bounds.y - y).abs() < 1.0 {
+					for target in &displays {
+						assert_eq!(
+							scope::window_in_scope(bounds, &geometry, &target.uuid),
+							target.uuid == d.uuid
+						);
+					}
+					break;
+				}
+				assert!(Instant::now() < deadline, "expected ({x},{y}), got {bounds:?}");
+				std::thread::sleep(Duration::from_millis(50));
+			}
+			let frame = super::capture_display_filtered(
+				d.display_id,
+				AppFilter::OnlyApps(&[pid]),
+				None,
+				deadline,
+			)
+			.expect("fixture-only frame");
+			assert_eq!(frame.matched_apps, 1);
+			let rgba = image::load_from_memory(&frame.png).unwrap().to_rgba8();
+			let (left, top, right, bottom) = fixture_bounds(&rgba).expect("fixture pixels");
+			for (actual, expected) in [
+				(left, (x - d.origin_x) * d.scale_x),
+				(top, (y + original.height - FIXTURE_H - d.origin_y) * d.scale_y),
+				(right + 1, (x + original.width - d.origin_x) * d.scale_x),
+				(bottom + 1, (y + original.height - d.origin_y) * d.scale_y),
+			] {
+				assert!((f64::from(actual) - expected).abs() <= 2.0, "{actual} vs {expected}");
+			}
+			eprintln!("display {}: fixture at ({x},{y}), scale {}", d.index, d.scale_x);
+		}
+		assert_eq!(ax::window_bounds_by_id(window.window_id), Some(original));
 	}
 }

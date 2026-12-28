@@ -75,6 +75,8 @@ describe("SKC voyage mission mode request", () => {
 	it("detects create-goals invocations without matching flags", () => {
 		expect(isVoyageCreateGoalsInvocation(["create-goals", "--brief", "ship it"])).toBe(true);
 		expect(isVoyageCreateGoalsInvocation(["create", "--brief", "ship it"])).toBe(true);
+		expect(isVoyageCreateGoalsInvocation(["create-goals", "--help"])).toBe(false);
+		expect(isVoyageCreateGoalsInvocation(["-h", "create"])).toBe(false);
 		expect(isVoyageCreateGoalsInvocation(["--json", "status"])).toBe(false);
 		expect(isVoyageCreateGoalsInvocation(["--create-goals"])).toBe(false);
 		expect(isVoyageCreateGoalsInvocation(["status", "--filter", "create-goals"])).toBe(false);

@@ -64,20 +64,27 @@ describe("AsyncJobManager", () => {
 
 	test("delivers error text when run fails", async () => {
 		const completions: Array<{ jobId: string; text: string }> = [];
+		const terminal: { status: string; errorText?: string }[] = [];
 		const manager = new AsyncJobManager({
 			onJobComplete: async (jobId, text) => {
 				completions.push({ jobId, text });
 			},
 		});
 
-		const jobId = manager.register("bash", "bad command", async () => {
-			throw new Error("command failed");
-		});
+		const jobId = manager.register(
+			"bash",
+			"bad command",
+			async () => {
+				throw new Error("command failed");
+			},
+			{ lifecycle: { onTerminal: ({ status, errorText }) => terminal.push({ status, errorText }) } },
+		);
 
 		await manager.waitForAll();
 		await manager.drainDeliveries({ timeoutMs: 2_000 });
 
 		expect(completions).toEqual([{ jobId, text: "command failed" }]);
+		expect(terminal).toEqual([{ status: "failed", errorText: "command failed" }]);
 		expect(manager.getJob(jobId)?.status).toBe("failed");
 		expect(manager.getJob(jobId)?.errorText).toBe("command failed");
 	});
@@ -212,6 +219,33 @@ describe("AsyncJobManager", () => {
 		expect(attempts).toBe(attemptsAfterAck);
 	});
 
+	test("dispose delivers results released by owner cleanup exactly once", async () => {
+		const delivered: string[] = [];
+		const manager = new AsyncJobManager({
+			onJobComplete: (_id, text) => {
+				delivered.push(text);
+			},
+		});
+		const id = manager.register("task", "watched job", async () => "finished", { ownerId: "owner" });
+		manager.watchJobs([id]);
+		manager.registerOwnerCleanup("owner", () => manager.unwatchJobs([id]));
+		await manager.waitForAll();
+		expect(delivered).toEqual([]);
+
+		expect(await manager.dispose({ timeoutMs: 250 })).toBe(true);
+		expect(delivered).toEqual(["finished"]);
+	});
+
+	test("a late callback failure cannot restart delivery after dispose times out", async () => {
+		const delivery = Promise.withResolvers<void>();
+		const manager = new AsyncJobManager({ onJobComplete: () => delivery.promise });
+		manager.register("task", "delayed delivery", async () => "result");
+		await manager.waitForAll();
+		expect(await manager.dispose({ timeoutMs: 10 })).toBe(false);
+		delivery.reject(new Error("recipient closed"));
+		await Bun.sleep(0);
+		expect(manager.hasPendingDeliveries()).toBe(false);
+	});
 	test("dispose clears jobs and pending deliveries", async () => {
 		const manager = new AsyncJobManager({
 			onJobComplete: async () => {

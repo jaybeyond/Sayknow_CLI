@@ -1818,6 +1818,10 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 					agentDisplayName: agent.name,
 					agentRosterLabel: options.description,
 					bashAllowedPrefixes: agent.bashAllowedPrefixes,
+					blueprintOwnerSessionId:
+						agent.source === "bundled" && ["planner", "architect", "critic"].includes(agent.name)
+							? options.parentSessionId
+							: undefined,
 					enableLsp: lspEnabled,
 					skipPythonPreflight,
 					enableMCP,

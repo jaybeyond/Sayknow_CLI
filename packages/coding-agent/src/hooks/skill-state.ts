@@ -3,7 +3,11 @@ import * as path from "node:path";
 import { logger } from "@sayknow-cli/utils";
 import type { SkillDiscoverySettings } from "../config/skill-settings-defaults";
 import { buildSessionContext, loadEntriesFromFile, type SessionEntry } from "../session/session-manager";
-import { activeSnapshotPath, modeStatePath as sessionModeStatePath } from "../skc-runtime/session-layout";
+import {
+	activeSnapshotPath,
+	modeStatePath as sessionModeStatePath,
+	sessionPlansDir,
+} from "../skc-runtime/session-layout";
 import { resolveSkcSessionForRead } from "../skc-runtime/session-resolution";
 import { ModeStateSchema, SkillActiveStateSchema } from "../skc-runtime/state-schema";
 import {
@@ -12,6 +16,7 @@ import {
 	writeGuardedWorkflowEnvelopeAtomic,
 } from "../skc-runtime/state-writer";
 import { isVoyageBypassPrompt, verifyVoyageDurableCompletionState } from "../skc-runtime/voyage-guard";
+import { assertSafePathComponent } from "../skc-runtime/workflow-cli-common";
 import { getSkillManifest } from "../skc-runtime/workflow-manifest";
 import {
 	readVisibleSkillActiveState as readCanonicalVisibleSkillActiveState,
@@ -884,6 +889,27 @@ export async function buildSkillStopOutput(input: StopHookInput): Promise<Record
 				systemMessage: voyageMessage,
 			};
 		}
+		// An activation alone is not evidence of a completed Planner task.
+		let blueprintReviewIndex: string | undefined;
+		if (
+			entry.skill === "blueprint" &&
+			modeState?.active === true &&
+			typeof modeState.run_id === "string" &&
+			["planner", "revision", "architect", "critic"].includes(phase)
+		) {
+			try {
+				assertSafePathComponent(modeState.run_id, "run-id");
+				const index = path.join(
+					sessionPlansDir(input.cwd, resolvedSessionId),
+					"blueprint",
+					modeState.run_id,
+					"index.jsonl",
+				);
+				if (existsSync(index)) blueprintReviewIndex = path.relative(input.cwd, index);
+			} catch {
+				// Invalid run metadata must not initiate an automatic review.
+			}
+		}
 		const systemMessage = handoffRequired
 			? buildHandoffForceAskMessage(entry.skill, phase, statePath)
 			: `SKC skill "${entry.skill}" is still active (phase: ${phase}; state: ${statePath}). Continue or explicitly finish/cancel the skill before stopping.`;
@@ -891,6 +917,7 @@ export async function buildSkillStopOutput(input: StopHookInput): Promise<Record
 			decision: "block",
 			reason: systemMessage,
 			stopReason: `skc_skill_${entry.skill.replace(/-/g, "_")}_${phase.replace(/[^a-z0-9]+/gi, "_").toLowerCase()}`,
+			...(blueprintReviewIndex ? { blueprintReviewIndex } : {}),
 			systemMessage,
 		};
 	}

@@ -796,7 +796,7 @@ export class TUI extends Container {
 	#cursorRow = 0; // Logical cursor row (end of rendered content)
 	#hardwareCursorRow = 0; // Actual terminal cursor row (may differ due to IME positioning)
 	#viewportTopRow = 0; // Content row currently mapped to screen row 0
-	#scrollbackResumeViewportTop: number | undefined; // Reflowed history below this frontier is already committed
+	#preContractionLines: readonly string[] | undefined;
 	#nativeScrollbackViewportTop = 0;
 	#transcriptIdentityResetPending = false;
 	#manualViewportTop: number | undefined;
@@ -1080,7 +1080,7 @@ export class TUI extends Container {
 		this.#manualViewportFallbackAnchors = [];
 		this.#reconcileMissingViewportAnchor = false;
 		this.#viewportAnchorFrame = null;
-		this.#scrollbackResumeViewportTop = undefined;
+		this.#preContractionLines = undefined;
 		this.#nativeScrollbackViewportTop = 0;
 		this.#transcriptIdentityResetPending = true;
 		this.#manualOutputNotice = false;
@@ -1345,7 +1345,7 @@ export class TUI extends Container {
 				this.#latestRenderedLines = liveLines;
 				this.#latestPaddingRows = paddedLiveLines.insertedBlankRows;
 				this.#manualSuffixLineCount = Math.max(0, liveLines.length - transcriptLineCount);
-				if (this.#scrollbackResumeViewportTop === undefined) {
+				if (this.#preContractionLines === undefined) {
 					this.#nativeScrollbackViewportTop = liveViewportTop;
 				}
 				// A settled width repair was deferred while the user was reading
@@ -2091,7 +2091,9 @@ export class TUI extends Container {
 				useViewportRepaintPath(this.terminal) || shouldPreserveScrollbackOnFullClear(this.terminal);
 			// A forced full redraw supersedes any queued input-priority render.
 			this.#inputRenderPending = false;
-			this.#previousLines = [];
+			// The forced width sentinel already bypasses diffing. A preserving redraw
+			// still needs the previous frame if a tool collapsed in the meantime.
+			if (!preserveViewportCursor) this.#previousLines = [];
 			this.#latestRenderedLines = [];
 			this.#latestPaddingRows = 0;
 			this.#previousRaw = [];
@@ -3343,10 +3345,9 @@ export class TUI extends Container {
 			newLines.length < priorLogicalLineCount &&
 			(naturalViewportTop < prevViewportTop || this.#manualViewportTop !== undefined)
 		) {
-			this.#scrollbackResumeViewportTop = Math.max(
-				this.#scrollbackResumeViewportTop ?? 0,
-				this.#nativeScrollbackViewportTop,
-			);
+			// Keep the original frame by reference across transient selection, overlays
+			// and repeated collapses. The last paint need not match native history.
+			this.#preContractionLines ??= this.#previousLines;
 		}
 
 		if (this.#manualViewportTop !== undefined) {
@@ -3436,7 +3437,7 @@ export class TUI extends Container {
 				clear &&
 				!forceScrollbackClear &&
 				shouldPreserveScrollbackOnFullClear(this.terminal) &&
-				this.#scrollbackResumeViewportTop !== undefined
+				this.#preContractionLines !== undefined
 			) {
 				viewportRepaint(`preserving full replay blocked after scrollback-unsafe contraction: ${reason}`);
 				return;
@@ -3474,7 +3475,7 @@ export class TUI extends Container {
 						? this.#viewportTopRow
 						: Math.max(this.#nativeScrollbackViewportTop, this.#viewportTopRow);
 					if (clear && (forceScrollbackClear || !shouldPreserveScrollbackOnFullClear(this.terminal))) {
-						this.#scrollbackResumeViewportTop = undefined;
+						this.#preContractionLines = undefined;
 					}
 					this.#previousLines = newLines;
 					this.#previousWidth = width;
@@ -3658,8 +3659,20 @@ export class TUI extends Container {
 			viewportRepaint(`content contraction changed viewport top (${prevViewportTop} -> ${nextLiveViewportTop})`);
 			return;
 		}
-		if (appendedLines && this.#scrollbackResumeViewportTop !== undefined && nextLiveViewportTop > prevViewportTop) {
-			const resumeViewportTop = this.#scrollbackResumeViewportTop;
+		if (appendedLines && this.#preContractionLines && nextLiveViewportTop > prevViewportTop) {
+			// Only skip rows actually returning to scrollback unchanged. A new answer
+			// can reuse row numbers that previously held an expanded tool preview.
+			const limit = Math.min(this.#nativeScrollbackViewportTop, nextLiveViewportTop);
+			let resumeViewportTop = Math.min(prevViewportTop, limit);
+			// Selection changes styling, not history. Keep link and image payloads significant.
+			const sgr = /\x1b\[[\d;:]*m/g;
+			while (resumeViewportTop < limit) {
+				const current = newLines[resumeViewportTop];
+				const prior = this.#preContractionLines[resumeViewportTop];
+				if (prior === undefined || (current !== prior && current.replace(sgr, "") !== prior.replace(sgr, "")))
+					break;
+				resumeViewportTop++;
+			}
 			if (nextLiveViewportTop <= resumeViewportTop) {
 				viewportRepaint(
 					`content expansion below committed scrollback frontier (${prevViewportTop} -> ${nextLiveViewportTop}, frontier=${resumeViewportTop})`,
@@ -3682,7 +3695,6 @@ export class TUI extends Container {
 			hardwareCursorRow = this.#hardwareCursorRow;
 			firstChanged = resumeViewportTop;
 			appendStart = false;
-			this.#scrollbackResumeViewportTop = undefined;
 		}
 		// All changes are in deleted lines (nothing to render, just clear)
 		if (firstChanged >= newLines.length) {
@@ -3888,7 +3900,12 @@ export class TUI extends Container {
 				this.#cursorRow = Math.max(0, newLines.length - 1);
 				this.#maxLinesRendered = newLines.length;
 				this.#viewportTopRow = Math.max(0, newLines.length - height);
-				this.#nativeScrollbackViewportTop = Math.max(this.#nativeScrollbackViewportTop, this.#viewportTopRow);
+				if (appendedLines && this.#preContractionLines && nextLiveViewportTop > prevViewportTop) {
+					this.#nativeScrollbackViewportTop = this.#viewportTopRow;
+					this.#preContractionLines = undefined;
+				} else {
+					this.#nativeScrollbackViewportTop = Math.max(this.#nativeScrollbackViewportTop, this.#viewportTopRow);
+				}
 				this.#previousLines = newLines;
 				this.#previousWidth = width;
 				this.#previousHeight = height;

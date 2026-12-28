@@ -275,7 +275,6 @@ export class SubagentTool implements AgentTool<typeof subagentSchema, SubagentTo
 				records.push(manager.getSubagentRecord(record.subagentId, ownerFilter) ?? record);
 				steerStates.set(record.subagentId, "queued");
 			} else {
-				if (!record.sessionFile) throw new ToolError(`Subagent ${record.subagentId} has no session file.`);
 				const result = manager.resumeSubagent(record.subagentId, ownerFilter, message);
 				if (!result.ok && result.reason === "not_found") {
 					missing.push(this.#missingSnapshot(id, "not_found", "No visible detached subagent matches this id."));

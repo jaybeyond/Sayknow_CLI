@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Added an opt-in macOS test that moves a fixture window across four displays, checks capture isolation and display boundaries, and restores the window to its original position.
+
 ## [0.9.20] - 2026-12-24
 
 ## [0.9.17] - 2026-12-23

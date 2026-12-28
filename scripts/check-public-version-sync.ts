@@ -387,6 +387,10 @@ async function resolvePeeledTagCommit(
 }
 
 function parseReleaseSyncState(text: string): ReleaseSyncState | SyncViolation {
+	// A parked or misrouted host answers 200 with a web page; name that instead of echoing a parser error about its body.
+	if (/^\s*<(?:!doctype\s+html\b|html\b|!--)/i.test(text)) {
+		return { path: PUBLIC_RELEASE_STATE, message: "Deployed release state is an HTML page, not the JSON release manifest. Check what the site host serves at this URL." };
+	}
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);

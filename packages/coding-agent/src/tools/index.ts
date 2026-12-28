@@ -246,6 +246,8 @@ export interface ToolSession {
 	 *  its terminal-phase chain guard. Returns the raw phase string or undefined
 	 *  when no active skill (or accessor) is available. */
 	getActiveSkillPhase?: () => string | undefined;
+	/** A single explicit selector answer, scoped to the exact finalized plan. */
+	blueprintApproval?: { sessionId: string; revision: string; target: "voyage" | "octo" };
 	/** Messages currently in model context, so the skill tool can skip re-sending a loaded skill. */
 	getLiveMessages?: () => readonly AgentMessage[];
 	/** Restrict provider-facing sonar ask metadata to the active workflow stage. */
@@ -300,6 +302,8 @@ export interface ToolSession {
 	agentRegistry?: AgentRegistry;
 	/** Optional restricted bash command prefixes for read-only role agents and constrained modes. */
 	bashAllowedPrefixes?: string[];
+	/** Only for restricted Blueprint role writes. Other commands keep their own session. */
+	blueprintOwnerSessionId?: string;
 	/** Restriction policy for sessions that deliberately expose a narrow bash surface. */
 	bashRestrictionProfile?: BashRestrictionProfile;
 	/** Optional per-session allowlist for tools exposed through search_tool_bm25. */

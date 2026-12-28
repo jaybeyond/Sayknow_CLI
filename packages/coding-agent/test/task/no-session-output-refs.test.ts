@@ -96,6 +96,7 @@ function createSession(sessionFile: string | null): ToolSession {
 		hasUI: false,
 		settings: Settings.isolated(),
 		getSessionFile: () => sessionFile,
+		getAgentId: () => "0-Main",
 		getArtifactsDir: () => (sessionFile ? sessionFile.slice(0, -6) : null),
 		getSessionSpawns: () => "*",
 	} as unknown as ToolSession;
@@ -110,8 +111,7 @@ function createSessionResult(session: AgentSession): CreateAgentSessionResult {
 	};
 }
 
-async function runDetachedTask(tool: TaskTool): Promise<string> {
-	const manager = new AsyncJobManager({ onJobComplete: async () => {} });
+async function runDetachedTask(tool: TaskTool, manager: AsyncJobManager): Promise<string> {
 	AsyncJobManager.setInstance(manager);
 	const started = await tool.execute("tool-call", {
 		agent: "executor",
@@ -120,13 +120,12 @@ async function runDetachedTask(tool: TaskTool): Promise<string> {
 	const jobId = started.details?.async?.jobId;
 	if (!jobId) throw new Error("Expected detached task job id");
 	await manager.waitForAll();
-	const resultText = manager.getJob(jobId)?.resultText;
-	await manager.dispose({ timeoutMs: 100 });
-	return resultText ?? "";
+	return jobId;
 }
 
 describe("task no-session output refs", () => {
-	afterEach(() => {
+	afterEach(async () => {
+		await AsyncJobManager.instance()?.dispose({ timeoutMs: 250 });
 		AsyncJobManager.resetForTests();
 		vi.restoreAllMocks();
 	});
@@ -138,11 +137,39 @@ describe("task no-session output refs", () => {
 		);
 
 		const tool = await TaskTool.create(createSession(null));
-		const resultText = await runDetachedTask(tool);
+		const manager = new AsyncJobManager({ onJobComplete: () => {} });
+		const jobId = await runDetachedTask(tool, manager);
+		const resultText = manager.getJob(jobId)?.resultText;
 
 		expect(resultText).toContain("Task completed; output artifact unavailable.");
 		expect(resultText).not.toContain("agent://0-NoSession");
 		expect(resultText).not.toContain('ref="agent://');
 		expect(resultText).not.toContain("output stored in agent://");
+	});
+
+	it("reports failed first and resumed runs as failures before notifying the parent", async () => {
+		vi.spyOn(discoveryModule, "discoverAgents").mockResolvedValue({ agents: [TEST_AGENT], projectAgentsDir: null });
+		vi.spyOn(sdkModule, "createAgentSession").mockRejectedValue(new Error("child session unavailable"));
+		const tool = await TaskTool.create(createSession(null));
+		const notifications: string[] = [];
+		const manager = new AsyncJobManager({
+			onJobComplete: (_id, _text, job) => {
+				const id = job?.metadata?.subagent?.id;
+				if (id) notifications.push(`${job?.status}/${manager.getSubagentRecord(id)?.status}`);
+			},
+		});
+		const firstId = await runDetachedTask(tool, manager);
+		const resumed = manager.resumeSubagent(firstId, { ownerId: "0-Main" }, "retry");
+		if (!resumed.jobId) throw new Error(`Resume failed: ${resumed.reason}`);
+		await manager.waitForAll();
+		expect(await manager.drainDeliveries({ timeoutMs: 250 })).toBe(true);
+
+		for (const id of [firstId, resumed.jobId]) {
+			const job = manager.getJob(id);
+			expect(job?.status).toBe("failed");
+			expect(job?.errorText).toContain("Task failed");
+			expect(job?.resultText).toBeUndefined();
+		}
+		expect(notifications).toEqual(["failed/failed", "failed/failed"]);
 	});
 });

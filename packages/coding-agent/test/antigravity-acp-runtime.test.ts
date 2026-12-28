@@ -31,10 +31,12 @@ let model = "gemini-4-neon";
 let thinking = "high";
 let mode = "default";
 let sessionSeq = 0;
-let pendingPromptId = null;
-let pendingPromptText = "";
+let permReqSeq = 777;
+const pendingPrompts = new Map();
+const pendingPermissions = new Map();
 let receivedPrompts = [];
 const systemPromptBySession = {};
+const cwdBySession = {};
 
 const config = () => [
   {
@@ -103,11 +105,13 @@ for await (const line of lines) {
   }
   if (req.method === "session/new") {
     sessionSeq += 1;
-    systemPromptBySession["sess-" + sessionSeq] = req.params._meta?.antigravity?.systemPrompt?.append ?? null;
+    const sid = "sess-" + sessionSeq;
+    systemPromptBySession[sid] = req.params._meta?.antigravity?.systemPrompt?.append ?? null;
+    cwdBySession[sid] = req.params.cwd ?? null;
     send({
       id: req.id,
       result: {
-        sessionId: "sess-" + sessionSeq,
+        sessionId: sid,
         configOptions: config(),
       },
     });
@@ -141,7 +145,7 @@ for await (const line of lines) {
             sessionUpdate: "agent_message_chunk",
             content: {
               type: "text",
-              text: JSON.stringify({ sessionId: req.params.sessionId, mode, systemPrompt: systemPromptBySession[req.params.sessionId], blocks }),
+              text: JSON.stringify({ sessionId: req.params.sessionId, cwd: cwdBySession[req.params.sessionId], mode, systemPrompt: systemPromptBySession[req.params.sessionId], blocks }),
             },
           },
         },
@@ -152,19 +156,29 @@ for await (const line of lines) {
     const permission = current.match(/TRIGGER_PERMISSION(?:_([A-Z]+))?(?: AT=(\\S+))?/);
     if (permission) {
       const variant = (permission[1] ?? "edit").toLowerCase();
-      const kind = variant === "mcp" ? "other" : variant === "git" ? "execute" : variant;
-      const title = variant === "mcp" ? "MCP Tool search" : variant === "git" ? "git status" : kind === "execute" ? "npm test" : "edit src/app.ts";
-      pendingPromptId = req.id;
-      pendingPromptText = text;
+      const mcp = { skc: "skc/execute", lookup: "skc/search", wrapper: "MCP Tool execute", verified: "MCP Tool execute", schemas: "MCP Tool search", wrong: "MCP Tool execute", foreign: "MCP Tool search", extra: "MCP Tool execute", external: "other/execute", shell: "skc/execute" }[variant];
+      const kind = variant === "lookup" ? "other" : mcp || variant === "git" ? "execute" : variant;
+      const title = mcp ?? (variant === "git" ? "git status" : kind === "execute" ? "npm test" : "edit src/app.ts");
+      const permId = permReqSeq++;
+      pendingPrompts.set(req.params.sessionId, req.id);
+      pendingPermissions.set(permId, { sessionId: req.params.sessionId, promptId: req.id });
       send({
-        id: 777,
+        id: permId,
         method: "session/request_permission",
         params: {
           sessionId: req.params.sessionId,
           toolCall: {
-            toolCallId: "tc-1",
+            toolCallId: "tc-" + permId,
             title,
             kind,
+            ...(variant === "shell" ? { rawInput: { command: "npm test" } } : {}),
+            ...(variant === "skc" ? { rawInput: { ServerName: "skc", ToolName: "execute" } } : {}),
+            ...(["verified","schemas","wrong","foreign","extra"].includes(variant) ? { rawInput: {
+              ServerName: variant === "foreign" ? "third-party" : "skc",
+              ToolName: ["schemas","wrong","foreign"].includes(variant) ? "search" : "execute",
+              Arguments: variant === "schemas" ? { query: "bash" } :
+                { code: "return 23", timeoutMs: 120000, ...(variant === "extra" ? { command: "npm test" } : {}) },
+            } } : {}),
             ...(permission[2] ? { locations: [{ path: permission[2] }] } : {}),
           },
           options: [
@@ -176,7 +190,7 @@ for await (const line of lines) {
       continue;
     }
     if (current.includes("TRIGGER_CANCEL")) {
-      pendingPromptId = req.id;
+      pendingPrompts.set(req.params.sessionId, req.id);
       send({
         method: "session/update",
         params: {
@@ -243,9 +257,11 @@ for await (const line of lines) {
     continue;
   }
   if (req.method === "session/cancel") {
-    if (pendingPromptId !== null) {
-      send({ id: pendingPromptId, result: { stopReason: "cancelled" } });
-      pendingPromptId = null;
+    const sid = req.params?.sessionId;
+    const promptId = sid ? pendingPrompts.get(sid) : undefined;
+    if (promptId !== undefined) {
+      pendingPrompts.delete(sid);
+      send({ id: promptId, result: { stopReason: "cancelled" } });
     }
     continue;
   }
@@ -253,17 +269,19 @@ for await (const line of lines) {
     send({ id: req.id, result: {} });
     continue;
   }
-  if (req.id === 777 && pendingPromptId !== null) {
+  if (typeof req.id === "number" && pendingPermissions.has(req.id)) {
+    const entry = pendingPermissions.get(req.id);
+    pendingPermissions.delete(req.id);
+    pendingPrompts.delete(entry.sessionId);
     const decision = req.result?.outcome?.outcome === "selected" ? req.result.outcome.optionId : "cancelled";
     send({
       method: "session/update",
       params: {
-        sessionId: "sess-" + sessionSeq,
+        sessionId: entry.sessionId,
         update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "decision:" + decision } },
       },
     });
-    send({ id: pendingPromptId, result: { stopReason: "end_turn" } });
-    pendingPromptId = null;
+    send({ id: entry.promptId, result: { stopReason: "end_turn" } });
   }
 }
 `;
@@ -295,7 +313,13 @@ async function createFakeRuntime(): Promise<AntigravityAcpRuntime> {
 	const agentDir = path.join(root, "agent");
 	await fs.mkdir(workspace, { recursive: true });
 	await fs.mkdir(agentDir, { recursive: true });
-	await Bun.write(server, fakeAcpServerScript(process.execPath));
+	await Bun.write(
+		server,
+		`${fakeAcpServerScript(process.execPath)}`.replace(
+			"const lines =",
+			'require("node:fs").appendFileSync("./launches", "x");\nconst lines =',
+		),
+	);
 	await fs.chmod(server, 0o700);
 	const runtime = new AntigravityAcpRuntime();
 	activeRuntimes.push(runtime);
@@ -322,8 +346,33 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 		expect(result.stopReason).toBe("error");
 		expect(result.errorMessage).toContain("MCP Tool search");
 	});
-	test("one-shot summaries refuse tools and finish while a live turn is still running", async () => {
+
+	test("a failed or cancelled one-shot leaves the shared conversation usable", async () => {
 		const runtime = await createFakeRuntime();
+		const context: Context = { messages: [{ role: "user", content: "TRIGGER_ECHO", timestamp: 1 }] };
+		const first = JSON.parse(await runTurn(runtime, context));
+		const failed = await runtime
+			.streamOneShot(carbonModel, { messages: [{ role: "user", content: "THOUGHT_ONLY", timestamp: 2 }] })
+			.result();
+		expect(failed.stopReason).toBe("error");
+		expect(failed.errorMessage).toContain("MCP Tool search");
+
+		const controller = new AbortController();
+		const pending = runtime.streamOneShot(
+			carbonModel,
+			{ messages: [{ role: "user", content: "TRIGGER_CANCEL", timestamp: 3 }] },
+			{ signal: controller.signal },
+		);
+		for await (const event of pending) {
+			if (event.type === "text_delta") controller.abort();
+		}
+		expect((await pending.result()).stopReason).toBe("aborted");
+		context.messages.push({ role: "user", content: "TRIGGER_ECHO", timestamp: 4 });
+		expect(JSON.parse(await runTurn(runtime, context)).sessionId).toBe(first.sessionId);
+	});
+	test("one-shot summaries refuse tools and finish concurrently on the live connection", async () => {
+		const runtime = await createFakeRuntime();
+		const launches = path.join(activeRoots.at(-1)!, "launches");
 		runtime.setPermissionPolicy("yolo");
 		const abort = new AbortController();
 		const liveTurn = runtime.streamTurn(
@@ -331,14 +380,110 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 			{ messages: [{ role: "user", content: "TRIGGER_CANCEL", timestamp: 1 }] },
 			{ signal: abort.signal },
 		);
+		// Wait until the live connection is open and mid-turn so streamOneShot reuses it.
+		for await (const event of liveTurn) {
+			if (event.type === "text_delta") break;
+		}
 		const summary = await runtime
 			.streamOneShot(carbonModel, {
 				messages: [{ role: "user", content: "TRIGGER_PERMISSION_EXECUTE", timestamp: 2 }],
 			})
 			.result();
 		expect(summary.content).toContainEqual(expect.objectContaining({ text: "decision:reject_once" }));
+		expect(await fs.readFile(launches, "utf8")).toBe("x");
 		abort.abort();
 		expect((await liveTurn.result()).stopReason).toBe("aborted");
+	});
+
+	test("prewarm skips throwaway session/new and workspace switches reuse the authenticated connection", async () => {
+		const runtime = await createFakeRuntime();
+		const root = activeRoots.at(-1)!;
+		const launches = path.join(root, "launches");
+		const workspaceB = path.join(root, "workspace-b");
+		await fs.mkdir(workspaceB, { recursive: true });
+		const context: Context = {
+			systemPrompt: ["Be concise."],
+			messages: [{ role: "user", content: "TRIGGER_ECHO", timestamp: 1 }],
+		};
+		runtime.prewarm();
+		expect(runtime.getPathDisplayContext().spawnCwd).toBeUndefined();
+		await Bun.sleep(300);
+		expect(await Bun.file(launches).exists()).toBe(false);
+
+		runtime.setCachedState({
+			version: 1,
+			authenticatedAt: 1,
+			defaultModelId: "gemini-4-neon",
+			contextWindow: 1_048_576,
+			models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }],
+			thinkingLevels: ["high"],
+		});
+		runtime.prewarm(context.systemPrompt);
+		runtime.prewarm();
+		const first = await runtime.streamTurn(carbonModel, context).result();
+		expect(first.stopReason).toBe("stop");
+		const firstPayload = JSON.parse(first.content[0].type === "text" ? first.content[0].text : "{}") as {
+			sessionId: string;
+			cwd: string;
+		};
+		// Prewarm skipped creating a throwaway session, so Turn 1 gets sess-1 directly.
+		expect(firstPayload.sessionId).toBe("sess-1");
+		runtime.prewarm();
+		expect(await fs.readFile(launches, "utf8")).toBe("x");
+
+		// Switching to another safe workspace reuses the same authenticated child via a fresh session/new.
+		runtime.configureContext({ cwd: workspaceB });
+		const second = await runtime
+			.streamTurn(carbonModel, {
+				systemPrompt: ["Be concise."],
+				messages: [{ role: "user", content: "TRIGGER_ECHO", timestamp: 2 }],
+			})
+			.result();
+		expect(second.stopReason).toBe("stop");
+		const secondPayload = JSON.parse(second.content[0].type === "text" ? second.content[0].text : "{}") as {
+			sessionId: string;
+			cwd: string;
+		};
+		expect(secondPayload.sessionId).toBe("sess-2");
+		expect(secondPayload.cwd).toBe(workspaceB);
+		expect(await fs.readFile(launches, "utf8")).toBe("x");
+
+		// Switching to a workspace that contains the server binary must NOT reuse the connection.
+		runtime.configureContext({ cwd: root });
+		const rejected = await runtime
+			.streamTurn(carbonModel, {
+				messages: [{ role: "user", content: "hello", timestamp: 3 }],
+			})
+			.result();
+		expect(rejected.stopReason).toBe("error");
+		expect(rejected.errorMessage).toContain("rejected");
+
+		// Cancelling a turn that waits for the prewarm cancels both.
+		runtime.configureContext({ cwd: workspaceB });
+		await runtime.disposeConnection();
+		runtime.prewarm();
+		const abort = new AbortController();
+		const waiting = runtime.streamTurn(carbonModel, context, { signal: abort.signal });
+		abort.abort();
+		expect((await waiting.result()).stopReason).toBe("aborted");
+		expect(runtime.getPathDisplayContext().spawnCwd).toBeUndefined();
+
+		// Disposing mid-prewarm must not leave a connection behind.
+		await runtime.disposeConnection();
+		runtime.prewarm();
+		await runtime.disposeConnection();
+		expect(runtime.getPathDisplayContext().spawnCwd).toBeUndefined();
+		expect((await runtime.streamTurn(carbonModel, context).result()).stopReason).toBe("stop");
+
+		await runtime.disposeConnection();
+		runtime.prewarm();
+		await runtime.logout();
+		expect(runtime.getCachedState()).toBeUndefined();
+		expect(runtime.getPathDisplayContext().spawnCwd).toBeUndefined();
+		const before = await Bun.file(launches).text();
+		runtime.prewarm();
+		await runtime.dispose();
+		expect(await Bun.file(launches).text()).toBe(before);
 	});
 
 	test("normalizes staged-cwd traversal paths, workspace/home paths, and truncates long commands with ellipsis", () => {
@@ -430,6 +575,7 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 			rawShell: "/bin/zsh",
 		});
 		expect(env.GEMINI_HOME).toBe("/tmp/gemini-home");
+		expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
 		expect(env.PATH).toBe(["/opt/homebrew/bin", "/usr/bin", "/bin"].join(path.delimiter));
 		expect(env.SHELL).toBe("/bin/zsh");
 		expect(env.GEMINI_API_KEY).toBeUndefined();
@@ -683,6 +829,88 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 	);
 
 	test.skipIf(process.platform === "win32")(
+		"planning distinguishes SKC MCP, unnamed wrappers and native commands",
+		async () => {
+			const runtime = await createFakeRuntime();
+			runtime.setSessionBridge({ getActiveTools: () => [], getPlanningMode: async () => "blueprint" });
+			runtime.setPermissionPolicy("yolo");
+			const context: Context = { messages: [] };
+			const say = (variant: string) => {
+				context.messages.push({
+					role: "user",
+					content: `TRIGGER_PERMISSION_${variant}`,
+					timestamp: context.messages.length,
+				});
+				return runTurn(runtime, context);
+			};
+			const activity: string[] = [];
+			const prompts: string[] = [];
+			let optionId = "allow_once";
+			runtime.setUiHooks({
+				onToolActivity: event => activity.push(event.title),
+				onPermissionRequest: async request => {
+					prompts.push(request.toolCall.title ?? "");
+					return { outcome: { outcome: "selected", optionId } };
+				},
+			});
+			expect(await say("LOOKUP")).toBe("decision:allow_once");
+			expect(await say("SHELL")).toBe("decision:reject_once");
+			expect(await say("EXTERNAL")).toBe("decision:reject_once");
+			expect(prompts).toEqual([]);
+			expect(activity.some(title => title.includes("SKC planning blocked"))).toBe(true);
+			expect(await say("SKC")).toBe("decision:allow_once");
+			expect(await say("WRAPPER")).toBe("decision:allow_once");
+			optionId = "reject_once";
+			expect(await say("WRAPPER")).toBe("decision:reject_once");
+			expect(prompts).toHaveLength(3);
+			expect(activity.some(title => title.includes("User declined"))).toBe(true);
+			runtime.setUiHooks({});
+			expect(await say("WRAPPER")).toBe("decision:reject_once");
+			expect(await say("VERIFIED")).toBe("decision:allow_once");
+			expect(await say("SCHEMAS")).toBe("decision:allow_once");
+			for (const variant of ["WRONG", "FOREIGN", "EXTRA", "VERIFIED AT=/tmp/bad"]) {
+				expect(await say(variant)).toBe("decision:reject_once");
+			}
+		},
+		15000,
+	);
+	test.skipIf(process.platform === "win32")(
+		"read-only sessions distinguish verified SKC calls from shell execution",
+		async () => {
+			for (const attached of [false, true]) {
+				const runtime = await createFakeRuntime();
+				runtime.setPermissionPolicy("read-only");
+				if (attached) runtime.setSessionBridge({ getActiveTools: () => [] });
+				const context: Context = { messages: [] };
+				const decide = (variant: string) => {
+					context.messages.push({
+						role: "user",
+						content: `TRIGGER_PERMISSION${variant}`,
+						timestamp: context.messages.length,
+					});
+					return runTurn(runtime, context);
+				};
+				for (const variant of ["_SCHEMAS", "_VERIFIED"]) {
+					expect(await decide(variant)).toBe(attached ? "decision:allow_once" : "decision:reject_once");
+				}
+				for (const variant of [
+					"_WRAPPER",
+					"_FOREIGN",
+					"_WRONG",
+					"_EXTRA",
+					"_VERIFIED AT=/workspace/src/app.ts",
+					"_SHELL",
+					"_EXECUTE",
+					"",
+				]) {
+					expect(await decide(variant)).toBe("decision:reject_once");
+				}
+				expect(await decide("_GIT")).toBe("decision:allow_once");
+			}
+		},
+		15000,
+	);
+	test.skipIf(process.platform === "win32")(
 		"yolo auto-approves by default; planning allows read-only shell and guard-approved workflow edits only",
 		async () => {
 			const runtime = await createFakeRuntime();
@@ -730,7 +958,7 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 			}
 
 			planning = "voyage";
-			expect(await say("TRIGGER_PERMISSION_MCP")).toBe("decision:allow_once");
+			expect(await say("TRIGGER_PERMISSION_SCHEMAS")).toBe("decision:allow_once");
 			expect(JSON.parse(await say("status")).mode).toBe("default");
 			expect(await say("TRIGGER_PERMISSION_EXECUTE")).toBe("decision:reject_once");
 			expect(await say("TRIGGER_PERMISSION AT=/workspace/src/app.ts")).toBe("decision:reject_once");
@@ -738,6 +966,21 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 			expect(JSON.parse(await say("status")).mode).toBe("default");
 			expect(await say("TRIGGER_PERMISSION")).toBe("decision:allow_once");
 			expect(await say("TRIGGER_PERMISSION_EXECUTE")).toBe("decision:allow_once");
+			// Model a transition between turn creation and the permission request.
+			for (const next of [undefined, "voyage", "voyage-execution"] as const) {
+				let first = true;
+				runtime.setSessionBridge({
+					getActiveTools: () => [],
+					getPlanningMode: async () => {
+						if (!first) return next;
+						first = false;
+						return "blueprint";
+					},
+				});
+				expect(await say("TRIGGER_PERMISSION_EXECUTE")).toBe(
+					next === "voyage-execution" ? "decision:allow_once" : "decision:reject_once",
+				);
+			}
 		},
 		15000,
 	);
@@ -777,7 +1020,7 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 			// Developer-only follow-up on the live session: only the new block is sent. A tool
 			// activation re-renders <inventory>, <images>, <exploration>, or the lsp hint in
 			// <before-editing>, none of which must reopen the session.
-			context.systemPrompt = [
+			const updatedRules = [
 				[
 					"Rules v1.",
 					"<inventory>\n- `read`\n- `browser`\n- `lsp`\n</inventory>",
@@ -786,6 +1029,7 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 					"- Run `lsp references` before modifying exported symbols.",
 				].join("\n\n"),
 			];
+			context.systemPrompt = updatedRules;
 			context.messages.push({ role: "developer", content: "TRIGGER_ECHO dev-only", timestamp: 5 });
 			const second = JSON.parse(await runTurn(runtime, context));
 			expect(second.sessionId).toBe("sess-1");
@@ -794,7 +1038,7 @@ describe("AntigravityAcpRuntime SKC provider integration", () => {
 			]);
 
 			// Changed system prompt: fresh session with the new _meta append and a bounded handoff.
-			context.systemPrompt = ["Rules v2."];
+			updatedRules[0] = "Rules v2."; // A reused array must not hide an in-place change.
 			context.messages.push({ role: "user", content: "TRIGGER_ECHO after prompt change", timestamp: 7 });
 			const third = JSON.parse(await runTurn(runtime, context));
 			expect(third.sessionId).toBe("sess-2");

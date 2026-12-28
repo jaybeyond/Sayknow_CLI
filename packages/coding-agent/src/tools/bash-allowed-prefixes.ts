@@ -377,6 +377,13 @@ function separateFlagValues(words: readonly string[], flag: string): string[] {
 	return values;
 }
 
+/** Use the same tokenization as the allowlist; never classify by a substring of the artifact. */
+export function delegatedBlueprintStage(command: string): string | undefined {
+	const { words, reason } = parseShellWords(command.trim());
+	if (reason || !wordsStartWith(words, ["skc", "blueprint", "--write"])) return undefined;
+	const stages = separateFlagValues(words, "--stage");
+	return stages.length === 1 ? stages[0] : "";
+}
 function boundSessionIds(binding: SkcSessionBinding): ReadonlySet<string> {
 	const ids = new Set<string>();
 	const trimmed = typeof binding.sessionId === "string" ? binding.sessionId.trim() : "";

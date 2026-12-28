@@ -11,6 +11,7 @@ import { initTheme } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import { AgentSession, type AgentSessionEvent } from "@sayknow-cli/coding-agent/session/agent-session";
 import { AuthStorage } from "@sayknow-cli/coding-agent/session/auth-storage";
 import { SessionManager } from "@sayknow-cli/coding-agent/session/session-manager";
+import { runNativeBlueprintCommand } from "@sayknow-cli/coding-agent/skc-runtime/blueprint-runtime";
 import { modeStatePath } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import type { ToolSession } from "@sayknow-cli/coding-agent/tools";
 import { AskTool } from "@sayknow-cli/coding-agent/tools/ask";
@@ -458,7 +459,7 @@ describe("AgentSession sonar continuation", () => {
 		expect(continueSpy).toHaveBeenCalledTimes(2);
 	});
 
-	it("does not hijack stops for non-sonar workflow gates", async () => {
+	it("does not resume Blueprint without a persisted plan", async () => {
 		await activateWorkflow("blueprint");
 		const continueSpy = vi.spyOn(session.agent, "continue").mockResolvedValue();
 
@@ -468,6 +469,31 @@ describe("AgentSession sonar continuation", () => {
 		expect(developerReminders()).toHaveLength(0);
 	});
 
+	it("resumes stalled Blueprint reviews but stops at final approval", async () => {
+		await activateWorkflow("blueprint");
+		const continueSpy = vi.spyOn(session.agent, "continue").mockResolvedValue();
+		for (const stage of ["planner", "final"]) {
+			const result = await runNativeBlueprintCommand(
+				[
+					"--write",
+					"--stage",
+					stage,
+					"--stage_n",
+					"1",
+					"--artifact",
+					"# Plan\nTest greeting",
+					"--session-id",
+					sessionManager.getSessionId(),
+					"--json",
+				],
+				tempDir.path(),
+			);
+			expect(result.status).toBe(0);
+			await emitAssistantStop(100, createAssistantMessage("Checking the Blueprint run ledger."));
+			expect(continueSpy).toHaveBeenCalledTimes(1);
+		}
+		expect(JSON.stringify(session.agent.state.messages)).toContain("skc state blueprint read --json");
+	});
 	it("does not continue when no workflow is active", async () => {
 		const continueSpy = vi.spyOn(session.agent, "continue").mockResolvedValue();
 

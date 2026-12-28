@@ -272,6 +272,33 @@ describe("AsyncJobManager subagent pause/resume/queue", () => {
 		await manager.dispose({ timeoutMs: 500 });
 	});
 
+	test("a pathless task resumes only via the runner bound to its owner", async () => {
+		const { manager, completions } = makeManager();
+		const identity = { subagentId: "P", ownerId: "parent" };
+		manager.registerSubagentRecord({
+			...identity,
+			currentJobId: null,
+			historicalJobIds: [],
+			status: "completed",
+			sessionFile: null,
+			resumable: true,
+		});
+		const run = (id: string, message?: string) =>
+			manager.register("task", id, async () => `resumed:${message}`, { ownerId: "parent" });
+		const descriptor = { ...identity, data: { sessionFile: null } };
+		const denied = { ok: false, reason: "context_unavailable" };
+		manager.setResumeRunner(run);
+		manager.registerResumeDescriptor({ ...descriptor, ownerId: "other" }, run);
+		expect(manager.resumeSubagent("P")).toMatchObject(denied);
+		manager.registerResumeDescriptor(descriptor);
+		expect(manager.resumeSubagent("P")).toMatchObject(denied);
+		manager.registerResumeDescriptor(descriptor, run);
+		expect(manager.resumeSubagent("P", { ownerId: "parent" }, "revision").ok).toBe(true);
+		await manager.waitForAll();
+		await manager.drainDeliveries({ timeoutMs: 500 });
+		expect(completions.map(item => item.text)).toEqual(["resumed:revision"]);
+		await manager.dispose({ timeoutMs: 500 });
+	});
 	test("resume of a non-resumable subagent returns context_unavailable (AC10)", async () => {
 		const { manager } = makeManager();
 		manager.registerSubagentRecord({

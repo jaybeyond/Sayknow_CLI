@@ -10,6 +10,7 @@ import {
 } from "@sayknow-cli/coding-agent/skc-runtime/session-layout";
 import { runNativeStateCommand } from "../../src/skc-runtime/state-runtime";
 import { writeJsonAtomic } from "../../src/skc-runtime/state-writer";
+import { listActiveSkills, readVisibleSkillActiveState } from "../../src/skill-state/active-state";
 
 const TEST_SESSION_ID = "test-session";
 
@@ -154,6 +155,51 @@ describe("skc state integrity", () => {
 			expect(await readJson(modeStatePath(cwd, TEST_SESSION_ID, "voyage"))).toMatchObject({
 				skill: "voyage",
 			});
+		});
+	});
+
+	it.each([1, 2])("recovers a pending blueprint handoff with %i journal steps only once", async stepCount => {
+		await withTempCwd(async cwd => {
+			await runNativeStateCommand(
+				["write", "--mode", "blueprint", "--input", JSON.stringify({ current_phase: "final", run_id: "run-1" })],
+				cwd,
+			);
+			const handoff = ["handoff", "--mode", "blueprint", "--to", "voyage"];
+			const originalNow = Date.prototype.toISOString;
+			Date.prototype.toISOString = () => "2026-06-03T00:00:00.000Z";
+			process.env.SKC_STATE_HANDOFF_FAIL_AFTER_CALLER = "blueprint:handoff:voyage:2026-06-03T00:00:00.000Z";
+			try {
+				expect((await runNativeStateCommand(handoff, cwd)).status).toBe(1);
+			} finally {
+				Date.prototype.toISOString = originalNow;
+				delete process.env.SKC_STATE_HANDOFF_FAIL_AFTER_CALLER;
+			}
+			const callerPath = modeStatePath(cwd, TEST_SESSION_ID, "blueprint");
+			const calleePath = modeStatePath(cwd, TEST_SESSION_ID, "voyage");
+			const caller = await readJson(callerPath);
+			const callee = await readJson(calleePath);
+			const transactions = path.join(sessionStateDir(cwd, TEST_SESSION_ID), "transactions");
+			if (stepCount === 1) {
+				const [name] = await fs.readdir(transactions);
+				const file = path.join(transactions, name);
+				await Bun.write(file, JSON.stringify({ ...(await readJson(file)), steps: ["callee-mode-state"] }));
+			}
+
+			const otherTarget = await runNativeStateCommand(["handoff", "--mode", "blueprint", "--to", "octo"], cwd);
+			expect(otherTarget.status).toBe(2);
+			expect(await fs.readdir(transactions)).toHaveLength(1);
+
+			const recovered = await runNativeStateCommand(handoff, cwd);
+			expect(recovered.status).toBe(0);
+			expect(await readJson(callerPath)).toEqual(caller);
+			expect(await readJson(calleePath)).toEqual(callee);
+			expect(await fs.readdir(transactions)).toEqual([]);
+			const active = await readVisibleSkillActiveState(cwd, TEST_SESSION_ID);
+			expect(listActiveSkills(active).map(entry => entry.skill)).toEqual(["voyage"]);
+
+			const replay = await runNativeStateCommand(handoff, cwd);
+			expect(replay.status).toBe(2);
+			expect(replay.stderr).toContain("already handed off");
 		});
 	});
 });

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "bun:test";
+import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { AgentTool } from "@sayknow-cli/agent-core";
+import type { AgentEvent, AgentTool } from "@sayknow-cli/agent-core";
 import { type Context, classifyContextOverflow, type Model } from "@sayknow-cli/ai";
 import {
 	ANTIGRAVITY_ACP_PROVIDER_ID,
@@ -176,6 +177,10 @@ for await (const line of lines) {
   }
 }
 `;
+
+const hasHomebrewAntigravity =
+	process.platform === "darwin" &&
+	["/opt/homebrew", "/usr/local"].some(prefix => existsSync(`${prefix}/Caskroom/antigravity-cli`));
 
 describe("AntigravityMcpBridge", () => {
 	const bridges: AntigravityMcpBridge[] = [];
@@ -395,6 +400,14 @@ describe("AntigravityMcpBridge", () => {
 		expect(codeSearchPayload).toEqual([{ name: "ask", required: ["question"] }]);
 
 		// execute chains skill + ask + sanitized user MCP tool + internal URL + image tool in ONE script
+		let unrelatedReads = 0;
+		const description = failingTool.description;
+		Object.defineProperty(failingTool, "description", {
+			get() {
+				unrelatedReads++;
+				return description;
+			},
+		});
 		const execRes = await rpc({
 			jsonrpc: "2.0",
 			id: 6,
@@ -422,6 +435,7 @@ describe("AntigravityMcpBridge", () => {
 			},
 		});
 		expect(execRes.json?.result?.isError).toBeUndefined();
+		expect(unrelatedReads).toBe(0);
 		const execText = execRes.json?.result?.content?.[0]?.text ?? "";
 		// Rendered skill instructions are preserved inline even when script only returned a boolean
 		expect(execText).toContain('<loaded-skill-instructions name="stageshow">');
@@ -466,10 +480,51 @@ describe("AntigravityMcpBridge", () => {
 		expect(activities.some(entry => entry.startsWith("failed:SKC:broken_tool"))).toBe(true);
 	});
 
+	test("an MCP disconnect cancels a pending selector without cancelling the parent turn", async () => {
+		const started = Promise.withResolvers<void>();
+		const closed = Promise.withResolvers<void>();
+		const turn = new AbortController();
+		const ask = makeFakeTool("ask", async (_id, _args, signal) => {
+			signal?.addEventListener("abort", () => closed.resolve(), { once: true });
+			started.resolve();
+			await closed.promise;
+			signal?.throwIfAborted();
+			throw new Error("Unexpected approval");
+		});
+		const bridge = new AntigravityMcpBridge({
+			getSessionBridge: () => ({ getActiveTools: () => [ask] }),
+			getActiveTurnSignal: () => turn.signal,
+		});
+		bridges.push(bridge);
+		const server = await bridge.start();
+		const header = server.headers[0]!;
+		const client = new AbortController();
+		const response = fetch(server.url, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", [header.name]: header.value },
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: { name: "execute", arguments: { code: "return await skc.tools.ask({});" } },
+			}),
+			signal: client.signal,
+		});
+		try {
+			await started.promise;
+			client.abort();
+			await expect(response).rejects.toMatchObject({ name: "AbortError" });
+			await closed.promise;
+			expect(turn.signal.aborted).toBe(false);
+		} finally {
+			turn.abort();
+		}
+	});
 	test("planning limits live MCP tools and allows only guarded workflow persistence", async () => {
 		const executed: string[] = [];
-		let mode: "sonar" | "plan" | undefined;
-		const tools = ["ask", "bash", "write", "ast_edit", "task", "skill"].map(name =>
+		const events: AgentEvent[] = [];
+		let mode: "sonar" | "plan" | "blueprint" | "voyage" | "voyage-execution" | undefined;
+		const tools = ["ask", "bash", "write", "ast_edit", "task", "skill", "subagent"].map(name =>
 			makeFakeTool(
 				name,
 				async () => {
@@ -480,8 +535,20 @@ describe("AntigravityMcpBridge", () => {
 				z.record(z.string(), z.unknown()),
 			),
 		);
+		tools.push(
+			makeFakeTool(
+				"yield",
+				async (_id, args) => ({
+					content: [{ type: "text", text: "Result submitted." }],
+					details: args,
+				}),
+				z.object({ result: z.object({ data: z.string() }) }),
+			),
+		);
 		const sessionBridge: AntigravitySessionBridge = {
 			getActiveTools: () => tools,
+			createEventEmitter: () => event => events.push(event),
+			canResumeBlueprintRole: id => id === "1-Reviewer",
 			getPlanningMode: async () => mode,
 			getSkcSessionBinding: () => ({
 				sessionId: "own-session",
@@ -493,7 +560,7 @@ describe("AntigravityMcpBridge", () => {
 		bridges.push(bridge);
 		const server = await bridge.start();
 		const header = server.headers[0]!;
-		const execute = async (code: string) => {
+		const executeResult = async (code: string) => {
 			const res = await fetch(server.url, {
 				method: "POST",
 				headers: { "Content-Type": "application/json", [header.name]: header.value },
@@ -504,9 +571,10 @@ describe("AntigravityMcpBridge", () => {
 					params: { name: "execute", arguments: { code: `async () => { ${code} }` } },
 				}),
 			});
-			const payload = (await res.json()) as { result: { isError?: boolean } };
-			return payload.result.isError === true;
+			const payload = (await res.json()) as { result: { isError?: boolean; content: { text: string }[] } };
+			return payload.result;
 		};
+		const execute = async (code: string) => (await executeResult(code)).isError === true;
 		expect(await execute('await skc.tools.skill({name:"sonar"}); await skc.tools.ast_edit({});')).toBe(true);
 		expect(await execute('await skc.tools.task({agent:"executor"});')).toBe(true);
 		expect(await execute('await skc.tools.bash({command:"skc sonar read; touch file"});')).toBe(true);
@@ -522,6 +590,44 @@ describe("AntigravityMcpBridge", () => {
 		mode = "plan";
 		expect(await execute('await skc.tools.write({path:"local://PLAN.md"});')).toBe(false);
 		expect(executed).toEqual(["skill", "bash", "bash", "ask", "write"]);
+		const resume = 'await skc.tools.subagent({action:"resume", id:"1-Reviewer", message:"Review pass 2"});';
+		expect(await execute(resume)).toBe(true);
+		mode = "blueprint";
+		expect(await execute('await skc.tools.bash({command:"skc state blueprint read --json"});')).toBe(false);
+		expect(
+			await execute('await skc.tools.bash({command:"skc state blueprint write --force --input {} --json"});'),
+		).toBe(true);
+		expect(await execute('await skc.tools.bash({command:"skc state blueprint handoff --to voyage --json"});')).toBe(
+			true,
+		);
+		expect(await execute(resume)).toBe(false);
+		expect(await execute(resume.replace("1-Reviewer", "0-Executor"))).toBe(true);
+		expect(await execute(resume.replace("resume", "steer"))).toBe(true);
+		expect(await execute(resume.replace('id:"1-Reviewer"', 'ids:["1-Reviewer","0-Executor"]'))).toBe(true);
+		expect(executed.filter(name => name === "subagent")).toHaveLength(1);
+		expect(await execute("await skc.tools.yield({});")).toBe(true);
+		expect(events).toEqual([]);
+		expect(await execute('await skc.tools.yield({result:{data:"OKAY"}});')).toBe(false);
+		expect(events).toHaveLength(1);
+		expect(events[0]).toMatchObject({
+			type: "tool_execution_end",
+			toolName: "yield",
+			toolCallId: expect.stringMatching(/.+/),
+			result: { details: { result: { data: "OKAY" } } },
+		});
+		const complete = 'await skc.tools.bash({command:"skc voyage complete-goals"});';
+		mode = "voyage";
+		expect(await execute(complete)).toBe(true);
+		mode = "voyage-execution";
+		expect(await execute(complete)).toBe(false);
+		const denied = await executeResult('await skc.tools.bash({command:"touch unexpected"});');
+		expect(denied.isError).toBe(true);
+		expect(denied.content[0]?.text).toContain("Voyage execution");
+		expect(denied.content[0]?.text).not.toContain("during planning");
+		expect(await execute('await skc.tools.bash({command:"skc voyage status --session-id foreign"});')).toBe(true);
+		mode = undefined;
+		expect(await execute(complete)).toBe(true);
+		expect(executed.filter(name => name === "bash")).toHaveLength(4);
 	});
 
 	test("AntigravityAcpRuntime attaches SKC HTTP MCP bridge on session/new and re-opens session when bridge attaches after login", async () => {
@@ -720,13 +826,8 @@ describe("AntigravityMcpBridge", () => {
 				await fs.mkdir(nestedAgentDir, { recursive: true });
 				const realResult = await stageInstalledAntigravityCliDetailed(homeDir, undefined, nestedAgentDir);
 				if (realResult.ok) {
-					try {
-						expect(realResult.staged.launchArgs).toEqual(["acp", "--include-default-customizations=false"]);
-						expect(await Bun.file(realResult.staged.server).exists()).toBe(true);
-					} finally {
-						await realResult.staged.cleanup();
-					}
-					expect(await Bun.file(realResult.staged.server).exists()).toBe(false);
+					expect(realResult.staged.launchArgs).toEqual(["acp", "--include-default-customizations=false"]);
+					expect(await Bun.file(realResult.staged.server).exists()).toBe(true);
 				} else {
 					expect(realResult.reason).toBe("not-installed");
 				}
@@ -735,6 +836,57 @@ describe("AntigravityMcpBridge", () => {
 			}
 		},
 		15000,
+	);
+
+	test.skipIf(!hasHomebrewAntigravity)(
+		"shares one verified CLI copy, replaces a tampered one, and removes only unused old copies",
+		async () => {
+			const root = await createTrustedAntigravityTempDir(".skc-agy-stage-");
+			const inUse = path.join(root, "agent", "antigravity-cli", "InUse1");
+			let holder: Bun.Subprocess | undefined;
+			try {
+				const workspace = path.join(root, "ws");
+				const agentDir = path.join(root, "agent");
+				const copies = path.join(agentDir, "antigravity-cli");
+				const [abandoned, recent, foreign] = ["Aband1", "Fresh1", "keep-me"].map(name => path.join(copies, name));
+				await fs.mkdir(workspace);
+				for (const directory of [abandoned, recent, foreign, inUse]) {
+					await fs.mkdir(directory, { recursive: true });
+					await Bun.write(path.join(directory, "cli"), "#!/bin/sh\nread -r _\n");
+					await fs.chmod(path.join(directory, "cli"), 0o700);
+				}
+				holder = Bun.spawn([path.join(inUse, "cli")], { stdin: "pipe" });
+				const old = new Date(Date.now() - 2 * 60 * 60_000);
+				for (const directory of [abandoned, foreign, inUse]) await fs.utimes(directory, old, old);
+
+				const stage = async () => {
+					const result = await stageInstalledAntigravityCliDetailed(workspace, undefined, agentDir);
+					return result.ok ? result.staged.server : result.reason;
+				};
+				const [first, concurrent] = await Promise.all([stage(), stage()]);
+				expect(path.isAbsolute(first)).toBe(true);
+				expect(concurrent).toBe(first);
+				const { ino, size } = await fs.stat(first);
+				expect(await stage()).toBe(first);
+				expect((await fs.stat(first)).ino).toBe(ino);
+
+				// Same size, different bytes: only the signature check can notice.
+				const handle = await fs.open(first, "r+");
+				await handle.write(Buffer.alloc(4096, 0x41), 0, 4096, Math.floor(size / 2));
+				await handle.close();
+				expect(await stage()).toBe(first);
+				expect((await fs.stat(first)).ino).not.toBe(ino);
+
+				for (let i = 0; i < 100 && (await Bun.file(path.join(abandoned, "cli")).exists()); i++) await Bun.sleep(50);
+				expect((await fs.readdir(copies)).sort()).toEqual(
+					[path.basename(path.dirname(first)), "Fresh1", "InUse1", "keep-me"].sort(),
+				);
+			} finally {
+				holder?.kill();
+				await fs.rm(root, { recursive: true, force: true });
+			}
+		},
+		30000,
 	);
 
 	test("resolveAntigravityBinaryCandidate follows symlinks and Homebrew exec wrapper scripts", async () => {

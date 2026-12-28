@@ -11,6 +11,7 @@ Invoke another available skill in the current turn.
 - `section` fetches only specific appendix/section content (e.g. `"craft.md"`, `"craft,framing"`, `"outline"`, or `"full"`). Bundled UI skills with large appendices default to hybrid mode (mandatory core rules + compact appendix index); pull only the 1–2 appendices you need via `section` or `read("skill://<name>/<appendix>")` (or search across all UI skills via `read("skill://ui-skills/search?q=<keywords>")`).
 - `args` is the free-form argument string the skill would receive after `/skill:<name>` on the command line
 - The tool loads the callee's SKILL.md into the current turn and handles native workflow caller→callee state handoff when the caller is one of the built-in SKC workflows.
+- For a finalized Blueprint approved through the `ask` approval gate, call `skill` with the selected `voyage` or `octo` destination directly. Do not rewrite `final` or use `--force`.
 - The chain is refused while a native workflow caller is still active. If your current skill is one of `sonar`, `blueprint`, `voyage`, or `octo` and has not yet reached a terminal phase, prepare it first with `skc state <skill> write --input '{"current_phase":"handoff"}' --json`; no other handoff command is needed. Bundled UI skills and runtime project/user skills do not use `skc state <skill>`.
 - Call once per canonical workflow chain step. To chain `A → B → C`, A calls `skill(B)`; B's next agent turn calls `skill(C)`.
 </instruction>

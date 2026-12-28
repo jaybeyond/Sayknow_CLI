@@ -408,6 +408,26 @@ describe("public docs/site/version sync guard", () => {
 		]);
 	});
 
+	test("live check names an HTML page served as the deployed release state without echoing its body", async () => {
+		const responses = liveResponses(stableRelease(), "\n<!DOCTYPE html>\n<html><title>Parked Domain name</title></html>\n");
+
+		await expect(checkLivePublicVersionSync("unused", mockFetch(responses), 50)).resolves.toEqual([
+			{
+				path: RELEASE_STATE_URL,
+				message: "Deployed release state is an HTML page, not the JSON release manifest. Check what the site host serves at this URL.",
+			},
+		]);
+	});
+
+	test("live check still reports other unparseable deployed release state as invalid JSON", async () => {
+		const responses = liveResponses(stableRelease(), "{not json");
+
+		const violations = await checkLivePublicVersionSync("unused", mockFetch(responses), 50);
+		expect(violations).toHaveLength(1);
+		expect(violations[0]!.path).toBe(RELEASE_STATE_URL);
+		expect(violations[0]!.message).toStartWith("Deployed release state is not valid JSON: ");
+	});
+
 	test("live check rejects a deployed state with a malformed source commit", async () => {
 		const responses = liveResponses(stableRelease(), releaseState(undefined, undefined, "not-a-sha"));
 

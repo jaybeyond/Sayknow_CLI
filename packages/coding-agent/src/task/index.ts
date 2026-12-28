@@ -323,6 +323,15 @@ function createTaskModeError(text: string): AgentToolResult<TaskToolDetails> {
 	};
 }
 
+// AsyncJobManager treats any returned string as success, including a rendered failure.
+function detachedTaskOutcome(result: AgentToolResult<TaskToolDetails>): string | { kind: "paused" } {
+	const receipt = result.details?.results[0];
+	if (receipt?.status === "paused") return { kind: "paused" };
+	const text = result.content.find(part => part.type === "text")?.text ?? "(no output)";
+	if (receipt?.status !== "completed") throw new Error(text);
+	return text;
+}
+
 function validateTaskModeParams(simpleMode: TaskSimpleMode, params: TaskParams): string | undefined {
 	const { contextEnabled, customSchemaEnabled } = getTaskSimpleModeCapabilities(simpleMode);
 	const disallowedFields: string[] = [];
@@ -865,17 +874,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 								executionId: jobId,
 							},
 						);
-						const finalText = result.content.find(part => part.type === "text")?.text ?? "(no output)";
-						const singleResult = result.details?.results[0];
-						if (singleResult?.paused) return { kind: "paused" };
-						// A resumed subprocess that aborted or exited non-zero is a failed
-						// resume, not a completed one. Throw the rendered failure summary
-						// (finalText) so the leg is reported failed instead of being
-						// returned as successful continuation.
-						if (singleResult && ((singleResult.aborted ?? false) || singleResult.exitCode !== 0)) {
-							throw new Error(finalText);
-						}
-						return finalText;
+						return detachedTaskOutcome(result);
 					},
 					{
 						id: `${descriptor.task.id}-resume-${Snowflake.next()}`,
@@ -1014,7 +1013,6 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 									voyageOutputSchema: voyageProofClaim?.outputSchema,
 								},
 							);
-							const finalText = result.content.find(part => part.type === "text")?.text ?? "(no output)";
 							const singleResult = result.details?.results[0];
 							if (progress) {
 								progress.status = singleResult?.paused
@@ -1038,41 +1036,9 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 									: undefined;
 								progress.retryState = undefined;
 							}
-							if (
-								reservation &&
-								(!singleResult ||
-									singleResult.paused ||
-									singleResult.aborted ||
-									singleResult.exitCode !== 0 ||
-									singleResult.status !== "completed")
-							) {
-								await proofStore!.markFailed(reservation);
-							}
-							completedJobs += 1;
-							if (singleResult && ((singleResult.aborted ?? false) || singleResult.exitCode !== 0)) {
-								failedJobs += 1;
-							}
-							const remaining = taskItems.length - completedJobs;
-							const isDone = remaining === 0;
-							await reportProgress(
-								isDone
-									? `Background task batch complete: ${completedJobs}/${taskItems.length} finished.`
-									: `Background task batch progress: ${completedJobs}/${taskItems.length} finished (${remaining} running).`,
-								buildAsyncDetails(
-									isDone ? (failedJobs > 0 || failedSchedules.length > 0 ? "failed" : "completed") : "running",
-									startedJobs[0]?.jobId ?? label,
-								) as unknown as Record<string, unknown>,
-							);
-							if (isDone) {
-								emitAsyncUpdate(
-									failedJobs > 0 || failedSchedules.length > 0 ? "failed" : "completed",
-									`Background task batch complete: ${completedJobs}/${taskItems.length} finished.`,
-								);
-							}
-							if (singleResult?.paused) {
-								return { kind: "paused" };
-							}
-							return finalText;
+							const outcome = detachedTaskOutcome(result);
+							if (reservation && typeof outcome !== "string") await proofStore!.markFailed(reservation);
+							return outcome;
 						} catch (error) {
 							if (reservation) {
 								try {
@@ -1081,32 +1047,28 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 									// Preserve original execution failure.
 								}
 							}
-							if (progress) {
+							if (progress?.status === "running") {
 								progress.status = "failed";
 								progress.durationMs = Math.max(0, Date.now() - startedAt);
 							}
-							completedJobs += 1;
 							failedJobs += 1;
-							const remaining = taskItems.length - completedJobs;
-							const isDone = remaining === 0;
-							await reportProgress(
-								isDone
-									? `Background task batch complete with failures: ${failedJobs} failed.`
-									: `Background task batch progress: ${completedJobs}/${taskItems.length} finished (${remaining} running).`,
-								buildAsyncDetails(
-									isDone ? "failed" : "running",
-									startedJobs[0]?.jobId ?? label,
-								) as unknown as Record<string, unknown>,
-							);
-							if (isDone) {
-								emitAsyncUpdate(
-									"failed",
-									`Background task batch complete with failures: ${failedJobs} failed.`,
-								);
-							}
 							throw error;
 						} finally {
 							semaphore.release();
+							completedJobs += 1;
+							const remaining = taskItems.length - completedJobs - failedSchedules.length;
+							const failures = failedJobs + failedSchedules.length;
+							const state = remaining > 0 ? "running" : failures > 0 ? "failed" : "completed";
+							const text =
+								remaining > 0
+									? `Background task batch progress: ${completedJobs}/${taskItems.length} finished (${remaining} running).`
+									: failures > 0
+										? `Background task batch complete with failures: ${failures} failed.`
+										: `Background task batch complete: ${completedJobs}/${taskItems.length} finished.`;
+							await reportProgress(
+								text,
+								buildAsyncDetails(state, startedJobs[0]?.jobId ?? label) as unknown as Record<string, unknown>,
+							);
 						}
 					},
 					{

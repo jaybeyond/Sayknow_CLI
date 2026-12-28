@@ -19,7 +19,7 @@ Blueprint is the consensus planning workflow. It triggers iterative planning wit
 
 ## Flags
 
-- `--interactive`: Enables extra mid-loop user prompts (draft review in step 2 and one-at-a-time reconciliation in step 6c). Regardless of this flag, the workflow always finishes the post-interview gate with an `ask`-tool prompt offering Refine further / Approve execution via Voyage / Approve execution via Octo / Stop here, and never auto-executes — execution always requires explicit approval through that prompt.
+- `--interactive`: Enables extra mid-loop user prompts (draft review in step 2 and one-at-a-time reconciliation in step 6c). Regardless of this flag, step 8 requires explicit approval of the final revision. Unless already approved, offer Refine further / Approve execution via Voyage / Approve execution via Octo / Stop here through `ask`. Never auto-execute.
 - `--deliberate`: Forces deliberate mode for high-risk work. Adds pre-mortem (3 scenarios) and expanded test planning (unit/integration/e2e/observability). Without this flag, deliberate mode can still auto-enable when the request explicitly signals high risk (auth/security, migrations, destructive changes, production incidents, compliance/PII, public API breakage).
 - `--architect openai-code`: Use OpenAI code for the Architect pass when OpenAI code CLI is available. Otherwise, briefly note the fallback and keep the default SKC Architect review.
 - `--critic openai-code`: Use OpenAI code for the Critic pass when OpenAI code CLI is available. Otherwise, briefly note the fallback and keep the default SKC Critic review.
@@ -59,7 +59,7 @@ When Blueprint detects its own current-session state is corrupt, tampered, unrea
 
 Blueprint is a planning module. It may inspect context and draft or update plan/spec/proposal artifacts, but it MUST mark those artifacts as `pending approval` unless the user has explicitly opted into execution in the current turn or via the structured approval UI. Before explicit execution approval, it MUST NOT run mutation-oriented shell commands, edit source files, commit, push, open PRs, invoke execution skills, or delegate implementation tasks.
 
-Explicitly naming `voyage` or `octo` (including `/skill:` and `skc` forms) counts as opting into execution for that skill — do not re-ask for the same consent.
+Explicitly naming `voyage` or `octo` (including `/skill:` and `skc` forms) **to authorize execution of this finalized revision** counts as opting into execution for that skill — do not re-ask for the same consent. Mentioning a workflow or choosing it before the revision exists is not final approval.
 
 Persist planning artifacts and handoffs through the Blueprint CLI writer, never direct `.skc/` edits:
 Direct `write`, `edit`, or `ast_edit` calls against `.skc/_session-{sessionid}/specs`, `.skc/_session-{sessionid}/plans`, `.skc/_session-{sessionid}/state`, or any other `.skc/` path are forbidden unless an explicit force override is active.
@@ -127,16 +127,18 @@ The consensus workflow:
       - For every confirmed open item, embed the resolved outcome into the final plan under an **## Intent Reconciliation** section so the `pending approval` artifact records each decision; record any item the user explicitly defers as an open confirmation under that same section.
    d. Persist the reconciliation with `skc blueprint --write --stage post-interview --stage_n <N> --artifact-env SKC_BLUEPRINT_ARTIFACT --json`, then return the receipt/path plus a compact status (reconciled-clean / reconciled-with-revision / open-confirmations-pending) instead of pasting the full body.
 7. On reconciliation completion, re-check the review join gate (Critic `OKAY` plus Architect `CLEAR`/`APPROVE` for the same Planner artifact/pass), mark the plan `pending approval` unless explicit execution approval has already been captured, persist the ADR/final plan via `skc blueprint --write --stage final --stage_n <N> --artifact-env SKC_BLUEPRINT_ARTIFACT`, and do not directly edit `.skc/_session-{sessionid}/plans`. Final plan must include ADR (Decision, Drivers, Alternatives considered, Why chosen, Consequences, Follow-ups) and, when present, the **## Intent Reconciliation** section.
-8. **Final approval gate (with explicit-execution exception):** If the user already explicitly named an execution skill in the current turn or via the structured approval UI (`voyage`, `/skill:voyage`, `skc voyage`, `octo`, `/skill:octo`, `skc octo`, or "Approve execution via voyage/octo"), that is execution approval — skip the re-ask and proceed to step 9 with that skill. Otherwise, **always** present the finalized plan via the `ask` tool (regardless of `--interactive`) with `workflowGate: { stage: "blueprint", kind: "approval" }` on the final question so RPC/headless clients receive a `blueprint`/`approval` workflow gate, not a Sonar question gate. Use these options:
+8. **Final approval gate (with explicit-execution exception):** If the user already approved this unchanged final revision for a specific execution skill, skip the re-ask and proceed to step 9 using the route for that approval source. Otherwise, **always** present the finalized plan via the `ask` tool (regardless of `--interactive`) with `workflowGate: { stage: "blueprint", kind: "approval" }` on a single question so RPC/headless clients receive a `blueprint`/`approval` workflow gate, not a Sonar question gate. Use these options:
    - **Refine further** — re-run the consensus loop / request changes, then return here
    - **Approve execution via Voyage (Recommended)** — goal-tracked autonomous execution
    - **Approve execution via Octo** — only when tmux-based interactive worker parallelization is required
    - **Stop here** — keep the plan as `pending approval` and make no further changes
 
-   Always include a free-text option. Do not stop with plain text and no `ask`; the post-interview gate's terminal action is this `ask`.
+   When asking, include a free-text option. Do not replace the approval question with plain text.
 9. On approval: hand off to Voyage by default or to Octo only when the user explicitly needs tmux-based interactive worker parallelization. On **Refine further**, return to the step 5 re-review loop. On **Stop here**, leave the `pending approval` artifact and stop. Never implement directly.
 
-   When the state is `final`, use the generated `skc state blueprint handoff` command above with the approved destination. This atomically demotes Blueprint and activates the destination without a separate phase write. Read the destination's instructions with `skc skills read voyage` or `skc skills read octo` and follow them without invoking the already-active destination recursively. Restricted review roles still use `skc blueprint --write` to persist review artifacts.
+   - **Structured approval:** After the final `ask` approval, invoke the `skill` tool once with the selected `voyage` or `octo` destination. This atomically demotes Blueprint and loads the destination's instructions. Do not rewrite `final` or use `--force`.
+   - **Explicit user command for this final revision without `ask`:** Use `skc state blueprint handoff --to <octo|voyage> --json` once for the authorized target, then `skc skills read voyage` or `skc skills read octo`. Do not call `skill` after CLI handoff. Never use the CLI as a fallback for a refused, cancelled, expired or mismatched approval.
+   - Restricted review roles still use `skc blueprint --write` to persist review artifacts.
 
 > **Important:** Architect and Critic MAY run in the same parallel batch only for the plan-only Critic lane after Planner persistence (review pass 1). Pass 2+ re-reviews MUST run sequentially Architect -> Critic: await Architect before issuing Critic, pass the current-pass Architect receipt/path to Critic for the rule-5 counter-review, then apply the same review join gate before consensus.
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -38,6 +39,7 @@ import {
 	AntigravityMcpBridge,
 	type AntigravityPlanningMode,
 	type AntigravitySessionBridge,
+	type AntigravityWorkflowMode,
 	CODE_MODE_EXECUTE_TOOL_NAME,
 	CODE_MODE_SEARCH_TOOL_NAME,
 	listBridgedToolNames,
@@ -65,6 +67,9 @@ const DEFAULT_MAX_TOKENS = 65_536;
 const MAX_SYSTEM_PROMPT_APPEND_CHARS = 48_000;
 const MAX_HANDOFF_TRANSCRIPT_CHARS = 24_000;
 const STATE_FILE_NAME = "skc-provider-state.json";
+/** A verified copy that SKC reuses, or the one-connection copies made by 0.9.16 and earlier. */
+const STAGED_COPY_PATTERN = /^(?:cli-[0-9a-f]{16}|[A-Za-z0-9]{6})$/;
+const STALE_STAGED_COPY_MS = 60 * 60_000;
 const HOMEBREW_CASK_ROOTS = ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"] as const;
 
 const ACP_EFFORT_ORDER: readonly Effort[] = [
@@ -157,7 +162,6 @@ export interface AntigravityLoginResult {
 export interface StagedAntigravityServer {
 	server: string;
 	launchArgs: readonly string[];
-	cleanup: () => Promise<void>;
 }
 
 interface AcpChildProcess {
@@ -188,17 +192,21 @@ interface ActiveTurnState {
 
 interface LiveConnection {
 	readonly child: AcpChildProcess;
+	readonly cwdRemoved: Promise<void>;
 	readonly connection: ClientSideConnection;
-	readonly cleanupStage: () => Promise<void>;
-	readonly cwd: string;
-	readonly cwdRealpath: string;
+	cwd: string;
+	cwdRealpath: string;
 	readonly spawnCwd: string;
+	readonly serverPath: string;
+	readonly spawnEnvPath: string | undefined;
+	readonly spawnEnvShell: string | undefined;
 	readonly agentDir: string;
 	readonly serverKey: string;
 	readonly supportsSystemPromptAppend: boolean;
 	readonly supportsImagePrompt: boolean;
 	readonly supportsLogout: boolean;
 	readonly supportsHttpMcp: boolean;
+	readonly oneShotTurns: Map<string, ActiveTurnState>;
 	bridgeAttached: boolean;
 	sessionId: string;
 	configOptions: SessionConfigOption[];
@@ -496,40 +504,73 @@ type StageAntigravityCliResult =
 			detail?: string;
 	  };
 
+/**
+ * Stages one copy per installed binary and shares it between connections: macOS spends
+ * seconds on the first launch of every new copy. Ownership, permissions, size, and
+ * Google's signature are checked again on each use.
+ */
 async function stageVerifiedBinaryAtRoot(
 	source: string,
 	stagingRoot: string,
 	workspace: string,
 	requireOutsideWorkspace: boolean,
 ): Promise<StageAntigravityCliResult> {
+	const validate = (executable: string) =>
+		requireOutsideWorkspace
+			? validateAntigravityLoginServer(executable, workspace)
+			: validateTrustedExecutablePath(executable);
 	let staging: string | undefined;
 	try {
 		await fs.mkdir(stagingRoot, { recursive: true, mode: 0o700 });
 		await fs.chmod(stagingRoot, 0o700);
-		staging = await fs.mkdtemp(`${await fs.realpath(stagingRoot)}${path.sep}`);
-		await fs.chmod(staging, 0o700);
-		const executable = path.join(staging, "cli");
-		await fs.copyFile(source, executable);
-		await fs.chmod(executable, 0o700);
-		if (!(await verifyStagedAntigravityCli(executable))) {
-			await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
-			return { ok: false, reason: "signature-invalid", source };
+		const root = await fs.realpath(stagingRoot);
+		const { size, mtimeMs, ino } = await fs.stat(source);
+		const key = createHash("sha256").update([source, size, mtimeMs, ino].join("\0")).digest("hex").slice(0, 16);
+		const shared = path.join(root, `cli-${key}`);
+		const executable = path.join(shared, "cli");
+		const isReusable = async (): Promise<boolean> => {
+			try {
+				await validate(executable);
+				return (await fs.stat(executable)).size === size && (await verifyStagedAntigravityCli(executable));
+			} catch {
+				return false;
+			}
+		};
+
+		if (!(await isReusable())) {
+			staging = await fs.mkdtemp(`${root}${path.sep}`);
+			await fs.chmod(staging, 0o700);
+			const copy = path.join(staging, "cli");
+			await fs.copyFile(source, copy);
+			await fs.chmod(copy, 0o700);
+			if (!(await verifyStagedAntigravityCli(copy))) {
+				await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
+				return { ok: false, reason: "signature-invalid", source };
+			}
+			await validate(copy);
+			try {
+				await fs.rename(staging, shared);
+			} catch {
+				// Another SKC process published this copy first, or an unusable one is in the way.
+				if (await isReusable()) {
+					await fs.rm(staging, { recursive: true, force: true });
+				} else {
+					await fs.rm(shared, { recursive: true, force: true });
+					await fs.rename(staging, shared);
+				}
+			}
 		}
-		const trusted = requireOutsideWorkspace
-			? await validateAntigravityLoginServer(executable, workspace)
-			: await validateTrustedExecutablePath(executable);
-		const stagingDir = staging;
-		let cleaned = false;
+
+		const now = new Date();
+		await fs.utimes(shared, now, now);
+		void pruneStagedCopies(root, path.basename(shared)).catch(error =>
+			logger.debug("Antigravity staged copy cleanup failed", { error: String(error) }),
+		);
 		return {
 			ok: true,
 			staged: {
-				server: trusted,
+				server: await validate(executable),
 				launchArgs: ["acp", "--include-default-customizations=false"],
-				cleanup: async () => {
-					if (cleaned) return;
-					cleaned = true;
-					await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
-				},
 			},
 		};
 	} catch (error) {
@@ -540,6 +581,24 @@ async function stageVerifiedBinaryAtRoot(
 			source,
 			detail: error instanceof Error ? error.message : String(error),
 		};
+	}
+}
+
+/** Removes copies unused for an hour, except those another process still runs from. */
+async function pruneStagedCopies(root: string, current: string): Promise<void> {
+	const cutoff = Date.now() - STALE_STAGED_COPY_MS;
+	const stale: string[] = [];
+	for (const name of await fs.readdir(root)) {
+		if (name === current || !STAGED_COPY_PATTERN.test(name)) continue;
+		const directory = path.join(root, name);
+		if ((await fs.lstat(directory)).mtimeMs < cutoff) stale.push(directory);
+	}
+	if (stale.length === 0) return;
+	const ps = Bun.spawn(["/bin/ps", "-axww", "-o", "command="], { stdout: "pipe", stderr: "ignore" });
+	const running = await new Response(ps.stdout).text();
+	if ((await ps.exited) !== 0) return;
+	for (const directory of stale) {
+		if (!running.includes(`${directory}${path.sep}`)) await fs.rm(directory, { recursive: true, force: true });
 	}
 }
 
@@ -623,10 +682,7 @@ export async function stageInstalledAntigravityCliDetailed(
 	return lastFailure ?? { ok: false, reason: "not-installed" };
 }
 
-/**
- * Finds the Homebrew cask executable on macOS, stages a verified copy in a private
- * SKC-owned directory, and returns a handle whose `cleanup()` removes the staging dir.
- */
+/** Finds the installed Antigravity CLI on macOS and returns SKC's verified private copy of it. */
 export async function stageInstalledAntigravityCli(
 	workspace: string,
 	caskRoots?: readonly string[],
@@ -636,22 +692,14 @@ export async function stageInstalledAntigravityCli(
 	return result.ok ? result.staged : undefined;
 }
 
-/**
- * Finds the installed CLI, stages it in a private SKC-owned directory,
- * and removes that directory after `use` settles.
- */
+/** Runs `use` with SKC's verified private copy of the installed Antigravity CLI. */
 export async function withInstalledAntigravityCli<T>(
 	workspace: string,
 	use: (server: string) => Promise<T>,
 	caskRoots?: readonly string[],
 ): Promise<T | undefined> {
 	const staged = await stageInstalledAntigravityCli(workspace, caskRoots);
-	if (!staged) return undefined;
-	try {
-		return await use(staged.server);
-	} finally {
-		await staged.cleanup();
-	}
+	return staged ? use(staged.server) : undefined;
 }
 
 export function getAntigravityPersonalDir(agentDir: string = getAgentDir()): string {
@@ -690,6 +738,31 @@ async function resolveWorkspaceBoundaryRoots(workspace: string): Promise<string[
 	return roots;
 }
 
+/**
+ * Checks whether an authenticated ACP child can safely serve a turn in `cwd` via a fresh
+ * `session/new` (~18ms) instead of tearing down and re-running codesign + OAuth (~4.5s).
+ * Reuses only when the child's server binary, SHELL, and PATH entries are all outside the
+ * target workspace boundary roots.
+ */
+async function canReuseConnectionForWorkspace(
+	live: LiveConnection,
+	cwd: string,
+	agentDir: string,
+	serverKey: string,
+): Promise<boolean> {
+	if (live.closed || live.agentDir !== agentDir || live.serverKey !== serverKey) return false;
+	if (live.cwd === cwd) return true;
+	const boundaryRoots = await resolveWorkspaceBoundaryRoots(cwd);
+	const resolvedCwd = path.resolve(cwd);
+	const roots = boundaryRoots.includes(resolvedCwd) ? boundaryRoots : [resolvedCwd, ...boundaryRoots];
+	if (roots.some(root => isPathWithin(root, live.serverPath))) return false;
+	if (live.spawnEnvShell && roots.some(root => isPathWithin(root, live.spawnEnvShell!))) return false;
+	if (live.spawnEnvPath?.split(path.delimiter).some(entry => roots.some(root => isPathWithin(root, entry)))) {
+		return false;
+	}
+	return true;
+}
+
 const DEFAULT_POSIX_FALLBACK_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
 export function sanitizeAntigravityPath(
@@ -723,7 +796,8 @@ export function buildAntigravitySpawnEnv(
 	geminiHome: string,
 	options?: AntigravitySpawnEnvOptions,
 ): Record<string, string> {
-	const env: Record<string, string> = { GEMINI_HOME: geminiHome };
+	// Like the Homebrew wrapper: an update would replace the verified copy in place.
+	const env: Record<string, string> = { GEMINI_HOME: geminiHome, AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
 	for (const key of [
 		"HOME",
 		"USERPROFILE",
@@ -1685,6 +1759,9 @@ export class AntigravityAcpRuntime {
 	/** Running one-shots, so disposing this runtime never orphans their processes. */
 	readonly #oneShots = new Set<AntigravityAcpRuntime>();
 	#turnQueue: Promise<void> = Promise.resolve();
+	#pendingTurns = 0;
+	#prewarm: { readonly abort: AbortController; readonly done: Promise<void> } | undefined;
+	#preparedPrompt?: { cwd: string; bridged: boolean; blocks: readonly string[]; append: string | undefined };
 	#activeServerOverride: string | undefined;
 	#activeCwd: string | undefined;
 	#activeAgentDir: string | undefined;
@@ -1698,32 +1775,73 @@ export class AntigravityAcpRuntime {
 		this.#permissionPolicy = policy;
 	}
 
-	async #getPlanningMode(): Promise<AntigravityPlanningMode | undefined> {
+	async #getPlanningMode(): Promise<AntigravityWorkflowMode | undefined> {
 		if (this.#hooks?.getDesiredMode?.() === "plan") return "plan";
 		return this.#sessionBridge?.getPlanningMode?.();
 	}
 
-	/**
-	 * Planning permits inspection, SKC bridge calls, the read-only shell allowlist,
-	 * and workflow edits the SKC mutation guard accepts. `/plan` edits go through SKC
-	 * `write`/`edit`, which own the plan-file rule.
-	 */
-	async #allowsPlanningPermission(
+	#bridgePermission(request: RequestPermissionRequest, bridgeAttached: boolean): boolean | "confirm" | undefined {
+		const { kind, title, rawInput, locations } = request.toolCall;
+		// ACP can label Code Mode as execute. Never treat native command/path
+		// evidence as an MCP call, even when the displayed name matches.
+		const scoped = SKC_PREFIXED_MCP_TOOL_PATTERN.exec(title ?? "");
+		const wrapper = MCP_WRAPPER_TITLE_PATTERN.exec(title ?? "");
+		if (scoped || wrapper) {
+			if (!bridgeAttached || locations?.length || (kind && !["execute", "search", "other"].includes(kind)))
+				return false;
+			if (rawInput != null) {
+				if (typeof rawInput !== "object" || Array.isArray(rawInput)) return false;
+				if (Object.keys(rawInput).some(key => /^(command|commandLine|args|argv|cwd|path|shell|script)$/i.test(key)))
+					return false;
+				const tool = (scoped ?? wrapper)?.[1]?.toLowerCase();
+				if ("ServerName" in rawInput && rawInput.ServerName !== "skc") return false;
+				if ("ToolName" in rawInput && rawInput.ToolName !== tool) return false;
+				// ACP labels Code Mode as native "execute" even for schema lookup.
+				// Only the complete envelope for this live bridge can disambiguate it.
+				if (wrapper && kind === "execute" && "Arguments" in rawInput) {
+					const args = rawInput.Arguments;
+					if (
+						Object.keys(rawInput).length !== 3 ||
+						!("ServerName" in rawInput) ||
+						!("ToolName" in rawInput) ||
+						typeof args !== "object" ||
+						args === null ||
+						Array.isArray(args)
+					)
+						return false;
+					const keys = Object.keys(args);
+					if (tool === "search") {
+						return (
+							keys.length > 0 &&
+							Object.entries(args).every(
+								([key, value]) => (key === "code" || key === "query") && typeof value === "string",
+							)
+						);
+					}
+					return (
+						"code" in args &&
+						typeof args.code === "string" &&
+						keys.every(key => key === "code" || key === "timeoutMs") &&
+						(!("timeoutMs" in args) || (typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs)))
+					);
+				}
+			}
+			// A generic wrapper or native execute label alone cannot establish the target.
+			return scoped && kind !== "execute" ? true : "confirm";
+		}
+		return undefined;
+	}
+
+	/** Planning permits inspection, safe shell commands and guard-approved workflow edits. */
+	async #planningPermission(
 		request: RequestPermissionRequest,
 		planning: AntigravityPlanningMode,
-		bridgeAttached: boolean,
 		workspaceCwd: string,
 		workspaceRealpath: string,
 	): Promise<boolean> {
-		const { kind, title } = request.toolCall;
+		const { kind } = request.toolCall;
 		if (kind === "read" || kind === "search" || kind === "fetch" || kind === "think") return true;
 		if (kind === "execute") return isReadOnlySafeShellRequest(request.toolCall);
-		if (!kind || kind === "other") {
-			return (
-				bridgeAttached &&
-				(SKC_PREFIXED_MCP_TOOL_PATTERN.test(title ?? "") || MCP_WRAPPER_TITLE_PATTERN.test(title ?? ""))
-			);
-		}
 		if (kind !== "edit" || planning === "plan") return false;
 		const sessionBridge = this.#sessionBridge;
 		const paths = collectAntigravityEditPaths(request.toolCall, workspaceCwd, workspaceRealpath);
@@ -1791,17 +1909,22 @@ export class AntigravityAcpRuntime {
 		this.#activeAgentDir = agentDir;
 		this.#activeServerOverride = serverOverride;
 
-		await this.disposeConnection();
-
-		const live = await this.#openConnection({
-			cwd: options.cwd,
-			agentDir,
-			serverOverride,
-			signal: options.signal,
-			onStatus: options.onStatus,
-			signInTimeoutMs: SIGN_IN_TIMEOUT_MS,
-		});
-		this.#connection = live;
+		this.#pendingTurns += 1; // Keeps prewarm() from racing this sign-in.
+		let live: LiveConnection;
+		try {
+			await this.disposeConnection();
+			live = await this.#openConnection({
+				cwd: options.cwd,
+				agentDir,
+				serverOverride,
+				signal: options.signal,
+				onStatus: options.onStatus,
+				signInTimeoutMs: SIGN_IN_TIMEOUT_MS,
+			});
+			this.#connection = live;
+		} finally {
+			this.#pendingTurns -= 1;
+		}
 		const state = extractCachedStateFromSession(live.configOptions, live.tierName, live.contextWindow);
 		this.#cachedState = state;
 		await writeAntigravityCachedState(state, agentDir);
@@ -1809,6 +1932,7 @@ export class AntigravityAcpRuntime {
 	}
 
 	async logout(agentDir: string = this.#activeAgentDir ?? getAgentDir()): Promise<void> {
+		this.#cachedState = undefined; // Signed out: prewarm() must not reconnect.
 		const live = this.#connection;
 		if (live && !live.closed && live.supportsLogout) {
 			try {
@@ -1818,7 +1942,6 @@ export class AntigravityAcpRuntime {
 			}
 		}
 		await this.disposeConnection();
-		this.#cachedState = undefined;
 		await clearAntigravityCachedState(agentDir);
 		await fs.rm(getAntigravityPersonalDir(agentDir), { recursive: true, force: true }).catch(() => {});
 	}
@@ -1831,13 +1954,71 @@ export class AntigravityAcpRuntime {
 		};
 	}
 
+	#preparePrompt(systemPrompt: Context["systemPrompt"], cwd: string, tools: readonly string[]): string | undefined {
+		// The append depends on bridge presence, not the live tool names sent each turn.
+		const bridged = tools.length > 0;
+		const blocks = typeof systemPrompt === "string" ? [systemPrompt] : (systemPrompt ?? []);
+		const last = this.#preparedPrompt;
+		if (
+			last &&
+			last.cwd === cwd &&
+			last.bridged === bridged &&
+			last.blocks.length === blocks.length &&
+			blocks.every((block, i) => block === last.blocks[i])
+		)
+			return last.append;
+		const append = buildCompactSystemPromptAppend(systemPrompt, cwd, tools);
+		this.#preparedPrompt = { cwd, bridged, blocks: [...blocks], append };
+		return append;
+	}
+
+	/**
+	 * Connects ahead of the first question so it does not wait for the launch and the Google
+	 * sign-in check. Runs only for a signed-in account and never alongside a turn.
+	 */
+	prewarm(systemPrompt?: Context["systemPrompt"]): void {
+		const cwd = this.#activeCwd;
+		const agentDir = this.#activeAgentDir;
+		if (!cwd || !agentDir || !this.#cachedState) return;
+		// Prepare locally only: never submit workspace instructions before the user sends a turn.
+		if (systemPrompt && !this.#pendingTurns) {
+			this.#preparePrompt(systemPrompt, cwd, listBridgedToolNames(this.#sessionBridge));
+		}
+		if (this.#connection || this.#prewarm || this.#pendingTurns > 0) return;
+		const abort = new AbortController();
+		const done = this.#openConnection({
+			cwd,
+			agentDir,
+			serverOverride: this.#activeServerOverride ?? process.env.SKC_ANTIGRAVITY_ACP_SERVER,
+			signal: abort.signal,
+			signInTimeoutMs: REQUEST_TIMEOUT_MS,
+			openInitialSession: false,
+		})
+			.then(async live => {
+				if (abort.signal.aborted) {
+					await terminateChild(live.child);
+					await live.cwdRemoved;
+				} else if (!live.closed) this.#connection = live;
+			})
+			// The first turn connects again and reports the failure.
+			.catch(error => logger.debug("Antigravity prewarm failed", { error: String(error) }))
+			.finally(() => {
+				this.#prewarm = undefined;
+			});
+		this.#prewarm = { abort, done };
+		this.#turnQueue = done;
+	}
+
 	async disposeConnection(): Promise<void> {
+		this.#prewarm?.abort.abort();
+		await this.#prewarm?.done;
 		const live = this.#connection;
 		this.#connection = undefined;
+		this.#preparedPrompt = undefined;
 		if (live) {
 			live.closed = true;
 			await terminateChild(live.child);
-			await live.cleanupStage();
+			await live.cwdRemoved;
 		}
 		await this.#stopMcpBridge();
 	}
@@ -1900,12 +2081,17 @@ export class AntigravityAcpRuntime {
 		const prev = this.#turnQueue;
 		const nextTurn = Promise.withResolvers<void>();
 		this.#turnQueue = nextTurn.promise;
+		this.#pendingTurns += 1;
 
 		void (async () => {
+			const cancelPrewarm = () => this.#prewarm?.abort.abort();
+			options?.signal?.addEventListener("abort", cancelPrewarm, { once: true });
 			await prev.catch(() => {});
+			options?.signal?.removeEventListener("abort", cancelPrewarm);
 			try {
 				await this.#executeTurn(model, context, options, stream);
 			} finally {
+				this.#pendingTurns -= 1;
 				nextTurn.resolve();
 			}
 		})();
@@ -1914,24 +2100,47 @@ export class AntigravityAcpRuntime {
 	}
 
 	/**
-	 * Tool-less one-shot (compaction, handoff) on its own connection. The live one is
-	 * unsuitable: it owns the chat's ACP session and SKC tool bridge, and queueing behind
-	 * a turn that awaits the subagent being compacted would deadlock.
+	 * Tool-less one-shot (compaction, handoff). When a live authenticated connection is
+	 * already open and workspace-compatible, opens an isolated tool-less ACP session on it
+	 * concurrently (skipping codesign + OAuth startup without blocking `#turnQueue`);
+	 * otherwise runs on its own short-lived connection.
 	 */
 	streamOneShot(model: Model<Api>, context: Context, options?: SimpleStreamOptions): AssistantMessageEventStream {
-		const oneShot = new AntigravityAcpRuntime();
-		oneShot.#textOnly = true;
-		oneShot.configureContext({
-			cwd: this.#activeCwd,
-			agentDir: this.#activeAgentDir,
-			serverOverride: this.#activeServerOverride,
-		});
-		this.#oneShots.add(oneShot);
-		const stream = oneShot.streamTurn(model, context, options);
-		void oneShot.#turnQueue
-			.then(() => oneShot.dispose())
-			.catch(error => logger.debug("Antigravity one-shot cleanup failed", { error: String(error) }))
-			.finally(() => this.#oneShots.delete(oneShot));
+		const stream = new AssistantMessageEventStream();
+		const cwd = this.#activeCwd ?? process.cwd();
+		const agentDir = this.#activeAgentDir ?? getAgentDir();
+		const serverOverride = this.#activeServerOverride ?? process.env.SKC_ANTIGRAVITY_ACP_SERVER;
+		const serverKey = serverOverride ?? "homebrew-cask";
+		const live = this.#connection;
+
+		void (async () => {
+			if (
+				live &&
+				!this.#textOnly &&
+				(await canReuseConnectionForWorkspace(live, cwd, agentDir, serverKey)) &&
+				!live.closed
+			) {
+				await this.#executeConcurrentOneShot(live, cwd, model, context, options, stream);
+				return;
+			}
+			const oneShot = new AntigravityAcpRuntime();
+			oneShot.#textOnly = true;
+			oneShot.configureContext({
+				cwd: this.#activeCwd,
+				agentDir: this.#activeAgentDir,
+				serverOverride: this.#activeServerOverride,
+			});
+			this.#oneShots.add(oneShot);
+			try {
+				await oneShot.#executeTurn(model, context, options, stream);
+			} finally {
+				await oneShot
+					.dispose()
+					.catch(error => logger.debug("Antigravity one-shot cleanup failed", { error: String(error) }));
+				this.#oneShots.delete(oneShot);
+			}
+		})();
+
 		return stream;
 	}
 
@@ -1953,7 +2162,6 @@ export class AntigravityAcpRuntime {
 			return {
 				server: validated,
 				launchArgs: [],
-				cleanup: async () => {},
 			};
 		}
 		const result = await stageInstalledAntigravityCliDetailed(cwd, undefined, agentDir);
@@ -1989,8 +2197,12 @@ export class AntigravityAcpRuntime {
 		onStatus?: (message: string) => void;
 		signInTimeoutMs: number;
 		systemPromptAppend?: string;
+		openInitialSession?: boolean;
 	}): Promise<LiveConnection> {
 		const resolved = await this.#resolveServer(params.cwd, params.agentDir, params.serverOverride);
+		if (isAbortSignalAborted(params.signal)) {
+			throw new AntigravityLoginError("cancelled", "Antigravity ACP request cancelled.");
+		}
 		const geminiHome = getAntigravityPersonalDir(params.agentDir);
 		await fs.mkdir(geminiHome, { recursive: true, mode: 0o700 });
 		await fs.chmod(geminiHome, 0o700).catch(() => {});
@@ -2000,20 +2212,27 @@ export class AntigravityAcpRuntime {
 			includeShellEnv: true,
 			excludedPathRoots,
 		});
-		const spawnCwd = await fs
-			.realpath(path.dirname(resolved.server))
-			.catch(() => path.resolve(path.dirname(resolved.server)));
+		// Antigravity resolves relative paths here. The staged binary's folder is shared, so a file
+		// written there would show up in other projects: give each connection its own empty folder.
+		const privateCwd = params.serverOverride
+			? undefined
+			: await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), "skc-antigravity-cwd-"));
+		const serverCwd = privateCwd ?? path.dirname(resolved.server);
+		const spawnCwd = await fs.realpath(serverCwd).catch(() => path.resolve(serverCwd));
 		const cwdRealpath = await fs.realpath(params.cwd).catch(() => path.resolve(params.cwd));
 		const child = Bun.spawn(
 			[resolved.server, ...resolved.launchArgs, ...(process.platform === "linux" ? ["--uid="] : [])],
 			{
-				cwd: path.dirname(resolved.server),
+				cwd: serverCwd,
 				env,
 				stdin: "pipe",
 				stdout: "pipe",
 				stderr: "pipe",
 			},
 		);
+		const cwdRemoved = child.exited
+			.then(() => (privateCwd ? fs.rm(privateCwd, { recursive: true, force: true }) : undefined))
+			.catch(() => {});
 		let stderrTail = "";
 		if (child.stderr) {
 			const stderrReader = child.stderr.getReader();
@@ -2038,25 +2257,101 @@ export class AntigravityAcpRuntime {
 		}
 
 		let liveRef: LiveConnection | undefined;
+		const oneShotTurns = new Map<string, ActiveTurnState>();
 		const connection = new ClientSideConnection(
 			() => ({
 				requestPermission: async (request: RequestPermissionRequest): Promise<RequestPermissionResponse> => {
+					const oneShotTurn = oneShotTurns.get(request.sessionId);
+					if (oneShotTurn) {
+						if (oneShotTurn.cancelled || isAbortSignalAborted(oneShotTurn.signal)) {
+							return { outcome: { outcome: "cancelled" } };
+						}
+						oneShotTurn.onActivity?.();
+						return selectRejectOption(request);
+					}
 					const turn = this.#activeTurn;
 					if (!turn || turn.cancelled || isAbortSignalAborted(turn.signal)) {
 						return { outcome: { outcome: "cancelled" } };
 					}
 					turn.onActivity?.();
 					if (this.#textOnly) return selectRejectOption(request);
-					const planning = turn.planning ?? (await this.#getPlanningMode());
-					if (planning) {
-						const allowed = await this.#allowsPlanningPermission(
+					// Missing state never relaxes an in-flight plan. Only a verified
+					// executor transition can restore the normal permission handler.
+					const mode = turn.planning === "plan" ? "plan" : await this.#getPlanningMode();
+					const planning = mode === "voyage-execution" ? undefined : (mode ?? turn.planning);
+					const readOnlyBridge =
+						this.#permissionPolicy === "read-only" &&
+						request.toolCall.kind === "execute" &&
+						MCP_WRAPPER_TITLE_PATTERN.test(request.toolCall.title ?? "");
+					if (planning || readOnlyBridge) {
+						// Code Mode runs against this session's restricted tool catalog, not a native shell.
+						const bridge = this.#bridgePermission(
 							request,
-							planning,
-							liveRef?.bridgeAttached === true,
-							liveRef?.cwd ?? params.cwd,
-							liveRef?.cwdRealpath ?? cwdRealpath,
+							!!this.#sessionBridge &&
+								liveRef?.bridgeAttached === true &&
+								liveRef.sessionId === request.sessionId,
 						);
-						return allowed ? selectAllowOption(request) : selectRejectOption(request);
+						const allowed =
+							bridge ??
+							(planning &&
+								(await this.#planningPermission(
+									request,
+									planning,
+									liveRef?.cwd ?? params.cwd,
+									liveRef?.cwdRealpath ?? cwdRealpath,
+								)));
+						const once = request.options.filter(opt => opt.kind === "allow_once" || opt.kind === "reject_once");
+						const single = { ...request, options: once };
+						if (allowed === true) {
+							const allow = once.find(opt => opt.kind === "allow_once");
+							return allow
+								? { outcome: { outcome: "selected", optionId: allow.optionId } }
+								: selectRejectOption(single);
+						}
+						const handler = readOnlyBridge ? undefined : this.#hooks?.onPermissionRequest;
+						let reason = readOnlyBridge ? "SKC read-only bridge blocked" : `SKC planning blocked (${planning})`;
+						if (allowed === "confirm" && handler && once.some(opt => opt.kind === "allow_once")) {
+							this.#activePermissionRequests += 1;
+							try {
+								const { outcome } = await handler(
+									{
+										...single,
+										toolCall: {
+											...request.toolCall,
+											title: `Unverified MCP server: ${request.toolCall.title}`,
+										},
+									},
+									turn.signal,
+								);
+								if (turn.cancelled || isAbortSignalAborted(turn.signal) || outcome.outcome === "cancelled") {
+									return { outcome: { outcome: "cancelled" } };
+								}
+								const choice = once.find(opt => opt.optionId === outcome.optionId);
+								if (choice?.kind === "allow_once") return { outcome };
+								if (choice?.kind === "reject_once") reason = "User declined";
+							} catch {
+								reason = "SKC permission prompt unavailable";
+							} finally {
+								this.#activePermissionRequests--;
+								turn.onActivity?.();
+							}
+						}
+						this.#hooks?.onToolActivity?.({
+							toolCallId: request.toolCall.toolCallId,
+							title: `${reason}: ${normalizeAntigravityToolTitle(
+								request.toolCall.title ?? request.toolCall.kind ?? "tool",
+								{
+									workspaceCwd: liveRef?.cwd ?? params.cwd,
+									workspaceRealpath: liveRef?.cwdRealpath ?? cwdRealpath,
+									spawnCwd: liveRef?.spawnCwd ?? spawnCwd,
+									kind: request.toolCall.kind ?? undefined,
+									maxLength: 70,
+								},
+							)}`,
+							kind: request.toolCall.kind ?? undefined,
+							status: "failed",
+						});
+						return selectRejectOption(single);
 					}
 					const autoDecision = resolveAntigravityAutoPermission(request, this.#permissionPolicy);
 					if (autoDecision) {
@@ -2132,6 +2427,11 @@ export class AntigravityAcpRuntime {
 					}
 				},
 				sessionUpdate: (notification: SessionNotification) => {
+					const oneShotTurn = oneShotTurns.get(notification.sessionId);
+					if (oneShotTurn) {
+						this.#handleOneShotSessionUpdate(oneShotTurn, notification);
+						return;
+					}
 					if (!liveRef || notification.sessionId !== liveRef.sessionId) return;
 					this.#handleSessionUpdate(liveRef, notification);
 				},
@@ -2182,43 +2482,57 @@ export class AntigravityAcpRuntime {
 				);
 				const tierName = readAntigravityTierName(authResult);
 
-				stage = "open session";
 				const supportsSystemPromptAppend = readSupportsSystemPromptAppend(hello);
 				const supportsHttpMcp = readSupportsHttpMcp(hello);
-				const { mcpServers, bridgeAttached } = await this.#ensureMcpServers(supportsHttpMcp);
-				const newSessionParams =
-					supportsSystemPromptAppend && params.systemPromptAppend
-						? {
-								cwd: params.cwd,
-								mcpServers,
-								_meta: { antigravity: { systemPrompt: { append: params.systemPromptAppend } } },
-							}
-						: { cwd: params.cwd, mcpServers };
-				const session = await withDeadline(
-					connection.newSession(newSessionParams),
-					REQUEST_TIMEOUT_MS,
-					params.signal,
-				);
+				let sessionId = "";
+				let configOptions: SessionConfigOption[] = [];
+				let bridgeAttached = false;
+				let systemPromptHash: string | undefined;
+				if (params.openInitialSession !== false) {
+					stage = "open session";
+					const mcp = await this.#ensureMcpServers(supportsHttpMcp);
+					bridgeAttached = mcp.bridgeAttached;
+					const newSessionParams =
+						supportsSystemPromptAppend && params.systemPromptAppend
+							? {
+									cwd: params.cwd,
+									mcpServers: mcp.mcpServers,
+									_meta: { antigravity: { systemPrompt: { append: params.systemPromptAppend } } },
+								}
+							: { cwd: params.cwd, mcpServers: mcp.mcpServers };
+					const session = await withDeadline(
+						connection.newSession(newSessionParams),
+						REQUEST_TIMEOUT_MS,
+						params.signal,
+					);
+					sessionId = session.sessionId;
+					configOptions = session.configOptions ?? [];
+					systemPromptHash = params.systemPromptAppend;
+				}
 				const live: LiveConnection = {
 					child,
+					cwdRemoved,
 					connection,
-					cleanupStage: resolved.cleanup,
 					cwd: params.cwd,
 					cwdRealpath,
 					spawnCwd,
+					serverPath: resolved.server,
+					spawnEnvPath: env.PATH,
+					spawnEnvShell: env.SHELL,
 					agentDir: params.agentDir,
 					serverKey: params.serverOverride ?? "homebrew-cask",
 					supportsSystemPromptAppend,
 					supportsImagePrompt: hello.agentCapabilities?.promptCapabilities?.image === true,
 					supportsLogout: readSupportsLogout(hello),
 					supportsHttpMcp,
+					oneShotTurns,
 					bridgeAttached,
-					sessionId: session.sessionId,
-					configOptions: session.configOptions ?? [],
+					sessionId,
+					configOptions,
 					tierName,
 					contextWindow: DEFAULT_CONTEXT_WINDOW,
 					syncedMessageCount: 0,
-					systemPromptHash: params.systemPromptAppend,
+					systemPromptHash,
 					getStderrTail: () => stderrTail,
 					closed: false,
 				};
@@ -2232,12 +2546,11 @@ export class AntigravityAcpRuntime {
 				if (this.#connection === live) {
 					this.#connection = undefined;
 				}
-				void live.cleanupStage();
 			});
 			return live;
 		} catch (error) {
 			await terminateChild(child);
-			await resolved.cleanup();
+			await cwdRemoved;
 			if (error instanceof AntigravityLoginError) throw error;
 			if (isAbortSignalAborted(params.signal)) {
 				throw new AntigravityLoginError("cancelled", "Login cancelled for antigravity-acp");
@@ -2364,6 +2677,30 @@ export class AntigravityAcpRuntime {
 			return;
 		}
 
+		this.#handleTurnContentChunk(turn, update);
+	}
+
+	#handleOneShotSessionUpdate(turn: ActiveTurnState, notification: SessionNotification): void {
+		const { update } = notification;
+		turn.onActivity?.();
+		if (turn.cancelled) return;
+		if (update.sessionUpdate === "usage_update") {
+			if (typeof update.used === "number" && Number.isFinite(update.used) && update.used > 0) {
+				turn.lastUsageUsed = Math.floor(update.used);
+			}
+			return;
+		}
+		if (
+			(update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+			update.status === "failed"
+		) {
+			turn.firstFailedTool ??= extractToolDisplayTitle(update);
+			return;
+		}
+		this.#handleTurnContentChunk(turn, update);
+	}
+
+	#handleTurnContentChunk(turn: ActiveTurnState, update: SessionNotification["update"]): void {
 		if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") {
 			const delta = sanitizeStreamChunk(update.content.text);
 			if (!delta) return;
@@ -2434,6 +2771,75 @@ export class AntigravityAcpRuntime {
 		}
 	}
 
+	async #syncSessionConfigOptions(
+		connection: ClientSideConnection,
+		sessionId: string,
+		initialConfigOptions: SessionConfigOption[],
+		modelId: string,
+		requestedReasoning: Effort | undefined,
+		desiredMode: "default" | "plan",
+		signal?: AbortSignal,
+	): Promise<SessionConfigOption[]> {
+		let configOptions = initialConfigOptions;
+		const modelConfig = selectAntigravityConfigByCategory(configOptions, "model");
+		if (modelConfig && modelConfig.selector.currentValue !== modelId) {
+			const offered = modelConfig.entries.some(entry => entry.value === modelId);
+			if (!offered) {
+				throw new Error(`Antigravity model "${displaySanitized(modelId)}" is not available for this account.`);
+			}
+			const response = await withDeadline(
+				connection.setSessionConfigOption({
+					sessionId,
+					configId: modelConfig.selector.id,
+					value: modelId,
+				}),
+				REQUEST_TIMEOUT_MS,
+				signal,
+			);
+			configOptions = response.configOptions;
+			if (selectAntigravityConfigByCategory(configOptions, "model")?.selector.currentValue !== modelId) {
+				throw new Error("Antigravity did not confirm model selection.");
+			}
+		}
+
+		const thinkingConfig = selectAntigravityConfigByCategory(configOptions, "thought_level");
+		if (thinkingConfig && requestedReasoning) {
+			const offered = thinkingConfig.entries.map(entry => entry.value);
+			const mapped = mapEffortToAcpThinkingValue(requestedReasoning, offered);
+			if (mapped && thinkingConfig.selector.currentValue !== mapped) {
+				const response = await withDeadline(
+					connection.setSessionConfigOption({
+						sessionId,
+						configId: thinkingConfig.selector.id,
+						value: mapped,
+					}),
+					REQUEST_TIMEOUT_MS,
+					signal,
+				);
+				configOptions = response.configOptions;
+			}
+		}
+
+		const modeConfig = selectAntigravityConfigByCategory(configOptions, "mode");
+		if (
+			modeConfig &&
+			modeConfig.selector.currentValue !== desiredMode &&
+			modeConfig.entries.some(entry => entry.value === desiredMode)
+		) {
+			const response = await withDeadline(
+				connection.setSessionConfigOption({
+					sessionId,
+					configId: modeConfig.selector.id,
+					value: desiredMode,
+				}),
+				REQUEST_TIMEOUT_MS,
+				signal,
+			);
+			configOptions = response.configOptions;
+		}
+		return configOptions;
+	}
+
 	async #syncModelAndThinking(
 		live: LiveConnection,
 		modelId: string,
@@ -2441,61 +2847,209 @@ export class AntigravityAcpRuntime {
 		desiredMode: "default" | "plan",
 		signal?: AbortSignal,
 	): Promise<void> {
-		const modelConfig = selectAntigravityConfigByCategory(live.configOptions, "model");
-		if (modelConfig && modelConfig.selector.currentValue !== modelId) {
-			const offered = modelConfig.entries.some(entry => entry.value === modelId);
-			if (!offered) {
-				throw new Error(`Antigravity model "${displaySanitized(modelId)}" is not available for this account.`);
-			}
-			const response = await withDeadline(
-				live.connection.setSessionConfigOption({
-					sessionId: live.sessionId,
-					configId: modelConfig.selector.id,
-					value: modelId,
-				}),
-				REQUEST_TIMEOUT_MS,
-				signal,
-			);
-			live.configOptions = response.configOptions;
-			if (selectAntigravityConfigByCategory(live.configOptions, "model")?.selector.currentValue !== modelId) {
-				throw new Error("Antigravity did not confirm model selection.");
-			}
-		}
+		live.configOptions = await this.#syncSessionConfigOptions(
+			live.connection,
+			live.sessionId,
+			live.configOptions,
+			modelId,
+			requestedReasoning,
+			desiredMode,
+			signal,
+		);
+	}
 
-		const thinkingConfig = selectAntigravityConfigByCategory(live.configOptions, "thought_level");
-		if (thinkingConfig && requestedReasoning) {
-			const offered = thinkingConfig.entries.map(entry => entry.value);
-			const mapped = mapEffortToAcpThinkingValue(requestedReasoning, offered);
-			if (mapped && thinkingConfig.selector.currentValue !== mapped) {
-				const response = await withDeadline(
-					live.connection.setSessionConfigOption({
-						sessionId: live.sessionId,
-						configId: thinkingConfig.selector.id,
-						value: mapped,
-					}),
-					REQUEST_TIMEOUT_MS,
-					signal,
-				);
-				live.configOptions = response.configOptions;
-			}
-		}
-
-		const modeConfig = selectAntigravityConfigByCategory(live.configOptions, "mode");
+	#finishPrompt(turn: ActiveTurnState, response: PromptResponse): void {
+		const { partial, stream } = turn;
+		const refused = response.stopReason === "refusal";
 		if (
-			modeConfig &&
-			modeConfig.selector.currentValue !== desiredMode &&
-			modeConfig.entries.some(entry => entry.value === desiredMode)
+			refused ||
+			(response.stopReason === "end_turn" &&
+				!partial.content.some(block => block.type === "text" && block.text.trim()))
 		) {
-			const response = await withDeadline(
-				live.connection.setSessionConfigOption({
-					sessionId: live.sessionId,
-					configId: modeConfig.selector.id,
-					value: desiredMode,
-				}),
+			partial.stopReason = "error";
+			partial.errorMessage = refused
+				? "Antigravity refused the request."
+				: `Antigravity ended without a visible reply.${turn.firstFailedTool ? ` First failed tool: ${turn.firstFailedTool}.` : ""} Check tool activity before retrying; actions may already have run.`;
+			stream.push({ type: "error", reason: "error", error: partial });
+		} else {
+			partial.stopReason = response.stopReason === "max_tokens" ? "length" : "stop";
+			stream.push({ type: "done", reason: partial.stopReason, message: partial });
+		}
+		stream.end(partial);
+	}
+
+	async #executeConcurrentOneShot(
+		live: LiveConnection,
+		cwd: string,
+		model: Model<Api>,
+		context: Context,
+		options: SimpleStreamOptions | undefined,
+		stream: AssistantMessageEventStream,
+	): Promise<void> {
+		const startTime = Date.now();
+		const partial: AssistantMessage = {
+			role: "assistant",
+			content: [],
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			usage: emptyUsage(),
+			stopReason: "stop",
+			timestamp: startTime,
+		};
+		const turn: ActiveTurnState = {
+			stream,
+			partial,
+			signal: options?.signal,
+			startTime,
+			toolCalls: new Map(),
+			reportedToolCallIds: new Set(),
+			suppressedBridgeWrappers: { search: 0, execute: 0 },
+			thinkingIndex: undefined,
+			textIndex: undefined,
+			ttft: undefined,
+			cancelled: false,
+		};
+
+		stream.push({ type: "start", partial });
+
+		if (isAbortSignalAborted(options?.signal)) {
+			partial.stopReason = "aborted";
+			partial.errorMessage = "Request aborted";
+			partial.duration = Date.now() - startTime;
+			stream.push({ type: "error", reason: "aborted", error: partial });
+			stream.end(partial);
+			return;
+		}
+
+		let oneShotSessionId: string | undefined;
+		let abortHandler: (() => void) | undefined;
+		let idleTimer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const systemPromptAppend = buildCompactSystemPromptAppend(context.systemPrompt, cwd, []);
+			const newSessionParams =
+				live.supportsSystemPromptAppend && systemPromptAppend
+					? {
+							cwd,
+							mcpServers: [],
+							_meta: { antigravity: { systemPrompt: { append: systemPromptAppend } } },
+						}
+					: { cwd, mcpServers: [] };
+			const session = await withDeadline(
+				live.connection.newSession(newSessionParams),
 				REQUEST_TIMEOUT_MS,
-				signal,
+				options?.signal,
 			);
-			live.configOptions = response.configOptions;
+			oneShotSessionId = session.sessionId;
+			live.oneShotTurns.set(oneShotSessionId, turn);
+
+			await this.#syncSessionConfigOptions(
+				live.connection,
+				oneShotSessionId,
+				session.configOptions ?? [],
+				model.id,
+				options?.reasoning,
+				"default",
+				options?.signal,
+			);
+
+			const promptBlocks = buildPromptBlocksFromContext(context, 0, live.supportsImagePrompt);
+			if (!live.supportsSystemPromptAppend && systemPromptAppend) {
+				promptBlocks.unshift({ type: "text", text: systemPromptAppend });
+			}
+
+			const sessionId = oneShotSessionId;
+			const promptPromise = live.connection.prompt({ sessionId, prompt: promptBlocks });
+			const abortDeferred = Promise.withResolvers<PromptResponse>();
+			if (options?.signal) {
+				abortHandler = () => {
+					turn.cancelled = true;
+					void withDeadline(
+						live.connection.cancel({ sessionId }).then(() => promptPromise),
+						CANCEL_GRACE_MS,
+					)
+						.catch(() => undefined)
+						.finally(() => abortDeferred.resolve({ stopReason: "cancelled" }));
+				};
+				options.signal.addEventListener("abort", abortHandler, { once: true });
+			}
+
+			const idleDeferred = Promise.withResolvers<never>();
+			const idleTimeoutMs = resolveTurnIdleTimeoutMs(options?.streamIdleTimeoutMs);
+			const armIdleWatchdog = () => {
+				if (idleTimer) clearTimeout(idleTimer);
+				if (idleTimeoutMs <= 0 || turn.cancelled) return;
+				idleTimer = setTimeout(() => {
+					if (turn.cancelled) return;
+					const seconds = Math.max(1, Math.round(idleTimeoutMs / 1000));
+					void live.connection.cancel({ sessionId }).catch(() => undefined);
+					idleDeferred.reject(new Error(`Antigravity ACP stream stalled after ${seconds}s with no activity.`));
+				}, idleTimeoutMs);
+				idleTimer.unref?.();
+			};
+			turn.onActivity = () => armIdleWatchdog();
+			armIdleWatchdog();
+
+			const childExited = live.child.exited.then(() => {
+				throw new Error("Antigravity ACP server exited unexpectedly.");
+			});
+
+			const response = await Promise.race([promptPromise, abortDeferred.promise, idleDeferred.promise, childExited]);
+			if (idleTimer) {
+				clearTimeout(idleTimer);
+				idleTimer = undefined;
+			}
+			this.#closeOpenContentBlocks(turn);
+			partial.usage = usageFromPromptResponse(
+				response,
+				turn.lastUsageUsed,
+				model.contextWindow || live.contextWindow,
+			);
+			partial.duration = Date.now() - startTime;
+			partial.ttft = turn.ttft;
+
+			if (turn.cancelled || response.stopReason === "cancelled" || isAbortSignalAborted(options?.signal)) {
+				partial.stopReason = "aborted";
+				partial.errorMessage = "Request aborted";
+				stream.push({ type: "error", reason: "aborted", error: partial });
+				stream.end(partial);
+				return;
+			}
+
+			this.#finishPrompt(turn, response);
+		} catch (error) {
+			if (idleTimer) {
+				clearTimeout(idleTimer);
+				idleTimer = undefined;
+			}
+			this.#closeOpenContentBlocks(turn);
+			partial.duration = Date.now() - startTime;
+			partial.ttft = turn.ttft;
+			if (turn.cancelled || isAbortSignalAborted(options?.signal)) {
+				partial.stopReason = "aborted";
+				partial.errorMessage = "Request aborted";
+				stream.push({ type: "error", reason: "aborted", error: partial });
+				stream.end(partial);
+				return;
+			}
+			const classified = classifyAntigravityTurnError(error);
+			const rawStderr = live.getStderrTail?.().trim();
+			const stderrSuffix = rawStderr ? ` (stderr: ${displaySanitized(rawStderr).slice(-400)})` : "";
+			partial.stopReason = "error";
+			partial.errorMessage = `${classified.message}${stderrSuffix}`;
+			if (classified.status !== undefined) {
+				partial.errorStatus = classified.status;
+			}
+			stream.push({ type: "error", reason: "error", error: partial });
+			stream.end(partial);
+		} finally {
+			if (idleTimer) clearTimeout(idleTimer);
+			if (abortHandler && options?.signal) {
+				options.signal.removeEventListener("abort", abortHandler);
+			}
+			if (oneShotSessionId) {
+				live.oneShotTurns.delete(oneShotSessionId);
+			}
 		}
 	}
 
@@ -2549,10 +3103,13 @@ export class AntigravityAcpRuntime {
 		let abortHandler: (() => void) | undefined;
 		let idleTimer: ReturnType<typeof setTimeout> | undefined;
 		try {
-			turn.planning = await this.#getPlanningMode();
-			const bridgedToolNames = listBridgedToolNames(this.#sessionBridge, turn.planning);
-			const systemPromptAppend = buildCompactSystemPromptAppend(context.systemPrompt, cwd, bridgedToolNames);
-			if (!live || live.closed || live.cwd !== cwd || live.agentDir !== agentDir) {
+			const mode = await this.#getPlanningMode();
+			turn.planning = mode === "voyage-execution" ? undefined : mode;
+			const bridgedToolNames = listBridgedToolNames(this.#sessionBridge, mode);
+			const systemPromptAppend = this.#preparePrompt(context.systemPrompt, cwd, bridgedToolNames);
+			const serverKey = serverOverride ?? "homebrew-cask";
+			let cwdChanged = false;
+			if (!live || !(await canReuseConnectionForWorkspace(live, cwd, agentDir, serverKey))) {
 				await this.disposeConnection();
 				live = await this.#openConnection({
 					cwd,
@@ -2563,17 +3120,23 @@ export class AntigravityAcpRuntime {
 					systemPromptAppend,
 				});
 				this.#connection = live;
+			} else if (live.cwd !== cwd) {
+				live.cwd = cwd;
+				live.cwdRealpath = await fs.realpath(cwd).catch(() => path.resolve(cwd));
+				cwdChanged = true;
 			}
 
-			// The MCP catalog is live. Only the stable system prompt and MCP attachment
-			// require session/new; turn-local instructions and tool names travel in prompt.
+			// The MCP catalog is live. Only the stable system prompt, workspace change,
+			// initial prewarmed session, and MCP attachment require session/new; turn-local
+			// instructions and tool names travel in prompt.
+			const needsInitialSession = !live.sessionId;
 			const needsBridgeAttach = live.supportsHttpMcp && Boolean(this.#sessionBridge) && !live.bridgeAttached;
 			const needsPromptSync = live.systemPromptHash !== systemPromptAppend;
 			const prefixChanged =
 				live.syncedMessageCount > 0 &&
 				(context.messages.length <= live.syncedMessageCount ||
 					messageSignature(context.messages[live.syncedMessageCount - 1]) !== live.syncedLastSignature);
-			if (needsBridgeAttach || needsPromptSync || prefixChanged) {
+			if (needsInitialSession || cwdChanged || needsBridgeAttach || needsPromptSync || prefixChanged) {
 				await this.#openFreshAcpSession(live, systemPromptAppend);
 			}
 
@@ -2684,25 +3247,7 @@ export class AntigravityAcpRuntime {
 			activeLive.syncedMessageCount = context.messages.length + 1;
 			activeLive.syncedLastSignature = messageSignature(partial);
 
-			const refused = response.stopReason === "refusal";
-			if (
-				refused ||
-				(response.stopReason === "end_turn" &&
-					!partial.content.some(block => block.type === "text" && block.text.trim()))
-			) {
-				partial.stopReason = "error";
-				partial.errorMessage = refused
-					? "Antigravity refused the request."
-					: `Antigravity ended without a visible reply.${turn.firstFailedTool ? ` First failed tool: ${turn.firstFailedTool}.` : ""} Check tool activity before retrying; actions may already have run.`;
-				stream.push({ type: "error", reason: "error", error: partial });
-				stream.end(partial);
-				return;
-			}
-
-			const doneReason = response.stopReason === "max_tokens" ? "length" : "stop";
-			partial.stopReason = doneReason;
-			stream.push({ type: "done", reason: doneReason, message: partial });
-			stream.end(partial);
+			this.#finishPrompt(turn, response);
 		} catch (error) {
 			if (idleTimer) {
 				clearTimeout(idleTimer);

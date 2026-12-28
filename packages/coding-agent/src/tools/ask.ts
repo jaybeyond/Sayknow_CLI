@@ -37,6 +37,7 @@ import askDescription from "../prompts/tools/ask.md" with { type: "text" };
 import { appendOrMergeSonarRound, syncSonarRecorderHud } from "../skc-runtime/sonar-recorder";
 import { sonarStatePath } from "../skc-runtime/sonar-runtime";
 import { SONAR_INTENT_CATEGORIES, sonarCharacterCount } from "../skc-runtime/sonar-state";
+import { readBlueprintFinalRevision } from "../skc-runtime/state-runtime";
 import { formatSonarSelectorPrompt, isSonarAskQuestion, renderSonarAskQuestion } from "../sonar/render-middleware";
 import { renderStatusLine } from "../tui";
 import type {
@@ -660,9 +661,10 @@ async function askSingleQuestion(
 				// If input was dismissed (undefined), keep prior selectedOptions/customInput intact
 			}
 		} else {
-			const stripped = stripRecommendedSuffix(choice);
-			if (optionLabels.includes(stripped)) {
-				selectedOptions = [stripped];
+			const index = displayLabels.indexOf(choice);
+			const selected = index >= 0 ? optionLabels[index] : choice;
+			if (selected !== undefined && optionLabels.includes(selected)) {
+				selectedOptions = [selected];
 				customInput = undefined;
 			} else {
 				// A remote answer (e.g. a typed Telegram reply) that is not one of the
@@ -1081,6 +1083,7 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 			},
 		) => {
 			const rawOptionLabels = q.options.map(o => o.label);
+			const requiresDecision = q.workflowGate?.kind === "approval" || q.workflowGate?.kind === "execution";
 			// Unattended (#316/#323/G011): route the question through the workflow-gate
 			// emitter instead of the interactive UI; the external agent answers over RPC.
 			if (gateEmitter && canUseWorkflowGate) {
@@ -1134,7 +1137,7 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 						timedOut,
 					} = await askSingleQuestion(ui, displayQuestion, optionLabels, q.multi ?? false, {
 						recommended: q.recommended,
-						timeout: timeout ?? undefined,
+						timeout: requiresDecision ? undefined : (timeout ?? undefined),
 						signal,
 						initialSelection,
 						navigation: options?.navigation,
@@ -1143,6 +1146,7 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 							? formatNumberedOptionLabel(OTHER_OPTION, optionLabels.length)
 							: undefined,
 					});
+					if (timedOut && requiresDecision) throw new ToolAbortError("Workflow approval timed out");
 					const selectedOptions = shouldNumberOptions
 						? displaySelectedOptions.map(selected => {
 								const displayIndex = optionLabels.indexOf(selected);
@@ -1193,8 +1197,20 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 				}
 		};
 
+		// A new Blueprint approval gate supersedes any earlier token, however it is packaged or answered.
+		// Only the single-question path below may issue a new one.
+		const isBlueprintApproval = (q: AskParams["questions"][number]) =>
+			q.workflowGate?.stage === "blueprint" && q.workflowGate.kind === "approval";
+		if (params.questions.some(isBlueprintApproval)) this.session.blueprintApproval = undefined;
+
 		if (params.questions.length === 1) {
 			const [q] = params.questions;
+			const approval = isBlueprintApproval(q);
+			const sessionId =
+				approval && !q.multi && !this.session.taskDepth && !this.session.currentAgentType
+					? this.session.getSessionId?.()
+					: undefined;
+			const revision = sessionId ? await readBlueprintFinalRevision(this.session.cwd, sessionId) : undefined;
 			const { optionLabels, selectedOptions, customInput, clarificationQuestion, cancelled, timedOut } =
 				await askQuestion(q);
 
@@ -1206,6 +1222,24 @@ export class AskTool implements AgentTool<AskParametersSchema, AskToolDetails> {
 				throw new ToolAbortError("Ask tool was cancelled by the user");
 			}
 			await this.#recordSonarRound(q, selectedOptions, customInput);
+			if (
+				sessionId &&
+				revision &&
+				!signal?.aborted &&
+				!timedOut &&
+				!cancelled &&
+				customInput === undefined &&
+				selectedOptions.length === 1
+			) {
+				const label = stripRecommendedSuffix(selectedOptions[0]!).trim().toLowerCase();
+				const target =
+					label === "approve execution via voyage"
+						? "voyage"
+						: label === "approve execution via octo"
+							? "octo"
+							: undefined;
+				if (target) this.session.blueprintApproval = { sessionId, revision, target };
+			}
 			const details: AskToolDetails = {
 				question: q.question,
 				options: optionLabels,

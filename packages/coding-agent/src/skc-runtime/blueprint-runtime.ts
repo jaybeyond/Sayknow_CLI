@@ -1537,15 +1537,29 @@ async function handleArtifactWrite(args: readonly string[], cwd: string): Promis
 			// Non-file / missing path is inline content; resolveArtifactContent already handled it.
 		}
 	}
-	// Scrub before the content hash. The ledger, dedupe, and pending-approval copy
-	// all trust this digest, so it has to name the bytes that actually land on disk.
-	const content = scrubBlueprintPersistedBody(resolved.artifact);
-	const sha256 = createHash("sha256").update(content).digest("hex");
-
 	// Read the ledger once before persistence. The dedupe guard and both gates
 	// consume this same snapshot so no additional ledger read can slip between gate
 	// evaluation and persistence.
 	const indexLoad = await loadBlueprintIndexForCap(cwd, resolved.sessionId, resolved.runId);
+	// Keep only a verified, same-pass plan digest through the generic hex-secret
+	// scrub. Never synthesize a receipt for a missing or mismatched reference.
+	let body = resolved.artifact;
+	let planDigest: string | undefined;
+	const marker = `skc-plan-${randomBytes(12).toString("hex")}`;
+	if (resolved.stage === "architect" || resolved.stage === "critic") {
+		for (const stage of ["revision", "planner"] as const) {
+			const entry = findExistingStageArtifact(indexLoad.rawText, stage, resolved.stageN);
+			if (!entry || !body.includes(entry.path) || !body.includes(entry.sha256)) continue;
+			const disk = await findOnDiskStageArtifact(cwd, { ...resolved, stage });
+			if (disk?.path !== entry.path || disk.sha256 !== entry.sha256) continue;
+			planDigest = entry.sha256;
+			body = body.replace(/\b[0-9a-f]{64}\b/g, value => (value === planDigest ? marker : value));
+			break;
+		}
+	}
+	const scrubbed = scrubBlueprintPersistedBody(body);
+	const content = planDigest ? scrubbed.replaceAll(marker, planDigest) : scrubbed;
+	const sha256 = createHash("sha256").update(content).digest("hex");
 
 	// Duplicate-write guard: a second `--write` for the same (stage, stage_n) must not
 	// silently clobber the artifact or append a duplicate ledger row. Classify before any
