@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { getAgentDir, getConfigDirName } from "@sayknow-cli/utils";
 import { projectEnvSnapshot } from "@sayknow-cli/utils/env-file";
 import { YAML } from "bun";
+import { applyRenamedSettings } from "../config/renamed-settings";
 import type { SkillDiscoverySettings } from "../config/skill-settings-defaults";
 import { DEFAULT_DISABLED_EXTENSIONS, DEFAULT_SKILL_DISCOVERY_SETTINGS } from "../config/skill-settings-defaults";
 import type { PromptTriager } from "../decisions/prompt-triage";
@@ -121,6 +122,7 @@ function mergeRawSkillConfig(
 	current: EffectiveSkillConfigInput,
 	raw: Record<string, unknown>,
 ): EffectiveSkillConfigInput {
+	applyRenamedSettings(raw);
 	const rawSkills = readNestedRecord(raw, "skills");
 	const enabled = readBoolean(rawSkills.enabled);
 	const enableSkillCommands = readBoolean(rawSkills.enableSkillCommands);
