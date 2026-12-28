@@ -5,7 +5,7 @@ import { resetSettingsForTest, Settings, settings } from "@sayknow-cli/coding-ag
 import { initTheme } from "@sayknow-cli/coding-agent/modes/theme/theme";
 import type { Component, ViewportOutputSource } from "@sayknow-cli/tui";
 import { renderMetrics } from "@sayknow-cli/tui/metrics";
-import { TempDir } from "@sayknow-cli/utils";
+import { getProjectDir, setProjectDir, TempDir } from "@sayknow-cli/utils";
 import { VirtualTerminal } from "../../../../tui/test/virtual-terminal";
 import { getAntigravityAcpRuntime } from "../../../src/antigravity/acp-runtime";
 import { KeybindingsManager } from "../../../src/config/keybindings";
@@ -89,6 +89,7 @@ const HOSTS = [
 
 describe("activity map redraw metrics on the real InteractiveMode (G2b)", () => {
 	let tempDir: TempDir;
+	let previousProjectDir: string;
 	let authStorage: AuthStorage;
 	const sessions: AgentSession[] = [];
 	const modes: InteractiveMode[] = [];
@@ -102,6 +103,7 @@ describe("activity map redraw metrics on the real InteractiveMode (G2b)", () => 
 	});
 
 	beforeEach(async () => {
+		previousProjectDir = getProjectDir();
 		monotonicNow = 0;
 		vi.spyOn(performance, "now").mockImplementation(() => {
 			monotonicNow += 20;
@@ -120,6 +122,8 @@ describe("activity map redraw metrics on the real InteractiveMode (G2b)", () => 
 
 		resetSettingsForTest();
 		tempDir = TempDir.createSync("@activity-map-redraw-");
+		// Keep the checkout's asynchronous PR lookup out of the measured ledger frames.
+		setProjectDir(tempDir.path());
 		await Settings.init({ inMemory: true, cwd: tempDir.path() });
 		authStorage = await AuthStorage.create(path.join(tempDir.path(), "testauth.db"));
 		vi.spyOn(getAntigravityAcpRuntime(), "setUiHooks").mockImplementation(() => {});
@@ -127,6 +131,7 @@ describe("activity map redraw metrics on the real InteractiveMode (G2b)", () => 
 	});
 
 	afterEach(async () => {
+		setProjectDir(previousProjectDir);
 		for (const mode of modes.splice(0)) mode.stop();
 		vi.restoreAllMocks();
 		renderMetrics.disable();
