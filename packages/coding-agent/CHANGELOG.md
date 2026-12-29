@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.23] - 2026-12-29
+
 ### Added
 
 - ACP clients can mark a text block as their own note with `annotations.audience: ["assistant"]`. The model still reads it, but workflow, skill and language detection read only what the user wrote.
