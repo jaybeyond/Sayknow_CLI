@@ -805,6 +805,11 @@ export interface PromptOptions {
 	/** Skip pre-send compaction checks for this prompt (internal use for maintenance flows). */
 	skipCompactionCheck?: boolean;
 	/**
+	 * The part of the prompt the user wrote, when the client added notes of its own. The model
+	 * reads the whole prompt; intent, language and skill detection read only this.
+	 */
+	userText?: string;
+	/**
 	 * Invoked after all prompt preflight checks pass and immediately before agent execution begins.
 	 * Cancellation before this callback rejects the prompt.
 	 * Prefer `onPreflightAcceptCommit` for async durable acceptance (#3031/#3032).
@@ -6499,6 +6504,7 @@ export class AgentSession {
 					const onAbort = () => resolveAbort({ kind: "aborted" });
 					signal?.addEventListener("abort", onAbort, { once: true });
 					let raced: PermissionRaceResult;
+					const askedAt = Date.now();
 					try {
 						const permissionPromise = requestPermission(
 							{
@@ -6521,6 +6527,12 @@ export class AgentSession {
 						raced = await Promise.race([permissionPromise, abortPromise]);
 					} finally {
 						signal?.removeEventListener("abort", onAbort);
+						// Kept apart from the run itself, so a slow call can be told from an unanswered question.
+						logger.debug("agent-session: tool approval wait", {
+							tool: target.name,
+							toolCallId,
+							waitMs: Date.now() - askedAt,
+						});
 					}
 					if (raced.kind === "aborted" || signal?.aborted) {
 						throw new ToolAbortError("Permission request cancelled");
@@ -8492,7 +8504,8 @@ export class AgentSession {
 				: text;
 		assertPromptNotEmpty(expandedText, options?.images);
 		assertImagePlaceholdersHavePayload(expandedText, options?.images);
-		const workflowIntentDiff = options?.synthetic ? null : buildWorkflowIntentDiff(expandedText);
+		const writtenText = options?.userText ?? expandedText;
+		const workflowIntentDiff = options?.synthetic ? null : buildWorkflowIntentDiff(writtenText);
 		const claimsGenuineUserIntent = !options?.synthetic && options?.attribution !== "agent";
 		const sonarUserIntentEpoch =
 			claimsGenuineUserIntent && !this.isStreaming ? this.#claimSonarUserIntent() : undefined;
@@ -8512,7 +8525,7 @@ export class AgentSession {
 		if (claimsGenuineUserIntent && !this.isStreaming) {
 			const routingGeneration = this.#promptGeneration;
 			const routingSignal = this.#promptPreflightAbortController.signal;
-			await this.#routeWorkflowSemantically(expandedText, routingSignal);
+			await this.#routeWorkflowSemantically(writtenText, routingSignal);
 			this.#throwIfPromptPreflightCancelled(routingGeneration, routingSignal);
 		}
 
@@ -8548,13 +8561,13 @@ export class AgentSession {
 			// Skip eager todo prelude when the user has already queued a directive
 			const hasPendingUserDirective = this.#toolChoiceQueue.inspect().includes("user-force");
 			const eagerTodoPrelude =
-				!options?.synthetic && !hasPendingUserDirective ? this.#createEagerTodoPrelude(expandedText) : undefined;
-			const uiSkillPrelude = options?.synthetic ? undefined : this.#createUiSkillPrelude(expandedText);
-			const securitySkillPrelude = options?.synthetic ? undefined : this.#createSecuritySkillPrelude(expandedText);
-			const craftSkillPrelude = options?.synthetic ? undefined : this.#createCraftSkillPrelude(expandedText);
+				!options?.synthetic && !hasPendingUserDirective ? this.#createEagerTodoPrelude(writtenText) : undefined;
+			const uiSkillPrelude = options?.synthetic ? undefined : this.#createUiSkillPrelude(writtenText);
+			const securitySkillPrelude = options?.synthetic ? undefined : this.#createSecuritySkillPrelude(writtenText);
+			const craftSkillPrelude = options?.synthetic ? undefined : this.#createCraftSkillPrelude(writtenText);
 			const languagePrelude = options?.synthetic
 				? undefined
-				: this.#createResponseLanguagePrelude(expandedText, claimsGenuineUserIntent);
+				: this.#createResponseLanguagePrelude(writtenText, claimsGenuineUserIntent);
 
 			const userContent: (TextContent | ImageContent)[] = [{ type: "text", text: expandedText }];
 			if (options?.images) {
@@ -9657,6 +9670,7 @@ export class AgentSession {
 		content: string | (TextContent | ImageContent)[],
 		options?: {
 			deliverAs?: "steer" | "followUp";
+			userText?: string;
 			onPreflightAccepted?: () => void;
 			onPreflightAcceptCommit?: () => void | Promise<void>;
 		},
@@ -9720,6 +9734,7 @@ export class AgentSession {
 		await this.prompt(text, {
 			expandPromptTemplates: false,
 			images,
+			...(options?.userText !== undefined ? { userText: options.userText } : {}),
 			onPreflightAccepted: options?.onPreflightAccepted,
 			onPreflightAcceptCommit: options?.onPreflightAcceptCommit,
 		});

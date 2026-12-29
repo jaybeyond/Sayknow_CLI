@@ -14,6 +14,7 @@ import {
 } from "../tool-discovery/tool-index";
 import { renderStatusLine, renderTreeList, truncateToWidth } from "../tui";
 import type { ToolSession } from ".";
+import { missingComputerPermissionNote } from "./computer/permissions";
 import { formatCount, replaceTabs, TRUNCATE_LENGTHS } from "./render-utils";
 import { ToolError } from "./tool-errors";
 
@@ -49,6 +50,8 @@ export interface SearchToolBm25Details {
 	already_active_tools: string[];
 	active_selected_tools: string[];
 	tools: SearchToolBm25Match[];
+	/** Something the model must know before calling a tool this search offers. */
+	notice?: string;
 }
 
 function formatMatch(tool: DiscoverableTool, score: number): SearchToolBm25Match {
@@ -70,6 +73,7 @@ function buildSearchToolBm25Content(details: SearchToolBm25Details): string {
 		...(details.already_active_tools.length > 0 ? { already_active_tools: details.already_active_tools } : {}),
 		match_count: details.tools.length,
 		total_tools: details.total_tools,
+		...(details.notice ? { notice: details.notice } : {}),
 	});
 }
 
@@ -220,6 +224,9 @@ export class SearchToolBm25Tool implements AgentTool<typeof searchToolBm25Schema
 					)
 				: [];
 
+		const notice = [...activated, ...alreadyActive].includes("computer")
+			? missingComputerPermissionNote()
+			: undefined;
 		const details: SearchToolBm25Details = {
 			query,
 			limit,
@@ -228,6 +235,7 @@ export class SearchToolBm25Tool implements AgentTool<typeof searchToolBm25Schema
 			already_active_tools: alreadyActive,
 			active_selected_tools: getSelectedToolNames(this.session),
 			tools: ranked.map(result => formatMatch(result.tool, result.score)),
+			...(notice ? { notice } : {}),
 		};
 
 		return {

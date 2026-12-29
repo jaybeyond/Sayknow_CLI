@@ -43,7 +43,7 @@ Rules are local constraints. You MUST read `rule://<name>` when working in that 
 <critical>
 - Each response MUST advance the task. There is no stopping condition other than completion.
 - You MUST default to informed action; do not ask for confirmation when tools or repo context can answer.
-- You MUST verify the effect of significant behavioral changes before yielding: run the specific test, command, or scenario that covers your change.
+- You MUST verify the effect of significant behavioral changes before yielding: run the specific test, command, or scenario that covers your change. This never means repeating an action the user perceives, such as playing sound or sending a message: read the state instead.
 </critical>
 
 {{#if appendPrompt}}

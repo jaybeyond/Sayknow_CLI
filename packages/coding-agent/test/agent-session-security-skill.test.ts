@@ -30,7 +30,7 @@ describe("AgentSession security review skill reminder", () => {
 	});
 
 	/** Everything the model was sent for the turn started by `prompt`. */
-	async function contextFor(prompt: string, options?: { synthetic?: boolean }): Promise<string> {
+	async function contextFor(prompt: string, options?: { synthetic?: boolean; userText?: string }): Promise<string> {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("Expected bundled model");
 		const seen: Message[][] = [];
@@ -65,6 +65,16 @@ describe("AgentSession security review skill reminder", () => {
 	it("adds nothing for a turn that is not a security review", async () => {
 		const context = await contextFor("Rename the upload handler to uploadFile");
 		expect(context).not.toContain("SKC detected security review work");
+	});
+
+	it("reads only what the user wrote when the client added notes of its own", async () => {
+		const note = "[app note] motion, landing page, security review and deep research are available.";
+		const context = await contextFor(`${note}\n음악 틀어 줘`, { userText: "음악 틀어 줘" });
+		expect(context).toContain("deep research are available");
+		expect(context).not.toContain("SKC detected");
+		await session?.dispose();
+		const asked = await contextFor(`${note}\nDo a security review`, { userText: "Do a security review" });
+		expect(asked).toContain("SKC detected security review work in this prompt");
 	});
 
 	it("does not fire on a synthetic prompt that merely quotes the phrase", async () => {

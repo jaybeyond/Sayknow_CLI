@@ -592,14 +592,21 @@ export function acpSessionStateFromConfig(query: unknown, modelCatalogQuery?: un
 /** Convert every ACP prompt block the agent advertises without silently discarding context. */
 export function acpPromptPayload(blocks: PromptRequest["prompt"]): {
 	text: string;
+	/** The part the user wrote, present only when the client marked other blocks as its own notes. */
+	userText?: string;
 	images: Array<{ data: string; mimeType: string }>;
 } {
 	const text: string[] = [];
+	const written: string[] = [];
+	let noted = false;
 	const images: Array<{ data: string; mimeType: string }> = [];
 	for (const block of blocks) {
 		switch (block.type) {
 			case "text":
 				text.push(block.text);
+				// ACP's own marker for content meant for the assistant alone.
+				if (block.annotations?.audience?.length && !block.annotations.audience.includes("user")) noted = true;
+				else written.push(block.text);
 				break;
 			case "image":
 				if (block.uri) text.push(`[Image URI: ${block.uri}]`);
@@ -647,7 +654,7 @@ export function acpPromptPayload(blocks: PromptRequest["prompt"]): {
 	}
 	if (text.length === 0 && images.length === 0)
 		throw new AcpSdkAdapterError("invalid_input", "ACP prompt must contain at least one supported content block.");
-	return { text: text.join("\n"), images };
+	return { text: text.join("\n"), ...(noted ? { userText: written.join("\n") } : {}), images };
 }
 
 /**
@@ -1154,6 +1161,7 @@ export class AcpAgent implements Agent {
 		try {
 			const acknowledgement = await record.adapter.prompt({
 				text: payload.text,
+				...(payload.userText !== undefined ? { userText: payload.userText } : {}),
 				...(payload.images.length ? { images: payload.images } : {}),
 			});
 			waiter.steeringAtAcknowledgement = record.busy;

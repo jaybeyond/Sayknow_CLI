@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Settings } from "../../src/config/settings";
 import { buildDiscoverableToolSearchIndex, type DiscoverableTool } from "../../src/tool-discovery/tool-index";
+import { missingComputerPermissionNote } from "../../src/tools/computer/permissions";
 import type { ToolSession } from "../../src/tools/index";
 import { SearchToolBm25Tool } from "../../src/tools/search-tool-bm25";
 
@@ -96,5 +97,12 @@ describe("SearchToolBm25Tool", () => {
 		const session = createSession(tools);
 		const result = await new SearchToolBm25Tool(session).execute("call", { query: "find" });
 		expect(result.details?.tools.map(match => match.name)).toEqual(["find"]);
+	});
+
+	it("names the macOS grants that computer still needs, and nothing when all are given", () => {
+		expect(missingComputerPermissionNote({ accessibility: true, screenRecording: true })).toBeUndefined();
+		const note = missingComputerPermissionNote({ accessibility: false, screenRecording: true });
+		expect(note).toContain("Accessibility");
+		expect(note).not.toContain("Screen Recording");
 	});
 });

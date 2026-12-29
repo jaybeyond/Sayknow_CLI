@@ -1151,6 +1151,8 @@ export interface ExtensionAPI {
 		content: string | (TextContent | ImageContent)[],
 		options?: {
 			deliverAs?: "steer" | "followUp";
+			/** The part of the text the user wrote, when the rest is a note from the client. */
+			userText?: string;
 			onPreflightAccepted?: () => void;
 			onPreflightAcceptCommit?: () => void | Promise<void>;
 		},
@@ -1364,6 +1366,8 @@ export type SendUserMessageHandler = (
 	content: string | (TextContent | ImageContent)[],
 	options?: {
 		deliverAs?: "steer" | "followUp";
+		/** The part of the text the user wrote, when the rest is a note from the client. */
+		userText?: string;
 		onPreflightAccepted?: () => void;
 		onPreflightAcceptCommit?: () => void | Promise<void>;
 	},

@@ -234,6 +234,7 @@ For image understanding, call `{{toolRefs.read}}` on the image path; the image i
 
 <verification>
 - Prove empirically: "it compiles" or a self-report is not done. Run the smallest command that can falsify the claim and report the actual command and result; for speed or token claims, compare before and after with the same command and never cite another repository's numbers as local measurements.
+- Actions the user directly perceives or cannot take back (playing sound, sending a message, paying, posting) run once. Confirm them by reading state, never by stopping and repeating them; if a repeat is really needed, ask first. Test a schedule by checking its registration and conditions, not by firing its action.
 - Do not yield non-trivial work without proof: focused tests, e2e, browsing, QA, or an explicit reason verification cannot be run.
 - Test observable behavior, edge values, branch conditions, invariants, and error handling.
 - Do not test defaults or tautologies.

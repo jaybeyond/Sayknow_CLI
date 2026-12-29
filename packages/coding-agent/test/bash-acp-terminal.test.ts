@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
 import { getShellConfig } from "@sayknow-cli/utils/shell-config";
 import { NON_INTERACTIVE_ENV } from "../src/exec/non-interactive-env";
 import type { ClientBridge, ClientBridgeTerminalHandle } from "../src/session/client-bridge";
@@ -189,6 +192,79 @@ describe("BashTool ACP terminal routing", () => {
 			expect(unhandled).toEqual([]);
 		} finally {
 			process.off("unhandledRejection", onUnhandled);
+		}
+	});
+
+	it("keeps what a stopped command printed and says it may have taken effect", async () => {
+		const stop = new AbortController();
+		const handle: ClientBridgeTerminalHandle = {
+			terminalId: "term-stopped",
+			waitForExit: () => new Promise(() => {}),
+			currentOutput: async () => ({ output: "A\n", truncated: false }),
+			kill: async () => {},
+			release: async () => {},
+		};
+		const tool = new BashTool(makeSession({ capabilities: { terminal: true }, createTerminal: async () => handle }));
+		const run = tool.execute("call-stopped", { command: "echo A; sleep 30" }, stop.signal);
+		setTimeout(() => stop.abort(), 20);
+		await expect(run).rejects.toThrow(/^A\n\nCommand aborted\. Part of it may already have taken effect\./);
+	});
+
+	it("does not wait on a client that never returns the output of a stopped command", async () => {
+		const stop = new AbortController();
+		const handle: ClientBridgeTerminalHandle = {
+			terminalId: "term-stuck",
+			waitForExit: () => new Promise(() => {}),
+			currentOutput: () => new Promise(() => {}),
+			kill: async () => {},
+			release: async () => {},
+		};
+		const releaseSpy = spyOn(handle, "release");
+		const tool = new BashTool(makeSession({ capabilities: { terminal: true }, createTerminal: async () => handle }));
+		const started = Date.now();
+		const run = tool.execute("call-stuck", { command: "sleep 30" }, stop.signal);
+		stop.abort();
+		await expect(run).rejects.toThrow("Command aborted");
+		expect(Date.now() - started).toBeLessThan(3_000);
+		expect(releaseSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("takes the folder out of a leading cd only when it is one literal path", async () => {
+		const calls: Array<{ command: string; cwd?: string }> = [];
+		const root = realpathSync(mkdtempSync(path.join(tmpdir(), "skc-cd-")));
+		mkdirSync(path.join(root, "a; b"));
+		const tool = new BashTool(
+			makeSession({
+				capabilities: { terminal: true },
+				createTerminal: async params => {
+					calls.push({ command: params.command, cwd: params.cwd });
+					return {
+						terminalId: "term-cd",
+						waitForExit: async () => ({ exitCode: 0, signal: null }),
+						currentOutput: async () => ({ output: "ok", truncated: false }),
+						kill: async () => {},
+						release: async () => {},
+					};
+				},
+			}),
+		);
+		try {
+			const quoted = `cd "${root}/a; b" && ls`;
+			const whole = [
+				`cd ${root}; ls && echo ok`,
+				`cd ${root} | cat && echo ok`,
+				`cd ${root} > /dev/null && ls`,
+				'cd "$HOME" && ls',
+				"cd $(pwd) && ls",
+			];
+			for (const command of [`cd ${root} && ls`, quoted, ...whole]) await tool.execute("call-cd", { command });
+			expect(calls.slice(0, 2)).toEqual([
+				{ command: "ls", cwd: root },
+				{ command: "ls", cwd: path.join(root, "a; b") },
+			]);
+			expect(calls.slice(2)).toEqual(whole.map(command => ({ command, cwd: "/tmp" })));
+		} finally {
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 

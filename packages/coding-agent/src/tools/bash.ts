@@ -350,6 +350,16 @@ function formatTimeoutClampNotice(requestedTimeoutSec: number, effectiveTimeoutS
 }
 
 /**
+ * A leading `cd <dir> &&` whose directory is one literal path. Anything the shell has to
+ * interpret first (`;`, `|`, redirects, `$`, substitution) stays in the command.
+ */
+const LEADING_CD = /^cd[ \t]+("(?:[^"\\$`\n\r]|\\.)*"|'[^'\n\r]*'|(?:[^&\\\n\r;|<>()$`"']|\\.)+?)[ \t]*&&[ \t]*/;
+
+const ABORTED_NOTICE =
+	"Command aborted. Part of it may already have taken effect. Check the current state before running it again.";
+const ABORT_OUTPUT_READ_MS = 1_000;
+
+/**
  * Bash tool implementation.
  *
  * Executes bash commands with optional timeout and working directory.
@@ -740,7 +750,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		}
 
 		if (!cwd) {
-			const cdMatch = command.match(/^cd[ \t]+((?:[^&\\\n\r]|\\.)+?)[ \t]*&&[ \t]*/);
+			const cdMatch = command.match(LEADING_CD);
 			if (cdMatch) {
 				cwd = cdMatch[1].trim().replace(/^["']|["']$/g, "");
 				command = command.slice(cdMatch[0].length);
@@ -1245,12 +1255,24 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 				void fireKill();
 			};
 			signal?.addEventListener("abort", onAbortSignal, { once: true });
+			// What the command printed before the stop is the only sign of what it already did.
+			// The read is bounded: a stuck client must not hold up cancellation.
+			const stoppedError = async (): Promise<ToolAbortError> => {
+				const printed = await Promise.race([
+					handle.currentOutput().then(
+						current => current.output.trimEnd(),
+						() => "",
+					),
+					Bun.sleep(ABORT_OUTPUT_READ_MS).then(() => ""),
+				]);
+				return new ToolAbortError(printed ? `${printed}\n\n${ABORTED_NOTICE}` : ABORTED_NOTICE);
+			};
 
 			try {
 				try {
 					if (signal?.aborted) {
 						await fireKill();
-						throw new ToolAbortError("Command aborted");
+						throw await stoppedError();
 					}
 
 					const timeoutPromise = Bun.sleep(timeoutMs).then(() => ({ kind: "timeout" as const }));
@@ -1268,7 +1290,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 
 						if (raced.kind === "aborted" || signal?.aborted) {
 							await fireKill();
-							throw new ToolAbortError("Command aborted");
+							throw await stoppedError();
 						}
 
 						if (raced.kind === "timeout") {

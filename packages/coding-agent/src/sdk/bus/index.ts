@@ -2086,6 +2086,7 @@ function sdkControlSurface(
 		requesterConnectionId?: string,
 		clientRef?: string,
 		trackReconciliation = false,
+		userText?: string,
 	) => {
 		const trimmedClientRef = typeof clientRef === "string" ? clientRef.trim() : undefined;
 		if (clientRef !== undefined && (!trimmedClientRef || trimmedClientRef.length > PROMPT_CLIENT_REF_MAX_LENGTH))
@@ -2159,6 +2160,7 @@ function sdkControlSurface(
 			submission = Promise.resolve(
 				api.sendUserMessage(content, {
 					...(deliverAs ? { deliverAs } : !forceFresh && isBusy() ? { deliverAs: "steer" as const } : {}),
+					...(userText !== undefined ? { userText } : {}),
 					onPreflightAcceptCommit,
 					onPreflightAccepted,
 				}),
@@ -2196,8 +2198,18 @@ function sdkControlSurface(
 		}
 	};
 	const surface: ControlSurface & { cancelPendingPreflights(): void } = {
-		prompt: (text, images, clientRef) =>
-			submitPrompt(text, images, false, undefined, true, controlRequesterContext.getStore(), clientRef, true),
+		prompt: (text, images, clientRef, userText) =>
+			submitPrompt(
+				text,
+				images,
+				false,
+				undefined,
+				true,
+				controlRequesterContext.getStore(),
+				clientRef,
+				true,
+				userText,
+			),
 		steer: text => sendSteer(text),
 		followUp: text => submitPrompt(text, undefined, false, "followUp", false, controlRequesterContext.getStore()),
 		abort: () => {

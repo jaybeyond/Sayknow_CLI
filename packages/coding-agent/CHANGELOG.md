@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- ACP clients can mark a text block as their own note with `annotations.audience: ["assistant"]`. The model still reads it, but workflow, skill and language detection read only what the user wrote.
+- Tool search says which macOS permission is missing when it offers `computer`, instead of leaving it to the first failed call. Tool approval waits are logged separately from the run.
+
+### Fixed
+
+- Keep the output of a stopped command in client terminals, and say that part of it may already have taken effect.
+- Run `cd /tmp; ls && echo ok`, `cd "$HOME/x" && ls` and similar commands in the shell instead of failing with `Working directory does not exist`.
+- Tell the agent not to repeat actions the user perceives, such as playing sound or sending a message, just to verify them.
+- Settings saved under names used before 0.9.0 apply again, including `skills.enablePiUser` and `skills.enablePiProject`. Without them, skill search skipped your own and project skills.
+- Web search keeps working on networks DuckDuckGo refuses, such as VPNs: SKC asks a configured SearXNG first, then reads DuckDuckGo in its built-in browser.
+- Generate images through Antigravity again: its previous default image model was retired and answered 404. When the default is retired once more, SKC uses an image model Antigravity lists. Image sizes no longer fail with 400 on Gemini image models.
+
 ## [0.9.22] - 2026-12-28
 
 ### Changed
@@ -26,9 +40,6 @@
 
 ### Fixed
 
-- Settings saved under names used before 0.9.0 apply again, including `skills.enablePiUser` and `skills.enablePiProject`. Without them, skill search skipped your own and project skills.
-- Web search keeps working on networks DuckDuckGo refuses, such as VPNs: SKC asks a configured SearXNG first, then reads DuckDuckGo in its built-in browser.
-- Generate images through Antigravity again: its previous default image model was retired and answered 404. When the default is retired once more, SKC uses an image model Antigravity lists. Image sizes no longer fail with 400 on Gemini image models.
 - Keep the beginning of streamed replies in scrollback when tool output collapses in narrow terminals.
 - Correct the Antigravity login guide to distinguish the SKC model switch from a standalone `agy>` session.
 

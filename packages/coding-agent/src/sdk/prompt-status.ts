@@ -34,6 +34,11 @@ export interface TurnPromptImageInput {
 /** Public input contract for ordered `turn.prompt`. */
 export interface TurnPromptInput {
 	text: string;
+	/**
+	 * The part of `text` the user wrote, when the client added notes of its own.
+	 * The model reads all of `text`; intent and keyword detection read only this.
+	 */
+	userText?: string;
 	images?: TurnPromptImageInput[];
 	clientRef?: string;
 }

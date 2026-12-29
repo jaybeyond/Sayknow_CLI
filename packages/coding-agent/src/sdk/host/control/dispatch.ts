@@ -137,7 +137,12 @@ function invoke(
 ): Promise<ControlValue> | ControlValue {
 	switch (operation) {
 		case "turn.prompt":
-			return surface.prompt(text(input), input.images, input.clientRef as string | undefined);
+			return surface.prompt(
+				text(input),
+				input.images,
+				input.clientRef as string | undefined,
+				typeof input.userText === "string" ? input.userText : undefined,
+			);
 		case "turn.steer":
 			return surface.steer(text(input));
 		case "turn.follow_up":
