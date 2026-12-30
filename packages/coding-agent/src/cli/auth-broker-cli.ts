@@ -32,11 +32,11 @@ import {
 	SqliteAuthCredentialStore,
 	startAuthBroker,
 } from "@sayknow-cli/ai";
+import { runAiCli } from "@sayknow-cli/ai/cli";
 import { $which, APP_NAME, getAgentDbPath, getConfigRootDir, isEnoent, logger, VERSION } from "@sayknow-cli/utils";
 import { $ } from "bun";
 import chalk from "chalk";
 import { resolveAuthBrokerConfig } from "../session/auth-broker-config";
-import { BUN_ISOLATION_ARGS } from "./bun-launch";
 
 export type AuthBrokerAction = "serve" | "token" | "login" | "logout" | "status" | "import" | "migrate";
 
@@ -188,19 +188,9 @@ async function runLogin(flags: AuthBrokerCommandArgs["flags"]): Promise<void> {
 }
 
 async function runLocalLogin(provider: OAuthProvider): Promise<void> {
-	// Spawn the skc-ai CLI in-process — it handles the per-provider OAuth dance
-	// and persists into the same SQLite store the broker uses.
-	const piAiCli = Bun.fileURLToPath(import.meta.resolve("@sayknow-cli/ai/cli"));
-	const proc = Bun.spawn({
-		cmd: [process.execPath, ...BUN_ISOLATION_ARGS, piAiCli, "login", provider],
-		stdin: "inherit",
-		stdout: "inherit",
-		stderr: "inherit",
-	});
-	const exitCode = await proc.exited;
-	if (exitCode !== 0) {
-		throw new Error(`skc-ai login exited with code ${exitCode}`);
-	}
+	// Run the provider login CLI in-process so both standalone binaries and
+	// source/bun installs persist into the same SQLite store the broker uses.
+	await runAiCli(["login", provider]);
 }
 
 async function runRemoteLogin(provider: string, via: string, dryRun: boolean): Promise<void> {

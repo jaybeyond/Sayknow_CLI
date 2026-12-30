@@ -355,26 +355,16 @@ jobs:
       concurrency:
          group: sayknow-production-release
          cancel-in-progress: false
-      # Registry/CDN visibility retries across all packages exceeded 45 minutes in 0.7.1.
-      timeout-minutes: 90
+      timeout-minutes: 30
       runs-on: ubuntu-22.04
       permissions:
          contents: write
          actions: read
       steps:
          - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
-         - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
-           with:
-              node-version: "24"
          - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
            with:
               bun-version: "1.3.14"
-         - name: Cache bun dependencies
-           uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
-           with:
-              path: ~/.bun/install/cache
-              key: bun-1.3.14-${{ runner.os }}-${{ hashFiles('**/bun.lock') }}
-         - run: bun install --frozen-lockfile
          - name: Verify release approval
            id: approval
            env:
@@ -387,7 +377,6 @@ jobs:
               run_id="$(jq -er --arg commit "$commit" --arg tag "$GITHUB_REF_NAME" '
                  select(.commit == $commit and .tag == $tag)
                  | select(.binaries_sha256 | test("^[a-f0-9]{64}$"))
-                 | select(.packages_sha256 | test("^[a-f0-9]{64}$"))
                  | [.platform_run, .full_run] | map(tostring)
                  | select(length == 2 and all(.[]; test("^[0-9]+$")) and .[0] != .[1]) | @tsv
               ' <<< "$APPROVAL")"
@@ -399,24 +388,6 @@ jobs:
               gh run view "$full_run" --json jobs |
                  jq -e 'any(.jobs[]; .name == "check" and .conclusion == "success") and any(.jobs[]; .name == "test" and .conclusion == "success")' > /dev/null
               printf 'run_id=%s\n' "$platform_run" >> "$GITHUB_OUTPUT"
-         - name: Download all native addons
-           uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
-           with:
-              pattern: skc-natives-*
-              path: packages/natives/native
-              merge-multiple: true
-              github-token: ${{ github.token }}
-              run-id: ${{ steps.approval.outputs.run_id }}
-         - name: Prepare package release evidence
-           shell: bash
-           run: |
-              set -euo pipefail
-              evidence_dir="$RUNNER_TEMP/release-evidence"
-              mkdir -p "$evidence_dir"
-              bun scripts/ci-release-publish.ts --prepare-evidence --evidence-dir "$evidence_dir"
-              mkdir -p release-evidence-assets
-              cp "$evidence_dir"/sayknow-release-packages-expected-v1.json \
-                 release-evidence-assets/
          - name: Download release binaries
            uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
            with:
@@ -441,7 +412,6 @@ jobs:
            run: |
               set -euo pipefail
               test "$(sha256sum release-binaries/sayknow-release-binaries.sha256 | cut -d ' ' -f 1)" = "$(jq -er .binaries_sha256 <<< "$APPROVAL")"
-              test "$(sha256sum release-evidence-assets/sayknow-release-packages-expected-v1.json | cut -d ' ' -f 1)" = "$(jq -er .packages_sha256 <<< "$APPROVAL")"
          - name: Stage GitHub Release draft
            uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
            with:
@@ -453,32 +423,6 @@ jobs:
                  release-binaries/skc-*
                  release-binaries/sayknow-release-binaries-v1.json
                  release-binaries/sayknow-release-binaries.sha256
-                 release-evidence-assets/sayknow-release-packages-*.json
-         - name: Publish packages to npm
-           env:
-              NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-           shell: bash
-           run: |
-              set -euo pipefail
-              evidence_dir="$RUNNER_TEMP/release-evidence"
-              npm_config="$(mktemp "$RUNNER_TEMP/npmrc.XXXXXX")"
-              trap 'rm -f "$npm_config"' EXIT
-              printf "//registry.npmjs.org/:_authToken=%s\n" "$NPM_TOKEN" > "$npm_config"
-              NPM_CONFIG_USERCONFIG="$npm_config" NODE_AUTH_TOKEN="$NPM_TOKEN" \
-                 bun scripts/ci-release-publish.ts --publish-from-evidence \
-                    --evidence-dir "$evidence_dir" \
-                    --release-serialization-key sayknow-production-release
-         - name: Finalize package release evidence
-           env:
-              GH_TOKEN: ${{ github.token }}
-           shell: bash
-           run: |
-              set -euo pipefail
-              evidence_dir="$RUNNER_TEMP/release-evidence"
-              cp "$evidence_dir"/sayknow-release-packages-v1.json release-evidence-assets/
-              gh release upload "$GITHUB_REF_NAME" \
-                 release-evidence-assets/sayknow-release-packages-v1.json \
-                 --clobber
          - name: Publish GitHub Release
            env:
               GH_TOKEN: ${{ github.token }}

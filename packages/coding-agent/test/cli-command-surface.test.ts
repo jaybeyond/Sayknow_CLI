@@ -163,6 +163,7 @@ process.exitCode = await child.exited;`;
 			"lab",
 			"night",
 			"update",
+			"auth",
 			"antigravity",
 			"read",
 			"plugin",
@@ -211,6 +212,21 @@ process.exitCode = await child.exited;`;
 		expect(stdout).toContain("Check for and install updates");
 		expect(combined).not.toContain("What's New");
 		expect(combined).not.toContain("chatContainer");
+	}, 30_000);
+
+	it("exposes skc auth list directly for standalone binary login flows", () => {
+		const result = Bun.spawnSync(["bun", cliEntry, "auth", "list"], {
+			cwd: repoRoot,
+			stderr: "pipe",
+			stdout: "pipe",
+		});
+		const stdout = result.stdout.toString();
+		const stderr = result.stderr.toString();
+		const combined = `${stdout}\n${stderr}`;
+
+		expect(result.exitCode, combined).toBe(0);
+		expect(stdout).toContain("Available providers:");
+		expect(stdout).toContain("anthropic");
 	}, 30_000);
 
 	it("documents the native CLI surface in command help", async () => {

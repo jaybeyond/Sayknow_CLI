@@ -1,8 +1,7 @@
 /**
  * Update CLI command handler.
  *
- * Handles `skc update` to check for and install updates.
- * Uses bun if available, otherwise downloads binary from GitHub releases.
+ * Handles `skc update` to check for and install standalone binary updates from GitHub Releases.
  */
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -14,18 +13,15 @@ import { $ } from "bun";
 import chalk from "chalk";
 import { installDefaultSkcDefinitions } from "../defaults/skc-defaults";
 import { theme } from "../modes/theme/theme";
+import { fetchLatestGitHubRelease, RELEASE_REPO, type ReleaseInfo } from "./release-check";
 
-const RELEASE_REPO = "jaybeyond/Sayknow_CLI";
+export { fetchLatestGitHubRelease, type ReleaseInfo };
+
 const PACKAGE = "@sayknow-cli/coding-agent";
 const NPM_WRAPPER_PACKAGE = "sayknow-cli";
 const NPM_MANAGED_PACKAGES = [NPM_WRAPPER_PACKAGE, PACKAGE] as const;
 const BINARY_MANIFEST_ASSET = "sayknow-release-binaries-v1.json";
 const BINARY_SHA256_ASSET = "sayknow-release-binaries.sha256";
-
-interface ReleaseInfo {
-	tag: string;
-	version: string;
-}
 
 /** Result from running the installed binary and parsing its reported version. */
 export interface InstalledVersionVerification {
@@ -248,24 +244,8 @@ async function resolveUpdateTarget(): Promise<UpdateTarget> {
 	throw new Error(formatUnsupportedTargetMessage(`Could not resolve ${APP_NAME} binary path in PATH`));
 }
 
-/**
- * Get the latest release info from the npm registry.
- * Uses npm instead of GitHub API to avoid unauthenticated rate limiting.
- */
 async function getLatestRelease(): Promise<ReleaseInfo> {
-	const response = await fetch(`https://registry.npmjs.org/${PACKAGE}/latest`);
-	if (!response.ok) {
-		throw new Error(`Failed to fetch release info: ${response.statusText}`);
-	}
-
-	const data = (await response.json()) as { version: string };
-	const version = data.version;
-	const tag = `v${version}`;
-
-	return {
-		tag,
-		version,
-	};
+	return fetchLatestGitHubRelease();
 }
 
 /**
@@ -402,14 +382,18 @@ function formatBinaryInstallInstruction(platform: NodeJS.Platform = process.plat
 	if (platform === "win32") {
 		return `For a supported binary install, reinstall with PowerShell: irm https://raw.githubusercontent.com/${RELEASE_REPO}/main/scripts/install.ps1 | iex`;
 	}
-	return `For a supported binary install, reinstall with: curl -fsSL https://raw.githubusercontent.com/${RELEASE_REPO}/main/scripts/install.sh | sh -s -- --binary`;
+	return `For a supported binary install, reinstall with: curl -fsSL https://raw.githubusercontent.com/${RELEASE_REPO}/main/scripts/install.sh | sh`;
 }
 
 function formatManualUpdateInstructions(platform: NodeJS.Platform = process.platform): string {
+	const sourceHint =
+		platform === "win32"
+			? `To build from GitHub source instead, run: & ([scriptblock]::Create((irm https://raw.githubusercontent.com/${RELEASE_REPO}/main/scripts/install.ps1))) -Source`
+			: `To build from GitHub source instead, run: curl -fsSL https://raw.githubusercontent.com/${RELEASE_REPO}/main/scripts/install.sh | sh -s -- --source`;
 	return [
-		`If ${APP_NAME} was installed with Bun, run: bun install -g ${PACKAGE}@latest`,
-		`If ${APP_NAME} was installed with npm, pnpm, or another package manager, update it with that same manager.`,
 		formatBinaryInstallInstruction(platform),
+		sourceHint,
+		`If ${APP_NAME} was installed earlier with bun or npm, remove that legacy global package so the standalone binary takes precedence in PATH.`,
 	].join("\n");
 }
 
@@ -811,30 +795,6 @@ async function updateViaPackageManager(options: PackageManagerUpdateOptions): Pr
 }
 
 /**
- * Update via bun package manager.
- */
-async function updateViaBun(expectedVersion: string): Promise<void> {
-	console.log(chalk.dim("Updating via bun..."));
-	await updateViaPackageManager({
-		managerName: "bun",
-		expectedVersion,
-		// Bun applies the working directory's bunfig.toml (registry, preload) to global installs.
-		runInstall: async version => await $`bun install -g ${PACKAGE}@${version}`.cwd(os.homedir()).nothrow(),
-		verifyInstalledRuntime,
-	});
-}
-
-async function updateViaNpm(packageName: string, expectedVersion: string): Promise<void> {
-	console.log(chalk.dim(`Updating npm-managed install via npm (${packageName})...`));
-	await updateViaPackageManager({
-		managerName: "npm",
-		expectedVersion,
-		runInstall: async version => await $`npm install -g ${packageName}@${version}`.cwd(os.homedir()).nothrow(),
-		verifyInstalledRuntime,
-	});
-}
-
-/**
  * Flush a freshly written file's data to stable storage.
  *
  * Critical on network filesystems (e.g. NFS home directories): `pipeline`
@@ -961,13 +921,18 @@ export interface UpdateCommandDependencies {
 }
 
 async function performUpdate(target: UpdateTarget, expectedVersion: string): Promise<void> {
-	if (target.method === "bun") {
-		await updateViaBun(expectedVersion);
-	} else if (target.method === "npm") {
-		await updateViaNpm(target.packageName, expectedVersion);
-	} else {
-		await updateViaBinaryAt(target.path, expectedVersion);
+	if (target.method === "bun" || target.method === "npm") {
+		const removeHint =
+			target.method === "bun"
+				? `bun remove -g ${NPM_WRAPPER_PACKAGE} ${PACKAGE}`
+				: `npm uninstall -g ${target.packageName}`;
+		throw new Error(
+			`${APP_NAME} releases are now distributed as standalone binaries on GitHub Releases (not npm). ` +
+				`Remove the legacy ${target.method} install (\`${removeHint}\`) and install the standalone binary:\n` +
+				formatBinaryInstallInstruction(),
+		);
 	}
+	await updateViaBinaryAt(target.path, expectedVersion);
 }
 
 export async function runUpdateCommand(

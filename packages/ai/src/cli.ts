@@ -86,12 +86,11 @@ async function login(provider: OAuthProvider): Promise<void> {
 	}
 }
 
-async function main(): Promise<void> {
-	const args = process.argv.slice(2);
+export async function runAiCli(args: readonly string[]): Promise<void> {
 	const command = args[0];
 
 	if (!command || command === "help" || command === "--help" || command === "-h") {
-		console.log(`Usage: bunx @sayknow-cli/ai <command> [provider]
+		console.log(`Usage: skc auth <command> [provider]
 
 Commands:
   login [provider]  Login to a provider
@@ -123,11 +122,11 @@ Providers:
   ollama-cloud      Ollama Cloud
 
 Examples:
-  bunx @sayknow-cli/ai login              # interactive provider selection
-  bunx @sayknow-cli/ai login anthropic    # login to specific provider
-  bunx @sayknow-cli/ai logout anthropic   # logout from specific provider
-  bunx @sayknow-cli/ai status             # show logged-in providers
-  bunx @sayknow-cli/ai list               # list providers
+  skc auth login              # interactive provider selection
+  skc auth login anthropic    # login to specific provider
+  skc auth logout anthropic   # logout from specific provider
+  skc auth status             # show logged-in providers
+  skc auth list               # list providers
 `);
 		return;
 	}
@@ -138,7 +137,7 @@ Examples:
 			const providers = storage.listProviders();
 			if (providers.length === 0) {
 				console.log("No credentials stored.");
-				console.log(`Use 'bunx @sayknow-cli/ai login' to authenticate.`);
+				console.log(`Use 'skc auth login' to authenticate.`);
 			} else {
 				console.log("Logged-in providers:\n");
 				for (const provider of providers) {
@@ -248,7 +247,7 @@ Examples:
 		if (isRetiredChatProvider(provider)) throw new Error(RETIRED_CHAT_PROVIDER_MESSAGE);
 		if (!PROVIDERS.some(p => p.id === provider)) {
 			console.error(`Unknown provider: ${provider}`);
-			console.error(`Use 'bunx @sayknow-cli/ai list' to see available providers`);
+			console.error(`Use 'skc auth list' to see available providers`);
 			process.exit(1);
 		}
 
@@ -258,11 +257,13 @@ Examples:
 	}
 
 	console.error(`Unknown command: ${command}`);
-	console.error(`Use 'bunx @sayknow-cli/ai --help' for usage`);
+	console.error(`Use 'skc auth --help' for usage`);
 	process.exit(1);
 }
 
-main().catch(err => {
-	console.error("Error:", err.message);
-	process.exit(1);
-});
+if (import.meta.main) {
+	runAiCli(process.argv.slice(2)).catch(err => {
+		console.error("Error:", err instanceof Error ? err.message : String(err));
+		process.exit(1);
+	});
+}

@@ -5,21 +5,12 @@ import * as path from "node:path";
 import { Glob } from "bun";
 import { isEmbeddableDoc } from "./docs-index-contract";
 import {
-	canonicalJsonBytes,
-	classifyRegistryObservation,
-	inspectPackageTarball,
-	PUBLIC_PACKAGE_DEFINITIONS,
-	sha256,
-	sha512,
-	sha512Sri,
-	type FinalPackageEvidenceRecord,
-	type FinalReleaseEvidence,
-	type PackageEvidenceRecord,
-	expectedEvidenceSha256,
-	validateExpectedEvidence,
-	validateFinalEvidence,
-	verifyFinalEvidence,
-} from "./release-evidence";
+	BINARY_MANIFEST_FILE,
+	BINARY_SHA256_FILE,
+	formatSha256Sums,
+	RELEASE_BINARY_NAMES,
+	type ReleaseBinariesManifest,
+} from "./release-binaries-manifest";
 
 interface PackageJson {
 	name?: string;
@@ -89,15 +80,9 @@ const PUBLIC_RELEASE_STATE = `${PUBLIC_HOMEPAGE}/release-sync.json`;
 const SOURCE_REPOSITORY = "jaybeyond/Sayknow_CLI";
 const SOURCE_LATEST_RELEASE_API = `https://api.github.com/repos/${SOURCE_REPOSITORY}/releases/latest`;
 const SOURCE_GIT_API = `https://api.github.com/repos/${SOURCE_REPOSITORY}/git`;
-const EXPECTED_EVIDENCE_ASSET = "sayknow-release-packages-expected-v1.json";
-const FINAL_EVIDENCE_ASSET = "sayknow-release-packages-v1.json";
-const STABLE_BINARY_ASSETS = [
-	"skc-linux-x64",
-	"skc-linux-arm64",
-	"skc-darwin-arm64",
-	"skc-darwin-x64",
-	"skc-windows-x64.exe",
-] as const;
+const BINARY_MANIFEST_ASSET = BINARY_MANIFEST_FILE;
+const BINARY_SHA256_ASSET = BINARY_SHA256_FILE;
+const STABLE_BINARY_ASSETS = RELEASE_BINARY_NAMES;
 // Fork release policy: stable releases are tagged `sayknow-vX.Y.Z`; plain
 // `vX.Y.Z` stays accepted for upstream-derived history. Group 1 is the version.
 const STABLE_TAG_RE = /^(?:sayknow-)?v(\d+\.\d+\.\d+)$/;
@@ -109,8 +94,6 @@ const VERSIONED_MARKETING_RE = /\b(?:New in|Also new in|Sayknow-CLI|Sayknow-CLI|
 const MARKETING_VERSION_FILES = ["README.md", "docs/**/*.md", "packages/*/README.md"];
 const LIVE_FETCH_TIMEOUT_MS = 5_000;
 const PUBLIC_FETCH_HEADERS = { "User-Agent": "sayknow-cli-public-version-sync/2.0" };
-const PUBLIC_RELEASE_PACKAGE_NAMES = PUBLIC_PACKAGE_DEFINITIONS.map((definition) => definition.name);
-const NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org";
 
 async function pathExists(candidate: string): Promise<boolean> {
 	try {
@@ -340,7 +323,7 @@ function releaseCompletenessViolation(release: GitHubRelease): SyncViolation | u
 	if (release.published_at === null || normalizePublishedAt(release.published_at) === undefined) {
 		return { path: SOURCE_LATEST_RELEASE_API, message: `Published release ${release.tag_name} has no valid published_at timestamp.` };
 	}
-	for (const name of [...STABLE_BINARY_ASSETS, EXPECTED_EVIDENCE_ASSET, FINAL_EVIDENCE_ASSET]) {
+	for (const name of [...STABLE_BINARY_ASSETS, BINARY_MANIFEST_ASSET, BINARY_SHA256_ASSET]) {
 		if (releaseAsset(release, name) === undefined) {
 			return { path: SOURCE_LATEST_RELEASE_API, message: `Published release ${release.tag_name} is incomplete: missing ${name}.` };
 		}
@@ -480,80 +463,63 @@ function parseEvidenceText(text: string, label: string): unknown {
 	}
 }
 
-function validateRemoteFinalEvidence(
-	finalEvidenceText: string,
-	expectedEvidenceText: string,
+function validateRemoteBinaryEvidence(
+	manifestText: string,
+	sha256Text: string,
 	options: {
-		sourceCommit: string;
+		tag: string;
 		releaseVersion: string;
-		packageNames: readonly string[];
 	},
-): FinalReleaseEvidence {
-	const expected = validateExpectedEvidence(parseEvidenceText(expectedEvidenceText, "Expected evidence"));
-	const final = validateFinalEvidence(parseEvidenceText(finalEvidenceText, "Final evidence"));
-	if (expectedEvidenceText !== canonicalJsonBytes(expected).toString("utf8")) throw new Error("Expected evidence is not canonical JSON.");
-	if (finalEvidenceText !== canonicalJsonBytes(final).toString("utf8")) throw new Error("Final evidence is not canonical JSON.");
-	const expectedDigest = expectedEvidenceSha256(expected);
-	if (expected.source_commit !== options.sourceCommit || final.source_commit !== options.sourceCommit) {
-		throw new Error("Evidence source commit does not match the immutable release tag.");
-	}
-	if (expected.release_version !== options.releaseVersion || final.release_version !== options.releaseVersion) {
-		throw new Error("Evidence release version does not match the immutable release tag.");
-	}
-	const expectedPackageNames = expected.packages.map((record) => record.name);
-	if (JSON.stringify(expectedPackageNames) !== JSON.stringify(options.packageNames)) {
-		throw new Error("Evidence package set does not match the immutable public package contract.");
-	}
-	verifyFinalEvidence(expected, final, expectedDigest);
-	return final;
-}
-
-function registryPackageUrl(name: string): string {
-	return `${NPM_REGISTRY_ORIGIN}/${encodeURIComponent(name)}`;
-}
-
-function registryFailure(record: PackageEvidenceRecord, message: string): SyncViolation {
-	return { path: registryPackageUrl(record.name), message: `${record.name}@${record.version}: ${message}` };
-}
-
-function registryDist(value: unknown): { integrity: string; tarball: string } {
-	if (!isRecord(value) || typeof value.integrity !== "string" || typeof value.tarball !== "string" || !value.integrity.startsWith("sha512-")) {
-		throw new Error("npm registry has an invalid dist record.");
-	}
-	const tarball = new URL(value.tarball);
-	if (tarball.origin !== NPM_REGISTRY_ORIGIN || tarball.protocol !== "https:") throw new Error("npm registry tarball is outside the npm registry origin.");
-	return { integrity: value.integrity, tarball: tarball.href };
-}
-
-async function observePublicRegistryPackage(record: PackageEvidenceRecord, finalRecord: FinalPackageEvidenceRecord, fetchImpl: PublicFetch, timeoutMs: number): Promise<void> {
-	const metadataResponse = await fetchLiveResponse(fetchImpl, registryPackageUrl(record.name), timeoutMs);
-	if (!metadataResponse.ok) throw new Error(`npm registry metadata returned HTTP ${metadataResponse.status}.`);
-	const metadata = await metadataResponse.json();
-	if (!isRecord(metadata) || !isRecord(metadata["dist-tags"]) || !isRecord(metadata.versions)) throw new Error("npm registry metadata is malformed.");
-	const latestVersion = metadata["dist-tags"].latest;
-	const target = metadata.versions[record.version];
-	if (latestVersion !== record.version) throw new Error(`npm latest is ${typeof latestVersion === "string" ? latestVersion : "invalid"}, not the release version.`);
-	if (!isRecord(target)) throw new Error("npm registry does not expose the release version.");
-	const dist = registryDist(target.dist);
-	if (dist.integrity !== finalRecord.registry_sri) throw new Error("npm registry integrity differs from final evidence.");
-	const tarballResponse = await fetchLiveResponse(fetchImpl, dist.tarball, timeoutMs);
-	if (!tarballResponse.ok) throw new Error(`npm registry tarball returned HTTP ${tarballResponse.status}.`);
-	const tarball = new Uint8Array(await tarballResponse.arrayBuffer());
-	if (sha512Sri(tarball) !== dist.integrity) throw new Error("npm registry tarball SRI does not match registry metadata.");
-	const inspection = inspectPackageTarball(tarball);
-	const observation = {
-		registry_sri: dist.integrity,
-		registry_tarball_sha512: sha512(tarball),
-		registry_manifest_sha256: sha256(inspection.manifestBytes),
-		registry_internal_dependencies: inspection.manifest.internalDependencies,
-		registry_latest_version: latestVersion,
-	};
-	if (classifyRegistryObservation(record, observation) !== "skip") throw new Error("npm registry tarball conflicts with immutable expected evidence.");
+): ReleaseBinariesManifest {
+	const parsed = parseEvidenceText(manifestText, "Binary manifest");
 	if (
-		observation.registry_tarball_sha512 !== finalRecord.registry_tarball_sha512 ||
-		observation.registry_manifest_sha256 !== finalRecord.registry_manifest_sha256 ||
-		JSON.stringify(observation.registry_internal_dependencies) !== JSON.stringify(finalRecord.registry_internal_dependencies)
-	) throw new Error("npm registry observation differs from final evidence.");
+		!isRecord(parsed) ||
+		!hasOnlyKeys(parsed, ["binaries", "release_version", "schema", "schema_version", "tag"]) ||
+		parsed.schema !== "sayknow-release-binaries-v1" ||
+		parsed.schema_version !== 1 ||
+		typeof parsed.release_version !== "string" ||
+		typeof parsed.tag !== "string" ||
+		!Array.isArray(parsed.binaries)
+	) {
+		throw new Error("Binary manifest must use the schema-1 sayknow-release-binaries-v1 shape.");
+	}
+	if (parsed.tag !== options.tag || parsed.release_version !== options.releaseVersion) {
+		throw new Error("Binary manifest tag or version does not match the immutable release tag.");
+	}
+	const binaries: ReleaseBinariesManifest["binaries"] = [];
+	for (const entry of parsed.binaries) {
+		if (
+			!isRecord(entry) ||
+			!hasOnlyKeys(entry, ["name", "sha256", "size"]) ||
+			typeof entry.name !== "string" ||
+			typeof entry.sha256 !== "string" ||
+			!SHA256_RE.test(entry.sha256) ||
+			typeof entry.size !== "number" ||
+			!Number.isSafeInteger(entry.size) ||
+			entry.size <= 0
+		) {
+			throw new Error("Binary manifest contains an invalid binary entry.");
+		}
+		binaries.push({
+			name: entry.name as (typeof STABLE_BINARY_ASSETS)[number],
+			sha256: entry.sha256,
+			size: entry.size,
+		});
+	}
+	if (JSON.stringify(binaries.map((entry) => entry.name)) !== JSON.stringify([...STABLE_BINARY_ASSETS])) {
+		throw new Error("Binary manifest binary set does not match the required platform binaries.");
+	}
+	const manifest: ReleaseBinariesManifest = {
+		schema: "sayknow-release-binaries-v1",
+		schema_version: 1,
+		release_version: parsed.release_version,
+		tag: parsed.tag,
+		binaries,
+	};
+	if (sha256Text !== formatSha256Sums(manifest)) {
+		throw new Error("Binary SHA-256 checksum asset does not match the binary manifest.");
+	}
+	return manifest;
 }
 
 export async function checkLivePublicVersionSync(
@@ -591,34 +557,34 @@ export async function checkLivePublicVersionSync(
 		return [{ path: SOURCE_LATEST_RELEASE_API, message: "Public release does not match the requested release tag and commit." }];
 	}
 
-	const expectedAsset = releaseAsset(release, EXPECTED_EVIDENCE_ASSET);
-	const finalAsset = releaseAsset(release, FINAL_EVIDENCE_ASSET);
-	if (expectedAsset === undefined || finalAsset === undefined) return [{ path: SOURCE_LATEST_RELEASE_API, message: "Latest stable source release is missing required package evidence assets." }];
+	const manifestAsset = releaseAsset(release, BINARY_MANIFEST_ASSET);
+	const sha256Asset = releaseAsset(release, BINARY_SHA256_ASSET);
+	if (manifestAsset === undefined || sha256Asset === undefined) {
+		return [{ path: SOURCE_LATEST_RELEASE_API, message: "Latest stable source release is missing required binary integrity assets." }];
+	}
 
-	let expectedEvidenceResponse: Response;
-	let finalEvidenceResponse: Response;
+	let manifestResponse: Response;
+	let sha256Response: Response;
 	try {
-		[expectedEvidenceResponse, finalEvidenceResponse] = await Promise.all([
-			fetchLiveResponse(fetchImpl, expectedAsset.browser_download_url, timeoutMs),
-			fetchLiveResponse(fetchImpl, finalAsset.browser_download_url, timeoutMs),
+		[manifestResponse, sha256Response] = await Promise.all([
+			fetchLiveResponse(fetchImpl, manifestAsset.browser_download_url, timeoutMs),
+			fetchLiveResponse(fetchImpl, sha256Asset.browser_download_url, timeoutMs),
 		]);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return [{ path: SOURCE_LATEST_RELEASE_API, message: `Failed to fetch final release package evidence: ${message}` }];
+		return [{ path: SOURCE_LATEST_RELEASE_API, message: `Failed to fetch binary integrity evidence: ${message}` }];
 	}
-	if (!expectedEvidenceResponse.ok || !finalEvidenceResponse.ok) {
-		return [{ path: SOURCE_LATEST_RELEASE_API, message: "Latest stable source release package evidence assets could not be downloaded." }];
+	if (!manifestResponse.ok || !sha256Response.ok) {
+		return [{ path: SOURCE_LATEST_RELEASE_API, message: "Latest stable source release binary integrity assets could not be downloaded." }];
 	}
-	let finalEvidence: FinalReleaseEvidence;
 	try {
-		finalEvidence = validateRemoteFinalEvidence(await finalEvidenceResponse.text(), await expectedEvidenceResponse.text(), {
-			sourceCommit: peeledCommit,
+		validateRemoteBinaryEvidence(await manifestResponse.text(), await sha256Response.text(), {
+			tag: release.tag_name,
 			releaseVersion: tagMatch[1],
-			packageNames: PUBLIC_RELEASE_PACKAGE_NAMES,
 		});
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		return [{ path: SOURCE_LATEST_RELEASE_API, message: `Latest stable source release has invalid final package evidence: ${message}` }];
+		return [{ path: SOURCE_LATEST_RELEASE_API, message: `Latest stable source release has invalid binary integrity evidence: ${message}` }];
 	}
 
 	let stateResponse: Response;
@@ -643,16 +609,7 @@ export async function checkLivePublicVersionSync(
 		changelogPath: CANONICAL_CHANGELOG_PATH,
 		commitSha: peeledCommit,
 	});
-	if (violation !== undefined) return [violation];
-	const registryViolations: SyncViolation[] = [];
-	for (const record of finalEvidence.packages) {
-		try {
-			await observePublicRegistryPackage(record, record, fetchImpl, timeoutMs);
-		} catch (error) {
-			registryViolations.push(registryFailure(record, error instanceof Error ? error.message : String(error)));
-		}
-	}
-	return registryViolations;
+	return violation === undefined ? [] : [violation];
 }
 export function parsePublicVersionSyncCli(argv: readonly string[]): { live: boolean } {
 	if (argv.length === 0) return { live: false };

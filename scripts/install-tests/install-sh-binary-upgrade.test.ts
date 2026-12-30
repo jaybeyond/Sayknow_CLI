@@ -77,8 +77,8 @@ function writeCurlShim(
 	fs.chmodSync(shimPath, 0o755);
 }
 
-async function runInstaller(): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-	const proc = Bun.spawn(["sh", installScript, "--binary"], {
+async function runInstaller(extraArgs: string[] = ["--binary"]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+	const proc = Bun.spawn(["sh", installScript, ...extraArgs], {
 		env: {
 			...process.env,
 			PATH: `${sandbox.shimDir}:/usr/bin:/bin`,
@@ -177,5 +177,17 @@ describe("install.sh binary upgrades", () => {
 		// artifacts next to the binary.
 		expect(fs.statSync(existingPath).mode & 0o100).toBe(0o100);
 		expect(fs.readdirSync(sandbox.installDir)).toEqual(["skc"]);
+	});
+
+	test("defaults to the GitHub Release binary even when bun is on PATH", async () => {
+		const bunShim = path.join(sandbox.shimDir, "bun");
+		fs.writeFileSync(bunShim, "#!/bin/sh\necho bun-should-not-run >&2\nexit 99\n");
+		fs.chmodSync(bunShim, 0o755);
+		writeCurlShim(sandbox.shimDir, { downloadFails: false });
+
+		const result = await runInstaller([]);
+
+		expect(result.exitCode).toBe(0);
+		expect(fs.readFileSync(path.join(sandbox.installDir, "skc"), "utf8")).toBe(NEW_BINARY_CONTENT);
 	});
 });

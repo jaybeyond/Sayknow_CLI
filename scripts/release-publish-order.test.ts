@@ -470,7 +470,7 @@ describe("native release binary coverage", () => {
 		expect(workflow).toContain("pattern: skc-natives-${{ matrix.platform }}-${{ matrix.arch }}*");
 	});
 
-	test("tag publication consumes approved artifacts before publishing npm and the GitHub Release", async () => {
+	test("tag publication consumes approved artifacts before publishing the GitHub Release", async () => {
 		const workflow = await Bun.file(path.join(repoRoot, ".github/workflows/ci.yml")).text();
 		const native = workflowJob(workflow, "native");
 		const binaries = workflowJob(workflow, "binaries");
@@ -484,20 +484,18 @@ describe("native release binary coverage", () => {
 		expect(workflow).not.toContain("release_source_verify");
 		expect(workflow).not.toContain("verify exact source SHA passed a successful main CI run");
 
-		// Binaries wait on natives; the tag job reads both from the approved run.
+		// Binaries wait on natives; the tag job reads binaries from the approved run.
 		expect(binaries).toContain("needs: [native]");
-		expect(publish.match(/run-id: \$\{\{ steps\.approval\.outputs\.run_id \}\}/g)).toHaveLength(2);
-		expect(publish.indexOf("Verify release approval")).toBeLessThan(publish.indexOf("Download all native addons"));
+		expect(publish.match(/run-id: \$\{\{ steps\.approval\.outputs\.run_id \}\}/g)).toHaveLength(1);
+		expect(publish.indexOf("Verify release approval")).toBeLessThan(publish.indexOf("Download release binaries"));
 		expect(publish).toContain("cancel-in-progress: false");
 
-		// Publish uses the proven evidence-based publish script in one job.
-		expect(publish).toContain("--prepare-evidence --evidence-dir");
-		expect(publish).toContain("--publish-from-evidence");
-		expect(publish).toContain("--release-serialization-key sayknow-production-release");
-		expect(publish).toContain("NPM_TOKEN: ${{ secrets.NPM_TOKEN }}");
+		// Releases publish standalone binaries to GitHub Releases only (no npm publish).
+		expect(publish).not.toContain("NPM_TOKEN");
+		expect(publish).not.toContain("--publish-from-evidence");
+		expect(publish).toContain("binaries_sha256");
 
-		// All binary and package evidence is staged in a draft before npm mutates;
-		// the release becomes public only after npm publication succeeds.
+		// All binaries and checksum manifests are staged in a draft before publishing.
 		expect(publish).toContain("softprops/action-gh-release");
 		expect(publish).toContain("draft: true");
 		expect(publish).toContain('gh release edit "$GITHUB_REF_NAME" --draft=false');
@@ -507,15 +505,12 @@ describe("native release binary coverage", () => {
 		expect(publish.indexOf("Publish binary checksum manifest")).toBeLessThan(
 			publish.indexOf("Stage GitHub Release draft"),
 		);
-		expect(publish.indexOf("Stage GitHub Release draft")).toBeLessThan(
-			publish.indexOf("Publish packages to npm"),
+		expect(publish.indexOf("Verify approved artifact digests")).toBeLessThan(
+			publish.indexOf("Stage GitHub Release draft"),
 		);
-		expect(publish.indexOf("Publish packages to npm")).toBeLessThan(
+		expect(publish.indexOf("Stage GitHub Release draft")).toBeLessThan(
 			publish.indexOf("Publish GitHub Release"),
 		);
-		// The daily public-sync live check validates both evidence JSONs as release
-		// assets, so the release must attach them alongside the binaries.
-		expect(publish).toContain("release-evidence-assets/sayknow-release-packages-*.json");
 
 		// The paranoid multi-job evidence/verify chain is gone.
 		for (const removed of [

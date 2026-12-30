@@ -68,33 +68,35 @@ Run `skc` standalone, attach multiple terminals to a shared resident daemon (`sk
 
 ## Install
 
-SKC runs on the [Bun](https://bun.sh) runtime, so install Bun first, then SKC:
+SKC is distributed as a prebuilt standalone binary on [GitHub Releases](https://github.com/jaybeyond/Sayknow_CLI/releases) for macOS (Apple Silicon + Intel), Linux (x64/arm64), and Windows (x64) — **no Bun, Node, or Rust toolchain required**:
 
 ```sh
-# 1. Install Bun — the skc runtime (skip if you already have bun >= 1.3.14)
-curl -fsSL https://bun.sh/install | bash   # Windows: powershell -c "irm bun.sh/install.ps1|iex"
-
-# 2. Install skc, then verify
-bun install -g sayknow-cli       # or: npm install -g sayknow-cli
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh | sh
 skc --version
 ```
 
-The package bundles prebuilt native addons for macOS (Intel + Apple Silicon), Linux (x64/arm64), and Windows (x64), so there is **no Rust toolchain or build step**. Bun is the one prerequisite: the `skc` launcher runs on Bun and will not start without it.
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.ps1 | iex
+skc --version
+```
+
+The installer verifies each binary's SHA-256 checksum against the release manifest before installing it to `~/.local/bin/skc` (or `%LOCALAPPDATA%\skc\skc.exe` on Windows).
 
 ### Upgrading
 
 ```sh
-npm install -g sayknow-cli@latest    # or run `skc update` in your terminal
+skc update
 ```
 
-On startup `skc` shows an **Update Available** notice when a newer release exists. Run `skc update` from your **terminal** (not inside an skc session) to fetch it.
+On startup `skc` checks GitHub Releases and shows an **Update Available** notice when a newer release exists. Run `skc update` from your **terminal** (not inside an skc session) to download, verify, and atomically swap in the new binary.
 
-> **Untrusted repositories:** Bun reads `bunfig.toml` from the current folder before `skc` starts, and that file can run code. On macOS and Linux an npm or Bun install protects its launcher on its first run, so run `skc --version` once from your home folder after installing. An install you cannot write to, such as one made with `sudo npm install -g`, stays unprotected, and `skc --version` says so. On Windows, use the standalone binary (`install.ps1 -Binary`) for repositories you do not trust.
-
-> **Coming from an older source install?** If you installed earlier by cloning the repo, switch to the npm build once and updates become one-line from then on:
+> **Coming from an older npm or Bun install?** Remove the old global package once so the standalone binary takes precedence in `PATH`, then run the installer above:
 > ```sh
-> rm -f ~/.local/bin/skc           # remove the old source-linked command
-> npm install -g sayknow-cli
+> bun remove -g sayknow-cli @sayknow-cli/coding-agent 2>/dev/null || true
+> npm uninstall -g sayknow-cli @sayknow-cli/coding-agent 2>/dev/null || true
+> curl -fsSL https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh | sh
 > ```
 
 ## Install from source (development)

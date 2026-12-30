@@ -7,6 +7,7 @@ import type { BinaryUpdateFlow } from "../src/cli/update-cli";
 import {
 	buildReleaseBinaryUrlForTest,
 	fetchExpectedBinaryDigest,
+	fetchLatestGitHubRelease,
 	formatBinaryDownloadFailureMessageForTest,
 	formatManualUpdateInstructionsForTest,
 	formatVerificationFailureForTest,
@@ -192,24 +193,68 @@ describe("update-cli binary release assets", () => {
 		).rejects.toThrow("SHA-256 mismatch");
 	});
 
+	it("resolves the latest release from GitHub Releases without using npm", async () => {
+		const requested: string[] = [];
+		const redirectFetch = async (input: string | URL) => {
+			requested.push(String(input));
+			return new Response(null, {
+				status: 302,
+				headers: {
+					location: "https://github.com/jaybeyond/Sayknow_CLI/releases/tag/sayknow-v0.9.25",
+				},
+			});
+		};
+		await expect(fetchLatestGitHubRelease(redirectFetch)).resolves.toEqual({
+			tag: "sayknow-v0.9.25",
+			version: "0.9.25",
+		});
+		expect(requested).toEqual(["https://github.com/jaybeyond/Sayknow_CLI/releases/latest"]);
+
+		const followedFetch = async () => {
+			const res = new Response("", { status: 200 });
+			Object.defineProperty(res, "url", {
+				value: "https://github.com/jaybeyond/Sayknow_CLI/releases/tag/sayknow-v1.0.0",
+			});
+			return res;
+		};
+		await expect(fetchLatestGitHubRelease(followedFetch)).resolves.toEqual({
+			tag: "sayknow-v1.0.0",
+			version: "1.0.0",
+		});
+
+		await expect(
+			fetchLatestGitHubRelease(
+				async () =>
+					new Response(null, {
+						status: 302,
+						headers: { location: "https://github.com/jaybeyond/Sayknow_CLI/releases/tag/v1.0.0" },
+					}),
+			),
+		).rejects.toThrow("canonical sayknow-vX.Y.Z tag");
+
+		await expect(
+			fetchLatestGitHubRelease(async () => new Response("nope", { status: 503, statusText: "Unavailable" })),
+		).rejects.toThrow("HTTP 503");
+	});
+
 	it("reports actionable Unix manual update commands for unsupported fallback paths", () => {
 		const instructions = formatManualUpdateInstructionsForTest("linux");
 
-		expect(instructions).toContain("bun install -g @sayknow-cli/coding-agent@latest");
-		expect(instructions).toContain("npm, pnpm, or another package manager");
 		expect(instructions).toContain(
-			"curl -fsSL https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh | sh -s -- --binary",
+			"curl -fsSL https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh | sh",
 		);
+		expect(instructions).toContain("--source");
+		expect(instructions).toContain("legacy");
 	});
 
 	it("reports actionable Windows manual update commands for unsupported fallback paths", () => {
 		const instructions = formatManualUpdateInstructionsForTest("win32");
 
-		expect(instructions).toContain("bun install -g @sayknow-cli/coding-agent@latest");
-		expect(instructions).toContain("npm, pnpm, or another package manager");
 		expect(instructions).toContain(
 			"irm https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.ps1 | iex",
 		);
+		expect(instructions).toContain("-Source");
+		expect(instructions).toContain("legacy");
 	});
 
 	it("keeps manual reinstall guidance aligned with bundled installer repositories", async () => {
@@ -245,19 +290,19 @@ describe("update-cli binary release assets", () => {
 	it("includes actionable guidance when a release asset download fails", () => {
 		const message = formatBinaryDownloadFailureMessageForTest(
 			"skc-linux-x64",
-			"https://github.com/jaybeyond/Sayknow_CLI/releases/download/v0.2.3/skc-linux-x64",
+			"https://github.com/jaybeyond/Sayknow_CLI/releases/download/sayknow-v0.2.3/skc-linux-x64",
 			"Not Found",
 			"linux",
 		);
 
 		expect(message).toContain("Download failed for skc-linux-x64");
-		expect(message).toContain("jaybeyond/Sayknow_CLI/releases/download/v0.2.3/skc-linux-x64");
-		expect(message).toContain("bun install -g @sayknow-cli/coding-agent@latest");
+		expect(message).toContain("jaybeyond/Sayknow_CLI/releases/download/sayknow-v0.2.3/skc-linux-x64");
+		expect(message).toContain("raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh");
 	});
 
 	it("includes actionable guidance when the platform has no release asset", () => {
 		expect(() => buildReleaseBinaryUrlForTest("0.2.3", "freebsd", "x64")).toThrow(
-			"bun install -g @sayknow-cli/coding-agent@latest",
+			"raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install",
 		);
 	});
 });

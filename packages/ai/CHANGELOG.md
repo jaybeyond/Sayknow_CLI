@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Exported `runAiCli(args)` from `@sayknow-cli/ai/cli` behind an `import.meta.main` guard so `skc auth` and `skc auth-broker login` can invoke provider authentication in-process inside standalone binaries.
+
 ## [0.9.24] - 2026-12-30
 
 ## [0.9.22] - 2026-12-28

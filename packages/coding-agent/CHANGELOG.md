@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `skc auth <list|status|login|logout> [provider]` so standalone binaries manage provider OAuth/API-key credentials directly without requiring Bun or `node_modules/@sayknow-cli/ai`.
+
+### Changed
+
+- Switched release distribution, `skc update`, interactive startup update checks, and default `install.sh` / `install.ps1` installs to standalone binaries on GitHub Releases (removing npm registry dependency from release publication and updates).
+
 ## [0.9.24] - 2026-12-30
 
 ### Added

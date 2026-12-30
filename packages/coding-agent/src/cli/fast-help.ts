@@ -24,6 +24,7 @@ export function getExtraHelpText(): string {
   ${APP_NAME} migrate              - Run migration helpers
   ${APP_NAME} lab                  - Run lab research helpers
   ${APP_NAME} update               - Update SKC installation artifacts
+  ${APP_NAME} auth                 - Manage provider authentication credentials (list, status, login, logout)
   ${APP_NAME} plugin               - Install, remove, and list plugins
   ${APP_NAME} web-search           - Search the web from the CLI (alias: q)
   ${APP_NAME} codex-native-hook    - Run Codex native hook integration

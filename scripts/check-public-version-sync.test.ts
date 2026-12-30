@@ -1,10 +1,9 @@
-import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { buildDocsIndexOutput, checkLivePublicVersionSync, checkPublicVersionSync, parsePublicVersionSyncCli } from "./check-public-version-sync";
-import { canonicalJsonBytes, createExpectedEvidence, createFinalEvidence, expectedEvidenceSha256, packageEvidenceFromTarball, PUBLIC_PACKAGE_DEFINITIONS } from "./release-evidence";
+import { BINARY_MANIFEST_FILE, BINARY_SHA256_FILE, formatSha256Sums, RELEASE_BINARY_NAMES, type ReleaseBinariesManifest } from "./release-binaries-manifest";
 
 const tempRoots: string[] = [];
 
@@ -54,8 +53,8 @@ const TAG_API = `${GIT_API}/ref/tags/v1.2.3`;
 
 const RELEASE_STATE_URL = "https://sayknow-cli.com/release-sync.json";
 const RELEASE_URL = "https://github.com/jaybeyond/Sayknow_CLI/releases/tag/v1.2.3";
-const EXPECTED_ASSET_URL = "https://assets.example/sayknow-release-packages-expected-v1.json";
-const FINAL_ASSET_URL = "https://assets.example/sayknow-release-packages-v1.json";
+const BINARY_MANIFEST_ASSET_URL = `https://assets.example/${BINARY_MANIFEST_FILE}`;
+const BINARY_SHA256_ASSET_URL = `https://assets.example/${BINARY_SHA256_FILE}`;
 
 type MockFetchResponse = Response | string | Record<string, unknown> | unknown[];
 
@@ -73,8 +72,8 @@ function stableRelease(assets?: Array<{ name: string; browser_download_url: stri
 			{ name: "skc-darwin-arm64", browser_download_url: "https://assets.example/skc-darwin-arm64" },
 			{ name: "skc-darwin-x64", browser_download_url: "https://assets.example/skc-darwin-x64" },
 			{ name: "skc-windows-x64.exe", browser_download_url: "https://assets.example/skc-windows-x64.exe" },
-			{ name: "sayknow-release-packages-expected-v1.json", browser_download_url: EXPECTED_ASSET_URL },
-			{ name: "sayknow-release-packages-v1.json", browser_download_url: FINAL_ASSET_URL },
+			{ name: BINARY_MANIFEST_FILE, browser_download_url: BINARY_MANIFEST_ASSET_URL },
+			{ name: BINARY_SHA256_FILE, browser_download_url: BINARY_SHA256_ASSET_URL },
 		],
 	};
 }
@@ -102,76 +101,35 @@ function releaseState(version = "1.2.3", changelogPath = "packages/coding-agent/
 	)}\n`;
 }
 
-function tarballForManifest(manifest: string): Buffer {
-	const payload = Buffer.from(manifest);
-	const header = Buffer.alloc(512);
-	header.write("package/package.json");
-	header.write("0000644\0", 100);
-	header.write("0000000\0", 108);
-	header.write("0000000\0", 116);
-	header.write(payload.length.toString(8).padStart(11, "0") + "\0", 124);
-	header.write("00000000000\0", 136);
-	header.fill(0x20, 148, 156);
-	header[156] = "0".charCodeAt(0);
-	header.write("ustar\0", 257);
-	header.write("00", 263);
-	const checksum = header.reduce((sum, byte) => sum + byte, 0);
-	header.write(checksum.toString(8).padStart(6, "0") + "\0 ", 148);
-	return gzipSync(Buffer.concat([header, payload, Buffer.alloc((512 - (payload.length % 512)) % 512 + 1024)]));
-}
-
-function productionEvidence(sourceCommit = SOURCE_SHA): { expected: string; final: string; tarballs: Record<string, Buffer> } {
-	const tarballs: Record<string, Buffer> = {};
-	const expected = createExpectedEvidence({
-		sourceCommit,
-		releaseVersion: "1.2.3",
-		packages: PUBLIC_PACKAGE_DEFINITIONS.map(definition => {
-			const tarball = tarballForManifest(`${JSON.stringify({ name: definition.name, version: "1.2.3" })}\n`);
-			tarballs[definition.name] = tarball;
-			return packageEvidenceFromTarball(definition, tarball);
-		}),
-	});
-	const final = createFinalEvidence(
-		expected,
-		expectedEvidenceSha256(expected),
-		Object.fromEntries(expected.packages.map(record => [record.name, {
-			registry_sri: record.expected_sri,
-			registry_tarball_sha512: record.tarball_sha512,
-			registry_manifest_sha256: record.manifest_sha256,
-			registry_internal_dependencies: record.internal_dependencies,
-		}])),
-	);
+function binaryEvidence(tag = "v1.2.3", version = "1.2.3"): { manifest: string; sha256: string } {
+	const manifest: ReleaseBinariesManifest = {
+		schema: "sayknow-release-binaries-v1",
+		schema_version: 1,
+		release_version: version,
+		tag,
+		binaries: RELEASE_BINARY_NAMES.map((name, index) => ({
+			name,
+			sha256: String(index + 1).repeat(64),
+			size: 1024 + index,
+		})),
+	};
 	return {
-		expected: canonicalJsonBytes(expected).toString("utf8"),
-		final: canonicalJsonBytes(final).toString("utf8"),
-		tarballs,
+		manifest: `${JSON.stringify(manifest, null, 2)}\n`,
+		sha256: formatSha256Sums(manifest),
 	};
 }
 
 function liveResponses(
 	release: Record<string, unknown>,
 	state: string,
-	evidence = productionEvidence(),
+	evidence = binaryEvidence(typeof release.tag_name === "string" ? release.tag_name : "v1.2.3"),
 ): Record<string, MockFetchResponse> {
-	const registryEvidence = productionEvidence();
-	const final = JSON.parse(registryEvidence.final) as { packages: Array<{ name: string; version: string; expected_sri: string }> };
-	const registryResponses: Record<string, MockFetchResponse> = {};
-	for (const record of final.packages) {
-		const encodedName = encodeURIComponent(record.name);
-		const tarballUrl = `https://registry.npmjs.org/${encodedName}/-/${encodeURIComponent(record.name)}-${record.version}.tgz`;
-		registryResponses[`https://registry.npmjs.org/${encodedName}`] = {
-			"dist-tags": { latest: record.version },
-			versions: { [record.version]: { dist: { integrity: record.expected_sri, tarball: tarballUrl } } },
-		};
-		registryResponses[tarballUrl] = new Response(registryEvidence.tarballs[record.name]);
-	}
 	return {
 		[LATEST_RELEASE_API]: release,
 		[TAG_API]: { object: { sha: SOURCE_SHA, type: "commit" } },
-		[EXPECTED_ASSET_URL]: evidence.expected,
-		[FINAL_ASSET_URL]: evidence.final,
+		[BINARY_MANIFEST_ASSET_URL]: evidence.manifest,
+		[BINARY_SHA256_ASSET_URL]: evidence.sha256,
 		[RELEASE_STATE_URL]: state,
-		...registryResponses,
 	};
 }
 
@@ -255,19 +213,20 @@ describe("public docs/site/version sync guard", () => {
 		expect(() => parsePublicVersionSyncCli(["--live", "extra"])).toThrow("Usage:");
 	});
 
-	test("live check rejects an npm latest tag that is not the finalized release version", async () => {
-		const record = PUBLIC_PACKAGE_DEFINITIONS[0]!;
-		const responses = liveResponses(stableRelease(), releaseState());
-		responses[`https://registry.npmjs.org/${encodeURIComponent(record.name)}`] = {
-			"dist-tags": { latest: "1.2.4" },
-			versions: {},
-		};
+	test("live check validates binary checksums against the manifest without querying npm", async () => {
+		const evidence = binaryEvidence();
+		const responses = liveResponses(stableRelease(), releaseState(), {
+			manifest: evidence.manifest,
+			sha256: `${"0".repeat(64)}  skc-linux-x64\n`,
+		});
 
 		const violations = await checkLivePublicVersionSync("unused", mockFetch(responses), 50);
-		expect(violations).toContainEqual({
-			path: `https://registry.npmjs.org/${encodeURIComponent(record.name)}`,
-			message: `${record.name}@1.2.3: npm latest is 1.2.4, not the release version.`,
-		});
+		expect(violations).toEqual([
+			{
+				path: LATEST_RELEASE_API,
+				message: "Latest stable source release has invalid binary integrity evidence: Binary SHA-256 checksum asset does not match the binary manifest.",
+			},
+		]);
 	});
 	test("live check accepts the fork's sayknow-v release tag as a stable release", async () => {
 		const forkTag = "sayknow-v1.2.3";
@@ -366,12 +325,12 @@ describe("public docs/site/version sync guard", () => {
 		]);
 	});
 
-	test("live check sends bounded timeout signals to every release and 14-package registry request", async () => {
+	test("live check sends bounded timeout signals to every release and deployed-state request", async () => {
 		const signals: AbortSignal[] = [];
 		const responses = liveResponses(stableRelease(), releaseState());
 
 		await expect(checkLivePublicVersionSync("unused", mockFetch(responses, signals), 50)).resolves.toEqual([]);
-		expect(signals).toHaveLength(33);
+		expect(signals).toHaveLength(5);
 		for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
 	});
 
@@ -439,46 +398,46 @@ describe("public docs/site/version sync guard", () => {
 		]);
 	});
 
-	test("live check rejects a stable release without final package evidence before reading deployed state", async () => {
+	test("live check rejects a stable release without binary checksum manifest before reading deployed state", async () => {
 		const incompleteAssets = [
 			{ name: "skc-linux-x64", browser_download_url: "https://assets.example/skc-linux-x64" },
 			{ name: "skc-linux-arm64", browser_download_url: "https://assets.example/skc-linux-arm64" },
 			{ name: "skc-darwin-arm64", browser_download_url: "https://assets.example/skc-darwin-arm64" },
 			{ name: "skc-darwin-x64", browser_download_url: "https://assets.example/skc-darwin-x64" },
 			{ name: "skc-windows-x64.exe", browser_download_url: "https://assets.example/skc-windows-x64.exe" },
-			{ name: "sayknow-release-packages-expected-v1.json", browser_download_url: EXPECTED_ASSET_URL },
+			{ name: BINARY_MANIFEST_FILE, browser_download_url: BINARY_MANIFEST_ASSET_URL },
 		];
 		const responses = liveResponses(stableRelease(incompleteAssets), releaseState());
 
 		await expect(checkLivePublicVersionSync("unused", mockFetch(responses), 50)).resolves.toEqual([
 			{
 				path: LATEST_RELEASE_API,
-				message: "Published release v1.2.3 is incomplete: missing sayknow-release-packages-v1.json.",
+				message: `Published release v1.2.3 is incomplete: missing ${BINARY_SHA256_FILE}.`,
 			},
 		]);
 	});
 
-	test("live check rejects malformed final evidence with the production validator", async () => {
-		const evidence = productionEvidence();
-		const responses = liveResponses(stableRelease(), releaseState(), { ...evidence, final: "{}\n" });
+	test("live check rejects malformed binary manifest with the production validator", async () => {
+		const evidence = binaryEvidence();
+		const responses = liveResponses(stableRelease(), releaseState(), { ...evidence, manifest: "{}\n" });
 
 		const violations = await checkLivePublicVersionSync("unused", mockFetch(responses), 50);
 		expect(violations).toHaveLength(1);
 		expect(violations[0]).toMatchObject({ path: LATEST_RELEASE_API });
-		expect(violations[0]!.message).toContain("Latest stable source release has invalid final package evidence: Release evidence:");
+		expect(violations[0]!.message).toContain("Latest stable source release has invalid binary integrity evidence:");
 	});
 
-	test("live check rejects canonical internally consistent evidence from another source commit", async () => {
+	test("live check rejects a binary manifest belonging to another release tag", async () => {
 		const responses = liveResponses(
 			stableRelease(),
 			releaseState(),
-			productionEvidence(DIFFERENT_SOURCE_SHA),
+			binaryEvidence("sayknow-v9.9.9", "9.9.9"),
 		);
 
 		await expect(checkLivePublicVersionSync("unused", mockFetch(responses), 50)).resolves.toEqual([
 			{
 				path: LATEST_RELEASE_API,
-				message: "Latest stable source release has invalid final package evidence: Evidence source commit does not match the immutable release tag.",
+				message: "Latest stable source release has invalid binary integrity evidence: Binary manifest tag or version does not match the immutable release tag.",
 			},
 		]);
 	});

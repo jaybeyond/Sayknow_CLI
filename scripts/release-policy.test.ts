@@ -40,16 +40,15 @@ describe("stable release policy", () => {
 		expect(jobSection(ci, "publish")).toContain("if: ${{ startsWith(github.ref, 'refs/tags/sayknow-v') && github.event_name != 'workflow_dispatch' }}");
 
 		const publish = jobSection(ci, "publish");
-		expect(publish).toContain("--prepare-evidence --evidence-dir");
-		expect(publish).toContain("--publish-from-evidence");
-		expect(publish).toContain("--release-serialization-key sayknow-production-release");
+		expect(publish).toContain("Verify release approval");
+		expect(publish).toContain("binaries_sha256");
+		expect(publish).not.toContain("NPM_TOKEN");
+		expect(publish).not.toContain("--publish-from-evidence");
 		expect(publish).toContain("softprops/action-gh-release");
 		expect(publish).toContain("draft: true");
 		expect(publish).toContain('gh release edit "$GITHUB_REF_NAME" --draft=false');
 		expect(publish.indexOf("Verify approved artifact digests")).toBeLessThan(publish.indexOf("Stage GitHub Release draft"));
-		expect(publish.indexOf("Stage GitHub Release draft")).toBeLessThan(
-			publish.indexOf("Publish packages to npm"),
-		);
+		expect(publish.indexOf("Stage GitHub Release draft")).toBeLessThan(publish.indexOf("Publish GitHub Release"));
 		expect(publish).toContain("Publish binary checksum manifest");
 		expect(publish).toContain("sayknow-release-binaries-v1.json");
 		expect(publish).toContain("sayknow-release-binaries.sha256");
@@ -63,14 +62,12 @@ describe("stable release policy", () => {
 		expect(concurrency).not.toContain("cancel-in-progress: true");
 	});
 
-	test("npm token stays in an ephemeral credential file, never the home npmrc", async () => {
+	test("publish stays GitHub-Releases-only with no npm credentials", async () => {
 		const ci = await workflow();
 		const publish = jobSection(ci, "publish");
 
-		expect(publish).toContain("NPM_TOKEN: ${{ secrets.NPM_TOKEN }}");
-		expect(publish).toContain("NPM_CONFIG_USERCONFIG");
-		expect(publish).toContain('mktemp "$RUNNER_TEMP/npmrc.XXXXXX"');
-		expect(publish).toContain("trap 'rm -f \"$npm_config\"' EXIT");
+		expect(publish).not.toContain("NPM_TOKEN");
+		expect(publish).not.toContain("NPM_CONFIG_USERCONFIG");
 		expect(publish).not.toContain("~/.npmrc");
 	});
 
