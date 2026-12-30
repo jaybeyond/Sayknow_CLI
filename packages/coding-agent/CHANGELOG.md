@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.25] - 2026-12-30
+
 ### Added
 
 - Added `skc auth <list|status|login|logout> [provider]` so standalone binaries manage provider OAuth/API-key credentials directly without requiring Bun or `node_modules/@sayknow-cli/ai`.
