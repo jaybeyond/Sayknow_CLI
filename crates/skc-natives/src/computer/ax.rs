@@ -235,6 +235,10 @@ pub enum AxError {
 	/// Target app is excluded by policy or its identity is unverifiable.
 	/// Carries no app identity so sensitive names never reach output.
 	AppExcluded,
+	/// Post-action readback showed the target state did not reflect the action
+	/// (e.g. silent `AXValue` drop, duplicated input, unchanged checkbox, or
+	/// element did not acquire focus).
+	VerifyFailed(String),
 }
 
 impl AxError {
@@ -250,6 +254,7 @@ impl AxError {
 			Self::TargetMismatch(_) => "COMPUTER_TARGET_MISMATCH",
 			Self::TargetUnverifiable(_) => "COMPUTER_TARGET_UNVERIFIABLE",
 			Self::AppExcluded => "COMPUTER_APP_EXCLUDED",
+			Self::VerifyFailed(_) => "COMPUTER_VERIFY_FAILED",
 		}
 	}
 }
@@ -272,6 +277,7 @@ impl fmt::Display for AxError {
 			Self::AppExcluded => {
 				write!(f, "target application is excluded from computer control by privacy policy")
 			},
+			Self::VerifyFailed(msg) => write!(f, "post-action verification failed: {msg}"),
 		}
 	}
 }
@@ -330,6 +336,67 @@ pub struct CgWindowInfo {
 	pub y:      f64,
 	pub width:  f64,
 	pub height: f64,
+}
+
+/// Visible window candidate with optional title used for `"window"` capture
+/// selection (`title_contains` filtering).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowCandidate {
+	pub pid:       i32,
+	pub window_id: u32,
+	pub x:         f64,
+	pub y:         f64,
+	pub width:     f64,
+	pub height:    f64,
+	pub title:     Option<String>,
+}
+
+fn normalize_window_title(raw: &str) -> String {
+	raw.split_whitespace()
+		.collect::<Vec<_>>()
+		.join(" ")
+		.to_lowercase()
+}
+
+/// Select a single window from `windows`, optionally filtering by
+/// case-insensitive whitespace-normalized substring `title_contains`.
+///
+/// # Errors
+/// Returns `COMPUTER_CAPTURE_TARGET_NOT_FOUND` when zero windows match, or
+/// `COMPUTER_WINDOW_AMBIGUOUS` when more than one window matches.
+pub fn select_window_candidate<'a>(
+	windows: &'a [WindowCandidate],
+	title_contains: Option<&str>,
+) -> Result<&'a WindowCandidate, (&'static str, &'static str)> {
+	if windows.is_empty() {
+		return Err(("COMPUTER_CAPTURE_TARGET_NOT_FOUND", "no visible window for target app"));
+	}
+	let query = title_contains
+		.map(normalize_window_title)
+		.filter(|q| !q.is_empty());
+	let filtered: Vec<&WindowCandidate> = match query.as_deref() {
+		Some(needle) => windows
+			.iter()
+			.filter(|w| {
+				w.title
+					.as_deref()
+					.is_some_and(|t| normalize_window_title(t).contains(needle))
+			})
+			.collect(),
+		None => windows.iter().collect(),
+	};
+	match filtered.as_slice() {
+		[] => Err(("COMPUTER_CAPTURE_TARGET_NOT_FOUND", "no visible window matched title_contains")),
+		[only] => Ok(*only),
+		_ => Err((
+			"COMPUTER_WINDOW_AMBIGUOUS",
+			if query.is_some() {
+				"multiple visible windows matched title_contains"
+			} else {
+				"multiple visible windows match target app"
+			},
+		)),
+	}
 }
 
 /// Topmost visible window containing logical point `(x, y)`.
@@ -771,12 +838,89 @@ pub fn find_lsappinfo_list_match(stdout: &str, query: &str) -> Option<AppIdentit
 	best.map(|(_, identity)| identity)
 }
 
+/// Verify that a post-write `AXValue` readback reflects an `ax_type` write.
+///
+/// Never echoes raw typed text in error diagnostics so secrets/PII stay out of
+/// logs. Write-only controls (`before` and `after` both `None`) pass without
+/// false negatives.
+///
+/// # Errors
+/// Returns a concise diagnostic string when the field remained unchanged,
+/// duplicated the typed text, became unreadable, or diverged from the expected
+/// value.
+pub fn verify_ax_type_value(
+	before: Option<&str>,
+	typed: &str,
+	replace: bool,
+	after: Option<&str>,
+) -> Result<(), String> {
+	fn normalize_line_endings(s: &str) -> String {
+		s.replace("\r\n", "\n").replace('\r', "\n")
+	}
+
+	let before_norm = before.map(normalize_line_endings);
+	let typed_norm = normalize_line_endings(typed);
+	let expected = if replace {
+		typed_norm.clone()
+	} else {
+		format!("{}{typed_norm}", before_norm.as_deref().unwrap_or(""))
+	};
+
+	let Some(actual) = after else {
+		if before.is_none() || expected.is_empty() {
+			return Ok(());
+		}
+		return Err("AXValue became unreadable after write".into());
+	};
+
+	let actual_norm = normalize_line_endings(actual);
+	if actual_norm == expected {
+		return Ok(());
+	}
+	if replace && !expected.is_empty() && actual_norm.trim() == expected.trim() {
+		return Ok(());
+	}
+	if !replace && !typed_norm.is_empty() {
+		let doubled = format!("{typed_norm}{typed_norm}");
+		let before_ended_with_typed = before_norm
+			.as_deref()
+			.is_some_and(|b| b.ends_with(&typed_norm));
+		if before_norm.as_deref() != Some(actual_norm.as_str())
+			&& actual_norm.ends_with(&typed_norm)
+			&& (before_ended_with_typed || !actual_norm.ends_with(&doubled))
+		{
+			return Ok(());
+		}
+	}
+
+	let doubled = format!("{typed_norm}{typed_norm}");
+	if !typed_norm.is_empty() && actual_norm.contains(&doubled) && !expected.contains(&doubled) {
+		return Err(format!(
+			"typed text appeared duplicated in AXValue (expected {} chars, got {} chars)",
+			expected.chars().count(),
+			actual_norm.chars().count()
+		));
+	}
+	if before_norm.as_deref() == Some(actual_norm.as_str()) && expected != actual_norm {
+		return Err(
+			"AXValue was unchanged after write (target may ignore AXValue or be occluded; use drive \
+			 mode click+type)"
+				.into(),
+		);
+	}
+	Err(format!(
+		"AXValue did not match expected text after write (expected {} chars, got {} chars)",
+		expected.chars().count(),
+		actual_norm.chars().count()
+	))
+}
+
 #[cfg(target_os = "macos")]
 pub use mac::{
 	all_visible_windows, app_identity, ax_focus, ax_press, ax_type, clear_snapshot_history,
-	diff_snapshots, inspect_elements, previous_snapshot, resolve_target,
-	running_pids_matching_exclusions, set_window_frame, visible_windows_for_pid,
-	window_bounds_by_id,
+	diff_snapshots, focused_element, inspect_elements, previous_snapshot, resolve_target,
+	running_pids_matching_exclusions, set_window_frame, visible_window_candidates_for_pid,
+	visible_windows_for_pid, window_bounds_by_id,
 };
 
 #[cfg(target_os = "macos")]
@@ -789,7 +933,7 @@ mod mac {
 			Mutex, OnceLock, PoisonError,
 			atomic::{AtomicU32, Ordering},
 		},
-		time::Instant,
+		time::{Duration, Instant},
 	};
 
 	use super::{
@@ -805,8 +949,10 @@ mod mac {
 		clamp_element_limit, classify_hit_test, element_sort_key, find_lsappinfo_list_match,
 		find_lsappinfo_pid_by_exec_path, is_actionable_role, is_dialog_container, is_secure_field,
 		is_structural_container, match_window_id, sanitize_preview, topmost_window_at,
-		verify_live_element_state,
+		verify_ax_type_value, verify_live_element_state,
 	};
+
+	const VERIFY_SETTLE_DELAY: Duration = Duration::from_millis(35);
 
 	const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 	const K_AX_ERROR_SUCCESS: i32 = 0;
@@ -878,6 +1024,7 @@ mod mac {
 		static kCGWindowOwnerPID: *const c_void;
 		static kCGWindowAlpha: *const c_void;
 		static kCGWindowBounds: *const c_void;
+		static kCGWindowName: *const c_void;
 		fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> *const c_void;
 		fn CGRectMakeWithDictionaryRepresentation(dict: *const c_void, rect: *mut CgRect) -> bool;
 	}
@@ -1525,6 +1672,124 @@ mod mac {
 				bounds:    crate::computer::scope::Rect::new(w.x, w.y, w.width, w.height),
 			})
 			.collect()
+	}
+
+	/// On-screen visible windows for `pid` with optional window titles from
+	/// CoreGraphics (`kCGWindowName`), falling back to AX `AXTitle` when
+	/// `need_titles` is requested and Accessibility is granted.
+	pub fn visible_window_candidates_for_pid(
+		pid: i32,
+		need_titles: bool,
+	) -> Vec<super::WindowCandidate> {
+		// SAFETY: returns an owned CFArray or null.
+		let Some(arr) = CfRef::take(unsafe {
+			CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_ON_SCREEN_ONLY, K_CG_NULL_WINDOW_ID)
+		}) else {
+			return Vec::new();
+		};
+		let mut out = Vec::new();
+		let mut cg_infos = Vec::new();
+		// SAFETY: type IDs are checked before every dictionary/number/string access.
+		unsafe {
+			if arr.type_id() != CFArrayGetTypeID() {
+				return out;
+			}
+			let dict_tid = CFDictionaryGetTypeID();
+			for idx in 0..CFArrayGetCount(arr.as_ptr()) {
+				let dict = CFArrayGetValueAtIndex(arr.as_ptr(), idx);
+				if dict.is_null() || CFGetTypeID(dict) != dict_tid {
+					continue;
+				}
+				let id = cf_dict_number::<i64>(dict, kCGWindowNumber, K_CF_NUMBER_SINT64);
+				let owner_pid = cf_dict_number::<i64>(dict, kCGWindowOwnerPID, K_CF_NUMBER_SINT64);
+				let (Some(id), Some(owner_pid)) = (
+					id.and_then(|v| u32::try_from(v).ok()),
+					owner_pid.and_then(|v| i32::try_from(v).ok()),
+				) else {
+					continue;
+				};
+				if owner_pid != pid || crate::computer::indicator::is_indicator_pid(owner_pid) {
+					continue;
+				}
+				let alpha =
+					cf_dict_number::<f64>(dict, kCGWindowAlpha, K_CF_NUMBER_FLOAT64).unwrap_or(1.0);
+				let bounds = CFDictionaryGetValue(dict, kCGWindowBounds);
+				let mut rect = CgRect::default();
+				if bounds.is_null()
+					|| CFGetTypeID(bounds) != dict_tid
+					|| !CGRectMakeWithDictionaryRepresentation(bounds, &raw mut rect)
+				{
+					continue;
+				}
+				if alpha <= 0.0 || rect.size.width <= 1.0 || rect.size.height <= 1.0 {
+					continue;
+				}
+				let title = if need_titles {
+					let raw_name = CFDictionaryGetValue(dict, kCGWindowName);
+					CfRef::retain(raw_name)
+						.and_then(|s| cf_to_string(&s))
+						.map(|s| s.trim().to_string())
+						.filter(|s| !s.is_empty())
+				} else {
+					None
+				};
+				cg_infos.push(CgWindowInfo {
+					id,
+					pid: owner_pid,
+					alpha,
+					x: rect.origin.x,
+					y: rect.origin.y,
+					width: rect.size.width,
+					height: rect.size.height,
+				});
+				out.push(super::WindowCandidate {
+					pid: owner_pid,
+					window_id: id,
+					x: rect.origin.x,
+					y: rect.origin.y,
+					width: rect.size.width,
+					height: rect.size.height,
+					title,
+				});
+			}
+		}
+
+		// Fall back to AX window titles when CGWindowName is absent (e.g. apps
+		// that expose window titles only via Accessibility).
+		if need_titles
+			&& out.iter().any(|w| w.title.is_none())
+			&& crate::computer::permissions::accessibility_granted()
+		{
+			// SAFETY: creates a newly owned AXUIElementRef for `pid` (or null).
+			let app_elem = CfRef::take(unsafe { AXUIElementCreateApplication(pid) });
+			if let Some(app_elem) = app_elem {
+				// SAFETY: valid AXUIElementRef and positive timeout.
+				unsafe {
+					let _ = AXUIElementSetMessagingTimeout(app_elem.as_ptr(), 0.5);
+				}
+				for ax_win in collect_app_windows(&app_elem) {
+					let Some(frame) = ax_frame(&ax_win) else {
+						continue;
+					};
+					let Some(wid) = match_window_id(&cg_infos, pid, frame) else {
+						continue;
+					};
+					let Some(title) = ax_string(&ax_win, "AXTitle")
+						.map(|s| s.trim().to_string())
+						.filter(|s| !s.is_empty())
+					else {
+						continue;
+					};
+					if let Some(candidate) = out
+						.iter_mut()
+						.find(|c| c.window_id == wid && c.title.is_none())
+					{
+						candidate.title = Some(title);
+					}
+				}
+			}
+		}
+		out
 	}
 
 	/// Clear all cached AX snapshots (called on display scope transitions per
@@ -2523,12 +2788,53 @@ mod mac {
 		}))
 	}
 
+	/// Read-only inspection of the frontmost app's currently focused AX
+	/// element. Checks app exclusions before any AX read and blocks
+	/// `AXSecureTextField` with [`AxError::SecureFieldBlocked`].
+	///
+	/// # Errors
+	/// [`AxError::AppExcluded`], [`AxError::SecureFieldBlocked`],
+	/// [`AxError::AppNotFound`], or [`AxError::ElementStale`].
+	pub fn focused_element(
+		excluded: &[String],
+	) -> Result<Option<(AxSnapshotRecord, AxElementRecord)>, AxError> {
+		let meta = identify(None)?;
+		guard(&meta, excluded)?;
+		let app = app_element(meta.pid)?;
+		let Some(focused) = ax_element_attr(&app, "AXFocusedUIElement") else {
+			return Ok(None);
+		};
+		set_timeout(&focused);
+		let chain = chain_up(&focused);
+		if chain
+			.iter()
+			.any(|(_, f)| is_secure_field(&f.role, &f.subrole))
+		{
+			return Err(AxError::SecureFieldBlocked);
+		}
+		let cg = cg_windows();
+		let built = build_element(&meta, &chain, None, &cg, None)?;
+		let record = built.record;
+		let snapshot_id = NEXT_SNAPSHOT_ID.fetch_add(1, Ordering::SeqCst);
+		let snap = AxSnapshotRecord {
+			snapshot_id,
+			app_name: meta.app_name,
+			bundle_id: meta.bundle_id,
+			pid: meta.pid,
+			app_id: meta.app_id,
+			window_titles: Vec::new(),
+			truncated: false,
+			elements: vec![record.clone()],
+		};
+		Ok(Some((snap, record)))
+	}
+
 	/// Press element `#element_id` in the background via `AXPress` without
 	/// moving the cursor or stealing focus.
 	///
 	/// # Errors
 	/// Returns [`AxError`] if excluded, stale, mismatched, secure, disabled,
-	/// or `AXPress` fails.
+	/// `AXPress` fails, or a checkbox fails post-press toggle verification.
 	pub fn ax_press(
 		snapshot_id: u32,
 		element_id: u32,
@@ -2536,26 +2842,49 @@ mod mac {
 		excluded: &[String],
 	) -> Result<AxActionRecord, AxError> {
 		let (handle, record) = commit_target(snapshot_id, element_id, token, excluded)?;
-		if ax_perform(&handle, "AXPress") {
-			return Ok(record);
-		}
-		let actions = ax_actions(&handle);
-		for fallback in ["AXConfirm", "AXOpen"] {
-			if actions.iter().any(|a| a == fallback) && ax_perform(&handle, fallback) {
-				return Ok(record);
+		let before_checkbox = if record.role == "AXCheckBox" {
+			ax_attr(&handle, "AXValue")
+		} else {
+			None
+		};
+		let mut pressed = ax_perform(&handle, "AXPress");
+		if !pressed {
+			let actions = ax_actions(&handle);
+			for fallback in ["AXConfirm", "AXOpen"] {
+				if actions.iter().any(|a| a == fallback) && ax_perform(&handle, fallback) {
+					pressed = true;
+					break;
+				}
 			}
 		}
-		Err(AxError::ActionFailed(format!(
-			"element #{} ({}) did not accept AXPress",
-			element_id, record.label
-		)))
+		if !pressed {
+			return Err(AxError::ActionFailed(format!(
+				"element #{} ({}) did not accept AXPress",
+				element_id, record.label
+			)));
+		}
+		if let Some(before) = before_checkbox {
+			let unchanged =
+				|h: &CfRef| ax_attr(h, "AXValue").is_some_and(|after| before.equals(&after));
+			if unchanged(&handle) {
+				std::thread::sleep(VERIFY_SETTLE_DELAY);
+				if unchanged(&handle) {
+					return Err(AxError::VerifyFailed(format!(
+						"checkbox #{} ({}) state did not change after AXPress",
+						element_id, record.label
+					)));
+				}
+			}
+		}
+		Ok(record)
 	}
 
 	/// Focus element `#element_id` in the background via `AXFocused`.
 	///
 	/// # Errors
 	/// Returns [`AxError`] if excluded, stale, mismatched, secure, disabled,
-	/// or `AXFocused` is unsettable.
+	/// `AXFocused` is unsettable, or post-action readback confirms focus was
+	/// not acquired.
 	pub fn ax_focus(
 		snapshot_id: u32,
 		element_id: u32,
@@ -2575,15 +2904,26 @@ mod mac {
 				element_id, record.label
 			)));
 		}
+		if ax_bool(&handle, "AXFocused") == Some(false) {
+			std::thread::sleep(VERIFY_SETTLE_DELAY);
+			if ax_bool(&handle, "AXFocused") == Some(false) {
+				return Err(AxError::VerifyFailed(format!(
+					"element #{} ({}) did not gain AXFocused state (window may be occluded or \
+					 non-focusable)",
+					element_id, record.label
+				)));
+			}
+		}
 		Ok(record)
 	}
 
 	/// Set or append text into element `#element_id` in the background via
-	/// `AXValue` without moving the cursor or stealing focus.
+	/// `AXValue` without moving the cursor or stealing focus, and verify via
+	/// post-write `AXValue` readback.
 	///
 	/// # Errors
 	/// Returns [`AxError`] if excluded, stale, mismatched, secure, disabled,
-	/// or `AXValue` is unsettable.
+	/// `AXValue` is unsettable, or readback shows the write did not take effect.
 	pub fn ax_type(
 		snapshot_id: u32,
 		element_id: u32,
@@ -2602,17 +2942,30 @@ mod mac {
 		if ax_is_settable(&handle, "AXFocused") {
 			let _ = ax_set_bool_true(&handle, "AXFocused");
 		}
+		let before = ax_string(&handle, "AXValue");
 		let final_text = if replace {
 			text.to_string()
 		} else {
-			let existing = ax_string(&handle, "AXValue").unwrap_or_default();
-			format!("{existing}{text}")
+			format!("{}{text}", before.as_deref().unwrap_or(""))
 		};
 		if !ax_set_string(&handle, "AXValue", &final_text) {
 			return Err(AxError::ActionFailed(format!(
 				"failed to write AXValue on element #{} ({})",
 				element_id, record.label
 			)));
+		}
+		let first_after = ax_string(&handle, "AXValue");
+		if verify_ax_type_value(before.as_deref(), text, replace, first_after.as_deref()).is_err() {
+			std::thread::sleep(VERIFY_SETTLE_DELAY);
+			let second_after = ax_string(&handle, "AXValue");
+			if let Err(reason) =
+				verify_ax_type_value(before.as_deref(), text, replace, second_after.as_deref())
+			{
+				return Err(AxError::VerifyFailed(format!(
+					"element #{} ({}): {reason}",
+					element_id, record.label
+				)));
+			}
 		}
 		Ok(record)
 	}
@@ -2622,10 +2975,11 @@ mod mac {
 mod tests {
 	use super::{
 		AppIdentity, AppMeta, AxError, AxHistory, CgWindowInfo, HitClass, MAX_ELEMENT_LIMIT,
-		MAX_HISTORY_APPS, MAX_SNAPSHOTS_PER_APP, StoredElement, StoredSnapshot, clamp_element_limit,
-		classify_hit_test, element_sort_key, find_lsappinfo_list_match,
+		MAX_HISTORY_APPS, MAX_SNAPSHOTS_PER_APP, StoredElement, StoredSnapshot, WindowCandidate,
+		clamp_element_limit, classify_hit_test, element_sort_key, find_lsappinfo_list_match,
 		find_lsappinfo_pid_by_exec_path, is_actionable_role, is_dialog_container, is_secure_field,
-		match_window_id, sanitize_preview, topmost_window_at, verify_live_element_state,
+		match_window_id, sanitize_preview, select_window_candidate, topmost_window_at,
+		verify_ax_type_value, verify_live_element_state,
 	};
 
 	#[test]
@@ -2969,5 +3323,114 @@ mod tests {
 			})
 		);
 		assert_eq!(find_lsappinfo_list_match(sample, "NonExistentApp"), None);
+	}
+
+	#[test]
+	fn select_window_candidate_filters_by_title_contains_and_detects_ambiguity() {
+		let wins = vec![
+			WindowCandidate {
+				pid:       100,
+				window_id: 1,
+				x:         0.0,
+				y:         0.0,
+				width:     800.0,
+				height:    600.0,
+				title:     Some("Inbox — Mail".into()),
+			},
+			WindowCandidate {
+				pid:       100,
+				window_id: 2,
+				x:         100.0,
+				y:         100.0,
+				width:     600.0,
+				height:    400.0,
+				title:     Some("Draft:   Quarterly Report".into()),
+			},
+			WindowCandidate {
+				pid:       100,
+				window_id: 3,
+				x:         200.0,
+				y:         100.0,
+				width:     600.0,
+				height:    400.0,
+				title:     None,
+			},
+		];
+
+		// Empty list -> not found.
+		assert_eq!(
+			select_window_candidate(&[], None).unwrap_err().0,
+			"COMPUTER_CAPTURE_TARGET_NOT_FOUND"
+		);
+		// Multiple windows without filter -> ambiguous.
+		assert_eq!(select_window_candidate(&wins, None).unwrap_err().0, "COMPUTER_WINDOW_AMBIGUOUS");
+		// Single window without filter -> succeeds even without a title.
+		assert_eq!(select_window_candidate(&wins[2..], None).unwrap().window_id, 3);
+		// Normalized case-insensitive substring match picks the exact window.
+		assert_eq!(
+			select_window_candidate(&wins, Some("  quarterly report "))
+				.unwrap()
+				.window_id,
+			2
+		);
+		assert_eq!(
+			select_window_candidate(&wins, Some("INBOX"))
+				.unwrap()
+				.window_id,
+			1
+		);
+		// Non-matching filter -> not found (never silently returns windows[0]).
+		assert_eq!(
+			select_window_candidate(&wins, Some("Settings"))
+				.unwrap_err()
+				.0,
+			"COMPUTER_CAPTURE_TARGET_NOT_FOUND"
+		);
+		// Filter matching multiple windows -> ambiguous.
+		let dup = vec![
+			WindowCandidate { title: Some("Report Q1".into()), ..wins[0].clone() },
+			WindowCandidate { title: Some("Report Q2".into()), ..wins[1].clone() },
+		];
+		assert_eq!(
+			select_window_candidate(&dup, Some("report")).unwrap_err().0,
+			"COMPUTER_WINDOW_AMBIGUOUS"
+		);
+	}
+
+	#[test]
+	fn verify_ax_type_value_catches_silent_drop_duplication_and_allows_valid_writes() {
+		// Exact replace and append succeed.
+		assert!(verify_ax_type_value(Some("old"), "hello", true, Some("hello")).is_ok());
+		assert!(verify_ax_type_value(Some("hello "), "world", false, Some("hello world")).is_ok());
+		// Line-ending normalization and replace whitespace trimming succeed.
+		assert!(verify_ax_type_value(Some(""), "a\r\nb", true, Some("a\nb")).is_ok());
+		assert!(verify_ax_type_value(Some(""), " query ", true, Some("query")).is_ok());
+		// Write-only control (before and after both unreadable) does not false-fail.
+		assert!(verify_ax_type_value(None, "hello", true, None).is_ok());
+		// Clearing field to empty succeeds even when AXValue returns None.
+		assert!(verify_ax_type_value(Some("old"), "", true, None).is_ok());
+
+		// Silent drop (unchanged AXValue) fails with diagnostic message (no raw text
+		// leaked).
+		let unchanged =
+			verify_ax_type_value(Some("old"), "secret-value", true, Some("old")).unwrap_err();
+		assert!(unchanged.contains("unchanged"));
+		assert!(!unchanged.contains("secret-value"));
+
+		// Duplicated write fails and reports duplication without echoing the secret.
+		let dup = verify_ax_type_value(Some(""), "hello", true, Some("hellohello")).unwrap_err();
+		assert!(dup.contains("duplicated"));
+		assert!(!dup.contains("hello"));
+
+		// Append silent drop fails.
+		let append_drop = verify_ax_type_value(Some("abc"), "def", false, Some("abc")).unwrap_err();
+		assert!(append_drop.contains("unchanged"));
+
+		// Unreadable after previously readable non-empty write fails.
+		let unreadable = verify_ax_type_value(Some("old"), "new", true, None).unwrap_err();
+		assert!(unreadable.contains("unreadable"));
+
+		// Verify error code mapping.
+		assert_eq!(AxError::VerifyFailed("test".into()).code(), "COMPUTER_VERIFY_FAILED");
 	}
 }

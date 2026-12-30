@@ -7,6 +7,7 @@ import { logger, postmortem, prompt } from "@sayknow-cli/utils";
 import * as z from "zod/v4";
 import computerDescription from "../prompts/tools/computer.md" with { type: "text" };
 import { formatDimensionNote, resizeImage } from "../utils/image-resize";
+import { getAppNote } from "./computer/app-notes";
 import {
 	ConditionWaitError,
 	conditionSchema,
@@ -22,13 +23,27 @@ import {
 	exclusions,
 	fail,
 	inspect,
+	isComputerCallable,
+	isComputerEnabled,
+	isComputerLoadablePlatform,
+	isComputerSupportedPlatform,
 	observe,
 	ownerFor,
 	resolveDisplaySelector,
 	resolveLive,
 	serialized,
+	setComputerArchForTests,
+	setComputerPlatformForTests,
+	syncComputerIndicatorConfig,
 } from "./computer/runtime";
 import { evaluateComputerSafetyGate, type SafetyAxElementContext, type SafetyVerdict } from "./computer/safety-gate";
+import {
+	ComputerSessionGuard,
+	fingerprintFocused,
+	fingerprintScreenshot,
+	fingerprintSnapshot,
+	verifyDriveTypeResult,
+} from "./computer/stuck-guard";
 import { markScreenshotFallbackDirCreatedForGc } from "./computer-gc";
 import type { ToolSession } from "./index";
 import type { OutputMeta } from "./output-meta";
@@ -575,6 +590,7 @@ export type NativeController = {
 		excluded?: string[],
 		captureId?: number,
 	) => Promise<NativeAxSnapshot>;
+	focusedElement?: (excluded?: string[]) => Promise<NativeAxSnapshot | null> | NativeAxSnapshot | null;
 	commitAx?: (
 		action: "ax_press" | "ax_focus" | "ax_type",
 		snapshotId: number,
@@ -687,6 +703,7 @@ const NATIVE_ERROR_CODES = new Set([
 	"COMPUTER_PERMISSION_REQUIRED",
 	"COMPUTER_DISPLAY_STALE",
 	"COMPUTER_COORD_INVALID",
+	"COMPUTER_UNKNOWN_KEY",
 	"COMPUTER_CANCELLED",
 	"COMPUTER_USER_TAKEOVER",
 	"COMPUTER_SAFETY_DENIED",
@@ -711,6 +728,8 @@ const NATIVE_ERROR_CODES = new Set([
 	"COMPUTER_VIRTUAL_DISPLAY_UNAVAILABLE",
 	"COMPUTER_VIRTUAL_DISPLAY_FAILED",
 	"COMPUTER_FEATURE_DISABLED",
+	"COMPUTER_VERIFY_FAILED",
+	"COMPUTER_STUCK_RUN",
 ]);
 
 export function getComputerControllerIfAvailable(): NativeController | undefined {
@@ -747,12 +766,51 @@ function createNativeComputerController(): NativeController {
 
 let controllerFactory: ComputerControllerFactory = createNativeComputerController;
 let computerControllerActivated = false;
-let platformOverrideForTests: NodeJS.Platform | undefined;
-let archOverrideForTests: NodeJS.Architecture | undefined;
 const screenshotFallbackDirs = new WeakMap<ToolSession, Promise<string>>();
 const latestScreenshotContexts = new WeakMap<ToolSession, ScreenshotContext>();
+const latestScreenshotKeys = new WeakMap<ToolSession, string>();
 const snapshotIdsByApp = new WeakMap<ToolSession, Map<number, number>>();
+const sessionGuards = new WeakMap<ToolSession, ComputerSessionGuard>();
 const lastPolicies = new WeakMap<ToolSession, string>();
+
+function sessionGuardFor(session: ToolSession): ComputerSessionGuard {
+	let guard = sessionGuards.get(session);
+	if (!guard) {
+		guard = new ComputerSessionGuard();
+		sessionGuards.set(session, guard);
+	}
+	return guard;
+}
+
+async function readFocusedElement(
+	session: ToolSession,
+	controller: NativeController,
+	excluded: string[],
+	deadline: ComputerDeadline | undefined,
+	signal?: AbortSignal,
+): Promise<NativeAxSnapshot | undefined> {
+	if (!controller.focusedElement) return undefined;
+	try {
+		const snap = await runComputerOperation(() => controller.focusedElement!(excluded), deadline, signal);
+		if (!snap) return undefined;
+		assertCurrent(session, excluded, snap);
+		return snap;
+	} catch (error) {
+		if (error instanceof ToolAbortError) throw error;
+		const { code } = mapComputerError(error);
+		if (
+			code === "COMPUTER_APP_EXCLUDED" ||
+			code === "COMPUTER_SECURE_FIELD_BLOCKED" ||
+			code === "COMPUTER_OUT_OF_SCOPE" ||
+			code === "COMPUTER_DISPLAY_SCOPE_LOST" ||
+			code === "COMPUTER_SUSPENDED" ||
+			code === "COMPUTER_CANCELLED"
+		) {
+			throw error;
+		}
+		return undefined;
+	}
+}
 const activeControllers = new WeakMap<
 	ToolSession["settings"],
 	{
@@ -853,51 +911,14 @@ export function resetComputerSupervisorForUser(): ComputerSupervisorStatus {
 	return controller.resetSupervisor();
 }
 
-export function setComputerPlatformForTests(platform: NodeJS.Platform | undefined): void {
-	platformOverrideForTests = platform;
-}
-
-export function setComputerArchForTests(arch: NodeJS.Architecture | undefined): void {
-	archOverrideForTests = arch;
-}
-
-function currentComputerPlatform(): NodeJS.Platform {
-	return platformOverrideForTests ?? process.platform;
-}
-
-function currentComputerArch(): NodeJS.Architecture {
-	return archOverrideForTests ?? process.arch;
-}
-
-export function isComputerSupportedPlatform(
-	platform: NodeJS.Platform = currentComputerPlatform(),
-	arch: NodeJS.Architecture = currentComputerArch(),
-): boolean {
-	return platform === "darwin" && arch === "arm64";
-}
-
-/**
- * Whether the computer capability is loaded/advertised at all on this platform.
- * macOS is callable; Linux is listable (support planned); Windows is fully absent.
- */
-export function isComputerLoadablePlatform(platform: NodeJS.Platform = process.platform): boolean {
-	return platform !== "win32";
-}
-
-export function isComputerEnabled(session: Pick<ToolSession, "settings">): boolean {
-	if (session.settings.get("computer.enabled")) return true;
-	if (session.settings.has("computer.enabled")) return false;
-	if (session.settings.has("computer.alwaysOn")) return Boolean(session.settings.get("computer.alwaysOn"));
-	return true;
-}
-
-export function isComputerCallable(
-	session: Pick<ToolSession, "settings">,
-	platform: NodeJS.Platform = currentComputerPlatform(),
-	arch: NodeJS.Architecture = currentComputerArch(),
-): boolean {
-	return isComputerSupportedPlatform(platform, arch) && isComputerEnabled(session);
-}
+export {
+	isComputerCallable,
+	isComputerEnabled,
+	isComputerLoadablePlatform,
+	isComputerSupportedPlatform,
+	setComputerArchForTests,
+	setComputerPlatformForTests,
+};
 
 export class ComputerTool implements AgentTool<typeof computerSchema, ComputerToolDetails> {
 	readonly name = "computer";
@@ -944,6 +965,7 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 			const timeoutSeconds = clampTimeout("computer", params.timeout);
 			const timeoutMs = timeoutSeconds > 0 ? timeoutSeconds * 1000 : undefined;
 			const controller = controllerFactory();
+			syncComputerIndicatorConfig(this.session, controller);
 			refreshPolicy(this.session);
 			const initialPolicy = exclusions(this.session);
 			details.excludedAppCount = initialPolicy.length;
@@ -1113,6 +1135,19 @@ export class ComputerTool implements AgentTool<typeof computerSchema, ComputerTo
 			if (screenshot) {
 				details.screenshot = screenshot;
 				rememberLatestScreenshot(this.session, screenshot);
+				const beforeShotKey = latestScreenshotKeys.get(this.session);
+				const afterShotKey = fingerprintScreenshot(screenshot, screenshotSource);
+				latestScreenshotKeys.set(this.session, afterShotKey);
+				if (effectiveMode !== "dry_run") {
+					const shotStuck = sessionGuardFor(this.session).recordPostActionScreenshot(
+						params,
+						beforeShotKey,
+						afterShotKey,
+					);
+					if (shotStuck.stuck) {
+						fail("COMPUTER_STUCK_RUN", shotStuck.reason ?? "Repeated actions produced unchanged screenshots.");
+					}
+				}
 			}
 			details.status = "success";
 			details.message = describeComputerSuccess(details, dispatched.textOutput);
@@ -1588,7 +1623,9 @@ async function executeSingleComputerAction(
 			await enforceSafetyGateForLive(params, verdict, undefined, ctx);
 			const updated = controller.setDisplayScope(targetDisplay?.uuid ?? null, ownerFor(session));
 			latestScreenshotContexts.delete(session);
+			latestScreenshotKeys.delete(session);
 			snapshotIdsByApp.delete(session);
+			sessionGuards.delete(session);
 			return {
 				textOutput:
 					updated.status === "none"
@@ -1732,8 +1769,14 @@ async function executeSingleComputerAction(
 					assertCurrent(session, excluded, before);
 					textOutput = `AX snapshot #${snapshot.snapshotId}: ${JSON.stringify(diffSnapshots({ ...before, elementCount: before.elements.length }, axSnapshot))}`;
 				}
+			} else {
+				const appNote = await getAppNote(snapshot.bundleId, snapshot.appId);
+				if (appNote) {
+					textOutput = `${textOutput}\nApp note (${appNote.key}): ${appNote.note}`;
+				}
 			}
 			rememberAxSnapshot(session, snapshot);
+			sessionGuardFor(session).observeState(fingerprintSnapshot(snapshot));
 			return { axSnapshot, snapshotId: snapshot.snapshotId, textOutput };
 		}
 		if (params.action === "wait_for") {
@@ -1749,6 +1792,16 @@ async function executeSingleComputerAction(
 				},
 			);
 			assertCurrent(session, excluded);
+			const guardState = sessionGuardFor(session);
+			guardState.resetProgress();
+			if (observed.snapshot) {
+				guardState.observeState(
+					fingerprintSnapshot({
+						...observed.snapshot,
+						elements: [...(observed.snapshot.elements ?? [])],
+					}),
+				);
+			}
 			return {
 				textOutput: `Condition ${params.condition.type} satisfied.`,
 				snapshotId: observed.snapshot?.snapshotId,
@@ -1791,6 +1844,13 @@ async function executeSingleComputerAction(
 		if (lanePid !== undefined && target && target.pid !== lanePid)
 			fail("COMPUTER_TARGET_MISMATCH", "Target outside lane.");
 		const axElement = target?.elements[0];
+		const sessionGuard = sessionGuardFor(session);
+		const beforeFocus =
+			params.action === "type" || params.action === "keypress"
+				? await readFocusedElement(session, controller, excluded, deadline, signal)
+				: undefined;
+		const focusedElement = beforeFocus?.elements[0];
+		const duplicateOfRecentSend = sessionGuard.isDuplicateSend(params, axElement ?? focusedElement);
 		const recordSuccess = () => {
 			recordComputerStep(session.settings, {
 				action: params.action,
@@ -1805,14 +1865,16 @@ async function executeSingleComputerAction(
 				ms: params.action === "wait" ? params.ms : undefined,
 			});
 		};
-		const verdictFor = (axElement?: ComputerAxElement) =>
+		const verdictFor = (element?: ComputerAxElement) =>
 			evaluateComputerSafetyGate(
 				{
 					action: params.action,
 					text: "text" in params ? params.text : undefined,
 					keys: "keys" in params ? params.keys : undefined,
 					target: "target" in params ? params.target : undefined,
-					axElement,
+					axElement: element,
+					focusedElement,
+					duplicateOfRecentSend,
 				},
 				{
 					confirmations: isSafetyConfirmationsEnabled(session),
@@ -1847,6 +1909,12 @@ async function executeSingleComputerAction(
 				snapshotId: axSnapshotId,
 				textOutput: `Dry-run (no input posted): would run ${summary} [safety: ${verdictNote}].`,
 			};
+		}
+
+		// Stuck-run early stop before posting redundant live input.
+		const preStuck = sessionGuard.checkBeforeAction(params);
+		if (preStuck.stuck) {
+			fail("COMPUTER_STUCK_RUN", preStuck.reason ?? "Repeated identical action with no observed UI progress.");
 		}
 
 		// Live execution: enforce safety gate (hard deny / interactive confirm).
@@ -1911,6 +1979,8 @@ async function executeSingleComputerAction(
 					);
 					acquired = [];
 					assertCurrent(session, excluded, target);
+					sessionGuard.recordTypedOrSent(params, axElement);
+					sessionGuard.recordActionOutcome(params, undefined, undefined);
 					recordSuccess();
 					return {
 						axAction: res,
@@ -1929,6 +1999,7 @@ async function executeSingleComputerAction(
 						deadline,
 						signal,
 					);
+					sessionGuard.resetProgress();
 					recordSuccess();
 					return {
 						openResult: res,
@@ -1963,6 +2034,26 @@ async function executeSingleComputerAction(
 					);
 					acquired = [];
 					assertCurrent(session, excluded, target);
+					let afterFocus: NativeAxSnapshot | undefined;
+					if (params.action === "type" && beforeFocus && controller.focusedElement) {
+						afterFocus = await readFocusedElement(session, controller, excluded, deadline, signal);
+						let verified = verifyDriveTypeResult(beforeFocus, afterFocus, params.text);
+						if (!verified.ok) {
+							await Bun.sleep(50);
+							afterFocus = await readFocusedElement(session, controller, excluded, deadline, signal);
+							verified = verifyDriveTypeResult(beforeFocus, afterFocus, params.text);
+						}
+						if (!verified.ok) {
+							fail("COMPUTER_VERIFY_FAILED", verified.reason ?? "Post-type verification failed.");
+						}
+					}
+					sessionGuard.recordTypedOrSent(params, axElement ?? focusedElement);
+					const beforeFocusKey = fingerprintFocused(beforeFocus);
+					const afterFocusKey = fingerprintFocused(afterFocus);
+					const postStuck = sessionGuard.recordActionOutcome(params, beforeFocusKey, afterFocusKey);
+					if (postStuck.stuck) {
+						fail("COMPUTER_STUCK_RUN", postStuck.reason ?? "Consecutive actions produced no observed UI change.");
+					}
 					recordSuccess();
 					return { screenshotSource, safetyVerdict };
 				}
@@ -2162,6 +2253,19 @@ async function dispatchBatchComputerActions(
 				lastScreenshot = screenshot;
 				lastScreenshotSource = result;
 				context = screenshot;
+				const beforeShotKey = latestScreenshotKeys.get(session);
+				const afterShotKey = fingerprintScreenshot(screenshot, result);
+				latestScreenshotKeys.set(session, afterShotKey);
+				if (stepMode !== "dry_run") {
+					const shotStuck = sessionGuardFor(session).recordPostActionScreenshot(
+						single,
+						beforeShotKey,
+						afterShotKey,
+					);
+					if (shotStuck.stuck) {
+						fail("COMPUTER_STUCK_RUN", shotStuck.reason ?? "Repeated actions produced unchanged screenshots.");
+					}
+				}
 			}
 			stepDetails.status = "success";
 			stepDetails.message = describeComputerSuccess(stepDetails, dispatched.textOutput);

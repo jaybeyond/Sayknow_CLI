@@ -4,7 +4,13 @@ import * as path from "node:path";
 import { Settings } from "../../src/config/settings";
 import type { ToolSession } from "../../src/tools";
 import { BrowserTool } from "../../src/tools/browser";
-import { type BrowserComputerAdapter, setBrowserComputerAdapterForTests } from "../../src/tools/computer/runtime";
+import {
+	type BrowserComputerAdapter,
+	getBrowserComputerAdapter,
+	setBrowserComputerAdapterForTests,
+	setComputerArchForTests,
+	setComputerPlatformForTests,
+} from "../../src/tools/computer/runtime";
 
 function createSession(overrides: Record<string, unknown> = {}): ToolSession {
 	const settings = Settings.isolated({
@@ -24,6 +30,8 @@ function createSession(overrides: Record<string, unknown> = {}): ToolSession {
 describe("browser headed PID registration, connected gate, and source invariants (R7-R10)", () => {
 	afterEach(() => {
 		setBrowserComputerAdapterForTests(undefined);
+		setComputerPlatformForTests(undefined);
+		setComputerArchForTests(undefined);
 	});
 
 	it("criterion 43 (connected): browserGate(undefined) runs before acquireBrowser and blocks open when out of scope or suspended", async () => {
@@ -106,5 +114,48 @@ describe("browser headed PID registration, connected gate, and source invariants
 		const registrySrc = fs.readFileSync(path.join(srcRoot, "tools/browser/registry.ts"), "utf8");
 		expect(registrySrc).toContain("export function holdBrowser(handle: BrowserHandle): void");
 		expect(registrySrc).toContain("export async function releaseBrowser(handle: BrowserHandle");
+	});
+
+	it("getBrowserComputerAdapter matches isComputerCallable default-on, explicit disable, and platform rules", () => {
+		setComputerPlatformForTests("darwin");
+		setComputerArchForTests("arm64");
+		const configured: boolean[] = [];
+		const mockController = {
+			configureIndicator: (enabled: boolean) => {
+				configured.push(enabled);
+			},
+			registerBrowserPid: () => "breg-1",
+			unregisterBrowserPid: () => true,
+			browserGate: () => {},
+		};
+
+		// Unset computer.enabled & computer.alwaysOn -> default ON on darwin/arm64.
+		const defaultSession: ToolSession = {
+			cwd: process.cwd(),
+			hasUI: false,
+			settings: Settings.isolated({}),
+			getSessionFile: () => null,
+			getSessionSpawns: () => "*",
+		};
+		expect(getBrowserComputerAdapter(defaultSession, () => mockController)).toBeDefined();
+		expect(configured).toEqual([true]);
+
+		// Explicit computer.enabled=false wins even when computer.alwaysOn=true.
+		const disabledSession: ToolSession = {
+			...defaultSession,
+			settings: Settings.isolated({ "computer.enabled": false, "computer.alwaysOn": true }),
+		};
+		expect(getBrowserComputerAdapter(disabledSession, () => mockController)).toBeUndefined();
+
+		// Explicit computer.alwaysOn=false disables when computer.enabled is unset.
+		const alwaysOffSession: ToolSession = {
+			...defaultSession,
+			settings: Settings.isolated({ "computer.alwaysOn": false }),
+		};
+		expect(getBrowserComputerAdapter(alwaysOffSession, () => mockController)).toBeUndefined();
+
+		// Unsupported architecture (darwin/x64) disables the adapter.
+		setComputerArchForTests("x64");
+		expect(getBrowserComputerAdapter(defaultSession, () => mockController)).toBeUndefined();
 	});
 });

@@ -68,11 +68,17 @@ import {
 	resetComputerSupervisorForUser,
 } from "../tools/computer";
 import {
+	deleteUserAppNote,
+	listEffectiveAppNotes,
+	resolveAppNotesPath,
+	setUserAppNote,
+} from "../tools/computer/app-notes";
+import {
 	getComputerRecordingForOwner,
 	startComputerRecording,
 	stopComputerRecordingForOwner,
 } from "../tools/computer/recording";
-import { resolveDisplaySelector } from "../tools/computer/runtime";
+import { resolveDisplaySelector, syncComputerIndicatorConfig } from "../tools/computer/runtime";
 import {
 	deleteComputerTrace,
 	getActiveComputerTraceRecorder,
@@ -2274,7 +2280,7 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 		description: "Inspect macOS computer-use status, resume after a kill-switch stop, or record traces",
 		acp: false,
 		inlineHint:
-			"[status|resume|display [list|<selector>|off]|isolate [start|stop|status|restore]|record start|stop|list|delete]",
+			"[status|resume|display [list|<selector>|off]|isolate [start|stop|status|restore]|note [list|set|delete]|record start|stop|list|delete]",
 		allowArgs: true,
 		subcommands: [
 			{
@@ -2291,6 +2297,10 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 				description: "Manage opt-in virtual display isolation (start, stop, status, restore)",
 			},
 			{
+				name: "note",
+				description: "Manage per-app computer-use notes (list, set <bundle-id> <note>, delete <bundle-id>)",
+			},
+			{
 				name: "record",
 				description:
 					"Record computer actions to a replayable trace (start <name> [--include-text], stop, list, delete <name>)",
@@ -2305,6 +2315,45 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 			try {
 				if (sub === "record") {
 					await handleComputerRecordCommand(words.slice(1), runtime);
+					return;
+				}
+				if (sub === "note" || sub === "notes") {
+					const action = words[1]?.toLowerCase() || "list";
+					if (action === "list") {
+						const notes = await listEffectiveAppNotes();
+						const lines = [
+							`Computer app notes (${resolveAppNotesPath()}):`,
+							...notes.map(item => `  [${item.source}] ${item.key}: ${item.note}`),
+						];
+						runtime.ctx.showStatus(lines.join("\n"));
+						return;
+					}
+					if (action === "set") {
+						const bundleId = words[2];
+						const noteText = words.slice(3).join(" ").trim();
+						if (!bundleId || !noteText) {
+							runtime.ctx.showError("Usage: /computer note set <bundle-id> <note>");
+							return;
+						}
+						const saved = await setUserAppNote(bundleId, noteText);
+						runtime.ctx.showStatus(`Saved app note for ${saved.key}: ${saved.note}`);
+						return;
+					}
+					if (action === "delete" || action === "remove") {
+						const bundleId = words[2];
+						if (!bundleId) {
+							runtime.ctx.showError("Usage: /computer note delete <bundle-id>");
+							return;
+						}
+						const removed = await deleteUserAppNote(bundleId);
+						runtime.ctx.showStatus(
+							removed
+								? `Removed custom app note for ${bundleId.toLowerCase()}.`
+								: `No custom app note for ${bundleId}.`,
+						);
+						return;
+					}
+					runtime.ctx.showError("Usage: /computer note [list | set <bundle-id> <note> | delete <bundle-id>]");
 					return;
 				}
 				if (sub === "display") {
@@ -2330,11 +2379,13 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 						return;
 					}
 					if (arg.toLowerCase() === "off") {
+						syncComputerIndicatorConfig({ settings: runtime.ctx.settings }, ctrl);
 						ctrl.setDisplayScope(null, "slash-display");
 						runtime.ctx.showStatus("Display scope cleared.");
 						return;
 					}
 					const target = resolveDisplaySelector(ctrl.listDisplays(), arg);
+					syncComputerIndicatorConfig({ settings: runtime.ctx.settings }, ctrl);
 					ctrl.setDisplayScope(target.uuid, "slash-display");
 					runtime.ctx.showStatus(`Display scope set to #${target.index} (${target.position}, ${target.uuid}).`);
 					return;

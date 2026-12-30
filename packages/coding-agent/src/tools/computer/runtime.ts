@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { isCompiledBinary } from "@sayknow-cli/utils/env";
 import type {
 	ComputerAxElement,
 	ComputerScreenshotDetails,
@@ -8,6 +10,92 @@ import type {
 import type { ToolSession } from "../index";
 import { ToolError } from "../tool-errors";
 import type { ComputerCondition, ConditionObservation } from "./conditions";
+
+let platformOverrideForTests: NodeJS.Platform | undefined;
+let archOverrideForTests: NodeJS.Architecture | undefined;
+
+export function setComputerPlatformForTests(platform: NodeJS.Platform | undefined): void {
+	platformOverrideForTests = platform;
+}
+
+export function setComputerArchForTests(arch: NodeJS.Architecture | undefined): void {
+	archOverrideForTests = arch;
+}
+
+function currentComputerPlatform(): NodeJS.Platform {
+	return platformOverrideForTests ?? process.platform;
+}
+
+function currentComputerArch(): NodeJS.Architecture {
+	return archOverrideForTests ?? process.arch;
+}
+
+export function isComputerSupportedPlatform(
+	platform: NodeJS.Platform = currentComputerPlatform(),
+	arch: NodeJS.Architecture = currentComputerArch(),
+): boolean {
+	return platform === "darwin" && arch === "arm64";
+}
+
+/**
+ * Whether the computer capability is loaded/advertised at all on this platform.
+ * macOS is callable; Linux is listable (support planned); Windows is fully absent.
+ */
+export function isComputerLoadablePlatform(platform: NodeJS.Platform = process.platform): boolean {
+	return platform !== "win32";
+}
+
+export function isComputerEnabled(session: Pick<ToolSession, "settings">): boolean {
+	const { settings } = session;
+	if (settings.get("computer.enabled")) return true;
+	if (typeof settings.has === "function") {
+		if (settings.has("computer.enabled")) return false;
+		if (settings.has("computer.alwaysOn")) return Boolean(settings.get("computer.alwaysOn"));
+		return true;
+	}
+	const enabled = settings.get("computer.enabled");
+	if (enabled !== undefined) return Boolean(enabled);
+	const alwaysOn = settings.get("computer.alwaysOn");
+	if (alwaysOn !== undefined) return Boolean(alwaysOn);
+	return false;
+}
+
+export function isComputerCallable(
+	session: Pick<ToolSession, "settings">,
+	platform: NodeJS.Platform = currentComputerPlatform(),
+	arch: NodeJS.Architecture = currentComputerArch(),
+): boolean {
+	return isComputerSupportedPlatform(platform, arch) && isComputerEnabled(session);
+}
+
+/**
+ * Build the argv to launch the hidden `skc computer __indicator` overlay helper
+ * in both compiled-binary and Bun source/package installations. Returns
+ * `undefined` inside test runners so automated tests never spawn AppKit panels.
+ */
+export function resolveIndicatorHelperCommand(
+	compiled: boolean = isCompiledBinary(),
+	argv1: string | undefined = process.argv[1],
+): string[] | undefined {
+	if (compiled) return [process.execPath, "computer", "__indicator"];
+	if (!argv1 || argv1 === "test" || /\.test\.[^.]+$/.test(argv1)) return undefined;
+	const cliEntry = fileURLToPath(new URL("../../cli.ts", import.meta.url));
+	return [process.execPath, cliEntry, "computer", "__indicator"];
+}
+
+/**
+ * Push the current `computer.indicator.enabled` setting and helper launch argv
+ * into the native indicator subsystem. Safe no-op when unsupported or mocked.
+ */
+export function syncComputerIndicatorConfig(
+	session: Pick<ToolSession, "settings">,
+	controller: Pick<NativeController, "configureIndicator"> | undefined,
+): void {
+	if (!controller?.configureIndicator) return;
+	const raw = session.settings.get("computer.indicator.enabled");
+	const enabled = raw === undefined ? true : Boolean(raw);
+	controller.configureIndicator(enabled, enabled ? resolveIndicatorHelperCommand() : undefined);
+}
 
 const owners = new WeakMap<ToolSession, string>();
 const queues = new Map<number, Promise<void>>();
@@ -332,12 +420,11 @@ export function getBrowserComputerAdapter(
 	getController?: () => NativeController | undefined,
 ): BrowserComputerAdapter | undefined {
 	if (browserAdapterOverride !== undefined) return browserAdapterOverride ?? undefined;
-	if (!session) return undefined;
-	const enabled =
-		Boolean(session.settings.get("computer.enabled")) || Boolean(session.settings.get("computer.alwaysOn"));
-	if (!enabled || process.platform !== "darwin") return undefined;
+	if (!session?.settings) return undefined;
+	if (!isComputerCallable(session)) return undefined;
 	const ctrl = getController?.() as BrowserGatedController | undefined;
 	if (!ctrl?.registerBrowserPid || !ctrl.unregisterBrowserPid || !ctrl.browserGate) return undefined;
+	syncComputerIndicatorConfig(session, ctrl);
 	return {
 		registerBrowserPid: (pid: number) => ctrl.registerBrowserPid!(pid),
 		unregisterBrowserPid: (id: string) => ctrl.unregisterBrowserPid!(id),

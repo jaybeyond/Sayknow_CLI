@@ -147,34 +147,34 @@ impl ComputerController {
 					)
 				})?;
 				let (pid, _) = ax::app_identity(Some(app), &excluded).map_err(ax_error)?;
-				let wins = ax::all_visible_windows();
-				let matching: Vec<_> = wins.into_iter().filter(|w| w.pid == pid).collect();
-				if matching.is_empty() {
-					return Err(napi_error(
-						"COMPUTER_CAPTURE_TARGET_NOT_FOUND",
-						"no visible window for target app".to_string(),
-					));
+				let mut candidates =
+					ax::visible_window_candidates_for_pid(pid, opts.title_contains.is_some());
+				let (scope_snap, _, displays) = scope::refresh_and_get();
+				if let ScopeSnapshot::Active { uuid, .. } = &scope_snap {
+					let had_any = !candidates.is_empty();
+					let geoms: Vec<DisplayGeometry> =
+						displays.iter().map(DisplayGeometry::from).collect();
+					candidates.retain(|w| {
+						scope::window_in_scope(
+							scope::Rect::new(w.x, w.y, w.width, w.height),
+							&geoms,
+							uuid,
+						)
+					});
+					if had_any && candidates.is_empty() {
+						return Err(scope_error(scope::ScopeError::OutOfScope));
+					}
 				}
-				if matching.len() > 1 && opts.title_contains.is_none() {
-					return Err(napi_error(
-						"COMPUTER_WINDOW_AMBIGUOUS",
-						"multiple visible windows match target app".to_string(),
-					));
-				}
-				let w = &matching[0];
+				let w = ax::select_window_candidate(&candidates, opts.title_contains.as_deref())
+					.map_err(|(code, msg)| napi_error(code, msg.to_string()))?;
 				(
-					Some(LogicalCrop {
-						x:      w.bounds.x,
-						y:      w.bounds.y,
-						width:  w.bounds.width,
-						height: w.bounds.height,
-					}),
+					Some(LogicalCrop { x: w.x, y: w.y, width: w.width, height: w.height }),
 					FrameKind::Window {
 						window_id: w.window_id,
-						origin_x:  w.bounds.x,
-						origin_y:  w.bounds.y,
-						width:     w.bounds.width,
-						height:    w.bounds.height,
+						origin_x:  w.x,
+						origin_y:  w.y,
+						width:     w.width,
+						height:    w.height,
 					},
 				)
 			},
@@ -471,6 +471,26 @@ impl ComputerController {
 		.await
 	}
 
+	/// Read-only live inspection of the frontmost app's focused AX element.
+	/// Enforces the app exclusion list before any AX read, blocks secure
+	/// fields with `COMPUTER_SECURE_FIELD_BLOCKED`, and enforces display scope.
+	#[napi(js_name = "focusedElement")]
+	pub async fn focused_element(
+		&self,
+		excluded: Option<Vec<String>>,
+	) -> napi::Result<Option<AxSnapshot>> {
+		on_worker_thread("computer-ax-focused", move || {
+			require_accessibility_for_input().map_err(permission_error)?;
+			let excluded = excluded.unwrap_or_default();
+			let Some((snap, element)) = ax::focused_element(&excluded).map_err(ax_error)? else {
+				return Ok(None);
+			};
+			enforce_scope_for_element(snap.pid, &element)?;
+			Ok(Some(single_element_snapshot(snap, element)))
+		})
+		.await
+	}
+
 	/// Commit a background AX action (`ax_press`, `ax_focus`, `ax_type`) on
 	/// an inspected element. Inside one native sequence: supervisor gate, live
 	/// re-resolution (exclusion checked before any AX read), gate-token
@@ -504,7 +524,9 @@ impl ComputerController {
 				pid:    snap.pid,
 				window: element.window_id,
 			}];
+			let _sync_after = IndicatorSyncOnDrop;
 			let reservation = Self::authorize(&guard, &needs)?;
+			indicator::sync();
 			let (sid, eid) = (snap.snapshot_id, element.id);
 			// Each commit re-resolves the element and re-compares `token`
 			// immediately before writing.
@@ -551,6 +573,7 @@ impl ComputerController {
 			let _ = lease::release(&owner, &id);
 			return Err(suspended_error());
 		}
+		indicator::sync();
 		Ok(id)
 	}
 
@@ -594,13 +617,18 @@ impl ComputerController {
 			needs.push(lease::Need::Drive);
 		}
 		let (leases, acquired) = Self::reserve_needs(&owner, &needs)?.keep();
+		indicator::sync();
 		Ok(ComputerReservation { leases, acquired })
 	}
 
 	/// Release one lease id held by `owner`. Returns whether it was held.
 	#[napi]
 	pub fn release(&self, owner: String, id: String) -> bool {
-		lease::release(&owner, &id)
+		let released = lease::release(&owner, &id);
+		if released {
+			indicator::sync();
+		}
+		released
 	}
 
 	/// Release `owner`'s automatic leases, stop its live streams, and on
@@ -615,6 +643,10 @@ impl ComputerController {
 				Some(&owner),
 				virtual_display::restore_window_frame,
 			);
+		}
+		indicator::sync();
+		if dispose {
+			indicator::stop_if_idle();
 		}
 	}
 
@@ -800,7 +832,9 @@ impl ComputerController {
 		};
 		let needs =
 			[lease::Need::Target { app: app_id.clone(), pid, window: Some(target_win.window_id) }];
+		let _sync_after = IndicatorSyncOnDrop;
 		let reservation = Self::reserve_needs(&owner, &needs)?;
+		indicator::sync();
 		let orig_display_id = display::list_displays()
 			.iter()
 			.find(|d| {
@@ -941,6 +975,7 @@ impl ComputerController {
 		ax::clear_snapshot_history();
 		capture_stream::stop_all();
 		lease::clear(None, false);
+		indicator::sync();
 		Ok(ComputerDisplayScopeStatus {
 			status:     snap.status_str().to_string(),
 			uuid:       snap.uuid().map(str::to_string),
@@ -954,6 +989,7 @@ impl ComputerController {
 	#[napi(js_name = "configureIndicator")]
 	pub fn configure_indicator(&self, enabled: bool, command: Option<Vec<String>>) {
 		indicator::configure(enabled, command);
+		indicator::sync();
 	}
 
 	/// Read-only overlay indicator status (⑩ M6).
@@ -972,13 +1008,19 @@ impl ComputerController {
 	/// (R7).
 	#[napi(js_name = "registerBrowserPid")]
 	pub fn register_browser_pid(&self, pid: i32) -> napi::Result<String> {
-		indicator::register_browser_pid(pid).map_err(|(code, msg)| napi_error(code, msg))
+		let id = indicator::register_browser_pid(pid).map_err(|(code, msg)| napi_error(code, msg))?;
+		indicator::sync();
+		Ok(id)
 	}
 
 	/// Unregister a previously registered browser PID (R7: idempotent).
 	#[napi(js_name = "unregisterBrowserPid")]
 	pub fn unregister_browser_pid(&self, id: String) -> bool {
-		indicator::unregister_browser_pid(&id)
+		let removed = indicator::unregister_browser_pid(&id);
+		if removed {
+			indicator::sync();
+		}
+		removed
 	}
 
 	/// Gate for headed and connected browser actions (R8, R9, criterion 49).
@@ -1083,6 +1125,7 @@ impl ComputerController {
 	#[napi(js_name = "clearUserTakeover")]
 	pub fn clear_user_takeover(&self) {
 		Supervisor::global().clear_user_takeover();
+		indicator::sync();
 	}
 
 	/// User-only reset of process-global kill-switch suspension and transient
@@ -1092,6 +1135,7 @@ impl ComputerController {
 	pub fn reset_supervisor(&self) -> ComputerSupervisorStatus {
 		Supervisor::global().reset();
 		hotkey::reset_arbiter();
+		indicator::sync();
 		self.supervisor_status()
 	}
 
@@ -1173,7 +1217,9 @@ impl ComputerController {
 		let (display, frame_epoch) = resolve_frame_display(guard.capture_id)?;
 		let points = action_points(&action);
 		let needs = input_needs(&display, &points, &guard)?;
+		let _sync_after = IndicatorSyncOnDrop;
 		let reservation = Self::authorize(&guard, &needs)?;
+		indicator::sync();
 		if input_needs(&display, &points, &guard)? != needs {
 			return Err(target_mismatch());
 		}
@@ -1208,6 +1254,17 @@ impl ComputerController {
 			&cancel,
 		)
 		.map_err(exec_error)
+	}
+}
+
+/// RAII helper declared before a `lease::Reservation` so it drops *after*
+/// any rolled-back leases are released, keeping overlay indicators in sync on
+/// both success and error paths.
+struct IndicatorSyncOnDrop;
+
+impl Drop for IndicatorSyncOnDrop {
+	fn drop(&mut self) {
+		indicator::sync();
 	}
 }
 

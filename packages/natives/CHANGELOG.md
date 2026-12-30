@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- `ComputerController`: exposed `focusedElement(excluded)` for read-only frontmost focused AX element inspection with app-exclusion, secure-field blocking, and display-scope enforcement.
+- `ComputerController`: added post-action verification (`COMPUTER_VERIFY_FAILED`) to `ax_type` (`AXValue` readback), `ax_focus` (`AXFocused` readback), and checkbox `ax_press` (`AXValue` toggle readback).
+
+### Fixed
+
+- `ComputerController`: expanded `keypress` keymap to full modifiers, ANSI letters/digits/symbols, navigation keys, and `f1`–`f20` with modifier chord flags and release-all cleanup; chunked `type_unicode` to 20 UTF-16 code units per event without splitting surrogate pairs; implemented `title_contains` window matching and display-scope filtering on `"window"` captures; and connected active-window indicator synchronization to leases, AX/Drive execution, display scope, and browser PID registration.
+
 ## [0.9.23] - 2026-12-29
 
 ## [0.9.21] - 2026-12-28

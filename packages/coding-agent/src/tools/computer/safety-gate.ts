@@ -43,6 +43,10 @@ export interface SafetyGateInput {
 	keys?: readonly string[];
 	target?: string;
 	axElement?: SafetyAxElementContext;
+	/** Currently focused AX element for keyboard actions (`type`, `keypress`), when known. */
+	focusedElement?: SafetyAxElementContext;
+	/** True when this action would re-send text already sent moments ago in the same session. */
+	duplicateOfRecentSend?: boolean;
 }
 
 export interface SafetyGateOptions {
@@ -74,6 +78,7 @@ const KEY_ALIASES: Record<string, string> = {
 	rightalt: "option",
 	leftoption: "option",
 	rightoption: "option",
+	opt: "option",
 	shift: "shift",
 	leftshift: "shift",
 	rightshift: "shift",
@@ -87,7 +92,50 @@ const KEY_ALIASES: Record<string, string> = {
 	esc: "escape",
 	space: "space",
 	" ": "space",
+	eject: "eject",
+	power: "power",
+	arrowleft: "left",
+	arrow_left: "left",
+	arrowright: "right",
+	arrow_right: "right",
+	arrowup: "up",
+	arrow_up: "up",
+	arrowdown: "down",
+	arrow_down: "down",
 };
+
+const TEXT_INPUT_ROLES: ReadonlySet<string> = new Set([
+	"axtextfield",
+	"axtextarea",
+	"axsearchfield",
+	"axcombobox",
+	"axwebarea",
+]);
+
+const ACTIONABLE_RETURN_ROLES: ReadonlySet<string> = new Set([
+	"axbutton",
+	"axlink",
+	"axmenuitem",
+	"axmenubutton",
+	"axpopupbutton",
+]);
+
+// Well-known API key, token, and private-key formats typed into a non-secure field.
+const SECRET_TEXT_PATTERNS: ReadonlyArray<RegExp> = [
+	/\bsk-ant-[A-Za-z0-9_-]{16,}\b/,
+	/\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/,
+	/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/,
+	/\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+	/\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+	/\bglpat-[A-Za-z0-9_-]{16,}\b/,
+	/\bxox[baprs]-[A-Za-z0-9-]{16,}\b/,
+	/\bAKIA[0-9A-Z]{16}\b/,
+	/\bAIza[0-9A-Za-z_-]{30,}\b/,
+	/\bnpm_[A-Za-z0-9]{24,}\b/,
+	/\bhf_[A-Za-z0-9]{20,}\b/,
+	/-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----/,
+	/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+];
 
 const DANGEROUS_SHELL_PATTERNS: ReadonlyArray<{ rule: string; reason: string; re: RegExp }> = [
 	{
@@ -132,16 +180,35 @@ const DANGEROUS_SHELL_PATTERNS: ReadonlyArray<{ rule: string; reason: string; re
 	},
 ];
 
-// Irreversible high-risk action labels (English word-bounded + Korean/CJK substrings).
+// High-severity targets that always ask confirmation even when `computer.safetyConfirmations=false`:
+// payments/transfers, sign-in/credentials, signing/approval, empty trash, and system lock/power/logout.
+const ALWAYS_CONFIRM_EN_RE =
+	/\b(buy(?:s|ing)?|purchas(?:e|es|ing)|pay(?:s|ing)?|payments?|checkout|plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|wires?|passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private)\s+keys?|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|sign\s+(?:document|contract|agreement|transaction)|authoriz(?:e|es|ing)\s+(?:payment|transfer|access)|empty(?:ing)?\s+(?:the\s+)?trash|lock\s+screen|shut\s*down|restart(?:\s+(?:mac|computer|system|now))?|log\s*out|sign\s*out)\b/i;
+
+const ALWAYS_CONFIRM_CJK_RE =
+	/(?:결제|구매|주문하기|송금|이체|비밀번호|암호|로그인|전자\s*서명|서명하기|휴지통\s*비우기|화면\s*잠금|잠금\s*화면|시스템\s*종료|재시동|재시작|로그아웃|付款|支付|密码|密碼|登录|登入|清空废纸篓|清空廢紙簍|重新启动|關機|关机|購入|支払い|パスワード|ログイン|ゴミ箱を空にする|再起動|システム終了)/;
+
+const ALWAYS_CONFIRM_LATIN_RE =
+	/\b(payer|acheter|commander|pagar|comprar|bezahlen|kaufen|bestellen|überweisen|betalen|acquista(?:re)?|paga(?:re)?|connexion|mot\s+de\s+passe|iniciar\s+sesi[oó]n|contrase[nñ]a|anmelden|passwort|kennwort|senha|accedi|inloggen|wachtwoord|unterschreiben|red[eé]marrer|[eé]teindre|verrouiller|reiniciar|bloquear|neustarten|herunterfahren|sperren|abmelden|vider\s+la\s+corbeille|vaciar\s+papelera|papierkorb\s+leeren)\b/i;
+
+// Standard confirmation targets (obey `computer.safetyConfirmations`): irreversible sends, deletes, and cancellations.
 const RISKY_EN_RE =
-	/\b(send(?:s|ing)?|submit(?:s|ting)?|submissions?|publish(?:es|ing)?|post(?:s|ing)?|tweet(?:s|ing)?|delet(?:e|es|ing|ions?)|remov(?:e|es|ing|al)|eras(?:e|es|ing|ure)|trash(?:es|ing)?|empty(?:ing)?\s+(?:the\s+)?trash|permanently|uninstall(?:s|ing)?|format|buy(?:s|ing)?|purchas(?:e|es|ing)|pay(?:s|ing)?|payments?|checkout|plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|wires?|passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private)\s+keys?|unsubscrib(?:e|es|ing)|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b/i;
+	/\b(send(?:s|ing)?|submit(?:s|ting)?|submissions?|publish(?:es|ing)?|post(?:s|ing)?|tweet(?:s|ing)?|delet(?:e|es|ing|ions?)|remov(?:e|es|ing|al)|eras(?:e|es|ing|ure)|trash(?:es|ing)?|permanently|uninstall(?:s|ing)?|format|unsubscrib(?:e|es|ing)|cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b/i;
 
 const RISKY_CJK_RE =
-	/(?:전송|보내기|제출|삭제|지우기|영구\s*삭제|휴지통\s*비우기|결제|구매|주문하기|송금|이체|비밀번호|암호|로그인|구독\s*취소|회원\s*탈퇴|발행|게시|删除|刪除|付款|支付|密码|密碼|登录|登入|削除|送信|購入|支払い|パスワード|ログイン)/;
+	/(?:전송|보내기|제출|삭제|지우기|영구\s*삭제|구독\s*취소|회원\s*탈퇴|발행|게시|删除|刪除|削除|送信)/;
+
+const RISKY_LATIN_RE =
+	/\b(envoyer|enviar|senden|absenden|versturen|invia(?:re)?|publier|publicar|ver[oö]ffentlichen|supprimer|effacer|eliminar|borrar|l[oö]schen|entfernen|excluir|apagar|elimina(?:re)?|verwijderen|d[eé]sinstaller|desinstalar|deinstallieren)\b/i;
+
+// Action/launch labels that require confirmation when triggered via plain `Return` on a focused button/link.
+const RETURN_LAUNCH_EN_RE =
+	/\b(join|start|run|launch|call|dial|allow|grant|install|confirm|continue|accept|approve|proceed|share)\b/i;
+const RETURN_LAUNCH_CJK_RE = /(?:참여|입장|시작|실행|통화|허용|설치|확인|계속|수락|승인|공유|参加|開始|実行|許可|確認)/;
 
 // Safe dialog dismissal / back-out labels that should not trigger the enclosing dialog floor.
 const BACKS_OUT_RE =
-	/^(?:cancel|no|not now|don['’]?t\b.*|keep\b.*|close|back|dismiss|never mind|취소|닫기|아니요|아니오|나중에|유지|取消|关闭|關閉|キャンセル|閉じる|いいえ)$/i;
+	/^(?:cancel|no|not now|don['’]?t\b.*|keep\b.*|close|back|dismiss|never mind|취소|닫기|아니요|아니오|나중에|유지|取消|关闭|關閉|キャンセル|閉じる|いいえ|annuler|fermer|non|cancelar|cerrar|abbrechen|schlie(?:ß|ss)en|nein|annulla|chiudi|annuleren|sluiten)$/i;
 
 /**
  * Undo common shell obfuscation for deny-rule inspection only (never modifies
@@ -194,11 +261,46 @@ function describeTarget(el: SafetyAxElementContext): string {
 // Coordinate actions (`click`, `double_click`, `drag` per endpoint) use the K3 hit-test context.
 const TARGETED_INPUT_ACTIONS: ReadonlySet<string> = new Set(["ax_press", "ax_type", "click", "double_click", "drag"]);
 
+function isAlwaysConfirmRiskyText(text: string | undefined): boolean {
+	if (!text) return false;
+	const trimmed = text.trim();
+	if (!trimmed) return false;
+	return (
+		ALWAYS_CONFIRM_EN_RE.test(trimmed) || ALWAYS_CONFIRM_CJK_RE.test(trimmed) || ALWAYS_CONFIRM_LATIN_RE.test(trimmed)
+	);
+}
+
 function isRiskyText(text: string | undefined): boolean {
 	if (!text) return false;
 	const trimmed = text.trim();
 	if (!trimmed) return false;
-	return RISKY_EN_RE.test(trimmed) || RISKY_CJK_RE.test(trimmed);
+	return (
+		isAlwaysConfirmRiskyText(trimmed) ||
+		RISKY_EN_RE.test(trimmed) ||
+		RISKY_CJK_RE.test(trimmed) ||
+		RISKY_LATIN_RE.test(trimmed)
+	);
+}
+
+function isReturnLaunchLabel(text: string | undefined): boolean {
+	if (!text) return false;
+	const trimmed = text.trim();
+	if (!trimmed) return false;
+	return RETURN_LAUNCH_EN_RE.test(trimmed) || RETURN_LAUNCH_CJK_RE.test(trimmed);
+}
+
+function isSecretLikeText(text: string): boolean {
+	return SECRET_TEXT_PATTERNS.some(pattern => pattern.test(text));
+}
+
+function isTextInputRole(role: string | undefined): boolean {
+	if (!role) return false;
+	return TEXT_INPUT_ROLES.has(role.trim().toLowerCase());
+}
+
+function isActionableReturnRole(role: string | undefined): boolean {
+	if (!role) return false;
+	return ACTIONABLE_RETURN_ROLES.has(role.trim().toLowerCase());
 }
 
 function isBackOutLabel(text: string | undefined): boolean {
@@ -240,8 +342,8 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 		return { action: "confirm", rule, reason, alwaysConfirm };
 	};
 
-	// 1. Hard deny: password/secure fields are never accessible.
-	if (isSecureAxElement(input.axElement)) {
+	// 1. Hard deny: password/secure fields are never accessible (targeted or focused).
+	if (isSecureAxElement(input.axElement) || isSecureAxElement(input.focusedElement)) {
 		return {
 			action: "deny",
 			rule: "secure_field",
@@ -280,6 +382,19 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 				return { action: "deny", rule: pattern.rule, reason: pattern.reason };
 			}
 		}
+		if (isSecretLikeText(input.text)) {
+			return confirmOrAllow(
+				"secret_text_entry",
+				"typed text matches an API key, token, or private key pattern; confirm before entering it into a field",
+				true,
+			);
+		}
+		if (input.duplicateOfRecentSend) {
+			return confirmOrAllow(
+				"duplicate_send",
+				"this exact message was already sent moments ago in this session; confirm before sending a duplicate",
+			);
+		}
 		if (LINE_BREAK_RE.test(input.text)) {
 			return confirmOrAllow(
 				"typed_line_break",
@@ -299,10 +414,10 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 				hasCombo(keySet, ["cmd", "tab"]) ||
 				hasCombo(keySet, ["cmd", "`"]) ||
 				hasCombo(keySet, ["cmd", "space"]) ||
-				hasCombo(keySet, ["ctrl", "left"]) ||
-				hasCombo(keySet, ["ctrl", "right"]) ||
-				hasCombo(keySet, ["ctrl", "up"]) ||
-				hasCombo(keySet, ["ctrl", "down"]) ||
+				hasCombo(keySet, ["control", "left"]) ||
+				hasCombo(keySet, ["control", "right"]) ||
+				hasCombo(keySet, ["control", "up"]) ||
+				hasCombo(keySet, ["control", "down"]) ||
 				keySet.has("mission_control");
 			if (isGlobalSwitch) {
 				return {
@@ -313,7 +428,7 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 			}
 		}
 
-		// Quit / close shortcuts ask even with confirmations off to protect unsaved work.
+		// Quit / close / lock-screen / log-out shortcuts ask even with confirmations off.
 		if (hasCombo(keySet, ["cmd", "q"]) || hasCombo(keySet, ["cmd", "w"])) {
 			const scopeNote =
 				options.displayScopeActive && hasCombo(keySet, ["cmd", "q"])
@@ -321,15 +436,89 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 					: "";
 			return confirmOrAllow(
 				"close_or_quit_chord",
-				`key combination (${input.keys.join("+")}) quits an app or closes a window/tab${scopeNote}`,
+				`key combination (${input.keys.join("+")}) quits an app, locks/logs out, or closes a window/tab${scopeNote}`,
+				true,
+			);
+		}
+		if (hasCombo(keySet, ["control", "eject"]) || hasCombo(keySet, ["control", "power"])) {
+			return confirmOrAllow(
+				"system_power_or_lock_chord",
+				`key combination (${input.keys.join("+")}) triggers a macOS sleep, restart, or shutdown action`,
+				true,
+			);
+		}
+		if (hasCombo(keySet, ["cmd", "shift", "delete"])) {
+			return confirmOrAllow(
+				"empty_trash_chord",
+				`key combination (${input.keys.join("+")}) permanently empties the Trash`,
 				true,
 			);
 		}
 		if (hasCombo(keySet, ["cmd", "delete"])) {
 			return confirmOrAllow("delete_chord", `key combination (${input.keys.join("+")}) deletes files or items`);
 		}
+		if (
+			input.duplicateOfRecentSend &&
+			(hasCombo(keySet, ["cmd", "return"]) ||
+				hasCombo(keySet, ["cmd", "shift", "d"]) ||
+				(normalizedKeys.length === 1 && normalizedKeys[0] === "return"))
+		) {
+			return confirmOrAllow(
+				"duplicate_send",
+				"this exact message was already sent moments ago in this session; confirm before sending a duplicate",
+			);
+		}
 		if (hasCombo(keySet, ["cmd", "return"]) || hasCombo(keySet, ["cmd", "shift", "d"])) {
 			return confirmOrAllow("send_chord", `key combination (${input.keys.join("+")}) sends a message or email`);
+		}
+
+		// Context-aware single-key rules when the focused AX element is known.
+		if (input.focusedElement) {
+			const focused = input.focusedElement;
+			const isPlainDelete =
+				normalizedKeys.length === 1 && (normalizedKeys[0] === "delete" || normalizedKeys[0] === "forwarddelete");
+			if (isPlainDelete && !isTextInputRole(focused.role)) {
+				return confirmOrAllow(
+					"delete_outside_text_field",
+					`plain ${input.keys[0]} while focus is on ${focused.role} (outside a text field) can delete selected items`,
+				);
+			}
+			const isPlainReturn = normalizedKeys.length === 1 && normalizedKeys[0] === "return";
+			if (isPlainReturn) {
+				const ownFields = [focused.title, focused.label, focused.placeholder, focused.identifier];
+				const primaryLabel = focused.title ?? focused.label ?? "";
+				const alwaysOwn = ownFields.find(field => isAlwaysConfirmRiskyText(field));
+				if (alwaysOwn) {
+					return confirmOrAllow(
+						"return_on_action_target",
+						`Return activates focused ${focused.role} "${alwaysOwn}" (high-risk payment/login/system action)`,
+						true,
+					);
+				}
+				const riskyOwn = ownFields.find(field => isRiskyText(field));
+				if (riskyOwn) {
+					return confirmOrAllow(
+						"return_on_action_target",
+						`Return activates focused ${focused.role} "${riskyOwn}"`,
+					);
+				}
+				if (focused.inDialog && isRiskyText(focused.dialogText) && !isBackOutLabel(primaryLabel)) {
+					return confirmOrAllow(
+						"return_on_action_target",
+						`Return confirms focused ${focused.role}${primaryLabel ? ` "${primaryLabel}"` : ""} inside a high-risk dialog`,
+						isAlwaysConfirmRiskyText(focused.dialogText),
+					);
+				}
+				if (isActionableReturnRole(focused.role)) {
+					const launchField = ownFields.find(field => isReturnLaunchLabel(field));
+					if (launchField) {
+						return confirmOrAllow(
+							"return_on_action_target",
+							`Return activates focused ${focused.role} "${launchField}"`,
+						);
+					}
+				}
+			}
 		}
 	}
 
@@ -337,6 +526,20 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 	if (TARGETED_INPUT_ACTIONS.has(input.action) && input.axElement) {
 		const el = input.axElement;
 		const ownFields = [el.title, el.label, el.placeholder, el.identifier];
+		const matchedAlwaysOwn = ownFields.find(field => isAlwaysConfirmRiskyText(field));
+		if (matchedAlwaysOwn) {
+			return confirmOrAllow(
+				"risky_ax_element",
+				`${describeTarget(el)} (${el.role} "${matchedAlwaysOwn}") matches a payment, credential, signing, or system-power action`,
+				true,
+			);
+		}
+		if (input.duplicateOfRecentSend) {
+			return confirmOrAllow(
+				"duplicate_send",
+				`${describeTarget(el)} would re-send the same message sent moments ago in this session`,
+			);
+		}
 		const matchedOwn = ownFields.find(field => isRiskyText(field));
 		if (matchedOwn) {
 			return confirmOrAllow(
@@ -347,25 +550,26 @@ export function evaluateComputerSafetyGate(input: SafetyGateInput, options: Safe
 		if (el.inDialog && isRiskyText(el.dialogText)) {
 			const primaryLabel = el.title ?? el.label ?? "";
 			if (!isBackOutLabel(primaryLabel)) {
+				const alwaysDialog = isAlwaysConfirmRiskyText(el.dialogText);
 				return confirmOrAllow(
 					"risky_ax_dialog",
 					`${describeTarget(el)} (${el.role}${primaryLabel ? ` "${primaryLabel}"` : ""}) is inside a high-risk dialog`,
+					alwaysDialog,
 				);
 			}
 		}
 	}
 
-	// 6. Virtual display isolation always asks, even with confirmations off.
-	// Other new actions (wait_for, claim, release, live_start/frame/stop, isolate_stop, isolate_move)
-	// post no input to a target element and fall through to allow; mode ceilings, leases and
-	// exclusion policy are enforced by the caller.
-	if (input.action === "isolate_start") {
+	// 6. Duplicate send check when no axElement metadata was attached.
+	if (input.duplicateOfRecentSend) {
 		return confirmOrAllow(
-			"isolate_start",
-			"starts an isolated virtual display through a private macOS API (CGVirtualDisplay); cursor, keyboard focus, and clipboard stay shared with your session",
-			true,
+			"duplicate_send",
+			"this exact message was already sent moments ago in this session; confirm before sending a duplicate",
 		);
 	}
 
+	// Other non-input actions (wait_for, claim, release, live_start/frame/stop, isolate_stop,
+	// isolate_move) post no input to a target element and fall through to allow; mode ceilings,
+	// leases, and exclusion policy are enforced by the caller.
 	return { action: "allow" };
 }

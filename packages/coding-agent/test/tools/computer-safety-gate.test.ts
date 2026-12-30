@@ -77,6 +77,22 @@ describe("computer safety gate", () => {
 		expect(evaluateComputerSafetyGate({ action: "keypress", keys: ["Return"] }).action).toBe("allow");
 	});
 
+	it("denies control-arrow space-switch chords when display scope is active", () => {
+		for (const keys of [
+			["Ctrl", "Left"],
+			["Control", "ArrowRight"],
+			["ctrl", "up"],
+			["control", "arrow_down"],
+		]) {
+			const verdict = evaluateComputerSafetyGate(
+				{ action: "keypress", keys },
+				{ confirmations: false, displayScopeActive: true },
+			);
+			expect(verdict.action, keys.join("+")).toBe("deny");
+			expect(verdict.rule, keys.join("+")).toBe("display_scope_global_chord");
+		}
+	});
+
 	it("hard-denies password/secure AX fields regardless of confirmation settings", () => {
 		const verdict = evaluateComputerSafetyGate(
 			{
@@ -241,5 +257,152 @@ describe("computer safety gate", () => {
 		]) {
 			expect(evaluateComputerSafetyGate({ action }, { confirmations: true }), action).toEqual({ action: "allow" });
 		}
+	});
+
+	it("always confirms payment, login, signing, empty-trash, and system power actions even with confirmations off", () => {
+		for (const title of [
+			"Pay now",
+			"Sign in",
+			"Checkout",
+			"Empty Trash",
+			"Shut Down",
+			"Restart Mac",
+			"Lock Screen",
+			"결제하기",
+			"로그인",
+			"휴지통 비우기",
+			"시스템 종료",
+			"Bezahlen",
+			"Payer",
+		]) {
+			const verdict = evaluateComputerSafetyGate(
+				{ action: "ax_press", axElement: { id: 10, role: "AXButton", title } },
+				{ confirmations: false },
+			);
+			expect(verdict.action, title).toBe("confirm");
+			expect(verdict.alwaysConfirm, title).toBe(true);
+		}
+
+		const emptyTrash = evaluateComputerSafetyGate(
+			{ action: "keypress", keys: ["Cmd", "Shift", "Delete"] },
+			{ confirmations: false },
+		);
+		expect(emptyTrash.action).toBe("confirm");
+		expect(emptyTrash.alwaysConfirm).toBe(true);
+		expect(emptyTrash.rule).toBe("empty_trash_chord");
+
+		const powerChord = evaluateComputerSafetyGate(
+			{ action: "keypress", keys: ["Control", "Eject"] },
+			{ confirmations: false },
+		);
+		expect(powerChord.action).toBe("confirm");
+		expect(powerChord.alwaysConfirm).toBe(true);
+		expect(powerChord.rule).toBe("system_power_or_lock_chord");
+	});
+
+	it("always confirms API keys, tokens, and private keys typed into normal fields without echoing the secret", () => {
+		const secrets = [
+			"sk-ant-api03-1234567890abcdef123456",
+			"ghp_1234567890abcdefghij1234567890abcd",
+			"AKIAIOSFODNN7EXAMPLE",
+			"-----BEGIN OPENSSH PRIVATE KEY-----",
+			"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+		];
+		for (const secret of secrets) {
+			const verdict = evaluateComputerSafetyGate({ action: "type", text: secret }, { confirmations: false });
+			expect(verdict.action, secret.slice(0, 12)).toBe("confirm");
+			expect(verdict.alwaysConfirm).toBe(true);
+			expect(verdict.rule).toBe("secret_text_entry");
+			expect(verdict.reason).not.toContain(secret);
+		}
+	});
+
+	it("confirms plain Delete outside text fields and Return on focused action/launch buttons", () => {
+		const delOnTable = evaluateComputerSafetyGate({
+			action: "keypress",
+			keys: ["Delete"],
+			focusedElement: { role: "AXRow", title: "Invoice.pdf" },
+		});
+		expect(delOnTable.action).toBe("confirm");
+		expect(delOnTable.rule).toBe("delete_outside_text_field");
+
+		const delInTextField = evaluateComputerSafetyGate({
+			action: "keypress",
+			keys: ["Delete"],
+			focusedElement: { role: "AXTextField", title: "Search" },
+		});
+		expect(delInTextField.action).toBe("allow");
+
+		const retOnJoin = evaluateComputerSafetyGate({
+			action: "keypress",
+			keys: ["Return"],
+			focusedElement: { role: "AXButton", title: "Join Meeting" },
+		});
+		expect(retOnJoin.action).toBe("confirm");
+		expect(retOnJoin.rule).toBe("return_on_action_target");
+
+		const retOnPay = evaluateComputerSafetyGate(
+			{
+				action: "keypress",
+				keys: ["Return"],
+				focusedElement: { role: "AXButton", title: "Pay $49" },
+			},
+			{ confirmations: false },
+		);
+		expect(retOnPay.action).toBe("confirm");
+		expect(retOnPay.alwaysConfirm).toBe(true);
+		expect(retOnPay.rule).toBe("return_on_action_target");
+
+		const retInSearch = evaluateComputerSafetyGate({
+			action: "keypress",
+			keys: ["Return"],
+			focusedElement: { role: "AXTextField", title: "Join code" },
+		});
+		expect(retInSearch.action).toBe("allow");
+
+		const secureFocus = evaluateComputerSafetyGate(
+			{
+				action: "type",
+				text: "hello",
+				focusedElement: { role: "AXSecureTextField" },
+			},
+			{ confirmations: false },
+		);
+		expect(secureFocus.action).toBe("deny");
+		expect(secureFocus.rule).toBe("secure_field");
+	});
+
+	it("catches non-English Latin-script risky buttons while allowing localized back-out labels", () => {
+		for (const title of ["Supprimer", "Eliminar", "Löschen", "Envoyer", "Anmelden"]) {
+			expect(
+				evaluateComputerSafetyGate({ action: "ax_press", axElement: { id: 1, role: "AXButton", title } }).action,
+				title,
+			).toBe("confirm");
+		}
+		for (const cancelTitle of ["Annuler", "Abbrechen", "Cancelar"]) {
+			expect(
+				evaluateComputerSafetyGate({
+					action: "ax_press",
+					axElement: {
+						id: 2,
+						role: "AXButton",
+						title: cancelTitle,
+						inDialog: true,
+						dialogText: "Supprimer ce fichier définitivement ?",
+					},
+				}).action,
+				cancelTitle,
+			).toBe("allow");
+		}
+	});
+
+	it("confirms duplicate sends flagged by session history", () => {
+		const dup = evaluateComputerSafetyGate({
+			action: "keypress",
+			keys: ["Return"],
+			duplicateOfRecentSend: true,
+		});
+		expect(dup.action).toBe("confirm");
+		expect(dup.rule).toBe("duplicate_send");
 	});
 });

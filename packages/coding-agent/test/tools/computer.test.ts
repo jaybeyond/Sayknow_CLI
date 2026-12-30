@@ -1899,7 +1899,14 @@ describe("computer Freefall-inspired extensions", () => {
 
 		// Local-only slash command is registered in TUI and excluded from ACP.
 		const def = BUILTIN_SLASH_COMMAND_DEFS.find(command => command.name === "computer");
-		expect(def?.subcommands?.map(sub => sub.name)).toEqual(["status", "resume", "display", "isolate", "record"]);
+		expect(def?.subcommands?.map(sub => sub.name)).toEqual([
+			"status",
+			"resume",
+			"display",
+			"isolate",
+			"note",
+			"record",
+		]);
 		expect(ACP_BUILTIN_SLASH_COMMANDS.some(command => command.name === "computer")).toBe(false);
 
 		let suspended = true;

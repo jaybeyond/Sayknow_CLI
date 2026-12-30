@@ -19,19 +19,20 @@
 - **Display scope & active-window indicator:** when a single monitor is scoped via `set_display_scope` (user confirmation required), observation, AX inspection, pointer/keyboard input, and headed browser actions are restricted to that monitor (`COMPUTER_OUT_OF_SCOPE` outside, `COMPUTER_DISPLAY_SCOPE_LOST` if unplugged). Active controlled windows and scoped displays show a click-through, non-activating border overlay (`computer.indicator.enabled`).
 - **Verified targets:** every mutating action re-resolves its target live and commits through a native guard (lease + verification token). Pointer actions hit-test each point; a different element than expected fails with `COMPUTER_TARGET_MISMATCH`, and an unanswerable hit-test fails with `COMPUTER_TARGET_UNVERIFIABLE` without posting input.
 - **No click retries:** the tool never retries a click. After `COMPUTER_CANCELLED` (timeout), `COMPUTER_TARGET_UNVERIFIABLE`, or `COMPUTER_TARGET_MISMATCH`, observe again (`inspect_elements`) before deciding whether to act.
-- **Safety gate:** dangerous shell text (`curl | sh`, `sudo`, destructive `rm -rf`, etc.), disallowed URI schemes (`file://`, `javascript:`, `ssh://`, etc.), and password/secure text fields are hard-denied. Quit/close chords (`Cmd+Q`/`Cmd+W`), delete/send chords, typed line breaks, and risky targets (Send/Delete/Pay/Login buttons or high-risk dialogs, including under coordinate clicks and drag endpoints) require user confirmation. Never try to bypass or obfuscate blocked actions.
+- **Safety gate:** dangerous shell text (`curl | sh`, `sudo`, destructive `rm -rf`, etc.), disallowed URI schemes (`file://`, `javascript:`, `ssh://`, etc.), and password/secure text fields (targeted or currently focused) are hard-denied. Quit/close/lock chords (`Cmd+Q`/`Cmd+W`), Empty Trash (`Shift+Cmd+Delete`), system power chords, API keys/tokens/private keys typed into normal fields, and payment/login/signing/system-power targets always require confirmation even when `computer.safetyConfirmations=false`. Delete/send chords, plain `Delete` outside a text field, plain `Return` on focused action/launch buttons or risky dialogs, typed line breaks, duplicate message sends, and risky targets (EN/CJK/European Latin labels) require user confirmation. Never try to bypass or obfuscate blocked actions.
+- **Post-action verification & stuck-run early stop:** `ax_type`, `ax_focus`, checkbox `ax_press`, and Drive `type` verify post-action state (`AXValue`, focus, toggle state) and fail with `COMPUTER_VERIFY_FAILED` if input was silently dropped, duplicated, or drifted to another control/app. Repeating an identical action 3 times without observed UI progress or producing 3 consecutive unchanged frames/states aborts early with `COMPUTER_STUCK_RUN`.
 - **Kill-switch & user takeover:** the user can stop everything with **Esc twice within 1 second** or `Control+Option+Command+Escape`, and clears it with `/computer resume`. In Drive mode, user mouse or keyboard input interrupts the agent (`COMPUTER_USER_TAKEOVER`) until the user's next message. Stop and wait for the user on `COMPUTER_SUSPENDED`, `COMPUTER_USER_TAKEOVER`, `COMPUTER_CANCELLED`, or `COMPUTER_SUPERVISOR_NOT_LIVE`.
 
 ## Coordinate contract (Drive actions)
 
-Coordinates are screenshot pixels of the primary display, not CSS pixels and not normalized fractions. Use the latest successful `screenshot` dimensions as the frame; coordinates outside it fail with `COMPUTER_COORD_INVALID`. When screenshots are unavailable (non-empty exclusion list), use `click` with `ref` instead of raw coordinates.
+Coordinates are screenshot pixels of the active (or scoped) display, not CSS pixels and not normalized fractions. Use the latest successful `screenshot` dimensions as the frame; coordinates outside it fail with `COMPUTER_COORD_INVALID`. When screenshots are unavailable (for example on macOS <14 with a non-empty exclusion list), use `click` with `ref` instead of raw coordinates.
 
 ## Actions
 
 The action object uses exact snake_case actions and fields; camelCase and unknown fields are rejected.
 
 ### Accessibility, waits, and launching
-- `inspect_elements` — optional `app` (name, bundle id, or PID; default frontmost), `limit` (1..200, default 80), `diff_from` (`"last"` or a snapshot id of the same app; returns added/removed/changed elements instead of the table). Secure fields are never listed.
+- `inspect_elements` — optional `app` (name, bundle id, or PID; default frontmost), `limit` (1..200, default 80), `diff_from` (`"last"` or a snapshot id of the same app; returns added/removed/changed elements instead of the table). Secure fields are never listed. When a built-in or user app note exists (`~/.skc/agent/computer/app-notes.json` or `/computer note`), a short `App note` line is appended to the table.
 - `ax_press` / `ax_focus` — exactly one target: `ref`, or `element_id` with optional `snapshot_id` (default: latest snapshot).
 - `ax_type` — target as above, `text`, optional `replace` (default `true`; `false` appends).
 - `wait_for` — `condition`, optional `app`. Polls until the condition holds or the action `timeout` expires (`COMPUTER_WAIT_TIMEOUT`).
@@ -94,7 +95,8 @@ Preview a verified click without posting input:
 - `COMPUTER_WAIT_TIMEOUT`: the condition did not hold; inspect and re-plan. `COMPUTER_NEEDS_PLANNER`: no branch applied; re-plan.
 - `COMPUTER_APP_BUSY` / `COMPUTER_DRIVE_BUSY`: another session or process holds the app or the real pointer/keyboard; wait or tell the user. `COMPUTER_LEASE_UNAVAILABLE`: native leases are unusable or the lease id is unknown.
 - `COMPUTER_APP_EXCLUDED`: protected app or screenshots blocked by the exclusion list; do not work around it.
-- `COMPUTER_AX_FAILED` / `COMPUTER_ELEMENT_DISABLED`: verify the control state; fall back to Drive only if the active mode allows it.
+- `COMPUTER_AX_FAILED` / `COMPUTER_ELEMENT_DISABLED` / `COMPUTER_VERIFY_FAILED`: verify the control state; if `ax_type` failed verification on a custom/Electron input, fall back to Drive `click` + `type` when allowed.
+- `COMPUTER_STUCK_RUN`: repeated actions produced no observed UI change; stop repeating the same step, inspect the screen or AX tree, and pick a different approach.
 - `COMPUTER_MODE_RESTRICTED`: stay within background AX/`open` actions or ask the user to allow Drive mode.
 - `COMPUTER_SAFETY_DENIED` / `COMPUTER_SECURE_FIELD_BLOCKED` / `COMPUTER_CONFIRMATION_DENIED` / `COMPUTER_CONFIRMATION_REQUIRED`: do not retry or bypass; inform the user.
 - `COMPUTER_COORD_INVALID` / `COMPUTER_DISPLAY_STALE`: re-derive coordinates from a fresh screenshot, or use `ref`.

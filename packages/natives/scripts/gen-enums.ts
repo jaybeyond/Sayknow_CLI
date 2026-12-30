@@ -68,6 +68,7 @@ export declare class ComputerController {
   inspectElements(app?: string | undefined | null, limit?: number | undefined | null, excluded?: Array<string> | undefined | null): Promise<AxSnapshot>
   previousSnapshot(snapshotId: number, excluded: Array<string>): AxSnapshot
   resolveTarget(snapshotId?: number | undefined | null, elementId?: number | undefined | null, ref?: string | undefined | null, x?: number | undefined | null, y?: number | undefined | null, excluded?: Array<string> | undefined | null, captureId?: number | undefined | null): Promise<AxSnapshot>
+  focusedElement(excluded?: Array<string> | undefined | null): Promise<AxSnapshot | null>
   commitAx(action: "ax_press" | "ax_focus" | "ax_type", snapshotId: number, elementId: number, text: string | undefined | null, replace: boolean, guard: ComputerGuard): Promise<AxActionResult>
   claim(owner: string, app: string | undefined | null, windowId: number | undefined | null, drive: boolean, explicit: boolean, excluded: Array<string>): string
   /** Reserve before prompting. Drive with no targets reserves the frontmost app and global Drive lock. */

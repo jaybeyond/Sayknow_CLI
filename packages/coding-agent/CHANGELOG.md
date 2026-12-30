@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- `computer`: post-action verification (`COMPUTER_VERIFY_FAILED`) for `ax_type`, `ax_focus`, checkbox `ax_press`, and live Drive `type` (using native `focusedElement` readback) to catch silent input drops, focus drift, unchanged checkboxes, and duplicated writes.
+- `computer`: stuck-run early stopping (`COMPUTER_STUCK_RUN`) when an identical mutating action repeats 3 times without observed UI progress or 3 consecutive actions produce unchanged observations.
+- `computer`: per-app operational notes (`<agentDir>/computer/app-notes.json`, `/computer note [list|set|delete]`, merged over curated macOS app defaults) appended to non-diff `inspect_elements` output for non-excluded apps.
+
+### Changed
+
+- `computer`: strengthened the deterministic safety gate to always confirm payment/login/signing/empty-trash/system-power targets, `Shift+Cmd+Delete` and power chords, and API-key/token/private-key text entry even when `computer.safetyConfirmations=false`; added context-aware checks for focused secure fields, plain `Delete` outside text fields, plain `Return` on focused action/launch buttons or risky dialogs, duplicate message sends within 60 s, and European Latin-script risky labels with localized back-out exceptions.
+- `computer`: unified `getBrowserComputerAdapter` enablement rules with `ComputerTool` (enabled by default on Apple Silicon macOS unless disabled) and connected the active-window indicator overlay helper (`computer.indicator.enabled`) to runtime execution, `/computer display`, and headed browser sessions.
+
+### Fixed
+
+- `computer`: fixed `Ctrl+arrow` Space-switching chords bypassing the display-scope safety gate when `ctrl` normalized to `control`, expanded `keypress` support to full modifiers/letters/digits/symbols/function keys with proper chord flags and cleanup, implemented `title_contains` filtering and display-scope enforcement for `screenshot` (`target: "window"`), and chunked Unicode typing into 20 UTF-16 code units without splitting surrogate pairs.
+
 ## [0.9.23] - 2026-12-29
 
 ### Added

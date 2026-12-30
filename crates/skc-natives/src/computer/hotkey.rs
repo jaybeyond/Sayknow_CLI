@@ -228,7 +228,10 @@ extern "C" fn tap_callback(
 				sup.trigger_double_escape();
 				wake_cleanup_worker();
 			},
-			ArbiterDecision::UserTakeover => sup.trigger_user_takeover(),
+			ArbiterDecision::UserTakeover => {
+				sup.trigger_user_takeover();
+				wake_cleanup_worker();
+			},
 		}
 	}
 	// Listen-only: pass the event through untouched.
@@ -340,11 +343,14 @@ fn ensure_cleanup_worker() -> bool {
 fn cleanup_loop() {
 	loop {
 		thread::park();
-		if Supervisor::global().is_suspended() {
+		let sup = Supervisor::global();
+		if sup.is_suspended() {
 			lease::clear(None, true);
 			crate::computer::capture_stream::stop_all();
 			crate::computer::indicator::clear_for_kill_switch();
 			let _ = crate::computer::virtual_display::teardown_on_kill_switch();
+		} else if sup.is_user_takeover() {
+			crate::computer::indicator::sync();
 		}
 	}
 }

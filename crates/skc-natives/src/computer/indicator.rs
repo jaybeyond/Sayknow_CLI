@@ -381,6 +381,11 @@ pub fn push_items(items: &[IndicatorItem], identify: bool) {
 	if !h.enabled || h.degraded {
 		return;
 	}
+	if let Some(child) = h.child.as_mut()
+		&& matches!(child.try_wait(), Ok(Some(_)))
+	{
+		kill_helper_locked(&mut h);
+	}
 	if items.is_empty() && !identify && h.child.is_none() {
 		return;
 	}
@@ -414,6 +419,54 @@ pub fn push_items(items: &[IndicatorItem], identify: bool) {
 		if stdin.write_all(line.as_bytes()).is_err() || stdin.flush().is_err() {
 			kill_helper_locked(&mut h);
 		}
+	}
+}
+
+/// Recompute overlay rectangles from live facts (leases, registered browser
+/// PIDs, display scope, supervisor status) and push them to the overlay helper.
+///
+/// Fast-paths to a no-op when disabled, degraded, or unconfigured so headless
+/// tests never query CoreGraphics or spawn a helper process.
+pub fn sync() {
+	sync_with_identify(false);
+}
+
+/// Same as [`sync`], optionally flagging an identify flash frame.
+pub fn sync_with_identify(identify: bool) {
+	let should_sync = {
+		let h = HELPER.lock();
+		h.enabled && !h.degraded && (h.command.is_some() || h.child.is_some())
+	};
+	if !should_sync {
+		return;
+	}
+	let leases = crate::computer::lease::indicator_sources();
+	let browser_pids = live_browser_pids();
+	let sup = crate::computer::supervisor::Supervisor::global().status();
+	let (scope_snap, _, displays) = crate::computer::scope::refresh_and_get();
+	let windows = if !sup.suspended && (!leases.is_empty() || !browser_pids.is_empty()) {
+		crate::computer::ax::all_visible_windows()
+	} else {
+		Vec::new()
+	};
+	let items = derive_indicators(
+		&leases,
+		&browser_pids,
+		&scope_snap,
+		sup.user_takeover,
+		sup.suspended,
+		&windows,
+		&displays,
+	);
+	push_items(&items, identify);
+}
+
+/// Terminate the overlay helper subprocess if no active indicator items remain
+/// (used on session disposal so no idle `AppKit` helper lingers after exit).
+pub fn stop_if_idle() {
+	let mut h = HELPER.lock();
+	if h.last_count == 0 && h.child.is_some() {
+		kill_helper_locked(&mut h);
 	}
 }
 
@@ -558,5 +611,42 @@ mod tests {
 
 		// Unregistering unknown id is a no-op (false, no error).
 		assert!(!unregister_browser_pid("breg-nonexistent"));
+	}
+
+	#[test]
+	fn sync_and_push_items_drive_configured_helper_and_stop_when_idle() {
+		// Use `/bin/cat` (a silent stdin reader that exits on EOF) as a fake
+		// helper so this test verifies process spawn, NDJSON frame delivery,
+		// status transition, and idle teardown without launching AppKit UI.
+		configure(true, Some(vec!["/bin/cat".to_string()]));
+		let item = IndicatorItem {
+			kind:   "display".into(),
+			id:     "disp-1".into(),
+			x:      0.0,
+			y:      0.0,
+			width:  1728.0,
+			height: 1117.0,
+			style:  IndicatorStyle::ScopeOnly,
+			badge:  Some("SKC 제어 범위".into()),
+		};
+		push_items(&[item], false);
+		let live = status();
+		assert_eq!(live.state, "live");
+		assert_eq!(live.active_count, 1);
+		assert!(live.helper_pid.is_some());
+
+		push_items(&[], false);
+		stop_if_idle();
+		let idle = status();
+		assert_eq!(idle.state, "idle");
+		assert_eq!(idle.active_count, 0);
+		assert!(idle.helper_pid.is_none());
+
+		// Reset helper config so sibling tests stay clean.
+		configure(false, None);
+		let mut h = HELPER.lock();
+		h.command = None;
+		h.enabled = true;
+		h.degraded = false;
 	}
 }

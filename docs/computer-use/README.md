@@ -83,16 +83,15 @@ logical bounds, surfacing a missing Screen Recording grant as
 real, non-uniform primary-display capture decodes as a PNG with matching
 dimensions (`cargo test -p skc-natives --ignored captures_non_uniform_primary_display`).
 
-This CoreGraphics capture is unfiltered: excluded apps would appear in the
-pixels. `crates/skc-natives/src/computer/screen.rs` adds a ScreenCaptureKit
-capture with an app filter (macOS 14+, no fallback to the unfiltered path), but
-it is not exposed through the N-API `ComputerController` yet. Until it is, the
-TypeScript tool refuses every screenshot (direct, `include_screenshot`,
-`computer.autoScreenshot`, batch) with `COMPUTER_APP_EXCLUDED` whenever
-`computer.capture.excludeApps` is non-empty. The default list is non-empty
-(Keychain Access, Passwords, 1Password, Bitwarden, LastPass, Dashlane,
-KeePassXC, Enpass, Proton Pass), so screenshots are off unless the user empties
-it.
+This legacy CoreGraphics capture is unfiltered and is used only on macOS <14
+when `computer.capture.excludeApps` is empty (otherwise macOS <14 fails closed
+with `COMPUTER_CAPTURE_UNSUPPORTED_OS`). On macOS 14+,
+`crates/skc-natives/src/computer/screen.rs` + `screen.m` are exposed through
+`ComputerController::capture` and run `ScreenCaptureKit` with an
+`SCContentFilter` (`AppFilter::ExceptApps`) that strips excluded apps and active
+indicator overlays natively across `display`, `window` (with `title_contains`
+filtering), and `region` targets, registering frames in `FRAME_REGISTRY` for
+`capture_id` staleness checks.
 
 ## Delivery roadmap
 
@@ -149,10 +148,21 @@ keeping full backward compatibility):
   `computer.pointerTolerance`) immediately aborts Drive-mode execution while
   leaving background AX actions uninterrupted.
 - **Deterministic safety gate (`safety-gate.ts`)**: hard-denies shell-obfuscated
-  dangerous commands, refused URI schemes, and secure fields; requires user
-  confirmation for quit/close/delete/send chords, multi-line typed text, and
-  risky buttons/dialogs targeted by AX actions or hit-tested coordinate
-  clicks/drags (with safe back-out button recognition).
+  dangerous commands, refused URI schemes, and secure fields (both targeted and
+  currently focused); always confirms quit/close/lock/empty-trash/power chords,
+  API-key/token/private-key text entry, and payment/login/signing/system-power
+  targets even with confirmations disabled; confirms delete/send chords, plain
+  `Delete` outside text fields, plain `Return` on focused action/launch buttons
+  or risky dialogs, duplicate message sends, multi-line typed text, and risky
+  buttons/dialogs across English, CJK, and European Latin labels (with safe
+  back-out button recognition).
+- **Post-action verification, stuck-run early stop, and app notes (`ax.rs`, `stuck-guard.ts`, `app-notes.ts`)**:
+  `ax_type`, `ax_focus`, checkbox `ax_press`, and Drive `type` verify post-step
+  state (`COMPUTER_VERIFY_FAILED`) to prevent silent drops, focus drift, and
+  duplicated text; 3 identical no-progress actions or 3 consecutive unchanged
+  observations abort early (`COMPUTER_STUCK_RUN`); curated and user-editable
+  per-app notes (`~/.skc/agent/computer/app-notes.json`, `/computer note`)
+  attach short app quirks to `inspect_elements` output.
 
 ## Verified targets, waits, leases, and replay
 

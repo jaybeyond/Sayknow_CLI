@@ -9,7 +9,13 @@ import {
 	setComputerControllerFactoryForTests,
 	setComputerPlatformForTests,
 } from "../../src/tools/computer";
-import { type DisplayDescriptor, exclusions, observe, resolveDisplaySelector } from "../../src/tools/computer/runtime";
+import {
+	type DisplayDescriptor,
+	exclusions,
+	observe,
+	resolveDisplaySelector,
+	resolveIndicatorHelperCommand,
+} from "../../src/tools/computer/runtime";
 import { evaluateComputerSafetyGate } from "../../src/tools/computer/safety-gate";
 
 function createSession(overrides: Record<string, unknown> = {}): ToolSession {
@@ -265,5 +271,37 @@ describe("computer display scope, live capture, and virtual display", () => {
 				exclusions(session),
 			),
 		).rejects.toThrow(/COMPUTER_STREAM_UNAVAILABLE/);
+	});
+
+	it("wires computer.indicator.enabled into native configureIndicator and resolves helper argv safely", async () => {
+		setComputerPlatformForTests("darwin");
+		setComputerArchForTests("arm64");
+		const configured: Array<{ enabled: boolean; command?: string[] }> = [];
+		const controller: NativeController = {
+			configureIndicator: (enabled, command) => {
+				configured.push({ enabled, command });
+			},
+			listDisplays: () => SAMPLE_DISPLAYS,
+			displayScopeStatus: () => ({ status: "none", generation: 0 }),
+		};
+		setComputerControllerFactoryForTests(() => controller);
+
+		const onTool = new ComputerTool(createSession({ "computer.indicator.enabled": true }));
+		await onTool.execute("ind-1", { action: "list_displays" });
+		const offTool = new ComputerTool(createSession({ "computer.indicator.enabled": false }));
+		await offTool.execute("ind-2", { action: "list_displays" });
+
+		expect(configured.map(c => c.enabled)).toEqual([true, false]);
+		// In bun test runner, helper argv resolves to undefined so tests never spawn AppKit overlays.
+		expect(configured[0]?.command).toBeUndefined();
+		expect(configured[1]?.command).toBeUndefined();
+
+		// Compiled binary and normal CLI entrypoints resolve runnable helper argv.
+		expect(resolveIndicatorHelperCommand(true, undefined)).toEqual([process.execPath, "computer", "__indicator"]);
+		const sourceArgv = resolveIndicatorHelperCommand(false, "/Users/jay/.bun/bin/skc");
+		expect(sourceArgv?.[0]).toBe(process.execPath);
+		expect(sourceArgv?.[1]?.endsWith("src/cli.ts")).toBe(true);
+		expect(sourceArgv?.slice(2)).toEqual(["computer", "__indicator"]);
+		expect(resolveIndicatorHelperCommand(false, "/path/to/foo.test.ts")).toBeUndefined();
 	});
 });

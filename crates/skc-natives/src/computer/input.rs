@@ -56,6 +56,11 @@ pub trait EventSink {
 	fn type_unicode(&mut self, text: &str);
 	/// Press or release a virtual key code.
 	fn key(&mut self, code: u16, down: bool);
+	/// Press or release a virtual key code with explicit macOS `CGEventFlags`.
+	/// Defaults to [`Self::key`] when the sink does not inspect modifier flags.
+	fn key_with_flags(&mut self, code: u16, down: bool, _flags: u64) {
+		self.key(code, down);
+	}
 }
 
 /// Error from an input action.
@@ -84,38 +89,182 @@ impl std::fmt::Display for InputError {
 
 impl std::error::Error for InputError {}
 
-/// Resolve a named key (or single character) to a macOS virtual key code.
-/// Returns `None` for unrecognized names.
+/// macOS `CGEventFlags` bitmasks for chord modifiers.
+pub const MOD_FLAG_SHIFT: u64 = 0x0002_0000;
+pub const MOD_FLAG_CONTROL: u64 = 0x0004_0000;
+pub const MOD_FLAG_OPTION: u64 = 0x0008_0000;
+pub const MOD_FLAG_COMMAND: u64 = 0x0010_0000;
+pub const MOD_FLAG_FN: u64 = 0x0080_0000;
+
+/// Maximum UTF-16 code units per `CGEventKeyboardSetUnicodeString` call on
+/// macOS (longer buffers are silently truncated by CoreGraphics).
+pub const MAX_UNICODE_EVENT_UNITS: usize = 20;
+
+/// Resolve a named key (or single ANSI key character) to a macOS virtual key
+/// code (`<Carbon/HIToolbox/Events.h>`). Returns `None` for unrecognized names.
 #[must_use]
 pub fn key_code_for(name: &str) -> Option<u16> {
-	let code = match name.to_ascii_lowercase().as_str() {
+	if name == " " {
+		return Some(49);
+	}
+	let code = match name.trim().to_ascii_lowercase().as_str() {
+		// Modifiers
+		"cmd" | "command" | "meta" | "super" | "win" | "leftcmd" | "leftcommand" | "leftmeta" => 55,
+		"rightcmd" | "rightcommand" | "rightmeta" => 54,
+		"shift" | "leftshift" => 56,
+		"rightshift" => 60,
+		"capslock" | "caps_lock" => 57,
+		"option" | "opt" | "alt" | "leftoption" | "leftopt" | "leftalt" => 58,
+		"rightoption" | "rightopt" | "rightalt" => 61,
+		"control" | "ctrl" | "leftcontrol" | "leftctrl" => 59,
+		"rightcontrol" | "rightctrl" => 62,
+		"fn" | "function" => 63,
+		// Special & navigation keys
 		"return" | "enter" => 36,
 		"tab" => 48,
 		"space" => 49,
-		"delete" | "backspace" => 51,
+		"delete" | "backspace" | "del" => 51,
 		"escape" | "esc" => 53,
-		"left" | "arrowleft" => 123,
-		"right" | "arrowright" => 124,
-		"down" | "arrowdown" => 125,
-		"up" | "arrowup" => 126,
+		"home" => 115,
+		"pageup" | "page_up" => 116,
+		"forwarddelete" | "forward_delete" | "fwddelete" => 117,
+		"end" => 119,
+		"pagedown" | "page_down" => 121,
+		"left" | "arrowleft" | "arrow_left" => 123,
+		"right" | "arrowright" | "arrow_right" => 124,
+		"down" | "arrowdown" | "arrow_down" => 125,
+		"up" | "arrowup" | "arrow_up" => 126,
+		// ANSI letters
+		"a" => 0,
+		"s" => 1,
+		"d" => 2,
+		"f" => 3,
+		"h" => 4,
+		"g" => 5,
+		"z" => 6,
+		"x" => 7,
+		"c" => 8,
+		"v" => 9,
+		"b" => 11,
+		"q" => 12,
+		"w" => 13,
+		"e" => 14,
+		"r" => 15,
+		"y" => 16,
+		"t" => 17,
+		"o" => 31,
+		"u" => 32,
+		"i" => 34,
+		"p" => 35,
+		"l" => 37,
+		"j" => 38,
+		"k" => 40,
+		"n" => 45,
+		"m" => 46,
+		// ANSI digits
+		"1" => 18,
+		"2" => 19,
+		"3" => 20,
+		"4" => 21,
+		"6" => 22,
+		"5" => 23,
+		"9" => 25,
+		"7" => 26,
+		"8" => 28,
+		"0" => 29,
+		// ANSI punctuation
+		"=" | "equal" | "equals" | "plus" => 24,
+		"-" | "minus" | "hyphen" => 27,
+		"]" | "rightbracket" | "bracketright" => 30,
+		"[" | "leftbracket" | "bracketleft" => 33,
+		"'" | "quote" | "apostrophe" => 39,
+		";" | "semicolon" => 41,
+		"\\" | "backslash" => 42,
+		"," | "comma" => 43,
+		"/" | "slash" => 44,
+		"." | "period" | "dot" => 47,
+		"`" | "grave" | "backquote" | "backtick" | "tilde" => 50,
+		// Function keys
+		"f1" => 122,
+		"f2" => 120,
+		"f3" => 99,
+		"f4" => 118,
+		"f5" => 96,
+		"f6" => 97,
+		"f7" => 98,
+		"f8" => 100,
+		"f9" => 101,
+		"f10" => 109,
+		"f11" => 103,
+		"f12" => 111,
+		"f13" => 105,
+		"f14" => 107,
+		"f15" => 113,
+		"f16" => 106,
+		"f17" => 64,
+		"f18" => 79,
+		"f19" => 80,
+		"f20" => 90,
 		_ => return None,
 	};
 	Some(code)
 }
 
-/// Orchestrates input actions over an [`EventSink`], tracking held buttons so
-/// [`InputController::release_all`] can clean up after an abort or error.
+/// Return the macOS `CGEventFlags` bitmask when `code` is a chord modifier
+/// key, or `0` for non-modifier keys.
+#[must_use]
+pub const fn modifier_flag_for(code: u16) -> u64 {
+	match code {
+		54 | 55 => MOD_FLAG_COMMAND,
+		56 | 60 => MOD_FLAG_SHIFT,
+		58 | 61 => MOD_FLAG_OPTION,
+		59 | 62 => MOD_FLAG_CONTROL,
+		63 => MOD_FLAG_FN,
+		_ => 0,
+	}
+}
+
+/// Split `text` into UTF-16 chunks of at most `max_units` code units without
+/// splitting a surrogate pair across chunk boundaries.
+#[must_use]
+pub fn utf16_chunks(text: &str, max_units: usize) -> Vec<Vec<u16>> {
+	let cap = max_units.max(2);
+	let mut chunks = Vec::new();
+	let mut current = Vec::new();
+	let mut buf = [0u16; 2];
+	for ch in text.chars() {
+		let encoded = ch.encode_utf16(&mut buf);
+		if !current.is_empty() && current.len() + encoded.len() > cap {
+			chunks.push(std::mem::take(&mut current));
+		}
+		current.extend_from_slice(encoded);
+	}
+	if !current.is_empty() {
+		chunks.push(current);
+	}
+	chunks
+}
+
+/// Orchestrates input actions over an [`EventSink`], tracking held buttons and
+/// keys so [`InputController::release_all`] can clean up after an abort or
+/// error.
 pub struct InputController<S: EventSink> {
 	sink:         S,
 	cursor:       LogicalPoint,
 	held_buttons: Vec<MouseButton>,
+	held_keys:    Vec<u16>,
 }
 
 impl<S: EventSink> InputController<S> {
 	/// Construct a controller over `sink`. Prefer [`InputController::guarded`]
 	/// for any path that posts real events.
 	pub const fn new(sink: S) -> Self {
-		Self { sink, cursor: LogicalPoint { x: 0.0, y: 0.0 }, held_buttons: Vec::new() }
+		Self {
+			sink,
+			cursor: LogicalPoint { x: 0.0, y: 0.0 },
+			held_buttons: Vec::new(),
+			held_keys: Vec::new(),
+		}
 	}
 
 	/// The most recent cursor position.
@@ -128,6 +277,12 @@ impl<S: EventSink> InputController<S> {
 	#[must_use]
 	pub const fn has_held_buttons(&self) -> bool {
 		!self.held_buttons.is_empty()
+	}
+
+	/// Whether any keyboard key is currently held.
+	#[must_use]
+	pub const fn has_held_keys(&self) -> bool {
+		!self.held_keys.is_empty()
 	}
 
 	/// Consume the controller and return the underlying sink (e.g. to inspect
@@ -147,6 +302,18 @@ impl<S: EventSink> InputController<S> {
 	fn release(&mut self, at: LogicalPoint, button: MouseButton) {
 		self.sink.mouse_button(at, button, false);
 		self.held_buttons.retain(|held| *held != button);
+	}
+
+	fn press_key(&mut self, code: u16, flags: u64) {
+		self.sink.key_with_flags(code, true, flags);
+		if !self.held_keys.contains(&code) {
+			self.held_keys.push(code);
+		}
+	}
+
+	fn release_key(&mut self, code: u16, flags: u64) {
+		self.sink.key_with_flags(code, false, flags);
+		self.held_keys.retain(|held| *held != code);
 	}
 
 	/// Move the cursor to a screenshot-space pixel on `display`.
@@ -255,27 +422,64 @@ impl<S: EventSink> InputController<S> {
 		self.sink.type_unicode(text);
 	}
 
-	/// Press and release each named key in order.
+	/// Press and release named keys. When `keys` includes modifier keys (such as
+	/// `cmd`, `ctrl`, `option`, `shift`, `fn`), modifiers are held with matching
+	/// `CGEventFlags` across the non-modifier keys and released in reverse
+	/// order. All key names are validated before any event is emitted.
 	///
 	/// # Errors
-	/// Returns [`InputError::UnknownKey`] when a name is unrecognized; keys
-	/// before the failure have already been sent.
+	/// Returns [`InputError::UnknownKey`] when any name is unrecognized (zero
+	/// events emitted).
 	pub fn keypress(&mut self, keys: &[String]) -> Result<(), InputError> {
+		let mut modifiers: Vec<(u16, u64)> = Vec::new();
+		let mut regulars: Vec<u16> = Vec::new();
 		for name in keys {
 			let code = key_code_for(name).ok_or_else(|| InputError::UnknownKey(name.clone()))?;
-			self.sink.key(code, true);
-			self.sink.key(code, false);
+			let flag = modifier_flag_for(code);
+			if flag != 0 {
+				if !modifiers.iter().any(|(c, _)| *c == code) {
+					modifiers.push((code, flag));
+				}
+			} else {
+				regulars.push(code);
+			}
+		}
+
+		if modifiers.is_empty() {
+			for code in regulars {
+				self.sink.key_with_flags(code, true, 0);
+				self.sink.key_with_flags(code, false, 0);
+			}
+			return Ok(());
+		}
+
+		let mut active_flags = 0u64;
+		for &(mod_code, mod_flag) in &modifiers {
+			active_flags |= mod_flag;
+			self.press_key(mod_code, active_flags);
+		}
+		for code in regulars {
+			self.sink.key_with_flags(code, true, active_flags);
+			self.sink.key_with_flags(code, false, active_flags);
+		}
+		for &(mod_code, mod_flag) in modifiers.iter().rev() {
+			active_flags &= !mod_flag;
+			self.release_key(mod_code, active_flags);
 		}
 		Ok(())
 	}
 
-	/// Release every held mouse button (idempotent). Run on abort/error paths
-	/// so a partial drag never leaves a button stuck.
+	/// Release every held mouse button and keyboard key (idempotent). Run on
+	/// abort/error paths so a partial drag or chord never leaves a button or
+	/// modifier stuck.
 	pub fn release_all(&mut self) {
 		let at = self.cursor;
-		let held: Vec<MouseButton> = self.held_buttons.drain(..).collect();
-		for button in held {
+		let held_buttons: Vec<MouseButton> = self.held_buttons.drain(..).collect();
+		for button in held_buttons {
 			self.sink.mouse_button(at, button, false);
+		}
+		for code in self.held_keys.drain(..).rev() {
+			self.sink.key_with_flags(code, false, 0);
 		}
 	}
 }
@@ -290,7 +494,7 @@ mod mac {
 
 	use std::ffi::c_void;
 
-	use super::{EventSink, InputController, MouseButton};
+	use super::{EventSink, InputController, MAX_UNICODE_EVENT_UNITS, MouseButton, utf16_chunks};
 	use crate::computer::{
 		arbiter::SKC_EVENT_USER_DATA,
 		coords::LogicalPoint,
@@ -353,6 +557,7 @@ mod mac {
 			key_down: bool,
 		) -> CgEventRef;
 		fn CGEventKeyboardSetUnicodeString(event: CgEventRef, length: usize, string: *const u16);
+		fn CGEventSetFlags(event: CgEventRef, flags: u64);
 		fn CGEventSetIntegerValueField(event: CgEventRef, field: u32, value: i64);
 		fn CGEventPost(tap: u32, event: CgEventRef);
 		fn CGEventCreate(source: CgEventSourceRef) -> CgEventRef;
@@ -449,29 +654,34 @@ mod mac {
 		}
 
 		fn type_unicode(&mut self, text: &str) {
-			let utf16: Vec<u16> = text.encode_utf16().collect();
-			// SAFETY: down/up keyboard events are created, tagged, populated with the
-			// UTF-16 buffer (valid for the call), posted, and released once each.
-			unsafe {
-				for down in [true, false] {
-					let event = CGEventCreateKeyboardEvent(self.source, 0, down);
-					if event.is_null() {
-						continue;
+			for chunk in utf16_chunks(text, MAX_UNICODE_EVENT_UNITS) {
+				// SAFETY: down/up keyboard events are created, tagged, populated with the
+				// UTF-16 chunk (valid for the call), posted, and released once each.
+				unsafe {
+					for down in [true, false] {
+						let event = CGEventCreateKeyboardEvent(self.source, 0, down);
+						if event.is_null() {
+							continue;
+						}
+						CGEventSetIntegerValueField(
+							event,
+							EVENT_SOURCE_USER_DATA_FIELD,
+							SKC_EVENT_USER_DATA,
+						);
+						CGEventKeyboardSetUnicodeString(event, chunk.len(), chunk.as_ptr());
+						CGEventPost(HID_EVENT_TAP, event);
+						CFRelease(event.cast_const());
 					}
-					CGEventSetIntegerValueField(
-						event,
-						EVENT_SOURCE_USER_DATA_FIELD,
-						SKC_EVENT_USER_DATA,
-					);
-					CGEventKeyboardSetUnicodeString(event, utf16.len(), utf16.as_ptr());
-					CGEventPost(HID_EVENT_TAP, event);
-					CFRelease(event.cast_const());
 				}
 			}
 		}
 
 		fn key(&mut self, code: u16, down: bool) {
-			// SAFETY: created keyboard event is tagged, posted, and released exactly once.
+			self.key_with_flags(code, down, 0);
+		}
+
+		fn key_with_flags(&mut self, code: u16, down: bool, flags: u64) {
+			// SAFETY: created keyboard event is tagged, flagged, posted, and released once.
 			unsafe {
 				let event = CGEventCreateKeyboardEvent(self.source, code, down);
 				if !event.is_null() {
@@ -480,6 +690,7 @@ mod mac {
 						EVENT_SOURCE_USER_DATA_FIELD,
 						SKC_EVENT_USER_DATA,
 					);
+					CGEventSetFlags(event, flags);
 					CGEventPost(HID_EVENT_TAP, event);
 					CFRelease(event.cast_const());
 				}
@@ -518,12 +729,16 @@ mod mac {
 
 #[cfg(test)]
 mod tests {
-	use super::{EventSink, InputController, InputError, MouseButton, SinkOp, key_code_for};
+	use super::{
+		EventSink, InputController, InputError, MOD_FLAG_COMMAND, MOD_FLAG_SHIFT, MouseButton,
+		SinkOp, key_code_for, modifier_flag_for, utf16_chunks,
+	};
 	use crate::computer::coords::{LogicalPoint, NormalizedDisplay};
 
 	#[derive(Default)]
 	struct RecordingSink {
-		ops: Vec<SinkOp>,
+		ops:        Vec<SinkOp>,
+		key_events: Vec<(u16, bool, u64)>,
 	}
 
 	impl EventSink for RecordingSink {
@@ -545,6 +760,11 @@ mod tests {
 
 		fn key(&mut self, code: u16, down: bool) {
 			self.ops.push(SinkOp::Key { code, down });
+		}
+
+		fn key_with_flags(&mut self, code: u16, down: bool, flags: u64) {
+			self.key_events.push((code, down, flags));
+			self.key(code, down);
 		}
 	}
 
@@ -673,7 +893,67 @@ mod tests {
 		assert_eq!(key_code_for("Return"), Some(36));
 		assert_eq!(key_code_for("ESC"), Some(53));
 		assert_eq!(key_code_for("up"), Some(126));
+		assert_eq!(key_code_for("cmd"), Some(55));
+		assert_eq!(key_code_for("Meta"), Some(55));
+		assert_eq!(key_code_for("shift"), Some(56));
+		assert_eq!(key_code_for("ctrl"), Some(59));
+		assert_eq!(key_code_for("option"), Some(58));
+		assert_eq!(key_code_for("a"), Some(0));
+		assert_eq!(key_code_for("C"), Some(8));
+		assert_eq!(key_code_for("0"), Some(29));
+		assert_eq!(key_code_for("f12"), Some(111));
+		assert_eq!(key_code_for(" "), Some(49));
 		assert_eq!(key_code_for("nope"), None);
+		assert_eq!(modifier_flag_for(55), MOD_FLAG_COMMAND);
+		assert_eq!(modifier_flag_for(0), 0);
+	}
+
+	#[test]
+	fn keypress_holds_modifiers_with_flags_and_validates_atomically() {
+		let mut c = InputController::new(RecordingSink::default());
+		// Unknown key anywhere in the chord emits zero events.
+		let err = c
+			.keypress(&["cmd".to_string(), "definitely-not-a-key".to_string()])
+			.unwrap_err();
+		assert!(matches!(err, InputError::UnknownKey(_)));
+		assert!(c.ops_ref().is_empty());
+
+		// Cmd+Shift+D holds modifiers with combined flags and releases in reverse
+		// order.
+		c.keypress(&["Cmd".to_string(), "Shift".to_string(), "D".to_string()])
+			.unwrap();
+		assert!(!c.has_held_keys());
+		assert_eq!(c.sink.key_events, vec![
+			(55, true, MOD_FLAG_COMMAND),
+			(56, true, MOD_FLAG_COMMAND | MOD_FLAG_SHIFT),
+			(2, true, MOD_FLAG_COMMAND | MOD_FLAG_SHIFT),
+			(2, false, MOD_FLAG_COMMAND | MOD_FLAG_SHIFT),
+			(56, false, MOD_FLAG_COMMAND),
+			(55, false, 0),
+		]);
+	}
+
+	#[test]
+	fn release_all_clears_held_keys() {
+		let mut c = InputController::new(RecordingSink::default());
+		c.press_key(55, MOD_FLAG_COMMAND);
+		c.press_key(56, MOD_FLAG_COMMAND | MOD_FLAG_SHIFT);
+		assert!(c.has_held_keys());
+		c.release_all();
+		assert!(!c.has_held_keys());
+		assert_eq!(c.sink.key_events[2..], [(56, false, 0), (55, false, 0)]);
+	}
+
+	#[test]
+	fn utf16_chunks_respects_limit_and_surrogate_pairs() {
+		// 19 ASCII units + 1 emoji (2 UTF-16 units) must not split the surrogate pair.
+		let text = format!("{}😀tail", "a".repeat(19));
+		let chunks = utf16_chunks(&text, 20);
+		assert_eq!(chunks.len(), 2);
+		assert_eq!(chunks[0].len(), 19);
+		assert_eq!(chunks[1].len(), 6); // 2 (emoji) + 4 ("tail")
+		let rejoined: Vec<u16> = chunks.into_iter().flatten().collect();
+		assert_eq!(String::from_utf16(&rejoined).unwrap(), text);
 	}
 
 	// Test-only helpers on the controller.

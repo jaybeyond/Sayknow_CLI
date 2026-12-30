@@ -318,6 +318,34 @@ pub fn clear(owner: Option<&str>, include_explicit: bool) {
 	}
 }
 
+/// Snapshot of live in-process leases for fact-derived overlay indicators (⑩).
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn indicator_sources() -> Vec<crate::computer::indicator::LeaseIndicatorSource> {
+	use crate::computer::indicator::LeaseIndicatorSource;
+
+	let state = STATE.lock();
+	let mut out = Vec::new();
+	for claim in state.claims.values() {
+		if !live(&state, claim) {
+			continue;
+		}
+		let src = if claim.drive {
+			LeaseIndicatorSource::Drive
+		} else if let Some(window_id) = claim.window {
+			LeaseIndicatorSource::Window { pid: claim.pid, window_id }
+		} else if claim.pid > 0 {
+			LeaseIndicatorSource::App { pid: claim.pid }
+		} else {
+			continue;
+		};
+		if !out.contains(&src) {
+			out.push(src);
+		}
+	}
+	out
+}
+
 /// Whether claim `id` of `owner` still covers the target.
 ///
 /// A drive claim covers `drive`, an app claim covers the app and any of its

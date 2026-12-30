@@ -9,6 +9,8 @@
 - `wait_for` conditions and snapshot diff: `packages/coding-agent/src/tools/computer/conditions.ts`
 - Branch decider: `packages/coding-agent/src/tools/computer/decider.ts`
 - Safety gate: `packages/coding-agent/src/tools/computer/safety-gate.ts`
+- Post-action verification, stuck-run guard, and duplicate-send tracker: `packages/coding-agent/src/tools/computer/stuck-guard.ts`
+- Per-app operational notes: `packages/coding-agent/src/tools/computer/app-notes.ts` (`<agentDir>/computer/app-notes.json`, `/computer note`)
 - Trace recorder/parser and replay: `packages/coding-agent/src/tools/computer/{recording,trace,replay}.ts`, CLI `packages/coding-agent/src/commands/computer.ts`
 - Model-facing prompt: `packages/coding-agent/src/prompts/tools/computer.md`
 - Renderer: `packages/coding-agent/src/tools/computer/render.ts`
@@ -27,7 +29,7 @@ When disabled or unsupported, every action including `screenshot` returns `COMPU
 | `computer.enabled` | `false` | Explicit enable; when set, it wins over `alwaysOn`. |
 | `computer.alwaysOn` | `false` | When `computer.enabled` is unset, `false` turns the tool off. Leaving both unset keeps the tool on. |
 | `computer.mode` | `auto` | Execution ceiling: `auto`, `background`, `drive`, `dry_run`. |
-| `computer.safetyConfirmations` | `true` | `false` skips the confirm prompts except quit/close chords; hard denies always apply. |
+| `computer.safetyConfirmations` | `true` | `false` skips standard confirm prompts; quit/close/lock/empty-trash/power chords, payment/login/signing/system-power targets, secret-pattern typing, `isolate_start`, `set_display_scope`, and hard denies still apply. |
 | `computer.pointerTolerance` | `standard` | Drive takeover sensitivity: `standard`, `sensitive`, `assistive`, `off`. |
 | `computer.killSwitchHotkey` | `Control+Option+Command+Escape` | Hotkey shown in stop hints. |
 | `computer.capture.excludeApps` | built-in sensitive list | Bundle ids hidden from capture, inspection, element actions, leases, waits, decider input, and traces. |
@@ -94,7 +96,7 @@ The action object is an exact snake_case schema. CamelCase and unknown fields ar
 | `open` | `target` | none |
 | `claim` | `app` | `window` (CGWindowID) |
 | `release` | `lease` | none |
-| `screenshot` | none | none |
+| `screenshot` | none | `target` (`display` \| `window` \| `region`), `app`, `title_contains`, `x`, `y`, `width`, `height`, `exclude_apps` |
 | `click` | `ref`, or `x` + `y` | `button`, `expect`, `capture_id` |
 | `double_click` | `x`, `y` | `button`, `expect`, `capture_id` |
 | `drag` | `x`, `y`, `to_x`, `to_y` | `button`, `expect`, `capture_id` |
@@ -104,11 +106,11 @@ The action object is an exact snake_case schema. CamelCase and unknown fields ar
 | `keypress` | `keys` (non-empty) | none |
 | `wait` | `ms` | none |
 
-All single actions also accept the shared fields. `button` is `left`, `right`, or `middle`. `capture_id` is accepted and forwarded in the native guard, but native code does not validate it yet.
+All single actions also accept the shared fields. `button` is `left`, `right`, or `middle`. `capture_id` is validated natively against `FRAME_REGISTRY` (failing with `COMPUTER_DISPLAY_STALE` if evicted, belonging to another display, or if a captured window moved or resized). `keypress` supports modifiers (`cmd`, `ctrl`, `option`, `shift`, `fn`), ANSI letters/digits/symbols, navigation keys, and `f1`–`f20`, holding modifiers with `CGEventFlags` across chords and releasing held keys on abort/error.
 
 ### Selectors and refs
 
-- `inspect_elements` prints one row per element with `#N`, role, name, value preview, state, frame, and `ref=r1_…`. Refs match `^r1_[a-zA-Z2-7]{16}$` and come from a structural selector (app, window key, role/identifier/ordinal path); names, values, and coordinates never enter a selector or ref.
+- `inspect_elements` prints one row per element with `#N`, role, name, value preview, state, frame, and `ref=r1_…`. Refs match `^r1_[a-zA-Z2-7]{16}$` and come from a structural selector (app, window key, role/identifier/ordinal path); names, values, and coordinates never enter a selector or ref. When a curated or user-configured app note exists (`<agentDir>/computer/app-notes.json`, managed via `/computer note [list|set|delete]`), a short `App note (<bundleId>): …` line is appended to non-diff output for non-excluded apps.
 - AX actions take exactly one target: `ref`, or `element_id` (optionally with `snapshot_id`, defaulting to the session's latest snapshot). Mixing both is rejected.
 - `click` with `ref` resolves the element live, clicks the center of its frame mapped into primary-display screenshot pixels, and requires the hit-tested element at that point to carry the same verification token.
 - `expect` is `{ref}` or `{role?, name?}` with at least one field. Names are compared after trimming, whitespace collapsing, NFKC normalization, and lowercasing against title, label, or placeholder. A mismatch fails with `COMPUTER_TARGET_MISMATCH` and the found role/name.
@@ -190,7 +192,9 @@ TypeScript resolves each target live (`resolveTarget`), evaluates the safety gat
 
 ## Capture
 
-`screenshot` captures the primary display. The shipped native controller only has the legacy unfiltered CoreGraphics capture; the ScreenCaptureKit filtered path exists in `skc-natives` but is not exposed through N-API. Therefore, when `computer.capture.excludeApps` is non-empty (the default), `screenshot`, `include_screenshot`, `computer.autoScreenshot`, and batch screenshots are refused with `COMPUTER_APP_EXCLUDED` ("Unfiltered capture is unavailable under the current policy") before any pixels are read. Screenshots work only after the user empties the list, which also removes those apps' AX protection. There is no multi-display, full-desktop, streaming, or virtual-display capture.
+On macOS 14+, `screenshot` (`target: "display"` default, `"window"` with `app` and optional `title_contains`, or `"region"` with logical `x`/`y`/`width`/`height`), `include_screenshot`, and `computer.autoScreenshot` run natively through `ScreenCaptureKit` (`ComputerController.capture`) with an `SCContentFilter` excluding `computer.capture.excludeApps` (plus any per-call `exclude_apps` and active indicator overlay helper PIDs). Every captured frame is stored in a bounded native `FRAME_REGISTRY` (16 entries) so subsequent pointer actions can pass `capture_id` to verify the display and window geometry did not move.
+
+On macOS <14, filtered or targeted (`window`/`region`) capture fails closed with `COMPUTER_CAPTURE_UNSUPPORTED_OS`; unfiltered full-display capture via legacy CoreGraphics is permitted only when `computer.capture.excludeApps` is empty. Opt-in in-memory streams (`live_start`/`live_frame`/`live_stop`) and `CGVirtualDisplay` isolation (`isolate_*`) require macOS 14+ and their respective feature flags (`computer.liveCapture.enabled`, `computer.virtualDisplay.enabled`).
 
 Inline images are resized to at most 1568 × 1568 and the `computer.screenshotMaxBytes` budget; the full-resolution PNG is written to a `0700` temp directory as a `0600` file and its path is reported.
 
@@ -199,7 +203,8 @@ Inline images are resized to at most 1568 × 1568 and the `computer.screenshotMa
 - **Global kill-switch & user-only resume:** **Esc twice within 1 second** or `Control+Option+Command+Escape` latches global suspension in every mode. `/computer status` shows supervisor state and the active recording; `/computer resume` in the local TUI clears suspension (never exposed to model tools or remote ACP).
 - **Human input takeover (Drive mode):** untagged human key presses, clicks, scrolls, drags, or pointer motion beyond `computer.pointerTolerance` abort Drive execution (`COMPUTER_USER_TAKEOVER`) and release held buttons. Takeover stays latched for the rest of the turn and clears on the user's next genuine prompt or `/computer resume`. Background AX actions are not interrupted by normal work in other apps.
 - **Secure fields:** `AXSecureTextField` elements and descendants are never listed, never matched by conditions, and blocked with `COMPUTER_SECURE_FIELD_BLOCKED`; a snapshot containing one blocks the action.
-- **Deterministic safety gate:** hard-denies shell-obfuscated dangerous text (`curl | sh`, `sudo`, destructive `rm -rf`, raw disk writes, etc.) and `open` schemes other than `http`, `https`, `mailto`. It asks for confirmation on quit/close chords (always, even with confirmations off), delete/send chords, typed line breaks, and risky targets (Send/Delete/Pay/Login-style names or controls inside high-risk dialogs, with back-out buttons like `Cancel`/`취소` exempt). Risky-target rules apply to `ax_press`, `ax_type`, and the hit-tested element of `click`, `double_click`, and each `drag` endpoint. Without an interactive UI, a confirm verdict fails with `COMPUTER_CONFIRMATION_REQUIRED`.
+- **Deterministic safety gate:** hard-denies shell-obfuscated dangerous text (`curl | sh`, `sudo`, destructive `rm -rf`, raw disk writes, etc.), `open` schemes other than `http`, `https`, `mailto`, and secure fields (targeted or currently focused via `focusedElement`). Always requires confirmation even with `computer.safetyConfirmations=false` for quit/close/lock chords (`Cmd+Q`/`Cmd+W`), Empty Trash (`Shift+Cmd+Delete`), system power chords, API keys/tokens/private keys typed into normal fields, `isolate_start`/`set_display_scope`, and payment/login/signing/system-power targets or dialogs. Also confirms delete/send chords, plain `Delete` outside text fields, plain `Return` on focused action/launch buttons or risky dialogs, typed line breaks, duplicate message sends within 60 s, and risky targets across English, CJK, and European Latin labels (with localized back-out buttons like `Cancel`/`취소`/`Annuler`/`Abbrechen` exempt). Without an interactive UI, a confirm verdict fails with `COMPUTER_CONFIRMATION_REQUIRED`.
+- **Post-action verification & stuck-run early stop:** `ax_type` verifies post-write `AXValue` readback (catching silent drops and duplicated writes without echoing raw text), `ax_focus` verifies `AXFocused`, `ax_press` on `AXCheckBox` verifies toggle state changes, and Drive `type` verifies focused text-field updates and focus retention via `focusedElement` (`COMPUTER_VERIFY_FAILED`). Repeating an identical action 3 times without observed UI progress or producing 3 consecutive unchanged observations aborts early with `COMPUTER_STUCK_RUN`.
 
 ## Coordinate contract
 
@@ -217,8 +222,9 @@ Stable computer error codes include:
 
 - Availability and supervisor: `COMPUTER_DISABLED`, `COMPUTER_UNAVAILABLE`, `COMPUTER_SUSPENDED`, `COMPUTER_SUPERVISOR_NOT_LIVE`, `COMPUTER_USER_TAKEOVER`, `COMPUTER_CANCELLED`, `COMPUTER_PERMISSION_REQUIRED`
 - Policy and safety: `COMPUTER_APP_EXCLUDED`, `COMPUTER_MODE_RESTRICTED`, `COMPUTER_SAFETY_DENIED`, `COMPUTER_CONFIRMATION_REQUIRED`, `COMPUTER_CONFIRMATION_DENIED`, `COMPUTER_SECURE_FIELD_BLOCKED`
-- Targets: `COMPUTER_ELEMENT_STALE`, `COMPUTER_ELEMENT_DISABLED`, `COMPUTER_ELEMENT_AMBIGUOUS`, `COMPUTER_TARGET_MISMATCH`, `COMPUTER_TARGET_UNVERIFIABLE`, `COMPUTER_APP_NOT_FOUND`, `COMPUTER_OPEN_NOT_FOUND`, `COMPUTER_AX_FAILED`
-- Coordinates: `COMPUTER_COORD_INVALID`, `COMPUTER_DISPLAY_STALE`
+- Targets & verification: `COMPUTER_ELEMENT_STALE`, `COMPUTER_ELEMENT_DISABLED`, `COMPUTER_ELEMENT_AMBIGUOUS`, `COMPUTER_TARGET_MISMATCH`, `COMPUTER_TARGET_UNVERIFIABLE`, `COMPUTER_APP_NOT_FOUND`, `COMPUTER_OPEN_NOT_FOUND`, `COMPUTER_AX_FAILED`, `COMPUTER_VERIFY_FAILED`, `COMPUTER_STUCK_RUN`
+- Coordinates and keys: `COMPUTER_COORD_INVALID`, `COMPUTER_DISPLAY_STALE`, `COMPUTER_UNKNOWN_KEY`
+- Capture, scope, and features: `COMPUTER_CAPTURE_UNSUPPORTED_OS`, `COMPUTER_CAPTURE_TARGET_NOT_FOUND`, `COMPUTER_WINDOW_AMBIGUOUS`, `COMPUTER_OUT_OF_SCOPE`, `COMPUTER_DISPLAY_SCOPE_LOST`, `COMPUTER_DISPLAY_NOT_FOUND`, `COMPUTER_DISPLAY_AMBIGUOUS`, `COMPUTER_STREAM_LIMIT`, `COMPUTER_STREAM_UNAVAILABLE`, `COMPUTER_VIRTUAL_DISPLAY_UNAVAILABLE`, `COMPUTER_VIRTUAL_DISPLAY_FAILED`, `COMPUTER_FEATURE_DISABLED`
 - Waits and planning: `COMPUTER_WAIT_TIMEOUT`, `COMPUTER_WAIT_INVALID`, `COMPUTER_STREAM_UNAVAILABLE`, `COMPUTER_NEEDS_PLANNER`
 - Leases and guard: `COMPUTER_APP_BUSY`, `COMPUTER_DRIVE_BUSY`, `COMPUTER_LEASE_UNAVAILABLE`, `COMPUTER_GUARD_REQUIRED`
 - Replay: `COMPUTER_TRACE_INVALID`, `COMPUTER_REPLAY_MISMATCH`, `COMPUTER_REPLAY_UNSUPPORTED_STEP`

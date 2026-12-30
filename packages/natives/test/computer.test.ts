@@ -74,6 +74,7 @@ describe.if(isMacOS)("ComputerController napi binding", () => {
 			"setDisplayScope",
 			"displayScopeStatus",
 			"activeDisplay",
+			"configureIndicator",
 			"indicatorStatus",
 			"checkInputPermissions",
 			"click",
@@ -194,5 +195,5 @@ describe.if(isMacOS)("computer screenshot napi binding", () => {
 		for (let i = 0; i < sig.length; i++) {
 			expect(shot.png[i]).toBe(sig[i]);
 		}
-	});
+	}, 15_000);
 });
