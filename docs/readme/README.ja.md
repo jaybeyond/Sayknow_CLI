@@ -49,11 +49,21 @@ sonar -> blueprint -> voyage
 
 ## インストールとクイックスタート
 
+[GitHub Releases](https://github.com/jaybeyond/Sayknow_CLI/releases) からビルド済みスタンドアロンバイナリをインストールします（macOS / Linux / Windows 対応、**Bun・Node・Rust 不要**）：
+
 ```sh
-curl -fsSL https://bun.sh/install | bash
-bun install -g sayknow-cli       # または: npm install -g sayknow-cli
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh | sh
 skc --version
 ```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.ps1 | iex
+skc --version
+```
+
+アップデートはターミナルから `skc update` を実行してください（旧 npm / Bun グローバル導入からの移行は [英語 README](../../README.md#install) を参照）。
 
 ```sh
 skc                              # 現在のリポジトリで起動

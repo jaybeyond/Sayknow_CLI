@@ -307,6 +307,78 @@ function Assert-BinaryChecksum {
     }
 }
 
+function Find-ShadowingSkc {
+    param(
+        [string]$InstalledPath,
+        [bool]$IncludeSessionPath = $true
+    )
+
+    $normalizedInstalled = [System.IO.Path]::GetFullPath($InstalledPath)
+    $pathLists = @()
+    $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ($machinePath) { $pathLists += ($machinePath -split ';') }
+    if ($userPath) { $pathLists += ($userPath -split ';') }
+    if ($IncludeSessionPath -and $env:Path) { $pathLists += ($env:Path -split ';') }
+
+    $seen = @{}
+    foreach ($rawDir in $pathLists) {
+        if (-not $rawDir) { continue }
+        $dir = $rawDir.Trim().Trim('"')
+        if (-not $dir) { continue }
+        $key = $dir.ToLowerInvariant()
+        if ($seen.ContainsKey($key)) { continue }
+        $seen[$key] = $true
+
+        foreach ($name in @("skc.exe", "skc.cmd", "skc.bat", "skc.ps1", "skc")) {
+            $candidate = Join-Path $dir $name
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                $normalizedCandidate = [System.IO.Path]::GetFullPath($candidate)
+                if ($normalizedCandidate.Equals($normalizedInstalled, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return $null
+                }
+                return $normalizedCandidate
+            }
+        }
+    }
+
+    return $null
+}
+
+function Warn-IfShadowed {
+    param(
+        [string]$InstalledPath,
+        [bool]$IncludeSessionPath = $true
+    )
+
+    $shadowingPath = Find-ShadowingSkc -InstalledPath $InstalledPath -IncludeSessionPath $IncludeSessionPath
+    if (-not $shadowingPath) {
+        return $false
+    }
+
+    $bunBinDir = if ($env:BUN_INSTALL) {
+        Join-Path $env:BUN_INSTALL "bin"
+    } elseif ($env:USERPROFILE) {
+        Join-Path $env:USERPROFILE ".bun\bin"
+    } else {
+        $null
+    }
+    Write-Host ""
+    Write-Host "⚠ Warning: 'skc' in your PATH currently resolves to $shadowingPath instead of $InstalledPath." -ForegroundColor Yellow
+    Write-Host "  Remove the legacy install (or place $InstallDir earlier in PATH) so 'skc' uses the standalone binary:" -ForegroundColor Yellow
+    if (($bunBinDir -and $shadowingPath -like "$bunBinDir\*") -or $shadowingPath -match '[\\/]\.bun[\\/]bin[\\/]') {
+        Write-Host "    bun remove -g sayknow-cli @sayknow-cli/coding-agent" -ForegroundColor Yellow
+    } elseif ($shadowingPath -match '(node_modules|[\\/](npm|nvm|volta|fnm|pnpm|yarn)[\\/])') {
+        Write-Host "    npm uninstall -g sayknow-cli @sayknow-cli/coding-agent" -ForegroundColor Yellow
+    } else {
+        Write-Host "    bun remove -g sayknow-cli @sayknow-cli/coding-agent" -ForegroundColor Yellow
+        Write-Host "    npm uninstall -g sayknow-cli @sayknow-cli/coding-agent" -ForegroundColor Yellow
+        Write-Host "    # Or remove $shadowingPath / place $InstallDir earlier in PATH" -ForegroundColor Yellow
+    }
+    Write-Host "  Then open a new terminal and verify with 'skc --version'." -ForegroundColor Yellow
+    return $true
+}
+
 function Install-Binary {
     if ($Ref) {
         Write-Host "Fetching release $Ref..."
@@ -353,19 +425,22 @@ function Install-Binary {
     Write-Host ""
     Write-Host "✓ Installed skc to $OutPath" -ForegroundColor Green
 
-    # Add to PATH if not already there
+    # Add to PATH if not already there (prepend so standalone binary wins over legacy Bun/npm shims)
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
     $needsRestart = $UserPath -notlike "*$InstallDir*"
     if ($needsRestart) {
         Write-Host "Adding $InstallDir to PATH..."
-        [Environment]::SetEnvironmentVariable("Path", "$UserPath;$InstallDir", "User")
+        $newUserPath = if ($UserPath) { "$InstallDir;$UserPath" } else { $InstallDir }
+        [Environment]::SetEnvironmentVariable("Path", $newUserPath, "User")
     }
 
     Configure-BashShell
 
-    if ($needsRestart) {
+    $shadowed = Warn-IfShadowed -InstalledPath $OutPath -IncludeSessionPath (-not $needsRestart)
+
+    if ($needsRestart -and -not $shadowed) {
         Write-Host "Restart your terminal, then run 'skc' to get started!"
-    } else {
+    } elseif (-not $shadowed) {
         Write-Host "Run 'skc' to get started!"
     }
     } finally {

@@ -1,11 +1,20 @@
 # sayknow-cli
 
-One-line npm package for the Sayknow-CLI (`skc`) coding-agent harness.
+Sayknow-CLI (`skc`) is distributed as a prebuilt standalone binary on [GitHub Releases](https://github.com/jaybeyond/Sayknow_CLI/releases) — no Bun, Node, or Rust toolchain required:
 
 ```sh
-bun install -g sayknow-cli       # or: npm install -g sayknow-cli
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh | sh
 skc --version
 ```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.ps1 | iex
+skc --version
+```
+
+Update anytime from your terminal with `skc update`.
 
 ## Highlights
 

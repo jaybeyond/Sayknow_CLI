@@ -49,11 +49,21 @@ sonar -> blueprint -> voyage
 
 ## Installation et démarrage rapide
 
+Installez le binaire autonome précompilé depuis [GitHub Releases](https://github.com/jaybeyond/Sayknow_CLI/releases) (macOS, Linux et Windows — **sans Bun, Node ni Rust**) :
+
 ```sh
-curl -fsSL https://bun.sh/install | bash
-bun install -g sayknow-cli       # ou : npm install -g sayknow-cli
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh | sh
 skc --version
 ```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.ps1 | iex
+skc --version
+```
+
+Pour mettre à jour ensuite, exécutez `skc update` dans votre terminal (pour migrer depuis une ancienne installation npm ou Bun, voir le [README en anglais](../../README.md#install)).
 
 ```sh
 skc                              # lancer dans le dépôt courant

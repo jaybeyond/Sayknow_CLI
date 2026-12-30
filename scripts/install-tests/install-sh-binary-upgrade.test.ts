@@ -77,13 +77,17 @@ function writeCurlShim(
 	fs.chmodSync(shimPath, 0o755);
 }
 
-async function runInstaller(extraArgs: string[] = ["--binary"]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+async function runInstaller(
+	extraArgs: string[] = ["--binary"],
+	envOverrides: Record<string, string> = {},
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
 	const proc = Bun.spawn(["sh", installScript, ...extraArgs], {
 		env: {
 			...process.env,
 			PATH: `${sandbox.shimDir}:/usr/bin:/bin`,
 			SKC_INSTALL_DIR: sandbox.installDir,
 			NEW_BINARY_CONTENT,
+			...envOverrides,
 		},
 		stdout: "pipe",
 		stderr: "pipe",
@@ -189,5 +193,63 @@ describe("install.sh binary upgrades", () => {
 
 		expect(result.exitCode).toBe(0);
 		expect(fs.readFileSync(path.join(sandbox.installDir, "skc"), "utf8")).toBe(NEW_BINARY_CONTENT);
+	});
+
+	test("warns with bun remove hint when a legacy .bun/bin/skc shadows the installed binary", async () => {
+		const bunBinDir = path.join(sandbox.root, "home", ".bun", "bin");
+		fs.mkdirSync(bunBinDir, { recursive: true });
+		const legacySkc = path.join(bunBinDir, "skc");
+		fs.writeFileSync(legacySkc, EXISTING_BINARY);
+		fs.chmodSync(legacySkc, 0o755);
+		writeCurlShim(sandbox.shimDir, { downloadFails: false });
+
+		const result = await runInstaller([], {
+			PATH: `${sandbox.shimDir}:${bunBinDir}:${sandbox.installDir}:/usr/bin:/bin`,
+		});
+
+		expect(result.exitCode).toBe(0);
+		expect(fs.readFileSync(path.join(sandbox.installDir, "skc"), "utf8")).toBe(NEW_BINARY_CONTENT);
+		expect(result.stdout).toContain(`currently resolves to ${legacySkc}`);
+		expect(result.stdout).toContain("bun remove -g sayknow-cli @sayknow-cli/coding-agent");
+		expect(result.stdout).not.toContain("Run 'skc' to get started!");
+	});
+
+	test("warns with npm uninstall hint when a symlinked global npm skc shadows the installed binary", async () => {
+		const prefixBin = path.join(sandbox.root, "homebrew", "bin");
+		const npmPkgBin = path.join(sandbox.root, "homebrew", "lib", "node_modules", "sayknow-cli", "bin");
+		fs.mkdirSync(prefixBin, { recursive: true });
+		fs.mkdirSync(npmPkgBin, { recursive: true });
+		const npmTarget = path.join(npmPkgBin, "skc.js");
+		fs.writeFileSync(npmTarget, EXISTING_BINARY);
+		fs.chmodSync(npmTarget, 0o755);
+		const legacySkc = path.join(prefixBin, "skc");
+		fs.symlinkSync("../lib/node_modules/sayknow-cli/bin/skc.js", legacySkc);
+		writeCurlShim(sandbox.shimDir, { downloadFails: false });
+
+		const result = await runInstaller([], {
+			PATH: `${sandbox.shimDir}:${prefixBin}:${sandbox.installDir}:/usr/bin:/bin`,
+		});
+
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).toContain(`currently resolves to ${legacySkc}`);
+		expect(result.stdout).toContain("npm uninstall -g sayknow-cli @sayknow-cli/coding-agent");
+		expect(result.stdout).not.toContain("Run 'skc' to get started!");
+	});
+
+	test("does not warn when SKC_INSTALL_DIR resolves first in PATH", async () => {
+		const bunBinDir = path.join(sandbox.root, "home", ".bun", "bin");
+		fs.mkdirSync(bunBinDir, { recursive: true });
+		const legacySkc = path.join(bunBinDir, "skc");
+		fs.writeFileSync(legacySkc, EXISTING_BINARY);
+		fs.chmodSync(legacySkc, 0o755);
+		writeCurlShim(sandbox.shimDir, { downloadFails: false });
+
+		const result = await runInstaller([], {
+			PATH: `${sandbox.shimDir}:${sandbox.installDir}:${bunBinDir}:/usr/bin:/bin`,
+		});
+
+		expect(result.exitCode).toBe(0);
+		expect(result.stdout).not.toContain("Warning: 'skc' in your PATH");
+		expect(result.stdout).toContain("Run 'skc' to get started!");
 	});
 });

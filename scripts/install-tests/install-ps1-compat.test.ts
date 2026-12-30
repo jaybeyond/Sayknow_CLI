@@ -45,6 +45,15 @@ describe("install.ps1 Windows PowerShell 5.1 compatibility", () => {
 		);
 	});
 
+	test("prepends InstallDir to User PATH and warns when a legacy skc shadows the standalone binary", async () => {
+		const installer = await Bun.file(installPs1Path).text();
+		expect(installer).toContain('"$InstallDir;$UserPath"');
+		expect(installer).toContain("function Find-ShadowingSkc");
+		expect(installer).toContain("function Warn-IfShadowed");
+		expect(installer).toContain("bun remove -g sayknow-cli @sayknow-cli/coding-agent");
+		expect(installer).toContain("npm uninstall -g sayknow-cli @sayknow-cli/coding-agent");
+	});
+
 	test.skipIf(!pwsh)("parses without syntax errors under PowerShell", async () => {
 		const script = [
 			"$errors = $null",

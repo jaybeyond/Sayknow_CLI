@@ -255,6 +255,64 @@ acquire_install_lock() {
     LOCK_OWNED="1"
 }
 
+warn_if_shadowed() {
+    installed_path="${INSTALL_DIR}/skc"
+    SHADOWED_SKC=""
+    hash -r 2>/dev/null || true
+    resolved_path="$(command -v skc 2>/dev/null || true)"
+    if [ -z "$resolved_path" ]; then
+        return 0
+    fi
+
+    installed_dir_real="$(cd "$(dirname "$installed_path")" 2>/dev/null && pwd -P || true)"
+    resolved_dir_real="$(cd "$(dirname "$resolved_path")" 2>/dev/null && pwd -P || true)"
+    if [ -n "$installed_dir_real" ] && [ -n "$resolved_dir_real" ]; then
+        installed_norm="${installed_dir_real}/$(basename "$installed_path")"
+        resolved_norm="${resolved_dir_real}/$(basename "$resolved_path")"
+    else
+        installed_norm="$installed_path"
+        resolved_norm="$resolved_path"
+    fi
+
+    if [ "$resolved_norm" = "$installed_norm" ]; then
+        return 0
+    fi
+
+    link_target="$(readlink "$resolved_path" 2>/dev/null || true)"
+    if [ -n "$link_target" ]; then
+        case "$link_target" in
+            /*) link_full="$link_target" ;;
+            *)  link_full="$(dirname "$resolved_path")/$link_target" ;;
+        esac
+        link_dir_real="$(cd "$(dirname "$link_full")" 2>/dev/null && pwd -P || true)"
+        if [ -n "$link_dir_real" ] && [ "${link_dir_real}/$(basename "$link_full")" = "$installed_norm" ]; then
+            return 0
+        fi
+    fi
+
+    SHADOWED_SKC="$resolved_path"
+    bun_root="${BUN_INSTALL:-$HOME/.bun}"
+    bun_bin_dir="${bun_root%/}/bin"
+    echo ""
+    echo "⚠ Warning: 'skc' in your PATH currently resolves to ${resolved_path} instead of ${installed_path}."
+    echo "  Remove the legacy install (or place ${INSTALL_DIR} earlier in PATH) so 'skc' uses the standalone binary:"
+    case "${resolved_path}|${link_target}" in
+        "${bun_bin_dir}/"*|*"/.bun/bin/"*|*"/.bun/"*)
+            echo "    bun remove -g sayknow-cli @sayknow-cli/coding-agent"
+            ;;
+        *"node_modules"*|*"npm"*|*"nvm"*|*"volta"*|*"fnm"*|*"pnpm"*|*"yarn"*)
+            echo "    npm uninstall -g sayknow-cli @sayknow-cli/coding-agent"
+            ;;
+        *)
+            echo "    bun remove -g sayknow-cli @sayknow-cli/coding-agent 2>/dev/null || true"
+            echo "    npm uninstall -g sayknow-cli @sayknow-cli/coding-agent 2>/dev/null || true"
+            echo "    # Or remove ${resolved_path} / place ${INSTALL_DIR} earlier in PATH"
+            ;;
+    esac
+    echo "  Then open a new shell (or run 'hash -r') and verify with 'skc --version'."
+    return 0
+}
+
 # Install binary from GitHub releases
 install_binary() {
     # Detect platform
@@ -318,10 +376,17 @@ install_binary() {
     echo ""
     echo "✓ Installed skc to ${INSTALL_DIR}/skc"
 
-    # Check if in PATH
+    # Check if in PATH and whether a legacy install shadows it
+    warn_if_shadowed
     case ":$PATH:" in
-        *":$INSTALL_DIR:"*) echo "Run 'skc' to get started!" ;;
-        *) echo "Add ${INSTALL_DIR} to your PATH, then run 'skc'" ;;
+        *":$INSTALL_DIR:"*)
+            if [ -z "$SHADOWED_SKC" ]; then
+                echo "Run 'skc' to get started!"
+            fi
+            ;;
+        *)
+            echo "Add ${INSTALL_DIR} to your PATH, then run 'skc'"
+            ;;
     esac
 }
 

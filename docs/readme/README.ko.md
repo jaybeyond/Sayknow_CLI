@@ -68,18 +68,30 @@ sonar -> blueprint -> voyage
 
 ## 설치
 
-```sh
-# 1. Bun 설치 (bun >= 1.3.14가 이미 있다면 생략)
-curl -fsSL https://bun.sh/install | bash
+SKC는 [GitHub Releases](https://github.com/jaybeyond/Sayknow_CLI/releases)에서 macOS(Apple Silicon + Intel), Linux(x64/arm64), Windows(x64)용 프리빌드 단독 바이너리로 배포됩니다 — **Bun, Node, Rust 툴체인이 필요 없습니다**:
 
-# 2. skc 설치 및 확인
-bun install -g sayknow-cli       # 또는: npm install -g sayknow-cli
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh | sh
 skc --version
 ```
 
-프리빌드 네이티브(macOS·Linux·Windows)가 포함돼 있어 Rust 툴체인이나 빌드가 필요 없습니다. 업데이트는 `npm install -g sayknow-cli@latest` 또는 터미널에서 `skc update`를 실행하세요.
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.ps1 | iex
+skc --version
+```
 
-> 이전에 소스(`git clone`)로 설치했다면 한 번만 `rm -f ~/.local/bin/skc && npm install -g sayknow-cli`로 전환하세요. 소스 개발 설치 및 `skc-fast` 빌드는 [영문 README](../../README.md#install-from-source-development)를 참고하세요.
+설치 스크립트는 릴리즈 매니페스트의 SHA-256 체크섬을 검증한 뒤 `~/.local/bin/skc`(Windows는 `%LOCALAPPDATA%\skc\skc.exe`)에 설치합니다. 이후 업데이트는 터미널에서 `skc update`를 실행하세요.
+
+> **기존 npm 또는 Bun 글로벌 설치에서 전환하는 경우**: 단독 바이너리가 `PATH`에서 우선되도록 기존 패키지를 한 번 제거한 뒤 위 설치 명령을 실행하세요:
+> ```sh
+> bun remove -g sayknow-cli @sayknow-cli/coding-agent 2>/dev/null || true
+> npm uninstall -g sayknow-cli @sayknow-cli/coding-agent 2>/dev/null || true
+> curl -fsSL https://raw.githubusercontent.com/jaybeyond/Sayknow_CLI/main/scripts/install.sh | sh
+> ```
+>
+> 소스 개발 설치 및 `skc-fast` 빌드는 [영문 README](../../README.md#install-from-source-development)를 참고하세요.
 
 ## 빠른 시작
 
