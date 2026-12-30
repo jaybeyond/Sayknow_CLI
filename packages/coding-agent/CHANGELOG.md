@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.24] - 2026-12-30
+
 ### Added
 
 - `computer`: post-action verification (`COMPUTER_VERIFY_FAILED`) for `ax_type`, `ax_focus`, checkbox `ax_press`, and live Drive `type` (using native `focusedElement` readback) to catch silent input drops, focus drift, unchanged checkboxes, and duplicated writes.
