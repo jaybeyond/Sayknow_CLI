@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.9.26] - 2026-12-31
+
+### Changed
+
+- `install.sh` / `install.ps1`: detect and warn when an older `skc` binary earlier in `PATH` (such as a legacy Bun or npm global install) shadows the newly installed GitHub Releases binary, print targeted uninstall commands, and prepend `%LOCALAPPDATA%\skc` to User `PATH` on Windows.
+- Updated localized READMEs (`ko`, `zh`, `ja`, `es`, `fr`, `de`) and `packages/sayknow-cli/README.md` to document GitHub Releases installation and `skc update`.
+
 ## [0.9.25] - 2026-12-30
 
 ### Added
