@@ -52,10 +52,12 @@ import {
 	createWatchdog,
 	getOpenAIStreamIdleTimeoutMs,
 	getProviderFirstEventTimeoutFallbackMs,
+	getProviderStreamIdleTimeoutFallbackMs,
 	getStreamFirstEventTimeoutMs,
 	iterateWithIdleTimeout,
 } from "../utils/idle-iterator";
 import { isCompleteJson, parseStreamingJson } from "../utils/json-parse";
+import { isLocalBaseUrl, isLocalProvider } from "../utils/local-endpoint";
 import { parseGitHubCopilotApiKey } from "../utils/oauth/github-copilot";
 import { getKimiCommonHeaders } from "../utils/oauth/kimi";
 import { notifyProviderResponse } from "../utils/provider-response";
@@ -527,7 +529,6 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 
 		try {
 			const apiKey = options?.apiKey || getEnvApiKey(model.provider) || "";
-			const idleTimeoutMs = options?.streamIdleTimeoutMs ?? getOpenAIStreamIdleTimeoutMs();
 			const {
 				client,
 				copilotPremiumRequests,
@@ -548,6 +549,9 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				options?.fallbackManaged ? 0 : options?.requestMaxRetries,
 				options?.sessionId,
 			);
+			const idleTimeoutMs =
+				options?.streamIdleTimeoutMs ??
+				getOpenAIStreamIdleTimeoutMs(getProviderStreamIdleTimeoutFallbackMs(model.provider, baseUrl));
 			const premiumRequestsTotal = copilotPremiumRequests;
 			getCapturedErrorResponse = captureErrorResponse;
 			let appliedToolStrictMode: AppliedToolStrictMode = "mixed";
@@ -637,7 +641,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 			const firstEventFallbackMs =
 				model.provider === "alibaba-token-plan"
 					? ALIBABA_TOKEN_PLAN_FIRST_EVENT_TIMEOUT_MS
-					: getProviderFirstEventTimeoutFallbackMs(model.provider);
+					: getProviderFirstEventTimeoutFallbackMs(model.provider, baseUrl);
 			const firstEventTimeoutMs =
 				options?.streamFirstEventTimeoutMs ?? getStreamFirstEventTimeoutMs(idleTimeoutMs, firstEventFallbackMs);
 			const firstEventWatchdog = createWatchdog(firstEventTimeoutMs, () =>
@@ -648,7 +652,17 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 			}
 			stream.push({ type: "start", partial: output });
 
-			const parseMiniMaxThinkTags = model.provider === "minimax-code" || model.provider === "minimax-code-cn";
+			const resolvedStreamCompat = resolveOpenAICompat(model, baseUrl);
+			const inlineThinkTagMode: "off" | "always" | "leading" =
+				resolvedStreamCompat.parseInlineThinkTags === false
+					? "off"
+					: resolvedStreamCompat.parseInlineThinkTags === true ||
+							model.provider === "minimax-code" ||
+							model.provider === "minimax-code-cn"
+						? "always"
+						: isLocalProvider(model.provider) || isLocalBaseUrl(baseUrl)
+							? "leading"
+							: "off";
 			// Some OpenAI-compatible DeepSeek hosts (including NVIDIA NIM and DeepSeek's
 			// native API) leak chat-template tool-call markers in `delta.content` even
 			// though tool calls are also surfaced structurally. Strip the leaked markers
@@ -732,6 +746,9 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 
 			let taggedTextBuffer = "";
 			let insideTaggedThinking = false;
+			let activeThinkCloseTag: "</think>" | "</thinking>" | undefined;
+			let inlineThinkState: "pending" | "active" | "disabled" =
+				inlineThinkTagMode === "always" ? "active" : inlineThinkTagMode === "leading" ? "pending" : "disabled";
 			// One guard per channel: interleaving visible text and reasoning through
 			// a single instance would splice unrelated tokens into the same window.
 			// Tool-call frames are never fed through either guard.
@@ -845,40 +862,6 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				emitThinkingText(thinkingFenceStripper.feed(thinking), signature);
 			};
 
-			const flushTaggedTextBuffer = () => {
-				while (taggedTextBuffer.length > 0) {
-					if (insideTaggedThinking) {
-						const closingTag = findFirstTag(taggedTextBuffer, MINIMAX_THINK_CLOSE_TAGS);
-						if (closingTag) {
-							appendThinkingDelta(taggedTextBuffer.slice(0, closingTag.index));
-							taggedTextBuffer = taggedTextBuffer.slice(closingTag.index + closingTag.tag.length);
-							insideTaggedThinking = false;
-							continue;
-						}
-
-						const trailingPartialTag = getTrailingPartialTag(taggedTextBuffer, MINIMAX_THINK_CLOSE_TAGS);
-						const flushLength = taggedTextBuffer.length - trailingPartialTag.length;
-						appendThinkingDelta(taggedTextBuffer.slice(0, flushLength));
-						taggedTextBuffer = trailingPartialTag;
-						break;
-					}
-
-					const openingTag = findFirstTag(taggedTextBuffer, MINIMAX_THINK_OPEN_TAGS);
-					if (openingTag) {
-						appendTextDelta(taggedTextBuffer.slice(0, openingTag.index));
-						taggedTextBuffer = taggedTextBuffer.slice(openingTag.index + openingTag.tag.length);
-						insideTaggedThinking = true;
-						continue;
-					}
-
-					const trailingPartialTag = getTrailingPartialTag(taggedTextBuffer, MINIMAX_THINK_OPEN_TAGS);
-					const flushLength = taggedTextBuffer.length - trailingPartialTag.length;
-					appendTextDelta(taggedTextBuffer.slice(0, flushLength));
-					taggedTextBuffer = trailingPartialTag;
-					break;
-				}
-			};
-
 			let deepseekStripBuffer = "";
 			const flushDeepseekStripBuffer = (final: boolean): void => {
 				if (deepseekStripBuffer.length === 0) return;
@@ -924,6 +907,78 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				if (!kimiHealer) return;
 				const calls = kimiHealer.drainCompleted();
 				for (const call of calls) emitHealedToolCall(call);
+			};
+
+			const emitNonTaggedDeltaText = (text: string, hasStructuredToolCalls = false): void => {
+				if (!text) return;
+				if (stripDeepseekChatTemplateTokens) {
+					deepseekStripBuffer += text;
+					flushDeepseekStripBuffer(false);
+				} else if (kimiHealer) {
+					if (hasStructuredToolCalls) {
+						// Same chunk leaks markers AND carries structured tool_calls.
+						// Strip the marker text from visible output, but drop any
+						// synthesized calls so the structured payload stays the
+						// single source of truth (avoids double-dispatch).
+						const clean = kimiHealer.consumeWithoutCalls(text);
+						if (clean.length > 0) appendTextDelta(clean);
+					} else {
+						const clean = kimiHealer.feed(text);
+						if (clean.length > 0) appendTextDelta(clean);
+						flushHealedToolCalls();
+					}
+				} else {
+					appendTextDelta(text);
+				}
+			};
+
+			const matchingCloseTagForOpenTag = (openTag: string): "</think>" | "</thinking>" =>
+				openTag === "<thinking>" ? "</thinking>" : "</think>";
+
+			const flushTaggedTextBuffer = (hasStructuredToolCalls = false) => {
+				while (taggedTextBuffer.length > 0) {
+					if (insideTaggedThinking) {
+						const expectedCloseTags = activeThinkCloseTag ? [activeThinkCloseTag] : MINIMAX_THINK_CLOSE_TAGS;
+						const closingTag = findFirstTag(taggedTextBuffer, expectedCloseTags);
+						if (closingTag) {
+							appendThinkingDelta(taggedTextBuffer.slice(0, closingTag.index));
+							taggedTextBuffer = taggedTextBuffer.slice(closingTag.index + closingTag.tag.length);
+							insideTaggedThinking = false;
+							activeThinkCloseTag = undefined;
+							if (inlineThinkTagMode === "leading") {
+								inlineThinkState = "disabled";
+								if (taggedTextBuffer.length > 0) {
+									const remaining = taggedTextBuffer;
+									taggedTextBuffer = "";
+									emitNonTaggedDeltaText(remaining, hasStructuredToolCalls);
+								}
+								break;
+							}
+							continue;
+						}
+
+						const trailingPartialTag = getTrailingPartialTag(taggedTextBuffer, expectedCloseTags);
+						const flushLength = taggedTextBuffer.length - trailingPartialTag.length;
+						appendThinkingDelta(taggedTextBuffer.slice(0, flushLength));
+						taggedTextBuffer = trailingPartialTag;
+						break;
+					}
+
+					const openingTag = findFirstTag(taggedTextBuffer, MINIMAX_THINK_OPEN_TAGS);
+					if (openingTag) {
+						emitNonTaggedDeltaText(taggedTextBuffer.slice(0, openingTag.index), hasStructuredToolCalls);
+						taggedTextBuffer = taggedTextBuffer.slice(openingTag.index + openingTag.tag.length);
+						insideTaggedThinking = true;
+						activeThinkCloseTag = matchingCloseTagForOpenTag(openingTag.tag);
+						continue;
+					}
+
+					const trailingPartialTag = getTrailingPartialTag(taggedTextBuffer, MINIMAX_THINK_OPEN_TAGS);
+					const flushLength = taggedTextBuffer.length - trailingPartialTag.length;
+					emitNonTaggedDeltaText(taggedTextBuffer.slice(0, flushLength), hasStructuredToolCalls);
+					taggedTextBuffer = trailingPartialTag;
+					break;
+				}
 			};
 
 			// One consumed chunk. Early exits `return` so the post-trip drain check in
@@ -972,34 +1027,8 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 						output.errorMessage = "Provider refusal";
 						appendTextDelta(refusal);
 					}
-					const normalizedDeltaText = normalizeStreamingContentText(choice.delta.content);
-					if (normalizedDeltaText.length > 0) {
-						if (!firstTokenTime) firstTokenTime = Date.now();
-						if (parseMiniMaxThinkTags) {
-							taggedTextBuffer += normalizedDeltaText;
-							flushTaggedTextBuffer();
-						} else if (stripDeepseekChatTemplateTokens) {
-							deepseekStripBuffer += normalizedDeltaText;
-							flushDeepseekStripBuffer(false);
-						} else if (kimiHealer) {
-							const hasStructuredToolCalls =
-								Array.isArray(choice.delta.tool_calls) && choice.delta.tool_calls.length > 0;
-							if (hasStructuredToolCalls) {
-								// Same chunk leaks markers AND carries structured tool_calls.
-								// Strip the marker text from visible output, but drop any
-								// synthesized calls so the structured payload stays the
-								// single source of truth (avoids double-dispatch).
-								const clean = kimiHealer.consumeWithoutCalls(normalizedDeltaText);
-								if (clean.length > 0) appendTextDelta(clean);
-							} else {
-								const clean = kimiHealer.feed(normalizedDeltaText);
-								if (clean.length > 0) appendTextDelta(clean);
-								flushHealedToolCalls();
-							}
-						} else {
-							appendTextDelta(normalizedDeltaText);
-						}
-					}
+					const hasStructuredToolCalls =
+						Array.isArray(choice.delta.tool_calls) && choice.delta.tool_calls.length > 0;
 
 					// Some endpoints return reasoning in reasoning_content (llama.cpp),
 					// or reasoning (other openai compatible endpoints)
@@ -1021,11 +1050,59 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 					}
 
 					if (foundReasoningField) {
+						if (inlineThinkState === "pending") {
+							inlineThinkState = "disabled";
+							if (taggedTextBuffer.length > 0) {
+								const buffered = taggedTextBuffer;
+								taggedTextBuffer = "";
+								emitNonTaggedDeltaText(buffered, hasStructuredToolCalls);
+							}
+						}
 						const delta = (choice.delta as any)[foundReasoningField];
 						appendThinkingDelta(delta, foundReasoningField);
 					}
 
+					const normalizedDeltaText = normalizeStreamingContentText(choice.delta.content);
+					if (normalizedDeltaText.length > 0) {
+						if (!firstTokenTime) firstTokenTime = Date.now();
+						if (inlineThinkState === "pending") {
+							taggedTextBuffer += normalizedDeltaText;
+							const trimmedStart = taggedTextBuffer.replace(/^\s+/, "");
+							if (trimmedStart.length > 0) {
+								const matchedOpenTag = MINIMAX_THINK_OPEN_TAGS.find(tag => trimmedStart.startsWith(tag));
+								if (matchedOpenTag) {
+									inlineThinkState = "active";
+									insideTaggedThinking = true;
+									activeThinkCloseTag = matchingCloseTagForOpenTag(matchedOpenTag);
+									taggedTextBuffer = trimmedStart.slice(matchedOpenTag.length);
+									flushTaggedTextBuffer(hasStructuredToolCalls);
+								} else if (!MINIMAX_THINK_OPEN_TAGS.some(tag => tag.startsWith(trimmedStart))) {
+									inlineThinkState = "disabled";
+									const buffered = taggedTextBuffer;
+									taggedTextBuffer = "";
+									emitNonTaggedDeltaText(buffered, hasStructuredToolCalls);
+								}
+							}
+						} else if (inlineThinkState === "active") {
+							taggedTextBuffer += normalizedDeltaText;
+							flushTaggedTextBuffer(hasStructuredToolCalls);
+						} else {
+							emitNonTaggedDeltaText(normalizedDeltaText, hasStructuredToolCalls);
+						}
+					}
+
 					if (choice?.delta?.tool_calls && choice.delta.tool_calls.length > 0) {
+						// Flush any buffered leading text before starting a toolCall block so
+						// leading whitespace/partial text is emitted in order and never left in
+						// `taggedTextBuffer` where an EOF flush could finalize an open truncated tool call.
+						if (inlineThinkState === "pending") {
+							inlineThinkState = "disabled";
+							if (taggedTextBuffer.length > 0) {
+								const buffered = taggedTextBuffer;
+								taggedTextBuffer = "";
+								emitNonTaggedDeltaText(buffered, true);
+							}
+						}
 						for (const toolCall of choice.delta.tool_calls) {
 							const hasIndex = typeof toolCall.index === "number" && Number.isInteger(toolCall.index);
 							let targetBlock = hasIndex ? toolCallsByIndex.get(toolCall.index) : undefined;
@@ -1119,11 +1196,17 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions"> = (
 				maybeAbortAfterRepetitionDrain();
 			}
 
-			if (parseMiniMaxThinkTags && taggedTextBuffer.length > 0) {
+			// Never finalize an open truncated tool call before the `stopReason === "length"`
+			// incomplete-arguments check runs below.
+			const openTruncatedToolCall =
+				output.stopReason === "length" &&
+				currentBlock?.type === "toolCall" &&
+				!isCompleteJson((currentBlock as { partialArgs?: string }).partialArgs);
+			if (taggedTextBuffer.length > 0 && !openTruncatedToolCall) {
 				if (insideTaggedThinking) {
 					appendThinkingDelta(taggedTextBuffer);
 				} else {
-					appendTextDelta(taggedTextBuffer);
+					emitNonTaggedDeltaText(taggedTextBuffer, false);
 				}
 				taggedTextBuffer = "";
 			}
@@ -1413,7 +1496,15 @@ async function createClient(
 	// wrapping watchdog arms. An explicit `0` disables the first-event watchdog,
 	// and the SDK treats `timeout: 0` as an immediate timeout, so do not pass a
 	// request timeout in that case.
-	const envSdkTimeoutMs = getStreamFirstEventTimeoutMs(getOpenAIStreamIdleTimeoutMs());
+	const providerIdleFallbackMs = getProviderStreamIdleTimeoutFallbackMs(model.provider, baseUrl);
+	const providerFirstEventFallbackMs =
+		model.provider === "alibaba-token-plan"
+			? ALIBABA_TOKEN_PLAN_FIRST_EVENT_TIMEOUT_MS
+			: getProviderFirstEventTimeoutFallbackMs(model.provider, baseUrl);
+	const envSdkTimeoutMs = getStreamFirstEventTimeoutMs(
+		getOpenAIStreamIdleTimeoutMs(providerIdleFallbackMs),
+		providerFirstEventFallbackMs,
+	);
 	const sdkTimeoutMs =
 		streamFirstEventTimeoutOverride === 0
 			? undefined

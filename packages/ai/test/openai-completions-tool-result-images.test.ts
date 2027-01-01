@@ -40,6 +40,7 @@ const compat: Required<OpenAICompat> = {
 	extraBody: {},
 	supportsStrictMode: true,
 	toolStrictMode: "none",
+	parseInlineThinkTags: false,
 };
 
 function buildToolResult(toolCallId: string, timestamp: number): ToolResultMessage {

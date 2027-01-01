@@ -1,9 +1,12 @@
 import { $env } from "@sayknow-cli/utils";
 import type { AssistantMessageEvent } from "../types";
+import { isLocalBaseUrl, isLocalProvider } from "./local-endpoint";
 
 const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
 const DEFAULT_STREAM_FIRST_EVENT_TIMEOUT_MS = 100_000;
 const KIMI_CODE_FIRST_EVENT_TIMEOUT_MS = 300_000;
+const LOCAL_PROVIDER_STREAM_IDLE_TIMEOUT_MS = 300_000;
+const LOCAL_PROVIDER_FIRST_EVENT_TIMEOUT_MS = 300_000;
 /**
  * Anthropic models open a thinking block and can stay semantically silent for minutes
  * (only `ping` keepalives, which do not count as progress) before the tool call
@@ -14,12 +17,16 @@ const KIMI_CODE_FIRST_EVENT_TIMEOUT_MS = 300_000;
 const ANTHROPIC_STREAM_IDLE_TIMEOUT_MS = 600_000;
 
 /** Provider-specific idle window floor, or undefined for the shared default. */
-export function getProviderStreamIdleTimeoutFallbackMs(provider: string): number | undefined {
-	return provider === "anthropic" ? ANTHROPIC_STREAM_IDLE_TIMEOUT_MS : undefined;
+export function getProviderStreamIdleTimeoutFallbackMs(provider: string, baseUrl?: string): number | undefined {
+	if (provider === "anthropic") return ANTHROPIC_STREAM_IDLE_TIMEOUT_MS;
+	if (isLocalProvider(provider) || isLocalBaseUrl(baseUrl)) return LOCAL_PROVIDER_STREAM_IDLE_TIMEOUT_MS;
+	return undefined;
 }
 
-export function getProviderFirstEventTimeoutFallbackMs(provider: string): number | undefined {
-	return provider === "kimi-code" ? KIMI_CODE_FIRST_EVENT_TIMEOUT_MS : undefined;
+export function getProviderFirstEventTimeoutFallbackMs(provider: string, baseUrl?: string): number | undefined {
+	if (provider === "kimi-code") return KIMI_CODE_FIRST_EVENT_TIMEOUT_MS;
+	if (isLocalProvider(provider) || isLocalBaseUrl(baseUrl)) return LOCAL_PROVIDER_FIRST_EVENT_TIMEOUT_MS;
+	return undefined;
 }
 
 function normalizeIdleTimeoutMs(value: string | undefined, fallback: number): number | undefined {
@@ -66,11 +73,8 @@ export function getStreamIdleTimeoutRemediationMs(): number {
  *
  * Honors `SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS` first (`SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS` is the legacy alias). Set `=0` to disable.
  */
-export function getOpenAIStreamIdleTimeoutMs(): number | undefined {
-	return normalizeIdleTimeoutMs(
-		$env.SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS ?? $env.SKC_STREAM_IDLE_TIMEOUT_MS,
-		DEFAULT_STREAM_IDLE_TIMEOUT_MS,
-	);
+export function getOpenAIStreamIdleTimeoutMs(fallbackMs: number = DEFAULT_STREAM_IDLE_TIMEOUT_MS): number | undefined {
+	return normalizeIdleTimeoutMs($env.SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS ?? $env.SKC_STREAM_IDLE_TIMEOUT_MS, fallbackMs);
 }
 
 /**

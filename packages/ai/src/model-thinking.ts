@@ -1,6 +1,7 @@
 import { CODEX_GPT_5_6_CONTEXT_CAP, isCodexGpt56Tier, isCodexProductTransport } from "./context-cap-policy";
 import { resolveOpenAICompat } from "./providers/openai-completions-compat";
-import type { Api, Model as ApiModel, ThinkingConfig } from "./types";
+import type { Api, Model as ApiModel, OpenAICompat, ThinkingConfig } from "./types";
+import { isQwenThinkingModelId } from "./utils/local-endpoint";
 import { isClaudeForcedToolChoiceIncapableModelId } from "./utils/tool-choice-capability";
 
 /** User-facing thinking levels, ordered least to most intensive. */
@@ -231,7 +232,7 @@ function glmGenerationAtLeast(modelId: string, minimum: number): boolean {
 export function applyGeneratedModelPolicies(models: ApiModel<Api>[]): void {
 	for (let index = 0; index < models.length; index++) {
 		const source = models[index]!;
-		if (source.provider === "omlx") {
+		if (source.provider === "omlx" && isQwenThinkingModelId(source.id)) {
 			source.reasoning = true;
 		}
 		const model = refreshModelThinking(source);
@@ -471,12 +472,14 @@ function applyGeneratedModelPolicy(model: ApiModel<Api>): void {
 		delete model.compat.thinkingFormat;
 	}
 	if (model.provider === "omlx" && model.api === "openai-completions") {
+		const qwenThinking = isQwenThinkingModelId(model.id) && model.reasoning;
+		const existingCompat = model.compat as OpenAICompat | undefined;
 		model.compat = {
-			...(model.compat ?? {}),
+			...(existingCompat ?? {}),
 			supportsStore: false,
 			supportsDeveloperRole: false,
-			supportsReasoningEffort: true,
-			thinkingFormat: "qwen-chat-template",
+			supportsReasoningEffort: model.reasoning,
+			...(qwenThinking ? { thinkingFormat: existingCompat?.thinkingFormat ?? "qwen-chat-template" } : {}),
 			reasoningContentField: "reasoning_content",
 		};
 	}

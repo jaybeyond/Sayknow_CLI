@@ -940,6 +940,24 @@ export interface OpenAICompat extends ToolChoiceCompat {
 	supportsStrictMode?: boolean;
 	/** Whether tool schemas must be sent either all strict or all non-strict. Undefined keeps the existing per-tool mixed behavior. */
 	toolStrictMode?: "all_strict" | "none";
+	/**
+	 * Whether to parse inline `<think>...</think>` / `<thinking>...</thinking>` tags
+	 * from `delta.content` into thinking blocks.
+	 * - `true`: always parse inline tags across the stream
+	 * - `false`: never parse inline tags
+	 * - `undefined`: always on for MiniMax Coding Plan; leading-tag auto-detect for local endpoints
+	 */
+	parseInlineThinkTags?: boolean;
+}
+
+/**
+ * Compatibility settings for the native Ollama `/api/chat` (`ollama-chat`) transport.
+ */
+export interface OllamaCompat extends ToolChoiceCompat {
+	/** Explicit Ollama `options.num_ctx` override for `/api/chat` requests. */
+	numCtx?: number;
+	/** Explicit Ollama `keep_alive` duration (e.g. `"5m"`, `"30m"`, `0`, `-1`). */
+	keepAlive?: string | number;
 }
 
 /**
@@ -1074,16 +1092,17 @@ export interface Model<TApi extends Api = any> {
 		? OpenAICompat
 		: TApi extends "anthropic-messages"
 			? AnthropicCompat
-			: TApi extends
-						| "bedrock-converse-stream"
-						| "google-generative-ai"
-						| "google-gemini-cli"
-						| "google-vertex"
-						| "ollama-chat"
-						| "azure-openai-responses"
-						| "openai-codex-responses"
-				? ToolChoiceCompat
-				: never;
+			: TApi extends "ollama-chat"
+				? OllamaCompat
+				: TApi extends
+							| "bedrock-converse-stream"
+							| "google-generative-ai"
+							| "google-gemini-cli"
+							| "google-vertex"
+							| "azure-openai-responses"
+							| "openai-codex-responses"
+					? ToolChoiceCompat
+					: never;
 	/**
 	 * Which shape to use when exposing the OpenAI code backend `apply_patch` tool to this model.
 	 * Generated catalog policy sets `"freeform"` for first-party GPT-5 Responses

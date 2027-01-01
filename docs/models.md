@@ -173,6 +173,28 @@ The same presets are available inside the TUI:
 
 Presets only write `models.yml` entries that reference documented environment variable names (`MINIMAX_CODE_API_KEY`, `MINIMAX_CODE_CN_API_KEY`, `ZAI_API_KEY`, or `ALIBABA_TOKEN_PLAN_API_KEY`); they do not store or validate real credentials. The GLM preset aliases (`glm`, `zai`, `z-ai`) write an OpenAI-compatible custom provider named `glm-proxy` and do not replace the first-class `zai` provider. The Alibaba Token Plan preset (aliases: alibaba, token-plan) writes an OpenAI-compatible custom provider named alibaba-token-plan with per-model API routing (qwen3.8-max-preview uses openai-responses; glm-5.2 and deepseek-v4-pro use openai-completions).
 
+### Local provider presets and diagnostics
+
+Keyless auto-discovery presets are also built in for local and private-LAN servers (`ollama`, `lm-studio`, `llama.cpp`, `omlx`, `vllm`, `sglang`):
+
+```sh
+skc setup provider --preset ollama
+skc setup provider --preset lm-studio --base-url http://192.168.1.50:1234/v1
+skc setup provider --preset vllm --base-url http://10.0.0.12:8000/v1 --model Qwen/Qwen3-32B
+```
+
+Local keyless presets write `auth: none` with `discovery` enabled (so `--model` is optional) and permit private-LAN HTTP `--base-url` targets; authenticated custom providers still require HTTPS unless targeting loopback.
+
+Use `skc local-provider` to check reachability, model discovery, and streaming chat completions across built-in or custom local endpoints:
+
+```sh
+skc local-provider status --provider all
+skc local-provider discover --provider ollama
+skc local-provider smoke --provider lm-studio --timeout-ms 30000
+```
+
+`--provider` accepts `local`, `ollama`, `lm-studio`, `llama.cpp`, `omlx`, `vllm`, `sglang`, a custom provider id from `models.yml`, or `all`. Discovery falls back to Ollama `/api/tags` when `/v1/models` is unavailable, redirects are refused (`redirect: "error"`), and `smoke` defaults to a `30000` ms streaming timeout.
+
 ## Model profiles (`--mpreset`)
 
 Model profiles are optional top-level `profiles:` entries in `~/.skc/agent/models.yml`. A profile can require provider credentials before activation and can map one or more model roles; omitted roles inherit from the active defaults.
@@ -250,7 +272,7 @@ providers:
 
 - `auth`: `apiKey` (default), `none`, or `oauth`; for `models.yml` custom models, `oauth` is accepted by schema but does not waive the `apiKey` requirement
 - `models.yml` is strict: unknown provider/model keys fail validation before provider dispatch, so stale keys such as `requestTransform` or `wireModelId` only work where this document lists them.
-- `discovery.type`: `ollama`, `llama.cpp`, `lm-studio`, `omlx`, `sglang`, or `openai-models-list`
+- `discovery.type`: `ollama`, `llama.cpp`, `lm-studio`, `omlx`, `sglang`, `vllm`, or `openai-models-list`
 - `cacheRetention`: `none`, `short`, or `long`; request-time options win over model/modelOverride values, then provider values, then `SKC_CACHE_RETENTION`, then the runtime default. The runtime default is `short` for most providers, but the Anthropic provider defaults to `long` (`ttl: "1h"`) because the ~5m default is too fragile for long-running subagent workflows. The 1h marker is only emitted on the canonical Anthropic API (`api.anthropic.com`) for models advertising `supportsLongCacheRetention`; proxies, gateways, and incapable models fall back to the default ephemeral (~5m) breakpoint. For OpenAI Responses, this controls `prompt_cache_retention` only; it does not disable `prompt_cache_key` when a stable session id exists. The `task.cacheRetention` setting (`inherit` by default) sets the request-time option for task-tool subagent sessions only: any value other than `inherit` wins over everything above for subagents and leaves the main session untouched. Anthropic bills a 1h cache write at 2x input and a 5m write at 1.25x, so `task.cacheRetention: short` costs less when subagents rarely pause longer than 5 minutes between requests.
 
 ## OpenAI-compatible proxy configuration
@@ -472,6 +494,8 @@ Provider defaults vs per-model overrides:
 
 ## Runtime discovery integration
 
+Local discovery timeouts default to `1500` ms on loopback and `3000` ms on LAN/remote hosts, and can be overridden with `SKC_LOCAL_DISCOVERY_TIMEOUT_MS` (clamped to `100`–`60000` ms). Local providers and loopback/LAN endpoints also default to a `300` s first-event and stream idle timeout floor to tolerate cold loads and slow prompt prefill.
+
 ### Implicit Ollama discovery
 
 If `ollama` is not explicitly configured, registry adds an implicit discoverable provider:
@@ -481,7 +505,9 @@ If `ollama` is not explicitly configured, registry adds an implicit discoverable
 - base URL: `OLLAMA_BASE_URL` or `http://127.0.0.1:11434`
 - auth mode: keyless (`auth: none` behavior)
 
-Runtime discovery calls Ollama endpoints and normalizes discovered OpenAI-compatible models to `openai-responses`.
+Runtime discovery calls Ollama endpoints (`/v1/models` or `/api/tags`, plus `/api/ps` and `/api/show`) and resolves context windows in priority order: live loaded `context_length` from `/api/ps` → Modelfile `parameters` `num_ctx` from `/api/show` → static `model_info.*.context_length`, clamping `maxTokens` to the resolved context window.
+
+When using the native `ollama-chat` API against a local endpoint, `Authorization` headers are omitted for keyless/local sentinel auth, `/v1` suffixes are normalized away, and `options.num_ctx` / `keep_alive` can be set via `OllamaChatOptions`, `models.yml` `compat` (`numCtx`, `keepAlive`), or `SKC_OLLAMA_NUM_CTX` / `SKC_OLLAMA_KEEP_ALIVE` (`ollama-cloud` still requires an API key).
 
 ### Implicit llama.cpp discovery
 
@@ -492,7 +518,7 @@ If `llama.cpp` is not explicitly configured, registry adds an implicit discovera
 - base URL: `LLAMA_CPP_BASE_URL` or `http://127.0.0.1:8080`
 - auth mode: keyless (`auth: none` behavior)
 
-Runtime discovery calls llama.cpp model endpoints and synthesizes model entries with local defaults.
+Runtime discovery calls llama.cpp model endpoints and infers reasoning and vision capabilities from server metadata and model ids alongside local defaults.
 
 ### Implicit LM Studio discovery
 
@@ -503,15 +529,19 @@ If `lm-studio` is not explicitly configured, registry adds an implicit discovera
 - base URL: `LM_STUDIO_BASE_URL` or `http://127.0.0.1:1234/v1`
 - auth mode: keyless (`auth: none` behavior)
 
-Runtime discovery fetches models (`GET /models`) and synthesizes model entries with local defaults.
+Runtime discovery queries `/api/v0/models` alongside `/v1/models` to read `loaded_context_length`, detect VLM vision support, filter out embedding-only models, and infer reasoning capabilities without letting partial `capabilities` tags (such as `["tool_use"]`) overwrite thinking support.
 
 ### Implicit oMLX discovery
 
-If `omlx` is not explicitly configured, registry adds an implicit OpenAI-compatible provider at `OMLX_BASE_URL` or `http://127.0.0.1:8080/v1`. Implicit discovery accepts only canonical HTTP(S) loopback URLs without userinfo, query, or fragment; redirects are refused. It discovers models through `GET /v1/models`, accepts `OMLX_API_KEY` when the loopback server requires one, and otherwise uses keyless local auth. Built-in macOS oMLX profiles select the reviewed served model ids and preserve role-specific thinking effort.
+If `omlx` is not explicitly configured, registry adds an implicit keyless OpenAI-compatible provider at `OMLX_BASE_URL` or `http://127.0.0.1:8080/v1`. Implicit discovery accepts only canonical HTTP(S) loopback URLs without userinfo, query, or fragment; redirects are refused. It discovers models through `GET /v1/models`, accepts `OMLX_API_KEY` when the loopback server requires one, and otherwise marks the provider keyless so discovered models appear in `getAvailable()` and built-in `macOS Local (oMLX)` `/model` presets work without dummy credentials. `thinkingFormat: "qwen-chat-template"` and forced reasoning are scoped to Qwen thinking model ids so non-Qwen MLX models do not receive incompatible chat-template fields.
 
 ### Implicit SGLang discovery
 
-If `sglang` is not explicitly configured, its bundled OpenAI-compatible descriptor discovers models at trusted `SGLANG_BASE_URL` or `http://127.0.0.1:30000/v1`. Credentialless implicit discovery accepts only HTTP(S) loopback origins, including normalized IPv4, IPv6, and IPv4-mapped loopback forms. Remote SGLang servers require an explicit provider configuration or a trusted base URL plus `SGLANG_API_KEY`; all endpoint URLs must omit userinfo, query, and fragment components, and project-local environment files cannot silently redirect implicit authenticated discovery.
+If `sglang` is not explicitly configured, its bundled OpenAI-compatible descriptor discovers models at trusted `SGLANG_BASE_URL` or `http://127.0.0.1:30000/v1`. Credentialless implicit discovery accepts only HTTP(S) loopback origins, including normalized IPv4, IPv6, and IPv4-mapped loopback forms, and marks loopback `sglang` keyless in `ModelRegistry`. Remote SGLang servers require an explicit provider configuration or a trusted base URL plus `SGLANG_API_KEY`; all endpoint URLs must omit userinfo, query, and fragment components, and project-local environment files cannot silently redirect implicit authenticated discovery.
+
+### Implicit vLLM discovery
+
+If `vllm` is not explicitly configured, its bundled OpenAI-compatible descriptor discovers models at trusted `VLLM_BASE_URL` or `http://127.0.0.1:8000/v1` with `allowUnauthenticated: true` for canonical HTTP(S) loopback origins (redirects refused, no userinfo/query/fragment), marking loopback `vllm` keyless in `ModelRegistry`. Remote vLLM hosts require `VLLM_API_KEY` or an explicit `models.yml` entry, and local sentinel tokens (`vllm-local`, `N/A`) are stripped before sending `Authorization` headers.
 
 ### Explicit provider discovery
 
@@ -823,14 +853,17 @@ The `compat` block on a provider or model overrides the URL-based auto-detection
 
 Request shaping:
 
-- `supportsStore` — emit `store: false` on requests. Default: auto (off for non-standard endpoints).
+- Local providers (`ollama`, `lm-studio`, `llama.cpp`, `omlx`, `vllm`, `sglang`) and loopback/LAN `baseUrl` values auto-detect `supportsStore: false`, `supportsDeveloperRole: false`, `maxTokensField: "max_tokens"`, and `supportsMultipleSystemMessages: false`.
+- `supportsStore` — emit `store: false` on requests. Default: auto (off for non-standard and local/LAN endpoints).
 - `supportsDeveloperRole` — use the `developer` system role for reasoning models instead of `system`. Default: auto.
 - `sendSessionHeaders` — forward the agent session id as `session_id` and `x-session-id` request headers so OpenAI-compatible relays/proxies can do session-affinity routing and reuse a server-side prompt cache. Default: `false`. Caller-set `headers`/`requestTransform` values are never overwritten.
 - `supportsUsageInStreaming` — send `stream_options: { include_usage: true }` to receive token usage on streaming responses. Default: `true`.
-- `maxTokensField` — `"max_completion_tokens"` or `"max_tokens"`. Default: auto.
+- `maxTokensField` — `"max_completion_tokens"` or `"max_tokens"`. Default: auto (`"max_tokens"` for local/LAN endpoints).
 - `supportsToolChoice` — emit the `tool_choice` parameter when the caller forces a specific tool. Default: `true`. Set `false` for endpoints that 400 on `tool_choice` (e.g. DeepSeek when reasoning is on).
 - `disableReasoningOnForcedToolChoice` — drop `reasoning_effort` / OpenRouter `reasoning` whenever `tool_choice` forces a call. Default: auto (Kimi/Anthropic-fronted endpoints).
 - `extraBody` — extra top-level fields merged into every request body (gateway hints, controller selectors, etc.).
+- `numCtx` — positive integer `options.num_ctx` override for native `ollama-chat` requests.
+- `keepAlive` — duration string or number (for example `"10m"`, `0`, `-1`) forwarded as `keep_alive` on native `ollama-chat` requests.
 
 Reasoning / thinking:
 
@@ -838,6 +871,7 @@ Reasoning / thinking:
 - `reasoningEffortMap` — partial map from internal effort levels (`minimal|low|medium|high|xhigh`) to provider-specific strings (e.g. DeepSeek maps `xhigh -> "max"`).
 - `thinkingFormat` — request shape for thinking: `"openai"` (`reasoning_effort`), `"openrouter"` (`reasoning: { effort }`), `"zai"` (`thinking: { type: "enabled" }`), `"qwen"` (top-level `enable_thinking`), or `"qwen-chat-template"` (`chat_template_kwargs.enable_thinking`). Default: `"openai"`.
 - `reasoningContentField` — assistant field carrying chain-of-thought: `"reasoning_content"`, `"reasoning"`, or `"reasoning_text"`. Default: auto.
+- `parseInlineThinkTags` — parse leading inline `<think>...</think>` / `<thinking>...</thinking>` tags in `openai-completions` responses into thinking blocks. Default: auto on local/LAN endpoints when the server does not stream structured reasoning fields; set `true` or `false` to override.
 - `requiresReasoningContentForToolCalls` — assistant tool-call turns must round-trip the reasoning field (DeepSeek-R1, Kimi, OpenRouter when reasoning is on). Default: `false`.
 - `requiresAssistantContentForToolCalls` — assistant tool-call turns must include non-empty text content (Kimi). Default: `false`.
 

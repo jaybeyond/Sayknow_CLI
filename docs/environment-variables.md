@@ -102,7 +102,7 @@ These are consumed via `getEnvApiKey()` (`packages/ai/src/stream.ts`) unless not
 | `ZENMUX_API_KEY`                | ZenMux auth                                      | Using `zenmux` provider                                        | Used for ZenMux OpenAI and Anthropic-compatible routes                                              |
 | `OPENGATEWAY_API_KEY`           | OpenGateway (by Sionic AI) auth                  | Using `opengateway` provider                                  | OpenAI-compatible gateway; models discovered via `/v1/models`                                       |
 | `BIZROUTER_API_KEY`             | BizRouter auth                                    | Using `bizrouter` provider                                    | Korean enterprise LLM gateway; OpenAI-compatible, models discovered via `/v1/models`                |
-| `VLLM_API_KEY`                  | vLLM auth/discovery opt-in                       | Using `vllm` provider (local OpenAI-compatible servers)        | Any non-empty value works for no-auth local servers                                                 |
+| `VLLM_API_KEY`                  | vLLM auth (optional)                             | Using `vllm` provider with authenticated or remote hosts       | Credentialless implicit discovery is restricted to loopback; remote hosts require a key             |
 | `CURSOR_ACCESS_TOKEN`           | Cursor provider auth                             | Using Cursor provider                                          |                                                                                                     |
 | `AI_GATEWAY_API_KEY`            | Vercel AI Gateway auth                           | Using `vercel-ai-gateway` provider                             |                                                                                                     |
 | `CLOUDFLARE_AI_GATEWAY_API_KEY` | Cloudflare AI Gateway auth                       | Using `cloudflare-ai-gateway` provider                         | Base URL must be configured as `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/anthropic` |
@@ -217,7 +217,7 @@ Built-in model provider base URLs resolve with this precedence:
 
 When SKC installs a Python package on its own, for example for speech-to-text, it ignores `PIP_*` and `UV_*` from a project `.env`. Commands you or the agent run still receive them.
 
-SKC ignores a base URL from a project `.env`, because the provider's key is sent to that address. This includes `OLLAMA_BASE_URL`, `LLAMA_CPP_BASE_URL`, `LM_STUDIO_BASE_URL`, and `ZCODE_PLAN_ANTHROPIC_BASE_URL`. Set it in your shell or in a file from steps 3 to 6 of the [loading order](#resolution-model-and-precedence) instead.
+SKC ignores a base URL from a project `.env`, because the provider's key is sent to that address. This includes `OLLAMA_BASE_URL`, `LLAMA_CPP_BASE_URL`, `LM_STUDIO_BASE_URL`, `OMLX_BASE_URL`, `SGLANG_BASE_URL`, `VLLM_BASE_URL`, and `ZCODE_PLAN_ANTHROPIC_BASE_URL`. Set it in your shell or in a file from steps 3 to 6 of the [loading order](#resolution-model-and-precedence) instead.
 
 Supported aliases:
 
@@ -403,7 +403,7 @@ OAuth host chain: `KIMI_CODE_OAUTH_HOST` → `KIMI_OAUTH_HOST` → `https://auth
 | `SKC_OPENAI_CODE_WEBSOCKET_IDLE_TIMEOUT_MS` | Positive integer override (default 300000)           |
 | `SKC_OPENAI_CODE_WEBSOCKET_RETRY_BUDGET`    | Non-negative integer override (default 5)            |
 | `SKC_OPENAI_CODE_WEBSOCKET_RETRY_DELAY_MS`  | Positive integer base backoff override (default 500) |
-| `SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS`   | Positive integer stream idle timeout override (also applies to Anthropic). Unset: 120s generally, 600s for Anthropic long-reasoning gaps. `0` disables. |
+| `SKC_OPENAI_STREAM_IDLE_TIMEOUT_MS`   | Positive integer stream idle timeout override (also applies to Anthropic). Unset: 120s generally, 300s for local providers and loopback/LAN endpoints, 600s for Anthropic long-reasoning gaps. `0` disables. |
 
 ### Cursor provider debug
 
@@ -516,8 +516,12 @@ Extra conditional behavior:
 | `LM_STUDIO_BASE_URL`         | Default implicit LM Studio discovery base URL override (`http://127.0.0.1:1234/v1` if unset)       |
 | `OMLX_BASE_URL`              | Default implicit oMLX discovery base URL (`http://127.0.0.1:8080/v1` if unset); only HTTP(S) loopback URLs without userinfo/query/fragment are accepted |
 | `SGLANG_BASE_URL`            | Trusted SGLang discovery base URL (`http://127.0.0.1:30000/v1` if unset); requires canonical HTTP(S) without userinfo/query/fragment, and credentialless implicit discovery is loopback-only |
+| `VLLM_BASE_URL`              | Trusted vLLM discovery base URL (`http://127.0.0.1:8000/v1` if unset); requires canonical HTTP(S) without userinfo/query/fragment, and credentialless implicit discovery is loopback-only |
 | `OLLAMA_BASE_URL`            | Default implicit Ollama discovery base URL override (`http://127.0.0.1:11434` if unset)            |
 | `LLAMA_CPP_BASE_URL`         | Default implicit Llama.cpp discovery base URL override (`http://127.0.0.1:8080` if unset)          |
+| `SKC_LOCAL_DISCOVERY_TIMEOUT_MS` | Positive integer timeout in ms for local/LAN model discovery probes (default `1500` on loopback, `3000` on LAN/remote; clamped to `100`–`60000`) |
+| `SKC_OLLAMA_NUM_CTX`         | Positive integer default `options.num_ctx` for native `ollama-chat` requests (overridden by `OllamaChatOptions.numCtx` and `compat.numCtx`; ignored for `ollama-cloud`) |
+| `SKC_OLLAMA_KEEP_ALIVE`      | Default `keep_alive` duration (e.g. `10m`, `0`, `-1`) for native `ollama-chat` requests (overridden by `OllamaChatOptions.keepAlive` and `compat.keepAlive`; ignored for `ollama-cloud`) |
 | `SKC_EDIT_VARIANT`            | Forces edit tool variant when valid (`patch`, `replace`, `hashline`, `atom`, `vim`, `apply_patch`) |
 | `SKC_FORCE_IMAGE_PROTOCOL`    | Forces supported image protocol (`kitty`, `iterm2`/`iterm`, `sixel`, `none`) where used            |
 | `SKC_ALLOW_SIXEL_PASSTHROUGH` | Allows SIXEL passthrough when `SKC_FORCE_IMAGE_PROTOCOL=sixel`                                      |

@@ -19,6 +19,11 @@ export default class LocalProvider extends Command {
 	};
 
 	static flags = {
+		provider: Flags.string({
+			char: "p",
+			description:
+				"Local provider target (local, ollama, lm-studio, llama.cpp, omlx, vllm, sglang, custom id, or all)",
+		}),
 		model: Flags.string({ description: "Model id to use for smoke (otherwise uses the first /models id)" }),
 		"models-path": Flags.string({ description: "Override models config path" }),
 		"timeout-ms": Flags.integer({ description: "Request timeout in milliseconds" }),
@@ -31,6 +36,7 @@ export default class LocalProvider extends Command {
 		const action = args.action ?? LOCAL_PROVIDER_DEFAULT_ACTION;
 		if (action === "status" || action === "diagnose") {
 			await runLocalProviderStatusCommand({
+				provider: flags.provider,
 				model: flags.model,
 				modelsPath: flags["models-path"],
 				timeoutMs: flags["timeout-ms"],
@@ -41,6 +47,7 @@ export default class LocalProvider extends Command {
 		}
 		if (action === "discover" || action === "models") {
 			await runLocalProviderDiscoverCommand({
+				provider: flags.provider,
 				modelsPath: flags["models-path"],
 				timeoutMs: flags["timeout-ms"],
 				json: flags.json,
@@ -49,6 +56,7 @@ export default class LocalProvider extends Command {
 		}
 		if (action === "smoke") {
 			await runLocalProviderSmokeCommand({
+				provider: flags.provider,
 				model: flags.model,
 				modelsPath: flags["models-path"],
 				timeoutMs: flags["timeout-ms"],

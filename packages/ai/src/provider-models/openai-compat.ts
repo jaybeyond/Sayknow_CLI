@@ -12,6 +12,15 @@ import {
 	resolveLoopbackOpenAIBaseUrl,
 } from "../utils/discovery/openai-compatible";
 import { toFireworksPublicModelId } from "../utils/fireworks-model-id";
+import {
+	extractOllamaContextWindowFromShow,
+	fetchLmStudioV0ModelsMetadata,
+	fetchOllamaRunningContextWindows,
+	getLocalDiscoveryTimeoutMs,
+	inferLocalModelCapabilities,
+	isQwenThinkingModelId,
+	sanitizeLocalApiKey,
+} from "../utils/local-endpoint";
 import { getGitHubCopilotBaseUrl, OPENCODE_HEADERS, parseGitHubCopilotApiKey } from "../utils/oauth/github-copilot";
 import { isClaudeForcedToolChoiceIncapableModelId } from "../utils/tool-choice-capability";
 import { createBundledReferenceMap, createReferenceResolver } from "./bundled-references";
@@ -219,8 +228,14 @@ function mapLmStudioModel(
 	reference: Model<"openai-completions"> | undefined,
 ): Model<"openai-completions"> {
 	const model = mapWithBundledReference(entry, defaults, reference);
+	const capabilities = inferLocalModelCapabilities(model.id, entry, {
+		reasoning: reference ? reference.reasoning : undefined,
+		vision: reference ? reference.input.includes("image") : undefined,
+	});
 	return {
 		...model,
+		reasoning: capabilities.reasoning,
+		input: capabilities.input,
 		contextWindow: firstPositiveModelNumber(
 			model.contextWindow,
 			entry.context_length,
@@ -248,22 +263,32 @@ function mapOmlxModel(
 	reference: Model<"openai-completions"> | undefined,
 ): Model<"openai-completions"> {
 	const model = mapWithBundledReference(entry, defaults, reference);
+	const qwenThinking = isQwenThinkingModelId(model.id) && entry.reasoning !== false;
+	const capabilities = inferLocalModelCapabilities(model.id, entry, {
+		reasoning: qwenThinking ? true : reference ? reference.reasoning : undefined,
+		vision: reference ? reference.input.includes("image") : undefined,
+	});
 	return {
 		...model,
-		reasoning: true,
-		thinking: {
-			mode: "effort",
-			minLevel: Effort.Low,
-			maxLevel: Effort.High,
-			defaultLevel: Effort.Medium,
-			levels: [Effort.Low, Effort.Medium, Effort.High],
-		},
+		reasoning: capabilities.reasoning,
+		input: capabilities.input,
+		...(capabilities.reasoning
+			? {
+					thinking: {
+						mode: "effort" as const,
+						minLevel: Effort.Low,
+						maxLevel: Effort.High,
+						defaultLevel: Effort.Medium,
+						levels: [Effort.Low, Effort.Medium, Effort.High],
+					},
+				}
+			: {}),
 		compat: {
 			...(model.compat ?? {}),
 			supportsStore: false,
 			supportsDeveloperRole: false,
-			supportsReasoningEffort: true,
-			thinkingFormat: "qwen-chat-template",
+			supportsReasoningEffort: capabilities.reasoning,
+			...(qwenThinking ? { thinkingFormat: "qwen-chat-template" as const } : {}),
 			reasoningContentField: "reasoning_content",
 		},
 		contextWindow: firstPositiveSafeInteger(
@@ -317,6 +342,7 @@ function toOllamaNativeBaseUrl(baseUrl: string): string {
 async function fetchOllamaNativeModels(
 	baseUrl: string,
 	resolveMetadata: (modelId: string) => Promise<OllamaResolvedMetadata>,
+	runningContextByModel: ReadonlyMap<string, number>,
 ): Promise<Model<"openai-responses">[] | null> {
 	const nativeBaseUrl = toOllamaNativeBaseUrl(baseUrl);
 	let response: Response;
@@ -324,6 +350,8 @@ async function fetchOllamaNativeModels(
 		response = await fetch(`${nativeBaseUrl}/api/tags`, {
 			method: "GET",
 			headers: { Accept: "application/json" },
+			redirect: "error",
+			signal: AbortSignal.timeout(getLocalDiscoveryTimeoutMs(nativeBaseUrl)),
 		});
 	} catch {
 		return null;
@@ -338,6 +366,9 @@ async function fetchOllamaNativeModels(
 			const id = entry.model ?? entry.name;
 			if (!id) return null;
 			const metadata = await resolveMetadata(id);
+			const runtimeContextWindow =
+				runningContextByModel.get(id) ?? (entry.name ? runningContextByModel.get(entry.name) : undefined);
+			const contextWindow = runtimeContextWindow ?? metadata.contextWindow;
 			return {
 				id,
 				name: entry.name ?? id,
@@ -348,8 +379,8 @@ async function fetchOllamaNativeModels(
 				thinking: metadata.thinking,
 				input: metadata.input ?? ["text"],
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				contextWindow: metadata.contextWindow,
-				maxTokens: metadata.maxTokens,
+				contextWindow,
+				maxTokens: Math.min(contextWindow, metadata.maxTokens),
 			};
 		}),
 	);
@@ -384,20 +415,6 @@ interface OllamaShowMetadata {
 	input?: ("text" | "image")[];
 }
 
-function getOllamaContextWindow(modelInfo: Record<string, unknown> | undefined): number | undefined {
-	if (!modelInfo) {
-		return undefined;
-	}
-	for (const [key, value] of Object.entries(modelInfo)) {
-		if (typeof value !== "number" || value <= 0) {
-			continue;
-		}
-		if (key.endsWith(".context_length") || key.endsWith(".num_ctx") || key.endsWith(".context_window")) {
-			return value;
-		}
-	}
-}
-
 function getOllamaCapabilities(value: unknown): string[] | undefined {
 	if (!Array.isArray(value)) {
 		return undefined;
@@ -430,13 +447,18 @@ async function fetchOllamaShowMetadata(
 			method: "POST",
 			headers: { "Content-Type": "application/json", Accept: "application/json" },
 			body: JSON.stringify({ model: modelId }),
+			redirect: "error",
+			signal: AbortSignal.timeout(getLocalDiscoveryTimeoutMs(nativeBaseUrl)),
 		});
 		if (!response.ok) {
 			return undefined;
 		}
-		const payload = (await response.json()) as { capabilities?: unknown; model_info?: Record<string, unknown> };
+		const payload = (await response.json()) as Record<string, unknown>;
+		if (!isRecord(payload)) {
+			return undefined;
+		}
 		const capabilities = getOllamaCapabilities(payload.capabilities);
-		const contextWindow = getOllamaContextWindow(payload.model_info);
+		const contextWindow = extractOllamaContextWindowFromShow(payload);
 		return {
 			contextWindow,
 			maxTokens: contextWindow ? OLLAMA_DEFAULT_MAX_TOKENS : undefined,
@@ -945,7 +967,7 @@ export interface OllamaModelManagerConfig {
 }
 
 export function ollamaModelManagerOptions(config?: OllamaModelManagerConfig): ModelManagerOptions<"openai-responses"> {
-	const apiKey = config?.apiKey;
+	const apiKey = sanitizeLocalApiKey(config?.apiKey);
 	const baseUrl = normalizeOllamaBaseUrl(config?.baseUrl);
 	const nativeBaseUrl = toOllamaNativeBaseUrl(baseUrl);
 	const references = createBundledReferenceMap<"openai-responses">("ollama" as Parameters<typeof getBundledModels>[0]);
@@ -953,29 +975,37 @@ export function ollamaModelManagerOptions(config?: OllamaModelManagerConfig): Mo
 	return {
 		providerId: "ollama",
 		fetchDynamicModels: async () => {
-			const openAiCompatible = await fetchOpenAICompatibleModels({
-				api: "openai-responses",
-				provider: "ollama",
-				baseUrl,
-				apiKey,
-				mapModel: (entry, defaults) => {
-					const reference = references.get(defaults.id);
-					if (!reference) {
-						return {
-							...defaults,
-							name: toModelName(entry.name, defaults.name),
-							contextWindow: OLLAMA_FALLBACK_CONTEXT_WINDOW,
-							maxTokens: OLLAMA_DEFAULT_MAX_TOKENS,
-						};
-					}
-					return mapWithBundledReference(entry, defaults, reference);
-				},
-			});
+			const timeoutMs = getLocalDiscoveryTimeoutMs(nativeBaseUrl);
+			const [openAiCompatible, runningContextByModel] = await Promise.all([
+				fetchOpenAICompatibleModels({
+					api: "openai-responses",
+					provider: "ollama",
+					baseUrl,
+					apiKey,
+					signal: AbortSignal.timeout(timeoutMs),
+					fetch: (input, init) => fetch(input, { ...init, redirect: "error" }),
+					mapModel: (entry, defaults) => {
+						const reference = references.get(defaults.id);
+						if (!reference) {
+							return {
+								...defaults,
+								name: toModelName(entry.name, defaults.name),
+								contextWindow: OLLAMA_FALLBACK_CONTEXT_WINDOW,
+								maxTokens: OLLAMA_DEFAULT_MAX_TOKENS,
+							};
+						}
+						return mapWithBundledReference(entry, defaults, reference);
+					},
+				}),
+				fetchOllamaRunningContextWindows(nativeBaseUrl, { timeoutMs }),
+			]);
 			if (openAiCompatible && openAiCompatible.length > 0) {
 				await Promise.all(
 					openAiCompatible.map(async model => {
 						const metadata = await resolveMetadata(model.id);
-						model.contextWindow = metadata.contextWindow;
+						const contextWindow = runningContextByModel.get(model.id) ?? metadata.contextWindow;
+						model.contextWindow = contextWindow;
+						model.maxTokens = Math.min(contextWindow, model.maxTokens);
 						if (metadata.reasoning !== undefined) {
 							model.reasoning = metadata.reasoning;
 							model.thinking = metadata.thinking;
@@ -987,7 +1017,7 @@ export function ollamaModelManagerOptions(config?: OllamaModelManagerConfig): Mo
 				);
 				return openAiCompatible;
 			}
-			const nativeFallback = await fetchOllamaNativeModels(baseUrl, resolveMetadata);
+			const nativeFallback = await fetchOllamaNativeModels(baseUrl, resolveMetadata, runningContextByModel);
 			if (nativeFallback && nativeFallback.length > 0) {
 				return nativeFallback;
 			}
@@ -1425,22 +1455,47 @@ export interface LmStudioModelManagerConfig {
 export function lmStudioModelManagerOptions(
 	config?: LmStudioModelManagerConfig,
 ): ModelManagerOptions<"openai-completions"> {
-	const apiKey = config?.apiKey;
+	const apiKey = sanitizeLocalApiKey(config?.apiKey);
 	const baseUrl = config?.baseUrl ?? $credentialEnv("LM_STUDIO_BASE_URL") ?? "http://127.0.0.1:1234/v1";
 	const references = createBundledReferenceMap<"openai-completions">("lm-studio" as any);
 	return {
 		providerId: "lm-studio",
-		fetchDynamicModels: () =>
-			fetchOpenAICompatibleModels({
-				api: "openai-completions",
-				provider: "lm-studio",
-				baseUrl,
-				apiKey,
-				mapModel: (entry, defaults) => {
-					const reference = references.get(defaults.id);
-					return mapLmStudioModel(entry, defaults, reference);
-				},
-			}),
+		fetchDynamicModels: async () => {
+			const timeoutMs = getLocalDiscoveryTimeoutMs(baseUrl);
+			// Issue `/v1/models` first so the primary OpenAI catalog request stays first in flight.
+			const [models, v0MetadataById] = await Promise.all([
+				fetchOpenAICompatibleModels({
+					api: "openai-completions",
+					provider: "lm-studio",
+					baseUrl,
+					apiKey,
+					signal: AbortSignal.timeout(timeoutMs),
+					fetch: (input, init) => fetch(input, { ...init, redirect: "error" }),
+					mapModel: (entry, defaults) => mapLmStudioModel(entry, defaults, references.get(defaults.id)),
+				}),
+				fetchLmStudioV0ModelsMetadata(baseUrl, { apiKey, timeoutMs }),
+			]);
+			if (!models || v0MetadataById.size === 0) {
+				return models;
+			}
+			return models.flatMap(model => {
+				const v0Metadata = v0MetadataById.get(model.id);
+				if (!v0Metadata) return [model];
+				if (v0Metadata.type === "embeddings") return [];
+				const capabilities = inferLocalModelCapabilities(model.id, undefined, {
+					reasoning: v0Metadata.reasoning ?? model.reasoning,
+					vision: v0Metadata.vision ?? model.input.includes("image"),
+				});
+				return [
+					{
+						...model,
+						reasoning: capabilities.reasoning,
+						input: capabilities.input,
+						contextWindow: v0Metadata.loadedContextLength ?? v0Metadata.maxContextLength ?? model.contextWindow,
+					},
+				];
+			});
+		},
 	};
 }
 // ---------------------------------------------------------------------------
@@ -1453,7 +1508,7 @@ export interface OmlxModelManagerConfig {
 }
 
 export function omlxModelManagerOptions(config?: OmlxModelManagerConfig): ModelManagerOptions<"openai-completions"> {
-	const apiKey = config?.apiKey;
+	const apiKey = sanitizeLocalApiKey(config?.apiKey);
 	const baseUrl = resolveLoopbackOpenAIBaseUrl(
 		config?.baseUrl ?? $credentialEnv("OMLX_BASE_URL"),
 		"http://127.0.0.1:8080/v1",
@@ -1461,8 +1516,9 @@ export function omlxModelManagerOptions(config?: OmlxModelManagerConfig): ModelM
 	const references = createBundledReferenceMap<"openai-completions">("omlx" as Parameters<typeof getBundledModels>[0]);
 	return {
 		providerId: "omlx",
-		fetchDynamicModels: () =>
-			fetchOpenAICompatibleModels({
+		fetchDynamicModels: () => {
+			const timeoutMs = getLocalDiscoveryTimeoutMs(baseUrl);
+			return fetchOpenAICompatibleModels({
 				api: "openai-completions",
 				provider: "omlx",
 				baseUrl,
@@ -1472,11 +1528,12 @@ export function omlxModelManagerOptions(config?: OmlxModelManagerConfig): ModelM
 						...init,
 						redirect: "error",
 						signal: init?.signal
-							? AbortSignal.any([init.signal, AbortSignal.timeout(500)])
-							: AbortSignal.timeout(500),
+							? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+							: AbortSignal.timeout(timeoutMs),
 					}),
 				mapModel: (entry, defaults) => mapOmlxModel(entry, defaults, references.get(defaults.id)),
-			}),
+			});
+		},
 	};
 }
 
@@ -1812,25 +1869,56 @@ export interface VllmModelManagerConfig {
 }
 
 export function vllmModelManagerOptions(config?: VllmModelManagerConfig): ModelManagerOptions<"openai-completions"> {
-	const apiKey = config?.apiKey;
-	const baseUrl = config?.baseUrl ?? "http://127.0.0.1:8000/v1";
+	const apiKey = sanitizeLocalApiKey(config?.apiKey);
+	const configuredBaseUrl = config?.baseUrl ?? $credentialEnv("VLLM_BASE_URL");
+	const baseUrl =
+		resolveCanonicalOpenAIBaseUrl(configuredBaseUrl) ?? (config?.baseUrl ? "" : "http://127.0.0.1:8000/v1");
+	const isLoopback = baseUrl.length > 0 && resolveLoopbackOpenAIBaseUrl(baseUrl, "") === baseUrl;
 	const references = createBundledReferenceMap<"openai-completions">("vllm" as Parameters<typeof getBundledModels>[0]);
 	return {
 		providerId: "vllm",
-		fetchDynamicModels: () =>
-			fetchOpenAICompatibleModels({
-				api: "openai-completions",
-				provider: "vllm",
-				baseUrl,
-				apiKey,
-				mapModel: (entry, defaults) => {
-					const model = mapWithBundledReference(entry, defaults, references.get(defaults.id));
-					return {
-						...model,
-						contextWindow: toPositiveNumber(entry.max_model_len, model.contextWindow),
-					};
-				},
-			}),
+		...(baseUrl && (apiKey || isLoopback)
+			? {
+					fetchDynamicModels: () => {
+						const timeoutMs = getLocalDiscoveryTimeoutMs(baseUrl);
+						return fetchOpenAICompatibleModels({
+							api: "openai-completions",
+							provider: "vllm",
+							baseUrl,
+							apiKey,
+							fetch: (input, init) =>
+								fetch(input, {
+									...init,
+									redirect: "error",
+									signal: isLoopback
+										? init?.signal
+											? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+											: AbortSignal.timeout(timeoutMs)
+										: init?.signal,
+								}),
+							mapModel: (entry, defaults) => {
+								const reference = references.get(defaults.id);
+								const model = mapWithBundledReference(entry, defaults, reference);
+								const capabilities = inferLocalModelCapabilities(model.id, entry, {
+									reasoning: reference ? reference.reasoning : undefined,
+									vision: reference ? reference.input.includes("image") : undefined,
+								});
+								return {
+									...model,
+									reasoning: capabilities.reasoning,
+									input: capabilities.input,
+									contextWindow: firstPositiveModelNumber(
+										model.contextWindow,
+										entry.max_model_len,
+										entry.context_length,
+										entry.max_context_length,
+									),
+								};
+							},
+						});
+					},
+				}
+			: {}),
 	};
 }
 // ---------------------------------------------------------------------------
@@ -1845,7 +1933,7 @@ export interface SglangModelManagerConfig {
 export function sglangModelManagerOptions(
 	config?: SglangModelManagerConfig,
 ): ModelManagerOptions<"openai-completions"> {
-	const apiKey = config?.apiKey;
+	const apiKey = sanitizeLocalApiKey(config?.apiKey);
 	const configuredBaseUrl = config?.baseUrl ?? $credentialEnv("SGLANG_BASE_URL");
 	const baseUrl =
 		resolveCanonicalOpenAIBaseUrl(configuredBaseUrl) ?? (config?.baseUrl ? "" : "http://127.0.0.1:30000/v1");
@@ -1857,8 +1945,9 @@ export function sglangModelManagerOptions(
 		providerId: "sglang",
 		...(baseUrl && (apiKey || isLoopback)
 			? {
-					fetchDynamicModels: () =>
-						fetchOpenAICompatibleModels({
+					fetchDynamicModels: () => {
+						const timeoutMs = getLocalDiscoveryTimeoutMs(baseUrl);
+						return fetchOpenAICompatibleModels({
 							api: "openai-completions",
 							provider: "sglang",
 							baseUrl,
@@ -1869,22 +1958,30 @@ export function sglangModelManagerOptions(
 									redirect: "error",
 									signal: isLoopback
 										? init?.signal
-											? AbortSignal.any([init.signal, AbortSignal.timeout(500)])
-											: AbortSignal.timeout(500)
+											? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+											: AbortSignal.timeout(timeoutMs)
 										: init?.signal,
 								}),
 							mapModel: (entry, defaults) => {
-								const model = mapWithBundledReference(entry, defaults, references.get(defaults.id));
+								const reference = references.get(defaults.id);
+								const model = mapWithBundledReference(entry, defaults, reference);
+								const capabilities = inferLocalModelCapabilities(model.id, entry, {
+									reasoning: reference ? reference.reasoning : undefined,
+									vision: reference ? reference.input.includes("image") : undefined,
+								});
 								const contextWindow = toNumber(entry.max_model_len);
 								return {
 									...model,
+									reasoning: capabilities.reasoning,
+									input: capabilities.input,
 									contextWindow:
 										contextWindow !== undefined && Number.isSafeInteger(contextWindow) && contextWindow > 0
 											? contextWindow
 											: model.contextWindow,
 								};
 							},
-						}),
+						});
+					},
 				}
 			: {}),
 	};

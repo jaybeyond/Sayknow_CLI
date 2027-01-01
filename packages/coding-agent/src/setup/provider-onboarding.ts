@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { isLocalOrLanHost, isStrictLoopbackHost } from "@sayknow-cli/ai";
 import { getAgentDbPath, getAgentDir } from "@sayknow-cli/utils";
 import { YAML } from "bun";
 import { type ModelsConfig, ModelsConfigSchema } from "../config/models-config-schema";
@@ -31,7 +32,8 @@ export interface ProviderSetupResult {
 	modelIds: string[];
 	modelsPath: string;
 	redactedApiKey: string;
-	credentialSource: "literal" | "env";
+	credentialSource: "literal" | "env" | "none";
+	discoveryType?: NonNullable<ProviderConfig["discovery"]>["type"];
 	preset?: string;
 	presetName?: string;
 }
@@ -48,7 +50,9 @@ interface ProviderPreset {
 	api: ProviderSetupApi;
 	providerId: string;
 	baseUrl: string;
-	apiKeyEnv: string;
+	apiKeyEnv?: string;
+	auth?: "apiKey" | "none";
+	discovery?: ProviderConfig["discovery"];
 	models: readonly string[];
 	modelApi?: Readonly<Record<string, ProviderSetupApi>>;
 	compat?: ProviderCompatConfig;
@@ -133,6 +137,8 @@ function resolvePresetInput(input: ProviderSetupInput): {
 	baseUrl?: string;
 	apiKey?: string;
 	apiKeyEnv?: string;
+	auth: "apiKey" | "none";
+	discovery?: ProviderConfig["discovery"];
 	models: readonly string[];
 	modelApi?: Readonly<Record<string, ProviderSetupApi>>;
 	api: ProviderSetupApi;
@@ -142,22 +148,28 @@ function resolvePresetInput(input: ProviderSetupInput): {
 	if (input.preset && !preset) {
 		throw new Error(`Unknown provider preset '${input.preset}'. Available presets:\n${formatProviderPresetList()}`);
 	}
+	const isLocalFlexiblePreset = Boolean(preset && (preset.auth === "none" || preset.discovery !== undefined));
 	if (preset && input.compatibility && input.compatibility !== preset.compatibility) {
 		throw new Error(
 			`Provider preset '${preset.id}' is ${preset.compatibility}-compatible; omit --compat or use '${preset.compatibility}'.`,
 		);
 	}
-	if (preset && input.baseUrl !== undefined) {
+	if (preset && !isLocalFlexiblePreset && input.baseUrl !== undefined) {
 		throw new Error(
 			`Provider preset '${preset.id}' uses a fixed base URL; omit --base-url or use --compat openai for a custom provider.`,
 		);
 	}
-	if (preset && input.models && input.models.length > 0) {
+	if (preset && !isLocalFlexiblePreset && input.models && input.models.length > 0) {
 		throw new Error(
 			`Provider preset '${preset.id}' uses fixed model ids; omit --model or use --compat openai for a custom provider.`,
 		);
 	}
-	if (preset && input.apiKeyEnv !== undefined && input.apiKeyEnv.trim() !== preset.apiKeyEnv) {
+	if (
+		preset &&
+		!isLocalFlexiblePreset &&
+		input.apiKeyEnv !== undefined &&
+		input.apiKeyEnv.trim() !== preset.apiKeyEnv
+	) {
 		throw new Error(
 			`Provider preset '${preset.id}' uses ${preset.apiKeyEnv}; omit --api-key-env or use --compat openai for a custom provider.`,
 		);
@@ -166,13 +178,18 @@ function resolvePresetInput(input: ProviderSetupInput): {
 	if (!compatibility) {
 		throw new Error("Provider compatibility is required unless --preset is used.");
 	}
+	const resolvedApiKeyEnv = input.apiKeyEnv ?? preset?.apiKeyEnv;
+	const hasExplicitKey = Boolean(resolvedApiKeyEnv?.trim() || input.apiKey?.trim());
+	const auth: "apiKey" | "none" = preset?.auth === "none" && !hasExplicitKey ? "none" : "apiKey";
 	return {
 		compatibility,
 		preset,
 		providerId: input.providerId ?? preset?.providerId,
 		baseUrl: input.baseUrl ?? preset?.baseUrl,
 		apiKey: input.apiKey,
-		apiKeyEnv: input.apiKeyEnv ?? preset?.apiKeyEnv,
+		apiKeyEnv: resolvedApiKeyEnv,
+		auth,
+		discovery: preset?.discovery,
 		models: input.models && input.models.length > 0 ? input.models : (preset?.models ?? []),
 		modelApi: preset?.modelApi,
 		api: preset?.api ?? apiForCompatibility(compatibility),
@@ -204,6 +221,8 @@ function validateSetupInput(input: ProviderSetupInput): {
 	providerId: string;
 	baseUrl: string;
 	apiKey: string;
+	auth: "apiKey" | "none";
+	discovery?: ProviderConfig["discovery"];
 	credentialSource: ProviderSetupResult["credentialSource"];
 	models: string[];
 	compatibility: ProviderCompatibility;
@@ -230,7 +249,8 @@ function validateSetupInput(input: ProviderSetupInput): {
 	if (url.protocol !== "https:" && url.protocol !== "http:") {
 		throw new Error("Base URL must use http or https.");
 	}
-	if (url.protocol === "http:" && !isLocalHttpHost(url.hostname)) {
+	const allowLanHttp = resolved.auth === "none" && resolved.discovery !== undefined;
+	if (url.protocol === "http:" && !(allowLanHttp ? isLocalOrLanHost(url.hostname) : isLocalHttpHost(url.hostname))) {
 		throw new Error("Base URL must use https unless it targets localhost or a loopback address.");
 	}
 
@@ -241,17 +261,19 @@ function validateSetupInput(input: ProviderSetupInput): {
 		}
 	}
 	const apiKey = apiKeyEnv ?? resolved.apiKey?.trim() ?? "";
-	if (!apiKey) throw new Error("API key is required.");
+	if (resolved.auth !== "none" && !apiKey) throw new Error("API key is required.");
 
 	const models = parseModelList(resolved.models);
-	if (models.length === 0) throw new Error("At least one model id is required.");
+	if (models.length === 0 && !resolved.discovery) throw new Error("At least one model id is required.");
 	validateModelApi(resolved.modelApi, models, resolved.preset?.id ?? resolved.providerId);
 
 	return {
 		providerId,
 		baseUrl,
 		apiKey,
-		credentialSource: apiKeyEnv ? "env" : "literal",
+		auth: resolved.auth,
+		discovery: resolved.discovery,
+		credentialSource: resolved.auth === "none" ? "none" : apiKeyEnv ? "env" : "literal",
 		models,
 		compatibility: resolved.compatibility,
 		api: resolved.api,
@@ -320,16 +342,21 @@ export async function addApiCompatibleProvider(input: ProviderSetupInput): Promi
 	const provider: ProviderConfig = {
 		baseUrl: validated.baseUrl,
 		api: validated.api,
-		auth: "apiKey",
-		models: validated.models.map(id => {
-			const api = validated.modelApi?.[id];
-			return api ? { id, api } : { id };
-		}),
+		auth: validated.auth,
+		...(validated.discovery ? { discovery: validated.discovery } : {}),
+		...(validated.models.length > 0
+			? {
+					models: validated.models.map(id => {
+						const api = validated.modelApi?.[id];
+						return api ? { id, api } : { id };
+					}),
+				}
+			: {}),
 	};
 	if (validated.compat) provider.compat = validated.compat;
 	if (validated.credentialSource === "env") {
 		provider.apiKeyEnv = validated.apiKey;
-	} else {
+	} else if (validated.credentialSource === "literal") {
 		const authStorage = await AuthStorage.create(getAgentDbPath());
 		try {
 			await authStorage.set(validated.providerId, { type: "api_key", key: validated.apiKey });
@@ -352,31 +379,25 @@ export async function addApiCompatibleProvider(input: ProviderSetupInput): Promi
 		baseUrl: validated.baseUrl,
 		modelIds: validated.models,
 		modelsPath,
-		redactedApiKey: redactSecret(validated.apiKey),
+		redactedApiKey: validated.credentialSource === "none" ? "none" : redactSecret(validated.apiKey),
 		credentialSource: validated.credentialSource,
+		discoveryType: validated.discovery?.type,
 		preset: validated.preset?.id,
 		presetName: validated.preset?.name,
 	};
 }
 
 function isLocalHttpHost(hostname: string): boolean {
-	const normalized = hostname.toLowerCase().replace(/^\[(.*)]$/, "$1");
-	return (
-		normalized === "localhost" ||
-		normalized === "127.0.0.1" ||
-		normalized === "::1" ||
-		normalized.endsWith(".localhost") ||
-		/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)
-	);
+	return isStrictLoopbackHost(hostname);
 }
 
 export function formatProviderSetupResult(result: ProviderSetupResult): string {
 	return [
 		`Provider '${result.providerId}' configured as ${result.compatibility}-compatible.`,
 		...(result.presetName ? [`Preset: ${result.presetName}`] : []),
-		`Models: ${result.modelIds.join(", ")}`,
+		`Models: ${result.modelIds.length > 0 ? result.modelIds.join(", ") : result.discoveryType ? `auto-discovered (${result.discoveryType})` : "none"}`,
 		`Base URL: ${result.baseUrl}`,
-		`API key: ${result.credentialSource === "env" ? `${result.redactedApiKey} (environment variable)` : result.redactedApiKey}`,
+		`API key: ${result.credentialSource === "none" ? "none (keyless local)" : result.credentialSource === "env" ? `${result.redactedApiKey} (environment variable)` : result.redactedApiKey}`,
 		`Config: ${result.modelsPath}`,
 	].join("\n");
 }

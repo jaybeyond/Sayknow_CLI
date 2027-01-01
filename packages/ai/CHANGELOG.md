@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- Local endpoint helpers (`packages/ai/src/utils/local-endpoint.ts`): shared loopback/LAN detection, configurable local discovery timeout (`SKC_LOCAL_DISCOVERY_TIMEOUT_MS`), Ollama `/api/ps` runtime context lookup, LM Studio `/api/v0/models` metadata enrichment, and local model reasoning/vision capability inference.
+- `ollama-chat`: keyless local invocation (omitting `Authorization` header when unauthenticated or using local sentinels) and explicit `num_ctx` / `keep_alive` support via `OllamaChatOptions`, `model.compat`, or `SKC_OLLAMA_NUM_CTX` / `SKC_OLLAMA_KEEP_ALIVE`.
+- `openai-completions`: `compat.parseInlineThinkTags` override plus leading `<think>`/`<thinking>` tag auto-detection on local/LAN endpoints when servers do not stream structured `reasoning_content`.
+
+### Fixed
+
+- `vllm`: enabled unauthenticated loopback discovery (`allowUnauthenticated: true` on the provider descriptor, `VLLM_BASE_URL` support, and redirect blocking) while still requiring credentials for remote hosts.
+- `omlx`: scoped `qwen-chat-template` and forced reasoning to Qwen models so non-Qwen MLX models do not receive incompatible chat-template flags.
+- `ollama`: prioritized Modelfile `parameters` `num_ctx` and `/api/ps` loaded `context_length` ahead of static `model_info.*.context_length`.
+- `openai-completions-compat`: auto-detected local/LAN endpoints (`supportsStore: false`, `supportsDeveloperRole: false`, `maxTokensField: "max_tokens"`, `supportsMultipleSystemMessages: false`).
+- Raised default first-event and stream idle timeout floors to `300s` for local providers and loopback/LAN endpoints across `openai-completions`, `openai-responses`, `ollama-chat`, and lazy stream wrappers.
+
 ## [0.9.26] - 2026-12-31
 
 ## [0.9.25] - 2026-12-30

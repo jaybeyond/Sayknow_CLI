@@ -1,4 +1,4 @@
-import { extractHttpStatusFromError, fetchWithRetry } from "@sayknow-cli/utils";
+import { $env, extractHttpStatusFromError, fetchWithRetry } from "@sayknow-cli/utils";
 import { getEnvApiKey } from "../stream";
 import type {
 	Api,
@@ -18,8 +18,15 @@ import { normalizeSystemPrompts } from "../utils";
 import { AssistantMessageEventStream } from "../utils/event-stream";
 import { transportFailureFacts } from "../utils/fallback-transport";
 import { finalizeErrorMessage, type RawHttpRequestDump } from "../utils/http-inspector";
-import { getStreamFirstEventTimeoutMs, getStreamIdleTimeoutMs, iterateWithIdleTimeout } from "../utils/idle-iterator";
+import {
+	getProviderFirstEventTimeoutFallbackMs,
+	getProviderStreamIdleTimeoutFallbackMs,
+	getStreamFirstEventTimeoutMs,
+	getStreamIdleTimeoutMs,
+	iterateWithIdleTimeout,
+} from "../utils/idle-iterator";
 import { parseStreamingJson } from "../utils/json-parse";
+import { isLocalBaseUrl, sanitizeLocalApiKey } from "../utils/local-endpoint";
 import { resolveRetryBudget } from "../utils/retry-budget";
 import { flattenToolRootCombinators, toolWireSchema } from "../utils/schema";
 import {
@@ -33,6 +40,10 @@ import { degradeInvalidImageDataToText, isValidBase64ImageData, joinTextWithImag
 export interface OllamaChatOptions extends StreamOptions {
 	reasoning?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 	toolChoice?: ToolChoice;
+	/** Explicit Ollama `options.num_ctx` override for `/api/chat`. */
+	numCtx?: number;
+	/** Explicit Ollama `keep_alive` duration (e.g. `"10m"`, `0`, `-1`). */
+	keepAlive?: string | number;
 }
 
 type OllamaFunctionTool = {
@@ -85,13 +96,15 @@ type InternalToolCallBlock = AssistantMessage["content"][number] & {
 	partialJson?: string;
 };
 
-function normalizeBaseUrl(baseUrl?: string): string {
+function normalizeBaseUrl(baseUrl?: string, provider?: string): string {
 	const value = baseUrl?.trim();
 	if (!value) {
-		return "https://ollama.com";
+		return provider === "ollama" ? "http://127.0.0.1:11434" : "https://ollama.com";
 	}
-	const trimmed = value.endsWith("/") ? value.slice(0, -1) : value;
-	return trimmed.endsWith("/api") ? trimmed.slice(0, -4) : trimmed;
+	const trimmed = value.replace(/\/+$/g, "");
+	if (trimmed.endsWith("/api")) return trimmed.slice(0, -4);
+	if (trimmed.endsWith("/v1")) return trimmed.slice(0, -3);
+	return trimmed;
 }
 
 function mapReasoning(reasoning: OllamaChatOptions["reasoning"]): boolean | "low" | "medium" | "high" | undefined {
@@ -277,6 +290,55 @@ function convertTools(tools: Tool[] | undefined): OllamaFunctionTool[] | undefin
 	}));
 }
 
+function parseEnvNumCtx(): number | undefined {
+	const raw = $env.SKC_OLLAMA_NUM_CTX;
+	if (!raw) return undefined;
+	const parsed = Number(raw.trim());
+	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parseEnvKeepAlive(): string | number | undefined {
+	const raw = $env.SKC_OLLAMA_KEEP_ALIVE?.trim();
+	if (!raw) return undefined;
+	if (/^-?\d+$/.test(raw)) {
+		const parsed = Number(raw);
+		if (Number.isSafeInteger(parsed)) return parsed;
+	}
+	return raw;
+}
+
+function resolveOllamaRequestOptions(
+	model: Model<"ollama-chat">,
+	options: OllamaChatOptions | undefined,
+): { num_predict?: number; num_ctx?: number } | undefined {
+	const rawNumCtx =
+		options?.numCtx ?? model.compat?.numCtx ?? (model.provider !== "ollama-cloud" ? parseEnvNumCtx() : undefined);
+	const numCtx =
+		typeof rawNumCtx === "number" && Number.isSafeInteger(rawNumCtx) && rawNumCtx > 0 ? rawNumCtx : undefined;
+	const requestOptions: { num_predict?: number; num_ctx?: number } = {};
+	if (options?.maxTokens !== undefined) requestOptions.num_predict = options.maxTokens;
+	if (numCtx !== undefined) requestOptions.num_ctx = numCtx;
+	return Object.keys(requestOptions).length > 0 ? requestOptions : undefined;
+}
+
+function resolveOllamaKeepAlive(
+	model: Model<"ollama-chat">,
+	options: OllamaChatOptions | undefined,
+): string | number | undefined {
+	const configured =
+		options?.keepAlive ??
+		model.compat?.keepAlive ??
+		(model.provider !== "ollama-cloud" ? parseEnvKeepAlive() : undefined);
+	if (typeof configured === "string") {
+		const trimmed = configured.trim();
+		return trimmed.length > 0 ? trimmed : undefined;
+	}
+	if (typeof configured === "number" && Number.isFinite(configured)) {
+		return configured;
+	}
+	return undefined;
+}
+
 export function createChatBody(model: Model<"ollama-chat">, context: Context, options: OllamaChatOptions | undefined) {
 	const think = mapReasoning(options?.reasoning);
 	const resolved = resolveToolChoice(model, options?.toolChoice);
@@ -294,13 +356,16 @@ export function createChatBody(model: Model<"ollama-chat">, context: Context, op
 			? selectToolsForToolChoice(context.tools, { type: "tool", name: resolved.targetToolName })
 			: context.tools;
 	const tools = convertTools(selectedTools);
+	const ollamaOptions = resolveOllamaRequestOptions(model, options);
+	const keepAlive = resolveOllamaKeepAlive(model, options);
 	return {
 		model: model.id,
 		messages: convertMessages(model, context),
 		...(tools ? { tools } : {}),
 		...(think !== undefined ? { think } : {}),
 		...(toolChoice !== undefined ? { tool_choice: toolChoice } : {}),
-		...(options?.maxTokens !== undefined ? { options: { num_predict: options.maxTokens } } : {}),
+		...(ollamaOptions ? { options: ollamaOptions } : {}),
+		...(keepAlive !== undefined ? { keep_alive: keepAlive } : {}),
 		stream: true,
 	};
 }
@@ -412,11 +477,19 @@ export const streamOllama: StreamFunction<"ollama-chat"> = (
 		let activeTextIndex: number | undefined;
 		const activeToolIndices = new Set<number>();
 		try {
-			const apiKey = options.apiKey || getEnvApiKey(model.provider);
-			if (!apiKey) {
+			const baseUrl = normalizeBaseUrl(model.baseUrl, model.provider);
+			const rawApiKey = options.apiKey || getEnvApiKey(model.provider);
+			const isKeylessLocal = model.provider !== "ollama-cloud" && isLocalBaseUrl(baseUrl);
+			const effectiveApiKey = sanitizeLocalApiKey(rawApiKey);
+			if (!effectiveApiKey && !isKeylessLocal) {
 				throw new Error(`No API key for provider: ${model.provider}`);
 			}
-			const baseUrl = normalizeBaseUrl(model.baseUrl);
+			const requestHeaders: Record<string, string> = {
+				...model.headers,
+				...options.headers,
+				...(effectiveApiKey ? { Authorization: `Bearer ${effectiveApiKey}` } : {}),
+				"Content-Type": "application/json",
+			};
 			let body = createChatBody(model, context, options);
 			const sentForcedToolChoice = body.tool_choice === "required";
 			const replacementPayload = await options.onPayload?.(body, model);
@@ -433,12 +506,7 @@ export const streamOllama: StreamFunction<"ollama-chat"> = (
 			};
 			let response = await fetchWithRetry(`${baseUrl}/api/chat`, {
 				method: "POST",
-				headers: {
-					...model.headers,
-					...options.headers,
-					Authorization: `Bearer ${apiKey}`,
-					"Content-Type": "application/json",
-				},
+				headers: requestHeaders,
 				body: JSON.stringify(body),
 				signal: options.signal,
 				maxAttempts: options.fallbackManaged ? 1 : resolveRetryBudget(options.requestMaxRetries, 4) + 1,
@@ -471,12 +539,7 @@ export const streamOllama: StreamFunction<"ollama-chat"> = (
 					rawRequestDump = { ...rawRequestDump, body };
 					response = await fetchWithRetry(`${baseUrl}/api/chat`, {
 						method: "POST",
-						headers: {
-							...model.headers,
-							...options.headers,
-							Authorization: `Bearer ${apiKey}`,
-							"Content-Type": "application/json",
-						},
+						headers: requestHeaders,
 						body: JSON.stringify(body),
 						signal: options.signal,
 						maxAttempts: 1,
@@ -498,8 +561,15 @@ export const streamOllama: StreamFunction<"ollama-chat"> = (
 			if (!response.body) {
 				throw new Error("Ollama returned an empty response body");
 			}
-			const idleTimeoutMs = options.streamIdleTimeoutMs ?? getStreamIdleTimeoutMs();
-			const firstEventTimeoutMs = options.streamFirstEventTimeoutMs ?? getStreamFirstEventTimeoutMs(idleTimeoutMs);
+			const idleTimeoutMs =
+				options.streamIdleTimeoutMs ??
+				getStreamIdleTimeoutMs(getProviderStreamIdleTimeoutFallbackMs(model.provider, baseUrl));
+			const firstEventTimeoutMs =
+				options.streamFirstEventTimeoutMs ??
+				getStreamFirstEventTimeoutMs(
+					idleTimeoutMs,
+					getProviderFirstEventTimeoutFallbackMs(model.provider, baseUrl),
+				);
 			const activeToolIndicesByWireIndex = new Map<number, number>();
 			stream.push({ type: "start", partial: output });
 			for await (const chunk of iterateWithIdleTimeout(iterateNdjson(response.body), {

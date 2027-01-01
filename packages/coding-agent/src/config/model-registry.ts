@@ -9,9 +9,16 @@ import {
 	createModelManager,
 	Effort,
 	enrichModelThinking,
+	extractOllamaContextWindowFromShow,
+	fetchLmStudioV0ModelsMetadata,
+	fetchOllamaRunningContextWindows,
 	fetchOpenAICompatibleModels,
 	getBundledModels,
 	getBundledProviders,
+	getLocalDiscoveryTimeoutMs,
+	inferLocalModelCapabilities,
+	isLoopbackBaseUrl,
+	isQwenThinkingModelId,
 	isRetiredChatProvider,
 	type Model,
 	type ModelManagerOptions,
@@ -23,16 +30,13 @@ import {
 	readModelCache,
 	registerCustomApi,
 	type SimpleStreamOptions,
+	sanitizeLocalApiKey,
 	type ThinkingConfig,
 	UNK_CONTEXT_WINDOW,
 	UNK_MAX_TOKENS,
 	unregisterCustomApis,
 } from "@sayknow-cli/ai";
 import { detectDiscoveredApiFamily } from "@sayknow-cli/ai/utils/discovery/openai-compatible";
-
-// Sentinel for local-only OAuth token (LM Studio, vLLM) — declared inline to avoid loading
-// any provider module at startup. Must match `DEFAULT_LOCAL_TOKEN` in oauth/lm-studio.ts.
-const DEFAULT_LOCAL_TOKEN = "lm-studio-local";
 
 import { registerOAuthProvider, unregisterOAuthProviders } from "@sayknow-cli/ai/utils/oauth";
 import type { OAuthCredentials, OAuthLoginCallbacks, OAuthRefreshOptions } from "@sayknow-cli/ai/utils/oauth/types";
@@ -615,6 +619,7 @@ interface CustomModelsResult {
 	overrides?: Map<string, ProviderOverride>;
 	modelOverrides?: Map<string, Map<string, ModelOverride>>;
 	keylessProviders?: Set<string>;
+	explicitNoAuthProviders?: Set<string>;
 	discoverableProviders?: DiscoveryProviderConfig[];
 	configuredProviders?: Set<string>;
 	equivalence?: ModelEquivalenceConfig;
@@ -668,24 +673,7 @@ function toSafePositiveIntegerOrUndefined(value: unknown): number | undefined {
 }
 
 function extractOllamaContextWindow(payload: Record<string, unknown>): number | undefined {
-	const modelInfo = payload.model_info;
-	if (isRecord(modelInfo)) {
-		for (const [key, value] of Object.entries(modelInfo)) {
-			if (key === "context_length" || key.endsWith(".context_length")) {
-				const contextWindow = toPositiveNumberOrUndefined(value);
-				if (contextWindow !== undefined) {
-					return contextWindow;
-				}
-			}
-		}
-	}
-
-	const parameters = payload.parameters;
-	if (typeof parameters !== "string") {
-		return undefined;
-	}
-	const match = parameters.match(/(?:^|\n)\s*num_ctx\s+(\d+)\s*(?:$|\n)/m);
-	return match ? toPositiveNumberOrUndefined(match[1]) : undefined;
+	return extractOllamaContextWindowFromShow(payload);
 }
 
 function extractLlamaCppContextWindow(payload: Record<string, unknown>): number | undefined {
@@ -1066,6 +1054,7 @@ export class ModelRegistry {
 	#customProviderApiKeys: Map<string, string> = new Map();
 	#providerWebSearchModes: Map<string, WebSearchMode> = new Map();
 	#keylessProviders: Set<string> = new Set();
+	#explicitNoAuthProviders: Set<string> = new Set();
 	#discoverableProviders: DiscoveryProviderConfig[] = [];
 	#availableModelsCache: Model<Api>[] | undefined;
 	#availableModelsDisabledProviders: string | undefined;
@@ -1188,6 +1177,7 @@ export class ModelRegistry {
 		this.#customProviderApiKeys.clear();
 		this.#providerWebSearchModes.clear();
 		this.#keylessProviders.clear();
+		this.#explicitNoAuthProviders.clear();
 		this.#discoverableProviders = [];
 		// Drop config-sourced apiKeys from AuthStorage before reload; entries
 		// removed from models.yml must actually disappear from the resolver, not
@@ -1221,6 +1211,7 @@ export class ModelRegistry {
 			overrides = new Map(),
 			modelOverrides = new Map(),
 			keylessProviders = new Set(),
+			explicitNoAuthProviders = new Set(),
 			discoverableProviders = [],
 			configuredProviders = new Set(),
 			equivalence,
@@ -1230,6 +1221,7 @@ export class ModelRegistry {
 		} = this.#loadCustomModels();
 		this.#configError = configError;
 		this.#keylessProviders = keylessProviders;
+		this.#explicitNoAuthProviders = explicitNoAuthProviders;
 		// Retired chat providers never discover: no cache load, no request.
 		this.#discoverableProviders = discoverableProviders.filter(p => !isRetiredChatProvider(p.provider));
 		this.#customModelOverlays = customModels;
@@ -1467,6 +1459,21 @@ export class ModelRegistry {
 			});
 			this.#keylessProviders.add("lm-studio");
 		}
+		if (!configuredProviders.has("omlx") && !disabledProviders.has("omlx") && !this.authStorage.hasAuth("omlx")) {
+			this.#keylessProviders.add("omlx");
+		}
+		for (const localProvider of ["sglang", "vllm"] as const) {
+			if (
+				!configuredProviders.has(localProvider) &&
+				!disabledProviders.has(localProvider) &&
+				!this.authStorage.hasAuth(localProvider)
+			) {
+				const envBaseUrl = resolveProviderBaseUrlFromEnv(localProvider);
+				if (!envBaseUrl || isLoopbackBaseUrl(envBaseUrl)) {
+					this.#keylessProviders.add(localProvider);
+				}
+			}
+		}
 	}
 
 	#loadCustomModels(): CustomModelsResult {
@@ -1478,6 +1485,7 @@ export class ModelRegistry {
 				overrides: new Map(),
 				modelOverrides: new Map(),
 				keylessProviders: new Set(),
+				explicitNoAuthProviders: new Set(),
 				discoverableProviders: [],
 				configuredProviders: new Set(),
 				error,
@@ -1490,6 +1498,7 @@ export class ModelRegistry {
 				overrides: new Map(),
 				modelOverrides: new Map(),
 				keylessProviders: new Set(),
+				explicitNoAuthProviders: new Set(),
 				discoverableProviders: [],
 				configuredProviders: new Set(),
 				profiles: undefined,
@@ -1500,6 +1509,7 @@ export class ModelRegistry {
 		const overrides = new Map<string, ProviderOverride>();
 		const allModelOverrides = new Map<string, Map<string, ModelOverride>>();
 		const keylessProviders = new Set<string>();
+		const explicitNoAuthProviders = new Set<string>();
 		const discoverableProviders: DiscoveryProviderConfig[] = [];
 		const providerEntries = Object.entries(value.providers ?? {});
 		const configuredProviders = new Set(Object.keys(value.providers ?? {}));
@@ -1575,6 +1585,9 @@ export class ModelRegistry {
 			const authMode = (providerConfig.auth ?? "apiKey") as ProviderAuthMode;
 			if (authMode === "none") {
 				keylessProviders.add(providerName);
+				if (!providerConfig.apiKey && !providerConfig.apiKeyEnv) {
+					explicitNoAuthProviders.add(providerName);
+				}
 			}
 
 			const effectiveDiscoveryBaseUrl = providerConfig.baseUrl ?? resolveProviderBaseUrlFromEnv(providerName);
@@ -1633,6 +1646,7 @@ export class ModelRegistry {
 			overrides,
 			modelOverrides: allModelOverrides,
 			keylessProviders,
+			explicitNoAuthProviders,
 			discoverableProviders,
 			configuredProviders,
 			equivalence: value.equivalence,
@@ -1984,6 +1998,7 @@ export class ModelRegistry {
 			case "lm-studio":
 			case "omlx":
 			case "sglang":
+			case "vllm":
 			case "openai-models-list":
 				return this.#discoverOpenAIModelsList(providerConfig);
 		}
@@ -2102,6 +2117,7 @@ export class ModelRegistry {
 		endpoint: string,
 		modelId: string,
 		headers: Record<string, string> | undefined,
+		timeoutMs: number,
 	): Promise<OllamaDiscoveredModelMetadata | null> {
 		const showUrl = `${endpoint}/api/show`;
 		try {
@@ -2109,7 +2125,8 @@ export class ModelRegistry {
 				method: "POST",
 				headers: { ...(headers ?? {}), "Content-Type": "application/json" },
 				body: JSON.stringify({ model: modelId }),
-				signal: AbortSignal.timeout(150),
+				redirect: "error",
+				signal: AbortSignal.timeout(timeoutMs),
 			});
 			if (!response.ok) {
 				return null;
@@ -2153,10 +2170,15 @@ export class ModelRegistry {
 		const endpoint = this.#normalizeOllamaBaseUrl(providerConfig.baseUrl);
 		const tagsUrl = `${endpoint}/api/tags`;
 		const headers = { ...(providerConfig.headers ?? {}) };
-		const response = await fetch(tagsUrl, {
-			headers,
-			signal: AbortSignal.timeout(250),
-		});
+		const timeoutMs = getLocalDiscoveryTimeoutMs(endpoint);
+		const [response, runningContextByModel] = await Promise.all([
+			fetch(tagsUrl, {
+				headers,
+				redirect: "error",
+				signal: AbortSignal.timeout(timeoutMs),
+			}),
+			fetchOllamaRunningContextWindows(endpoint, { headers, timeoutMs }),
+		]);
 		if (!response.ok) {
 			throw new Error(`HTTP ${response.status} from ${tagsUrl}`);
 		}
@@ -2168,23 +2190,29 @@ export class ModelRegistry {
 		const metadataById = new Map(
 			await Promise.all(
 				entries.map(
-					async entry => [entry.id, await this.#discoverOllamaModelMetadata(endpoint, entry.id, headers)] as const,
+					async entry =>
+						[entry.id, await this.#discoverOllamaModelMetadata(endpoint, entry.id, headers, timeoutMs)] as const,
 				),
 			),
 		);
 		const discovered = entries.map(entry => {
 			const metadata = metadataById.get(entry.id);
+			const contextWindow =
+				runningContextByModel.get(entry.id) ??
+				runningContextByModel.get(entry.name) ??
+				metadata?.contextWindow ??
+				128000;
 			return enrichModelThinking({
 				id: entry.id,
 				name: entry.name,
 				api: providerConfig.api,
 				provider: providerConfig.provider,
-				baseUrl: `${endpoint}/v1`,
+				baseUrl: providerConfig.api === "ollama-chat" ? endpoint : `${endpoint}/v1`,
 				reasoning: metadata?.reasoning ?? false,
 				input: metadata?.input ?? ["text"],
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				contextWindow: metadata?.contextWindow ?? 128000,
-				maxTokens: Math.min(metadata?.contextWindow ?? Number.POSITIVE_INFINITY, 8192),
+				contextWindow,
+				maxTokens: Math.min(contextWindow, 8192),
 				headers: providerConfig.headers,
 			});
 		});
@@ -2194,12 +2222,14 @@ export class ModelRegistry {
 	async #discoverLlamaCppServerMetadata(
 		baseUrl: string,
 		headers: Record<string, string> | undefined,
+		timeoutMs: number,
 	): Promise<LlamaCppDiscoveredServerMetadata | null> {
 		const propsUrl = `${this.#toLlamaCppNativeBaseUrl(baseUrl)}/props`;
 		try {
 			const response = await fetch(propsUrl, {
 				headers,
-				signal: AbortSignal.timeout(150),
+				redirect: "error",
+				signal: AbortSignal.timeout(timeoutMs),
 			});
 			if (!response.ok) {
 				return null;
@@ -2220,29 +2250,43 @@ export class ModelRegistry {
 	async #discoverLlamaCppModels(providerConfig: DiscoveryProviderConfig): Promise<Model<Api>[]> {
 		const baseUrl = this.#normalizeLlamaCppBaseUrl(providerConfig.baseUrl);
 		const modelsUrl = `${baseUrl}/models`;
+		const timeoutMs = getLocalDiscoveryTimeoutMs(baseUrl);
 
 		const headers: Record<string, string> = { ...(providerConfig.headers ?? {}) };
-		const apiKey = await this.authStorage.getApiKey(providerConfig.provider);
-		if (apiKey && apiKey !== DEFAULT_LOCAL_TOKEN && apiKey !== kNoAuth) {
-			headers.Authorization = `Bearer ${apiKey}`;
+		const apiKey = this.#explicitNoAuthProviders.has(providerConfig.provider)
+			? undefined
+			: await this.authStorage.getApiKey(providerConfig.provider);
+		const bearerToken = sanitizeLocalApiKey(apiKey);
+		if (bearerToken) {
+			headers.Authorization = `Bearer ${bearerToken}`;
 		}
 
 		const [response, serverMetadata] = await Promise.all([
 			fetch(modelsUrl, {
 				headers,
-				signal: AbortSignal.timeout(250),
+				redirect: "error",
+				signal: AbortSignal.timeout(timeoutMs),
 			}),
-			this.#discoverLlamaCppServerMetadata(baseUrl, headers),
+			this.#discoverLlamaCppServerMetadata(baseUrl, headers, timeoutMs),
 		]);
 		if (!response.ok) {
 			throw new Error(`HTTP ${response.status} from ${modelsUrl}`);
 		}
-		const payload = (await response.json()) as { data?: Array<{ id: string }> };
+		const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
 		const models = payload.data ?? [];
 		const discovered: Model<Api>[] = [];
 		for (const item of models) {
-			const id = item.id;
+			const id = typeof item.id === "string" ? item.id : "";
 			if (!id) continue;
+			const capabilities = inferLocalModelCapabilities(id, item, {
+				vision: serverMetadata?.input ? serverMetadata.input.includes("image") : undefined,
+			});
+			const itemMeta = isRecord(item.meta) ? item.meta : undefined;
+			const contextWindow =
+				serverMetadata?.contextWindow ??
+				toPositiveNumberOrUndefined(item.n_ctx) ??
+				toPositiveNumberOrUndefined(itemMeta?.n_ctx_train) ??
+				128000;
 			discovered.push(
 				enrichModelThinking({
 					id,
@@ -2250,16 +2294,16 @@ export class ModelRegistry {
 					api: providerConfig.api,
 					provider: providerConfig.provider,
 					baseUrl,
-					reasoning: false,
-					input: serverMetadata?.input ?? ["text"],
+					reasoning: capabilities.reasoning,
+					input: capabilities.input,
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-					contextWindow: serverMetadata?.contextWindow ?? 128000,
-					maxTokens: Math.min(serverMetadata?.contextWindow ?? Number.POSITIVE_INFINITY, 8192),
+					contextWindow,
+					maxTokens: Math.min(contextWindow, 8192),
 					headers,
 					compat: {
 						supportsStore: false,
 						supportsDeveloperRole: false,
-						supportsReasoningEffort: false,
+						supportsReasoningEffort: capabilities.reasoning,
 					},
 				}),
 			);
@@ -2270,79 +2314,117 @@ export class ModelRegistry {
 	async #discoverOpenAIModelsList(providerConfig: DiscoveryProviderConfig): Promise<Model<Api>[]> {
 		const baseUrl = this.#normalizeOpenAIModelsListBaseUrl(providerConfig.baseUrl);
 		const headers: Record<string, string> = { ...(providerConfig.headers ?? {}) };
-		const apiKey = await this.authStorage.getApiKey(providerConfig.provider);
-		const bearerToken = apiKey && apiKey !== DEFAULT_LOCAL_TOKEN && apiKey !== kNoAuth ? apiKey : undefined;
-		const isOmlx = providerConfig.provider === "omlx";
+		const apiKey = this.#explicitNoAuthProviders.has(providerConfig.provider)
+			? undefined
+			: await this.authStorage.getApiKey(providerConfig.provider);
+		const bearerToken = sanitizeLocalApiKey(apiKey);
+		const isOmlx = providerConfig.discovery.type === "omlx" || providerConfig.provider === "omlx";
+		const isLmStudio = providerConfig.discovery.type === "lm-studio" || providerConfig.provider === "lm-studio";
+		const timeoutMs = getLocalDiscoveryTimeoutMs(baseUrl);
 		const parseDiscoveryLimit = isOmlx ? toSafePositiveIntegerOrUndefined : toPositiveNumberOrUndefined;
-		const discovered = await fetchOpenAICompatibleModels({
-			api: providerConfig.api,
-			provider: providerConfig.provider as Provider,
-			baseUrl,
-			apiKey: bearerToken,
-			headers,
-			signal: AbortSignal.timeout(providerConfig.provider === "sglang" ? 500 : 250),
-			fetch: (input, init) => fetch(input, { ...init, redirect: "error" }),
-			throwOnStatus: response => {
-				const modelsUrl = redactDiscoveryUrl(`${baseUrl}/models`);
-				if (response.status === 401 || response.status === 403) {
-					// Redacted by construction: name the provider, endpoint, and the
-					// config surface to fix, never the resolved key.
-					return new Error(
-						`HTTP ${response.status} from ${modelsUrl}: provider "${providerConfig.provider}" credential was rejected for OpenAI models-list discovery; check providers.${providerConfig.provider}.apiKey/apiKeyEnv.`,
-					);
-				}
-				return new Error(`HTTP ${response.status} from ${modelsUrl}`);
-			},
-			mapModel: (item, defaults) => {
-				const api = this.#resolveDiscoveredModelApi(
-					providerConfig,
-					typeof item.id === "string" ? item.id : "",
-					item,
-				);
-				return {
-					...defaults,
-					api,
-					reasoning: isOmlx,
-					...(isOmlx
-						? {
-								thinking: {
-									mode: "effort" as const,
-									minLevel: Effort.Low,
-									maxLevel: Effort.High,
-									defaultLevel: Effort.Medium,
-									levels: [Effort.Low, Effort.Medium, Effort.High],
-								},
-							}
-						: {}),
-					contextWindow:
-						parseDiscoveryLimit(item.max_model_len) ??
-						parseDiscoveryLimit(item.context_length) ??
-						parseDiscoveryLimit(item.context_window) ??
-						parseDiscoveryLimit(item.max_context_length) ??
-						UNK_CONTEXT_WINDOW,
-					maxTokens:
-						parseDiscoveryLimit(item.max_completion_tokens) ??
-						parseDiscoveryLimit(item.max_tokens) ??
-						parseDiscoveryLimit(item.max_output_tokens) ??
-						UNK_MAX_TOKENS,
-					headers,
-					compat: {
-						...(providerConfig.compat ?? {}),
-						supportsStore: false,
-						supportsDeveloperRole: false,
-						supportsReasoningEffort: isOmlx,
-						...(isOmlx
+		const [discovered, v0MetadataById] = await Promise.all([
+			fetchOpenAICompatibleModels({
+				api: providerConfig.api,
+				provider: providerConfig.provider as Provider,
+				baseUrl,
+				apiKey: bearerToken,
+				headers,
+				signal: AbortSignal.timeout(timeoutMs),
+				fetch: (input, init) => fetch(input, { ...init, redirect: "error" }),
+				throwOnStatus: response => {
+					const modelsUrl = redactDiscoveryUrl(`${baseUrl}/models`);
+					if (response.status === 401 || response.status === 403) {
+						// Redacted by construction: name the provider, endpoint, and the
+						// config surface to fix, never the resolved key.
+						return new Error(
+							`HTTP ${response.status} from ${modelsUrl}: provider "${providerConfig.provider}" credential was rejected for OpenAI models-list discovery; check providers.${providerConfig.provider}.apiKey/apiKeyEnv.`,
+						);
+					}
+					return new Error(`HTTP ${response.status} from ${modelsUrl}`);
+				},
+				mapModel: (item, defaults) => {
+					const modelId = typeof item.id === "string" ? item.id : "";
+					const api = this.#resolveDiscoveredModelApi(providerConfig, modelId, item);
+					const qwenThinking = isOmlx && isQwenThinkingModelId(modelId) && item.reasoning !== false;
+					const capabilities = inferLocalModelCapabilities(modelId, item, {
+						reasoning: qwenThinking ? true : undefined,
+					});
+					const model = enrichModelThinking({
+						...defaults,
+						api,
+						reasoning: capabilities.reasoning,
+						input: capabilities.input,
+						...(isOmlx && capabilities.reasoning
 							? {
-									thinkingFormat: "qwen-chat-template" as const,
-									reasoningContentField: "reasoning_content" as const,
+									thinking: {
+										mode: "effort" as const,
+										minLevel: Effort.Low,
+										maxLevel: Effort.High,
+										defaultLevel: Effort.Medium,
+										levels: [Effort.Low, Effort.Medium, Effort.High],
+									},
 								}
 							: {}),
-					},
-				};
-			},
-		});
+						contextWindow:
+							parseDiscoveryLimit(item.max_model_len) ??
+							parseDiscoveryLimit(item.context_length) ??
+							parseDiscoveryLimit(item.context_window) ??
+							parseDiscoveryLimit(item.max_context_length) ??
+							UNK_CONTEXT_WINDOW,
+						maxTokens:
+							parseDiscoveryLimit(item.max_completion_tokens) ??
+							parseDiscoveryLimit(item.max_tokens) ??
+							parseDiscoveryLimit(item.max_output_tokens) ??
+							UNK_MAX_TOKENS,
+						headers,
+						compat: {
+							...(providerConfig.compat ?? {}),
+							supportsStore: false,
+							supportsDeveloperRole: false,
+							supportsReasoningEffort:
+								(providerConfig.compat && "supportsReasoningEffort" in providerConfig.compat
+									? providerConfig.compat.supportsReasoningEffort
+									: undefined) ?? capabilities.reasoning,
+							...(qwenThinking
+								? {
+										thinkingFormat: "qwen-chat-template" as const,
+										reasoningContentField: "reasoning_content" as const,
+									}
+								: isOmlx
+									? { reasoningContentField: "reasoning_content" as const }
+									: {}),
+						},
+					});
+					return model;
+				},
+			}),
+			isLmStudio
+				? fetchLmStudioV0ModelsMetadata(baseUrl, { apiKey: bearerToken, headers, timeoutMs })
+				: Promise.resolve(new Map()),
+		]);
 		if (discovered === null) throw new Error(`Invalid OpenAI-compatible model catalog from ${baseUrl}`);
-		return this.#applyProviderModelOverrides(providerConfig.provider, discovered);
+		const enriched =
+			isLmStudio && v0MetadataById.size > 0
+				? discovered.flatMap(model => {
+						const v0Metadata = v0MetadataById.get(model.id);
+						if (!v0Metadata) return [model];
+						if (v0Metadata.type === "embeddings") return [];
+						const capabilities = inferLocalModelCapabilities(model.id, undefined, {
+							reasoning: v0Metadata.reasoning ?? model.reasoning,
+							vision: v0Metadata.vision ?? model.input.includes("image"),
+						});
+						return [
+							enrichModelThinking({
+								...model,
+								reasoning: capabilities.reasoning,
+								input: capabilities.input,
+								contextWindow:
+									v0Metadata.loadedContextLength ?? v0Metadata.maxContextLength ?? model.contextWindow,
+							}),
+						];
+					})
+				: discovered;
+		return this.#applyProviderModelOverrides(providerConfig.provider, enriched);
 	}
 
 	#resolveDiscoveredModelApi(
@@ -2855,7 +2937,10 @@ export class ModelRegistry {
 		sessionId?: string,
 		options: OAuthRefreshOptions & { credentialSelector?: AuthCredentialSelector } = {},
 	): Promise<string | undefined> {
-		if (this.#keylessProviders.has(model.provider) && !this.authStorage.hasAuth(model.provider)) {
+		if (
+			this.#explicitNoAuthProviders.has(model.provider) ||
+			(this.#keylessProviders.has(model.provider) && !this.authStorage.hasAuth(model.provider))
+		) {
 			return kNoAuth;
 		}
 		return this.authStorage.getApiKey(model.provider, sessionId, {
@@ -2874,7 +2959,10 @@ export class ModelRegistry {
 		baseUrl?: string,
 		options: OAuthRefreshOptions & { credentialSelector?: AuthCredentialSelector } = {},
 	): Promise<string | undefined> {
-		if (this.#keylessProviders.has(provider) && !this.authStorage.hasAuth(provider)) {
+		if (
+			this.#explicitNoAuthProviders.has(provider) ||
+			(this.#keylessProviders.has(provider) && !this.authStorage.hasAuth(provider))
+		) {
 			return kNoAuth;
 		}
 		return this.authStorage.getApiKey(provider, sessionId, {
@@ -2884,7 +2972,10 @@ export class ModelRegistry {
 	}
 
 	async #peekApiKeyForProvider(provider: string): Promise<string | undefined> {
-		if (this.#keylessProviders.has(provider) && !this.authStorage.hasAuth(provider)) {
+		if (
+			this.#explicitNoAuthProviders.has(provider) ||
+			(this.#keylessProviders.has(provider) && !this.authStorage.hasAuth(provider))
+		) {
 			return kNoAuth;
 		}
 		return this.authStorage.peekApiKey(provider);

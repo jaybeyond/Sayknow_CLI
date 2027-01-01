@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- `skc local-provider`: added `--provider <local|ollama|lm-studio|llama.cpp|omlx|vllm|sglang|custom|all>` to diagnose built-in and custom local servers, Ollama `/api/tags` discovery fallback, and a `30s` default streaming smoke timeout.
+- `skc setup provider --preset`: added keyless auto-discovery local presets for `ollama`, `lm-studio`, `llama.cpp`, `omlx`, `vllm`, and `sglang` with optional `--base-url` (including private LAN HTTP) and `--model` overrides.
+- `models.yml` schema: added `compat.parseInlineThinkTags`, `compat.numCtx`, `compat.keepAlive`, and `discovery.type: "vllm"`.
+
+### Fixed
+
+- `ModelRegistry`: marked implicit local `omlx`, `sglang`, and `vllm` providers as keyless so discovered local models appear in `getAvailable()` and `/model` presets (`macOS Local (oMLX)`) work without dummy API keys.
+- `ModelRegistry`: improved Ollama (`/api/ps` + Modelfile `num_ctx`), LM Studio (`/api/v0/models` loaded context, VLM vision, embeddings filtering), `llama.cpp` (reasoning inference), and local/LAN discovery timeouts.
+
 ## [0.9.26] - 2026-12-31
 
 ### Changed

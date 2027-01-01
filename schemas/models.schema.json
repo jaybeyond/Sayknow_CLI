@@ -214,6 +214,24 @@
 									"all_strict",
 									"none"
 								]
+							},
+							"parseInlineThinkTags": {
+								"type": "boolean"
+							},
+							"numCtx": {
+								"type": "integer",
+								"exclusiveMinimum": 0
+							},
+							"keepAlive": {
+								"anyOf": [
+									{
+										"type": "string",
+										"minLength": 1
+									},
+									{
+										"type": "number"
+									}
+								]
 							}
 						},
 						"additionalProperties": false
@@ -248,6 +266,7 @@
 									"lm-studio",
 									"omlx",
 									"sglang",
+									"vllm",
 									"openai-models-list"
 								]
 							},
@@ -639,6 +658,24 @@
 												"all_strict",
 												"none"
 											]
+										},
+										"parseInlineThinkTags": {
+											"type": "boolean"
+										},
+										"numCtx": {
+											"type": "integer",
+											"exclusiveMinimum": 0
+										},
+										"keepAlive": {
+											"anyOf": [
+												{
+													"type": "string",
+													"minLength": 1
+												},
+												{
+													"type": "number"
+												}
+											]
 										}
 									},
 									"additionalProperties": false
@@ -1009,6 +1046,24 @@
 											"enum": [
 												"all_strict",
 												"none"
+											]
+										},
+										"parseInlineThinkTags": {
+											"type": "boolean"
+										},
+										"numCtx": {
+											"type": "integer",
+											"exclusiveMinimum": 0
+										},
+										"keepAlive": {
+											"anyOf": [
+												{
+													"type": "string",
+													"minLength": 1
+												},
+												{
+													"type": "number"
+												}
 											]
 										}
 									},

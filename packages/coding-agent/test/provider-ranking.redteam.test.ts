@@ -326,6 +326,12 @@ describe("/provider preset CLI surface", () => {
 			"alibaba-token-plan",
 			"minimax",
 			"minimax-cn",
+			"llama.cpp",
+			"lm-studio",
+			"ollama",
+			"omlx",
+			"sglang",
+			"vllm",
 		]);
 	});
 });

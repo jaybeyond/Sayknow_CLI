@@ -1,4 +1,5 @@
 import type { Model, OpenAICompat } from "../types";
+import { isLocalBaseUrl, isLocalProvider } from "../utils/local-endpoint";
 
 type OpenAIReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 type ResolvedToolStrictMode = NonNullable<OpenAICompat["toolStrictMode"]> | "mixed";
@@ -6,7 +7,12 @@ type ResolvedToolStrictMode = NonNullable<OpenAICompat["toolStrictMode"]> | "mix
 export type ResolvedOpenAICompat = Required<
 	Omit<
 		OpenAICompat,
-		"openRouterRouting" | "vercelGatewayRouting" | "extraBody" | "toolStrictMode" | "toolChoiceSupport"
+		| "openRouterRouting"
+		| "vercelGatewayRouting"
+		| "extraBody"
+		| "toolStrictMode"
+		| "toolChoiceSupport"
+		| "parseInlineThinkTags"
 	>
 > & {
 	openRouterRouting?: OpenAICompat["openRouterRouting"];
@@ -15,6 +21,8 @@ export type ResolvedOpenAICompat = Required<
 	toolStrictMode: ResolvedToolStrictMode;
 	/** Optional explicit capability override; resolved via deriveToolChoiceSupport. */
 	toolChoiceSupport?: OpenAICompat["toolChoiceSupport"];
+	/** Optional explicit inline `<think>` tag parsing override. */
+	parseInlineThinkTags?: OpenAICompat["parseInlineThinkTags"];
 };
 
 function detectStrictModeSupport(provider: string, baseUrl: string): boolean {
@@ -86,8 +94,10 @@ export function detectOpenAICompat(model: Model<"openai-completions">, resolvedB
 		lowerName.includes("deepseek");
 	const isDirectDeepseekApi = provider === "deepseek" || baseUrl.includes("api.deepseek.com");
 	const isDirectDeepseekReasoning = isDirectDeepseekApi && isDeepseekFamily && Boolean(model.reasoning);
+	const isLocalOrSelfHosted = isLocalProvider(provider) || isLocalBaseUrl(baseUrl);
 	const isNonStandard =
 		isCerebras ||
+		isLocalOrSelfHosted ||
 		provider === "xai" ||
 		baseUrl.includes("api.x.ai") ||
 		provider === "mistral" ||
@@ -110,6 +120,7 @@ export function detectOpenAICompat(model: Model<"openai-completions">, resolvedB
 	const needsOpenCodeGoKimiEffortMap = isOpenCodeGoKimi25Reasoning || isOpenCodeGoKimi27CodeReasoning;
 
 	const useMaxTokens =
+		isLocalOrSelfHosted ||
 		provider === "mistral" ||
 		baseUrl.includes("mistral.ai") ||
 		baseUrl.includes("chutes.ai") ||
@@ -150,6 +161,7 @@ export function detectOpenAICompat(model: Model<"openai-completions">, resolvedB
 		!isMiniMaxHost &&
 		!isAlibaba &&
 		!isQwenPortal &&
+		!isLocalOrSelfHosted &&
 		(isOpenAIHost ||
 			isAzureHost ||
 			isOpenRouter ||
@@ -250,6 +262,7 @@ export function detectOpenAICompat(model: Model<"openai-completions">, resolvedB
 		supportsStrictMode: detectStrictModeSupport(provider, baseUrl) && !(isDeepseekFamily && isOpenRouter),
 		extraBody: isDirectDeepseekReasoning ? { thinking: { type: "enabled" } } : undefined,
 		toolStrictMode: isCerebras ? "all_strict" : "mixed",
+		parseInlineThinkTags: undefined,
 	};
 }
 
@@ -304,5 +317,6 @@ export function resolveOpenAICompat(
 		supportsStrictMode: model.compat.supportsStrictMode ?? detected.supportsStrictMode,
 		extraBody: model.compat.extraBody ?? detected.extraBody,
 		toolStrictMode: model.compat.toolStrictMode ?? detected.toolStrictMode,
+		parseInlineThinkTags: model.compat.parseInlineThinkTags ?? detected.parseInlineThinkTags,
 	};
 }

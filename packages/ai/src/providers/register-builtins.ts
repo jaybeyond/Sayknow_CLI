@@ -23,6 +23,7 @@ import { type AbortSourceTracker, createAbortSourceTracker } from "../utils/abor
 import { AssistantMessageEventStream as EventStreamImpl } from "../utils/event-stream";
 import {
 	carryCodexStreamTimeoutPolicy,
+	getProviderFirstEventTimeoutFallbackMs,
 	getProviderStreamIdleTimeoutFallbackMs,
 	getStreamFirstEventTimeoutMs,
 	getStreamIdleTimeoutMs,
@@ -209,9 +210,11 @@ const SLOW_FIRST_EVENT_PROVIDERS = new Set(["alibaba-token-plan", "kimi-code"]);
 export function resolveLazyStreamFirstEventFallbackMs(
 	provider: string,
 	configuredFallbackMs?: number,
+	baseUrl?: string,
 ): number | undefined {
 	if (configuredFallbackMs !== undefined) return configuredFallbackMs;
-	return SLOW_FIRST_EVENT_PROVIDERS.has(provider) ? 300_000 : undefined;
+	if (SLOW_FIRST_EVENT_PROVIDERS.has(provider)) return 300_000;
+	return getProviderFirstEventTimeoutFallbackMs(provider, baseUrl);
 }
 
 function forwardStream<TApi extends Api>(
@@ -230,11 +233,12 @@ function forwardStream<TApi extends Api>(
 			const idleTimeoutMs =
 				options.streamIdleTimeoutMs ??
 				getStreamIdleTimeoutMs(
-					limits?.defaultIdleTimeoutMs ?? getProviderStreamIdleTimeoutFallbackMs(model.provider),
+					limits?.defaultIdleTimeoutMs ?? getProviderStreamIdleTimeoutFallbackMs(model.provider, model.baseUrl),
 				);
 			const firstEventFallbackMs = resolveLazyStreamFirstEventFallbackMs(
 				model.provider,
 				limits?.defaultFirstEventTimeoutMs,
+				model.baseUrl,
 			);
 			const watchedSource =
 				model.api === "openai-codex-responses" || model.api === "anthropic-messages"

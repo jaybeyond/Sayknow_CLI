@@ -1,8 +1,11 @@
+import { sanitizeLocalApiKey } from "@sayknow-cli/ai";
+import { $pickCredentialEnv } from "@sayknow-cli/utils";
 import chalk from "chalk";
 import { ModelsConfigFile } from "../config/model-registry";
 import type { ModelsConfig } from "../config/models-config-schema";
 
 export interface LocalProviderSmokeCommandArgs {
+	provider?: string;
 	model?: string;
 	modelsPath?: string;
 	timeoutMs?: number;
@@ -11,8 +14,11 @@ export interface LocalProviderSmokeCommandArgs {
 }
 
 export interface LocalOpenAICompatConfig {
+	provider: string;
 	baseUrl: string;
 	apiKey?: string;
+	source: "models-config" | "env" | "default";
+	supportsOllamaNativeFallback?: boolean;
 }
 
 export type LocalProviderDiagnosticCheckName = "config" | "models" | "chat_stream";
@@ -40,6 +46,7 @@ export interface LocalProviderDiagnosticCheck {
 
 export interface LocalProviderSmokeResult {
 	ok: boolean;
+	provider?: string;
 	baseUrl?: string;
 	model?: string;
 	message: string;
@@ -57,16 +64,18 @@ export interface LocalProviderDiscoveryResult {
 	error?: string;
 	category?: LocalProviderDiagnosticCategory;
 	action?: string;
+	providers?: LocalProviderDiscoveryResult[];
 }
 
 export interface LocalProviderStatusResult {
 	ok: boolean;
-	provider: "local";
+	provider: string;
 	baseUrl?: string;
 	model?: string;
 	models: string[];
 	checks: LocalProviderDiagnosticCheck[];
 	message: string;
+	providers?: LocalProviderStatusResult[];
 }
 
 interface ClassifiedFailure {
@@ -77,7 +86,58 @@ interface ClassifiedFailure {
 	httpStatus?: number;
 }
 
+interface BuiltInLocalProviderDefaults {
+	id: string;
+	defaultBaseUrl: string;
+	baseUrlEnvKeys: readonly string[];
+	apiKeyEnvKeys: readonly string[];
+	supportsOllamaNativeFallback?: boolean;
+}
+
+const BUILTIN_LOCAL_PROVIDERS: readonly BuiltInLocalProviderDefaults[] = [
+	{
+		id: "ollama",
+		defaultBaseUrl: "http://127.0.0.1:11434/v1",
+		baseUrlEnvKeys: ["OLLAMA_BASE_URL"],
+		apiKeyEnvKeys: ["OLLAMA_API_KEY"],
+		supportsOllamaNativeFallback: true,
+	},
+	{
+		id: "lm-studio",
+		defaultBaseUrl: "http://127.0.0.1:1234/v1",
+		baseUrlEnvKeys: ["LM_STUDIO_BASE_URL"],
+		apiKeyEnvKeys: ["LM_STUDIO_API_KEY"],
+	},
+	{
+		id: "llama.cpp",
+		defaultBaseUrl: "http://127.0.0.1:8080/v1",
+		baseUrlEnvKeys: ["LLAMA_CPP_BASE_URL"],
+		apiKeyEnvKeys: ["LLAMA_CPP_API_KEY"],
+	},
+	{
+		id: "omlx",
+		defaultBaseUrl: "http://127.0.0.1:8080/v1",
+		baseUrlEnvKeys: ["OMLX_BASE_URL"],
+		apiKeyEnvKeys: ["OMLX_API_KEY"],
+	},
+	{
+		id: "vllm",
+		defaultBaseUrl: "http://127.0.0.1:8000/v1",
+		baseUrlEnvKeys: ["VLLM_BASE_URL"],
+		apiKeyEnvKeys: ["VLLM_API_KEY"],
+	},
+	{
+		id: "sglang",
+		defaultBaseUrl: "http://127.0.0.1:30000/v1",
+		baseUrlEnvKeys: ["SGLANG_BASE_URL"],
+		apiKeyEnvKeys: ["SGLANG_API_KEY"],
+	},
+];
+
+const BUILTIN_LOCAL_PROVIDER_BY_ID = new Map(BUILTIN_LOCAL_PROVIDERS.map(entry => [entry.id, entry]));
+
 const DEFAULT_TIMEOUT_MS = 3000;
+const DEFAULT_SMOKE_TIMEOUT_MS = 30_000;
 const DEFAULT_SMOKE_PROMPT = "Reply with ok.";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -85,9 +145,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function resolveApiKey(apiKey: string | undefined, apiKeyEnv: string | undefined): string | undefined {
-	if (apiKeyEnv) return Bun.env[apiKeyEnv];
+	if (apiKeyEnv) return sanitizeLocalApiKey($pickCredentialEnv(apiKeyEnv));
 	if (!apiKey) return undefined;
-	return Bun.env[apiKey] ?? apiKey;
+	return sanitizeLocalApiKey($pickCredentialEnv(apiKey) ?? apiKey);
 }
 
 function normalizeOpenAICompatBaseUrl(baseUrl: string): string {
@@ -102,12 +162,71 @@ function normalizeOpenAICompatBaseUrl(baseUrl: string): string {
 	}
 }
 
-export function getLocalOpenAICompatConfig(config: ModelsConfig | undefined): LocalOpenAICompatConfig | undefined {
+function toOllamaNativeBaseUrl(baseUrl: string): string {
+	const trimmed = baseUrl.replace(/\/+$/g, "");
+	return trimmed.endsWith("/v1") ? trimmed.slice(0, -3) : trimmed;
+}
+
+export function getLocalOpenAICompatConfig(
+	config: ModelsConfig | undefined,
+): Pick<LocalOpenAICompatConfig, "baseUrl" | "apiKey"> | undefined {
 	const openaiCompat = config?.providers?.local?.openaiCompat;
 	if (!openaiCompat?.baseUrl) return undefined;
 	return {
 		baseUrl: normalizeOpenAICompatBaseUrl(openaiCompat.baseUrl),
 		apiKey: resolveApiKey(openaiCompat.apiKey, openaiCompat.apiKeyEnv),
+	};
+}
+
+function resolveConfiguredProviderEndpoint(
+	providerId: string,
+	config: ModelsConfig | undefined,
+): LocalOpenAICompatConfig | undefined {
+	const entry = config?.providers?.[providerId];
+	if (!entry) return undefined;
+	if (entry.openaiCompat?.baseUrl) {
+		return {
+			provider: providerId,
+			baseUrl: normalizeOpenAICompatBaseUrl(entry.openaiCompat.baseUrl),
+			apiKey: resolveApiKey(entry.openaiCompat.apiKey, entry.openaiCompat.apiKeyEnv),
+			source: "models-config",
+			supportsOllamaNativeFallback: providerId === "ollama" || entry.discovery?.type === "ollama",
+		};
+	}
+	if (entry.baseUrl) {
+		return {
+			provider: providerId,
+			baseUrl: normalizeOpenAICompatBaseUrl(entry.baseUrl),
+			apiKey: resolveApiKey(entry.apiKey, entry.apiKeyEnv),
+			source: "models-config",
+			supportsOllamaNativeFallback: providerId === "ollama" || entry.discovery?.type === "ollama",
+		};
+	}
+	return undefined;
+}
+
+function resolveBuiltInLocalProviderEndpoint(
+	providerId: string,
+	config: ModelsConfig | undefined,
+): LocalOpenAICompatConfig | undefined {
+	const builtIn = BUILTIN_LOCAL_PROVIDER_BY_ID.get(providerId);
+	if (!builtIn) return undefined;
+	const entry = config?.providers?.[providerId];
+	const configured = resolveConfiguredProviderEndpoint(providerId, config);
+	const envApiKey = sanitizeLocalApiKey($pickCredentialEnv(...builtIn.apiKeyEnvKeys));
+	if (configured) {
+		return {
+			...configured,
+			apiKey: configured.apiKey ?? (entry?.auth === "none" ? undefined : envApiKey),
+		};
+	}
+	const envBaseUrl = $pickCredentialEnv(...builtIn.baseUrlEnvKeys);
+	return {
+		provider: builtIn.id,
+		baseUrl: normalizeOpenAICompatBaseUrl(envBaseUrl ?? builtIn.defaultBaseUrl),
+		apiKey: envApiKey,
+		source: envBaseUrl ? "env" : "default",
+		supportsOllamaNativeFallback: builtIn.supportsOllamaNativeFallback,
 	};
 }
 
@@ -129,9 +248,22 @@ function extractModelIds(payload: unknown): string[] {
 	return [...new Set(models)].sort((left, right) => left.localeCompare(right));
 }
 
-async function readLocalConfig(
+function extractOllamaTagModelIds(payload: unknown): string[] {
+	if (!isRecord(payload) || !Array.isArray(payload.models)) {
+		return [];
+	}
+	const models = payload.models.flatMap(item => {
+		if (!isRecord(item)) return [];
+		const raw = typeof item.model === "string" ? item.model : typeof item.name === "string" ? item.name : "";
+		const id = raw.trim();
+		return id ? [id] : [];
+	});
+	return [...new Set(models)].sort((left, right) => left.localeCompare(right));
+}
+
+async function readModelsConfigFile(
 	modelsPath: string | undefined,
-): Promise<LocalProviderSmokeResult | LocalOpenAICompatConfig> {
+): Promise<{ config: ModelsConfig | undefined; configPath: string } | LocalProviderSmokeResult> {
 	const configFile = modelsPath ? ModelsConfigFile.relocate(modelsPath) : ModelsConfigFile;
 	configFile.invalidate?.();
 	const loaded = configFile.tryLoad();
@@ -144,16 +276,62 @@ async function readLocalConfig(
 			action: "Fix the models config file syntax, then retry the local-provider diagnostic.",
 		};
 	}
-	const localConfig = getLocalOpenAICompatConfig(loaded.value ?? undefined);
-	if (!localConfig) {
+	return { config: loaded.value ?? undefined, configPath: configFile.path() };
+}
+
+async function readLocalConfig(
+	modelsPath: string | undefined,
+	provider?: string,
+): Promise<LocalProviderSmokeResult | LocalOpenAICompatConfig> {
+	const loaded = await readModelsConfigFile(modelsPath);
+	if ("ok" in loaded) return loaded;
+	const normalizedProvider = provider?.trim().toLowerCase();
+	if (!normalizedProvider) {
+		const localConfig = getLocalOpenAICompatConfig(loaded.config);
+		if (!localConfig) {
+			return {
+				ok: false,
+				provider: "local",
+				message: `No local OpenAI-compatible endpoint configured. Add providers.local.openaiCompat.baseUrl to ${loaded.configPath}.`,
+				category: "configuration",
+				action:
+					"Configure providers.local.openaiCompat.baseUrl, or pass --provider <ollama|lm-studio|llama.cpp|omlx|vllm|sglang|all> to diagnose an auto-discovered local server.",
+			};
+		}
 		return {
-			ok: false,
-			message: `No local OpenAI-compatible endpoint configured. Add providers.local.openaiCompat.baseUrl to ${configFile.path()}.`,
-			category: "configuration",
-			action: "Configure providers.local.openaiCompat.baseUrl for the local server you already run.",
+			provider: "local",
+			...localConfig,
+			source: "models-config",
 		};
 	}
-	return localConfig;
+	const builtIn = resolveBuiltInLocalProviderEndpoint(normalizedProvider, loaded.config);
+	if (builtIn) return builtIn;
+	const configured = resolveConfiguredProviderEndpoint(normalizedProvider, loaded.config);
+	if (configured) return configured;
+	return {
+		ok: false,
+		provider: normalizedProvider,
+		message: `Local provider "${normalizedProvider}" is not configured in ${loaded.configPath}.`,
+		category: "configuration",
+		action: `Configure providers.${normalizedProvider} in ${loaded.configPath}, or use --provider <ollama|lm-studio|llama.cpp|omlx|vllm|sglang|all>.`,
+	};
+}
+
+async function resolveAllLocalProviderConfigs(
+	modelsPath: string | undefined,
+): Promise<LocalProviderSmokeResult | LocalOpenAICompatConfig[]> {
+	const loaded = await readModelsConfigFile(modelsPath);
+	if ("ok" in loaded) return loaded;
+	const configs: LocalOpenAICompatConfig[] = [];
+	const configuredLocal = getLocalOpenAICompatConfig(loaded.config);
+	if (configuredLocal) {
+		configs.push({ provider: "local", ...configuredLocal, source: "models-config" });
+	}
+	for (const builtIn of BUILTIN_LOCAL_PROVIDERS) {
+		const resolved = resolveBuiltInLocalProviderEndpoint(builtIn.id, loaded.config);
+		if (resolved) configs.push(resolved);
+	}
+	return configs;
 }
 
 function buildHeaders(apiKey: string | undefined): Record<string, string> {
@@ -176,14 +354,23 @@ function bodyLooksLike(text: string | undefined, needles: readonly string[]): bo
 	return needles.some(needle => lower.includes(needle));
 }
 
-function classifyHttpFailure(context: "models" | "chat_stream", status: number, body: string): ClassifiedFailure {
+function configTargetLabel(provider: string | undefined): string {
+	return !provider || provider === "local" ? "providers.local.openaiCompat" : `providers.${provider}`;
+}
+
+function classifyHttpFailure(
+	context: "models" | "chat_stream",
+	status: number,
+	body: string,
+	provider?: string,
+): ClassifiedFailure {
+	const target = configTargetLabel(provider);
 	if (status === 401 || status === 403) {
 		return {
 			category: "auth",
 			httpStatus: status,
 			message: `${context === "models" ? "GET /v1/models" : "Streaming chat smoke"} authentication failed.`,
-			action:
-				"Check providers.local.openaiCompat.apiKey/apiKeyEnv, or remove auth if the local server does not require it.",
+			action: `Check ${target}.apiKey/apiKeyEnv, or remove auth if the local server does not require it.`,
 			error: `HTTP ${status}${body ? `: ${body}` : ""}`,
 		};
 	}
@@ -227,7 +414,9 @@ function classifyThrownFailure(
 	context: "models" | "chat_stream",
 	error: unknown,
 	timeoutMs: number,
+	provider?: string,
 ): ClassifiedFailure {
+	const target = configTargetLabel(provider);
 	const message = toErrorMessage(error);
 	const name = error instanceof Error ? error.name : "";
 	if (name === "AbortError" || name === "TimeoutError" || message.toLowerCase().includes("abort")) {
@@ -253,8 +442,7 @@ function classifyThrownFailure(
 		return {
 			category: "unreachable",
 			message: `${context === "models" ? "GET /v1/models" : "Streaming chat smoke"} could not reach the configured endpoint.`,
-			action:
-				"Start the local OpenAI-compatible server or update providers.local.openaiCompat.baseUrl to the listening host/port.",
+			action: `Start the local OpenAI-compatible server or update ${target}.baseUrl to the listening host/port.`,
 			error: message,
 		};
 	}
@@ -284,19 +472,44 @@ function malformedFailure(error: unknown): ClassifiedFailure {
 	};
 }
 
+async function fetchOllamaFallbackModelIds(
+	config: LocalOpenAICompatConfig,
+	timeoutMs: number,
+): Promise<string[] | undefined> {
+	if (!config.supportsOllamaNativeFallback) return undefined;
+	try {
+		const response = await fetch(`${toOllamaNativeBaseUrl(config.baseUrl)}/api/tags`, {
+			headers: buildHeaders(config.apiKey),
+			redirect: "error",
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+		if (!response.ok) return undefined;
+		const payload = (await response.json()) as unknown;
+		const models = extractOllamaTagModelIds(payload);
+		return models.length > 0 ? models : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 async function fetchLocalModelIds(config: LocalOpenAICompatConfig, timeoutMs: number): Promise<string[]> {
 	const response = await fetch(`${config.baseUrl}/models`, {
 		headers: buildHeaders(config.apiKey),
+		redirect: "error",
 		signal: AbortSignal.timeout(timeoutMs),
 	});
 	if (!response.ok) {
+		const ollamaFallback = await fetchOllamaFallbackModelIds(config, timeoutMs);
+		if (ollamaFallback) return ollamaFallback;
 		const body = await responsePreview(response);
-		throw new Error(classifyHttpFailure("models", response.status, body).error);
+		throw new Error(classifyHttpFailure("models", response.status, body, config.provider).error);
 	}
 	let payload: unknown;
 	try {
 		payload = await response.json();
 	} catch (error) {
+		const ollamaFallback = await fetchOllamaFallbackModelIds(config, timeoutMs);
+		if (ollamaFallback) return ollamaFallback;
 		throw new Error(`Failed to parse /models JSON: ${toErrorMessage(error)}`);
 	}
 	return extractModelIds(payload);
@@ -309,17 +522,40 @@ async function diagnoseLocalModels(
 	try {
 		const response = await fetch(`${config.baseUrl}/models`, {
 			headers: buildHeaders(config.apiKey),
+			redirect: "error",
 			signal: AbortSignal.timeout(timeoutMs),
 		});
 		if (!response.ok) {
+			const ollamaFallback = await fetchOllamaFallbackModelIds(config, timeoutMs);
+			if (ollamaFallback) {
+				return {
+					models: ollamaFallback,
+					check: {
+						name: "models",
+						status: "ok",
+						message: `GET /api/tags succeeded and returned ${ollamaFallback.length} model${ollamaFallback.length === 1 ? "" : "s"}.`,
+					},
+				};
+			}
 			const body = await responsePreview(response);
-			const failure = classifyHttpFailure("models", response.status, body);
+			const failure = classifyHttpFailure("models", response.status, body, config.provider);
 			return { models: [], check: { name: "models", status: "error", ...failure } };
 		}
 		let payload: unknown;
 		try {
 			payload = await response.json();
 		} catch (error) {
+			const ollamaFallback = await fetchOllamaFallbackModelIds(config, timeoutMs);
+			if (ollamaFallback) {
+				return {
+					models: ollamaFallback,
+					check: {
+						name: "models",
+						status: "ok",
+						message: `GET /api/tags succeeded and returned ${ollamaFallback.length} model${ollamaFallback.length === 1 ? "" : "s"}.`,
+					},
+				};
+			}
 			const failure = malformedFailure(new Error(`Failed to parse /models JSON: ${toErrorMessage(error)}`));
 			return { models: [], check: { name: "models", status: "error", ...failure } };
 		}
@@ -338,7 +574,7 @@ async function diagnoseLocalModels(
 			return { models: [], check: { name: "models", status: "error", ...failure } };
 		}
 	} catch (error) {
-		const failure = classifyThrownFailure("models", error, timeoutMs);
+		const failure = classifyThrownFailure("models", error, timeoutMs, config.provider);
 		return { models: [], check: { name: "models", status: "error", ...failure } };
 	}
 }
@@ -380,6 +616,7 @@ async function diagnoseChatStream(
 		const response = await fetch(`${config.baseUrl}/chat/completions`, {
 			method: "POST",
 			headers: buildHeaders(config.apiKey),
+			redirect: "error",
 			body: JSON.stringify({
 				model,
 				messages: [{ role: "user", content: DEFAULT_SMOKE_PROMPT }],
@@ -390,7 +627,7 @@ async function diagnoseChatStream(
 		});
 		if (!response.ok) {
 			const body = await responsePreview(response);
-			const failure = classifyHttpFailure("chat_stream", response.status, body);
+			const failure = classifyHttpFailure("chat_stream", response.status, body, config.provider);
 			return { name: "chat_stream", status: "error", ...failure };
 		}
 		const chunks = await readStreamingBody(response);
@@ -410,33 +647,20 @@ async function diagnoseChatStream(
 			message: `Streaming chat smoke succeeded for ${model} (${chunks} chunk${chunks === 1 ? "" : "s"}).`,
 		};
 	} catch (error) {
-		const failure = classifyThrownFailure("chat_stream", error, timeoutMs);
+		const failure = classifyThrownFailure("chat_stream", error, timeoutMs, config.provider);
 		return { name: "chat_stream", status: "error", ...failure };
 	}
 }
 
-export async function runLocalProviderDiscover(
-	cmd: Omit<LocalProviderSmokeCommandArgs, "model" | "smoke">,
+async function runSingleProviderDiscover(
+	configResult: LocalOpenAICompatConfig,
+	timeoutMs: number,
 ): Promise<LocalProviderDiscoveryResult> {
-	const timeoutMs = cmd.timeoutMs && cmd.timeoutMs > 0 ? cmd.timeoutMs : DEFAULT_TIMEOUT_MS;
-	const configResult = await readLocalConfig(cmd.modelsPath);
-	if ("ok" in configResult) {
-		return {
-			ok: false,
-			provider: "local",
-			models: [],
-			message: configResult.message,
-			error: configResult.error,
-			category: configResult.category,
-			action: configResult.action,
-		};
-	}
-
 	const diagnostics = await diagnoseLocalModels(configResult, timeoutMs);
 	if (diagnostics.check.status === "ok") {
 		return {
 			ok: true,
-			provider: "local",
+			provider: configResult.provider,
 			baseUrl: configResult.baseUrl,
 			models: diagnostics.models,
 			message: `Discovered ${diagnostics.models.length} model${diagnostics.models.length === 1 ? "" : "s"}.`,
@@ -444,7 +668,7 @@ export async function runLocalProviderDiscover(
 	}
 	return {
 		ok: false,
-		provider: "local",
+		provider: configResult.provider,
 		baseUrl: configResult.baseUrl,
 		models: [],
 		message: "Local provider model discovery failed.",
@@ -454,28 +678,87 @@ export async function runLocalProviderDiscover(
 	};
 }
 
-export async function runLocalProviderStatus(cmd: LocalProviderSmokeCommandArgs): Promise<LocalProviderStatusResult> {
+export async function runLocalProviderDiscover(
+	cmd: Omit<LocalProviderSmokeCommandArgs, "model" | "smoke">,
+): Promise<LocalProviderDiscoveryResult> {
 	const timeoutMs = cmd.timeoutMs && cmd.timeoutMs > 0 ? cmd.timeoutMs : DEFAULT_TIMEOUT_MS;
-	const checks: LocalProviderDiagnosticCheck[] = [];
-	const configResult = await readLocalConfig(cmd.modelsPath);
+	if (cmd.provider?.trim().toLowerCase() === "all") {
+		const allConfigs = await resolveAllLocalProviderConfigs(cmd.modelsPath);
+		if ("ok" in allConfigs) {
+			return {
+				ok: false,
+				provider: "all",
+				models: [],
+				message: allConfigs.message,
+				error: allConfigs.error,
+				category: allConfigs.category,
+				action: allConfigs.action,
+			};
+		}
+		const results = await Promise.all(allConfigs.map(cfg => runSingleProviderDiscover(cfg, timeoutMs)));
+		const reachable = results.filter(entry => entry.ok);
+		const models = reachable.flatMap(entry => entry.models.map(id => `${entry.provider}/${id}`));
+		return {
+			ok: reachable.length > 0,
+			provider: "all",
+			models,
+			providers: results,
+			message:
+				reachable.length > 0
+					? `Discovered ${models.length} model${models.length === 1 ? "" : "s"} across ${reachable.length} local provider${reachable.length === 1 ? "" : "s"}.`
+					: "No running local providers responded.",
+			...(reachable.length === 0
+				? {
+						category: "unreachable" as const,
+						action:
+							"Start a local server (Ollama, LM Studio, llama.cpp, oMLX, vLLM, or SGLang) or pass --provider <name>.",
+					}
+				: {}),
+		};
+	}
+
+	const configResult = await readLocalConfig(cmd.modelsPath, cmd.provider);
 	if ("ok" in configResult) {
-		checks.push({
-			name: "config",
-			status: "error",
+		return {
+			ok: false,
+			provider: configResult.provider ?? cmd.provider?.trim().toLowerCase() ?? "local",
+			models: [],
 			message: configResult.message,
 			error: configResult.error,
 			category: configResult.category,
 			action: configResult.action,
-		});
-		return { ok: false, provider: "local", models: [], checks, message: "Local provider diagnostics failed." };
+		};
 	}
+	return runSingleProviderDiscover(configResult, timeoutMs);
+}
 
-	checks.push({
-		name: "config",
-		status: "ok",
-		message: "Found providers.local.openaiCompat without mutating config.",
-	});
-	const modelDiagnostics = await diagnoseLocalModels(configResult, timeoutMs);
+function configCheckMessage(config: LocalOpenAICompatConfig): string {
+	if (config.provider === "local" && config.source === "models-config") {
+		return "Found providers.local.openaiCompat without mutating config.";
+	}
+	if (config.source === "models-config") {
+		return `Resolved ${config.provider} endpoint (${config.baseUrl}) from models config without mutating config.`;
+	}
+	if (config.source === "env") {
+		return `Resolved ${config.provider} endpoint (${config.baseUrl}) from environment.`;
+	}
+	return `Using default ${config.provider} loopback endpoint (${config.baseUrl}).`;
+}
+
+async function runSingleProviderStatus(
+	configResult: LocalOpenAICompatConfig,
+	cmd: LocalProviderSmokeCommandArgs,
+	discoveryTimeoutMs: number,
+	smokeTimeoutMs: number,
+): Promise<LocalProviderStatusResult> {
+	const checks: LocalProviderDiagnosticCheck[] = [
+		{
+			name: "config",
+			status: "ok",
+			message: configCheckMessage(configResult),
+		},
+	];
+	const modelDiagnostics = await diagnoseLocalModels(configResult, discoveryTimeoutMs);
 	checks.push(modelDiagnostics.check);
 	let model = cmd.model?.trim();
 	const shouldSmoke = Boolean(cmd.smoke || model);
@@ -502,13 +785,13 @@ export async function runLocalProviderStatus(cmd: LocalProviderSmokeCommandArgs)
 				action: "Pass --model with a loaded local model id.",
 			});
 		} else {
-			checks.push(await diagnoseChatStream(configResult, model, timeoutMs));
+			checks.push(await diagnoseChatStream(configResult, model, smokeTimeoutMs));
 		}
 	}
 	const ok = checks.every(check => check.status !== "error");
 	return {
 		ok,
-		provider: "local",
+		provider: configResult.provider,
 		baseUrl: configResult.baseUrl,
 		model,
 		models: modelDiagnostics.models,
@@ -517,18 +800,143 @@ export async function runLocalProviderStatus(cmd: LocalProviderSmokeCommandArgs)
 	};
 }
 
+export async function runLocalProviderStatus(cmd: LocalProviderSmokeCommandArgs): Promise<LocalProviderStatusResult> {
+	const discoveryTimeoutMs = cmd.timeoutMs && cmd.timeoutMs > 0 ? cmd.timeoutMs : DEFAULT_TIMEOUT_MS;
+	const smokeTimeoutMs = cmd.timeoutMs && cmd.timeoutMs > 0 ? cmd.timeoutMs : DEFAULT_SMOKE_TIMEOUT_MS;
+	if (cmd.provider?.trim().toLowerCase() === "all") {
+		const allConfigs = await resolveAllLocalProviderConfigs(cmd.modelsPath);
+		if ("ok" in allConfigs) {
+			return {
+				ok: false,
+				provider: "all",
+				models: [],
+				checks: [
+					{
+						name: "config",
+						status: "error",
+						message: allConfigs.message,
+						error: allConfigs.error,
+						category: allConfigs.category,
+						action: allConfigs.action,
+					},
+				],
+				message: "Local provider diagnostics failed.",
+			};
+		}
+		const providers = await Promise.all(
+			allConfigs.map(cfg => runSingleProviderStatus(cfg, cmd, discoveryTimeoutMs, smokeTimeoutMs)),
+		);
+		const healthy = providers.filter(entry => entry.ok);
+		const reachable = providers.filter(entry => entry.checks.some(c => c.name === "models" && c.status === "ok"));
+		const models = reachable.flatMap(entry => entry.models.map(id => `${entry.provider}/${id}`));
+		const failureCategory =
+			healthy.length === 0
+				? reachable.length > 0
+					? (reachable[0]?.checks.find(c => c.status === "error")?.category ?? ("http_error" as const))
+					: ("unreachable" as const)
+				: undefined;
+		return {
+			ok: healthy.length > 0,
+			provider: "all",
+			models,
+			providers,
+			checks: [
+				{
+					name: "models",
+					status: healthy.length > 0 ? "ok" : "error",
+					message:
+						healthy.length > 0
+							? `${healthy.length}/${providers.length} local provider${healthy.length === 1 ? "" : "s"} healthy (${healthy.map(entry => entry.provider).join(", ")}).`
+							: reachable.length > 0
+								? `${reachable.length}/${providers.length} local provider${reachable.length === 1 ? "" : "s"} reachable (${reachable.map(entry => entry.provider).join(", ")}), but streaming smoke failed.`
+								: "No local providers are currently reachable.",
+					...(failureCategory ? { category: failureCategory } : {}),
+				},
+			],
+			message:
+				healthy.length > 0
+					? "Local provider diagnostics passed for at least one running server."
+					: reachable.length > 0
+						? "Reachable local provider(s) failed streaming smoke checks."
+						: "No local providers are currently reachable.",
+		};
+	}
+
+	const configResult = await readLocalConfig(cmd.modelsPath, cmd.provider);
+	if ("ok" in configResult) {
+		return {
+			ok: false,
+			provider: configResult.provider ?? cmd.provider?.trim().toLowerCase() ?? "local",
+			models: [],
+			checks: [
+				{
+					name: "config",
+					status: "error",
+					message: configResult.message,
+					error: configResult.error,
+					category: configResult.category,
+					action: configResult.action,
+				},
+			],
+			message: "Local provider diagnostics failed.",
+		};
+	}
+	return runSingleProviderStatus(configResult, cmd, discoveryTimeoutMs, smokeTimeoutMs);
+}
+
 export async function runLocalProviderSmoke(cmd: LocalProviderSmokeCommandArgs): Promise<LocalProviderSmokeResult> {
-	const timeoutMs = cmd.timeoutMs && cmd.timeoutMs > 0 ? cmd.timeoutMs : DEFAULT_TIMEOUT_MS;
-	const configResult = await readLocalConfig(cmd.modelsPath);
+	const discoveryTimeoutMs = cmd.timeoutMs && cmd.timeoutMs > 0 ? cmd.timeoutMs : DEFAULT_TIMEOUT_MS;
+	const smokeTimeoutMs = cmd.timeoutMs && cmd.timeoutMs > 0 ? cmd.timeoutMs : DEFAULT_SMOKE_TIMEOUT_MS;
+	if (cmd.provider?.trim().toLowerCase() === "all") {
+		const discovery = await runLocalProviderDiscover({
+			provider: "all",
+			modelsPath: cmd.modelsPath,
+			timeoutMs: discoveryTimeoutMs,
+		});
+		const firstReachable = discovery.providers?.find(entry => entry.ok && entry.models.length > 0);
+		if (!firstReachable) {
+			return {
+				ok: false,
+				provider: "all",
+				message: "No running local provider with models found for smoke test.",
+				category: "unreachable",
+				action: "Start a local server (Ollama, LM Studio, llama.cpp, oMLX, vLLM, or SGLang) and retry.",
+			};
+		}
+		return runLocalProviderSmoke({
+			...cmd,
+			provider: firstReachable.provider,
+			model: cmd.model?.trim() || firstReachable.models[0],
+		});
+	}
+
+	const configResult = await readLocalConfig(cmd.modelsPath, cmd.provider);
 	if ("ok" in configResult) return configResult;
 
-	let model = cmd.model;
+	let model = cmd.model?.trim();
+	if (!model) {
+		try {
+			model = await discoverFirstModel(configResult, discoveryTimeoutMs);
+		} catch (error) {
+			const failure = classifyThrownFailure("models", error, discoveryTimeoutMs, configResult.provider);
+			return {
+				ok: false,
+				provider: configResult.provider,
+				baseUrl: configResult.baseUrl,
+				model,
+				message: failure.message,
+				error: failure.error,
+				category: failure.category,
+				action: failure.action,
+			};
+		}
+	}
 	try {
-		model = model?.trim() || (await discoverFirstModel(configResult, timeoutMs));
-		const check = await diagnoseChatStream(configResult, model, timeoutMs);
+		const check = await diagnoseChatStream(configResult, model, smokeTimeoutMs);
 		if (check.status === "ok") {
 			return {
 				ok: true,
+				provider: configResult.provider,
 				baseUrl: configResult.baseUrl,
 				model,
 				message: check.message,
@@ -536,6 +944,7 @@ export async function runLocalProviderSmoke(cmd: LocalProviderSmokeCommandArgs):
 		}
 		return {
 			ok: false,
+			provider: configResult.provider,
 			baseUrl: configResult.baseUrl,
 			model,
 			message: check.message,
@@ -544,9 +953,10 @@ export async function runLocalProviderSmoke(cmd: LocalProviderSmokeCommandArgs):
 			action: check.action,
 		};
 	} catch (error) {
-		const failure = classifyThrownFailure("chat_stream", error, timeoutMs);
+		const failure = classifyThrownFailure("chat_stream", error, smokeTimeoutMs, configResult.provider);
 		return {
 			ok: false,
+			provider: configResult.provider,
 			baseUrl: configResult.baseUrl,
 			model,
 			message: failure.message,
@@ -563,6 +973,16 @@ export async function runLocalProviderDiscoverCommand(
 	const result = await runLocalProviderDiscover(cmd);
 	if (cmd.json) {
 		process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+	} else if (result.providers) {
+		const stream = result.ok ? process.stdout : process.stderr;
+		stream.write(`${result.ok ? chalk.green("ok") : chalk.red("error")} ${result.message}\n`);
+		for (const entry of result.providers) {
+			const badge = entry.ok ? chalk.green("ok") : chalk.dim("off");
+			const detail = entry.ok
+				? `${entry.models.length} model(s): ${entry.models.join(", ")}`
+				: (entry.category ?? "unavailable");
+			stream.write(`  ${badge} ${entry.provider} (${entry.baseUrl ?? "<unknown>"}): ${detail}\n`);
+		}
 	} else if (result.ok) {
 		process.stdout.write(`${chalk.green("ok")} ${result.message}\n`);
 		process.stdout.write(`provider=${result.provider} baseUrl=${result.baseUrl}\n`);
@@ -593,6 +1013,17 @@ export async function runLocalProviderStatusCommand(cmd: LocalProviderSmokeComma
 	const result = await runLocalProviderStatus(cmd);
 	if (cmd.json) {
 		process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+	} else if (result.providers) {
+		const stream = result.ok ? process.stdout : process.stderr;
+		stream.write(`${result.ok ? chalk.green("ok") : chalk.red("error")} ${result.message}\n`);
+		for (const entry of result.providers) {
+			const badge = entry.ok ? chalk.green("ok") : chalk.dim("off");
+			const modelsSummary =
+				entry.models.length > 0
+					? ` (${entry.models.slice(0, 5).join(", ")}${entry.models.length > 5 ? ", ..." : ""})`
+					: "";
+			stream.write(`  ${badge} ${entry.provider} ${chalk.dim(entry.baseUrl ?? "<unknown>")}${modelsSummary}\n`);
+		}
 	} else {
 		const stream = result.ok ? process.stdout : process.stderr;
 		stream.write(`${result.ok ? chalk.green("ok") : chalk.red("error")} ${result.message}\n`);

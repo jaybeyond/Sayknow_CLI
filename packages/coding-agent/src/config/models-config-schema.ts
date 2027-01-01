@@ -48,6 +48,9 @@ export const OpenAICompatSchema = z.object({
 	extraBody: z.record(z.string(), z.unknown()).optional(),
 	supportsStrictMode: z.boolean().optional(),
 	toolStrictMode: z.enum(["all_strict", "none"]).optional(),
+	parseInlineThinkTags: z.boolean().optional(),
+	numCtx: z.number().int().positive().optional(),
+	keepAlive: z.union([z.string().min(1), z.number()]).optional(),
 });
 
 export const SKC_MODEL_EFFORT_IDS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -185,7 +188,7 @@ export const ModelOverrideSchema = z
 export type ModelOverride = z.infer<typeof ModelOverrideSchema>;
 
 export const ProviderDiscoverySchema = z.object({
-	type: z.enum(["ollama", "llama.cpp", "lm-studio", "omlx", "sglang", "openai-models-list"]),
+	type: z.enum(["ollama", "llama.cpp", "lm-studio", "omlx", "sglang", "vllm", "openai-models-list"]),
 	apiByModelPrefix: z.record(z.string().min(1), z.string().min(1)).optional(),
 });
 

@@ -93,6 +93,7 @@ import {
 	getSupportedEfforts,
 	type ImageContent,
 	isContextOverflow,
+	isLocalModelEndpoint,
 	isRecoveryAdmissionErrorMessage,
 	isRetiredSelector,
 	isUsageLimitError,
@@ -1070,37 +1071,6 @@ function isTextVisibleTail(message: AssistantMessage): boolean {
 /** The model ended its turn normally with no pending tool calls: the answer is complete. */
 function isFinishedAnswer(message: AssistantMessage): boolean {
 	return message.stopReason === "stop" && !message.content.some(block => block.type === "toolCall");
-}
-
-function isLocalModelEndpoint(model: Model | undefined): boolean {
-	if (!model) return false;
-	if (model.provider === "ollama" || model.provider === "lm-studio" || model.provider === "llama.cpp") {
-		return true;
-	}
-	try {
-		const hostname = new URL(model.baseUrl).hostname.toLowerCase();
-		if (
-			hostname === "localhost" ||
-			hostname === "0.0.0.0" ||
-			hostname === "::1" ||
-			hostname === "[::1]" ||
-			hostname.endsWith(".local")
-		) {
-			return true;
-		}
-		if (/^127\./.test(hostname) || /^10\./.test(hostname) || /^192\.168\./.test(hostname)) {
-			return true;
-		}
-		const private172 = /^172\.(\d{1,2})\./.exec(hostname);
-		if (private172) {
-			const secondOctet = Number(private172[1]);
-			return secondOctet >= 16 && secondOctet <= 31;
-		}
-	} catch {
-		// A malformed base URL is configuration, not availability. Keep it visible.
-		return false;
-	}
-	return false;
 }
 
 const IRC_REPLY_MAX_BYTES = 4096;

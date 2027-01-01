@@ -39,6 +39,8 @@ import { finalizeErrorMessage, type RawHttpRequestDump, rewriteCopilotError } fr
 import {
 	createWatchdog,
 	getOpenAIStreamIdleTimeoutMs,
+	getProviderFirstEventTimeoutFallbackMs,
+	getProviderStreamIdleTimeoutFallbackMs,
 	getStreamFirstEventTimeoutMs,
 	iterateWithIdleTimeout,
 } from "../utils/idle-iterator";
@@ -288,7 +290,9 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 			const premiumRequestsTotal = copilotPremiumRequests;
 			const providerSessionState = getOpenAIResponsesProviderSessionState(model, options?.providerSessionState);
 			const { params } = buildParams(model, context, options, providerSessionState, baseUrl);
-			const idleTimeoutMs = options?.streamIdleTimeoutMs ?? getOpenAIStreamIdleTimeoutMs();
+			const idleTimeoutMs =
+				options?.streamIdleTimeoutMs ??
+				getOpenAIStreamIdleTimeoutMs(getProviderStreamIdleTimeoutFallbackMs(model.provider, baseUrl));
 			options?.onPayload?.(params);
 			rawRequestDump = {
 				provider: model.provider,
@@ -336,7 +340,9 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses"> = (
 				return data;
 			});
 			const firstEventFallbackMs =
-				model.provider === "alibaba-token-plan" ? ALIBABA_TOKEN_PLAN_FIRST_EVENT_TIMEOUT_MS : undefined;
+				model.provider === "alibaba-token-plan"
+					? ALIBABA_TOKEN_PLAN_FIRST_EVENT_TIMEOUT_MS
+					: getProviderFirstEventTimeoutFallbackMs(model.provider, baseUrl);
 			const firstEventTimeoutMs =
 				options?.streamFirstEventTimeoutMs ?? getStreamFirstEventTimeoutMs(idleTimeoutMs, firstEventFallbackMs);
 			const firstEventWatchdog = createWatchdog(firstEventTimeoutMs, () =>
