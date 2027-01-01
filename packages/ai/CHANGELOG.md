@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.27] - 2027-01-01
+
 ### Added
 
 - Local endpoint helpers (`packages/ai/src/utils/local-endpoint.ts`): shared loopback/LAN detection, configurable local discovery timeout (`SKC_LOCAL_DISCOVERY_TIMEOUT_MS`), Ollama `/api/ps` runtime context lookup, LM Studio `/api/v0/models` metadata enrichment, and local model reasoning/vision capability inference.
@@ -15,8 +17,6 @@
 - `ollama`: prioritized Modelfile `parameters` `num_ctx` and `/api/ps` loaded `context_length` ahead of static `model_info.*.context_length`.
 - `openai-completions-compat`: auto-detected local/LAN endpoints (`supportsStore: false`, `supportsDeveloperRole: false`, `maxTokensField: "max_tokens"`, `supportsMultipleSystemMessages: false`).
 - Raised default first-event and stream idle timeout floors to `300s` for local providers and loopback/LAN endpoints across `openai-completions`, `openai-responses`, `ollama-chat`, and lazy stream wrappers.
-
-## [0.9.26] - 2026-12-31
 
 ## [0.9.25] - 2026-12-30
 

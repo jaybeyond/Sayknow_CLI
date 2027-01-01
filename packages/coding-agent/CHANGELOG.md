@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.27] - 2027-01-01
+
 ### Added
 
 - `skc local-provider`: added `--provider <local|ollama|lm-studio|llama.cpp|omlx|vllm|sglang|custom|all>` to diagnose built-in and custom local servers, Ollama `/api/tags` discovery fallback, and a `30s` default streaming smoke timeout.
